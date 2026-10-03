@@ -198,6 +198,53 @@ describe("T002 self-describing Archive System", () => {
     );
   });
 
+  it("publishes T009 immutable attachment and optional physical-dedup semantics", () => {
+    expect(ARCHIVE_CONTRACT.attachments).toEqual({
+      providerIdPreferred: true,
+      conversationRevisionChain: false,
+      sameNameDifferentProviderIdsDistinct: true,
+      sameProviderIdReusedAcrossRevisions: true,
+      sameProviderIdHashDriftIsIntegrityAnomaly: true,
+      missingLaterRetrievalDeletesAcceptedBytes: false,
+      physicalDeduplicationOptional: true,
+      physicalDeduplicationKey: "sha256",
+      contentAddressedRoot: "Asset Store/SHA-256/",
+      fallbackIdentitySourceBound: true,
+      signedOrTransientUrlsInIdentity: false,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const incremental = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/Incremental Safety and Revision Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+
+    expect(incremental?.content).toContain(
+      "same provider ID may be reused across accepted conversation revisions",
+    );
+    expect(incremental?.content).toContain(
+      "Missing later retrieval never deletes previously accepted bytes",
+    );
+    expect(incremental?.content).toContain(
+      "Same-ID hash/byte drift is an integrity anomaly",
+    );
+    expect(incremental?.content).toContain(
+      "Asset Store/SHA-256/",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      attachments?: typeof ARCHIVE_CONTRACT.attachments;
+    };
+    expect(parsed.attachments).toEqual(
+      ARCHIVE_CONTRACT.attachments,
+    );
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

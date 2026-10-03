@@ -141,3 +141,25 @@ Primary stable requirements:
 - REQ-TEST-020
 
 Validation evidence: GitHub PR #14, merged main `d85d7957a967425334198d855ee24e927e13b77d`. Failed CI run `37148470779`, verify job `111277165791`, was preserved and repaired after a stale T056 contract phrase was detected. Final PR-head CI run `37148526800`, verify job `111277327170`, passed strict typecheck, 21 test files, 99 tests, deterministic build, and scaffold/no-network verification. Revisions 4 and 5 prove current Raw at root plus two prior accepted Raw snapshots; rejected candidates remain separate; pruning is forbidden before full closure; interrupted promotion leaves extra safe history instead of premature deletion; aged-out Raw pruning preserves revision manifests and durable SQLite revision ledger rows.
+
+### T009
+
+Implementation paths:
+
+- `src/domain/attachment-identity.ts`
+- `src/archive/attachment-store.ts`
+- `src/archive/index.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/attachment-store.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0011-immutable-attachment-store.md`
+
+Primary stable requirements:
+
+- REQ-DATA-014
+- REQ-INT-011
+- REQ-TEST-022
+
+Validation target: same-name/different-ID logical separation, same-ID revision reuse, missing-later-retrieval preservation, same-ID hash-drift fail-closed behavior, optional SHA-256 physical deduplication, deterministic fallback identity, and full CI regression. PR/CI identifiers are recorded after the final repaired head is green.

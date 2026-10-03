@@ -124,6 +124,19 @@ export interface ArchiveContractMachineView {
       readonly verifyPromotionAndRecoveryCopies: true;
     };
   };
+  readonly attachments: {
+    readonly providerIdPreferred: true;
+    readonly conversationRevisionChain: false;
+    readonly sameNameDifferentProviderIdsDistinct: true;
+    readonly sameProviderIdReusedAcrossRevisions: true;
+    readonly sameProviderIdHashDriftIsIntegrityAnomaly: true;
+    readonly missingLaterRetrievalDeletesAcceptedBytes: false;
+    readonly physicalDeduplicationOptional: true;
+    readonly physicalDeduplicationKey: "sha256";
+    readonly contentAddressedRoot: "Asset Store/SHA-256/";
+    readonly fallbackIdentitySourceBound: true;
+    readonly signedOrTransientUrlsInIdentity: false;
+  };
   readonly sqliteIndex: {
     readonly canonicalPath: "Index/Archive Index.sqlite";
     readonly schemaVersion: number;

@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T008, T011, and T056 complete; T009 next** |
+| Implement | **In progress, T001 through T008, T011, and T056 complete; T009 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -181,3 +181,16 @@ Persist the T008 merged checkpoint to Google Drive, then begin T009 immutable at
 - preserved failed CI run `37148470779`, verify job `111277165791`, exposed stale T056 human-contract wording after T008 recovery-text refinement;
 - final repaired PR-head CI run `37148526800`, verify job `111277327170`, passed strict typecheck, 21 test files, 99 tests, deterministic build, and scaffold/no-network verification;
 - T008 is COMPLETE.
+
+## T009 active candidate
+
+- branch: `impl/t009-attachment-store`;
+- pull request: #16;
+- primary requirements: REQ-DATA-014, REQ-INT-011, REQ-TEST-022;
+- provider attachment/file ID is the preferred immutable logical identity, with deterministic source-bound fallback identity when provider ID is absent;
+- same-ID/same-hash references reuse one logical asset across accepted revisions, including absent later retrieval when accepted bytes still exist;
+- same-ID hash drift marks integrity state and never overwrites accepted bytes or creates an attachment revision;
+- optional SHA-256 physical deduplication may share one verified physical byte object across distinct logical assets;
+- SQLite `assets` and `conversation_assets` preserve logical identity, media metadata, provenance, and revision relationships;
+- focused tests cover all REQ-TEST-022 cases plus fallback identity and physical deduplication;
+- CI validation is pending and T009 is not complete until the final repaired PR head is green and merged.

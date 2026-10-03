@@ -8,6 +8,7 @@ Implemented module slices:
 - `shared/`: cross-cutting constants
 - `interop/archive-system/`: T002 self-describing Archive System contract generator
 - `domain/identity.ts`: T003 canonical Project/conversation/Project Source identity and producer-neutral identity semantics
+- `domain/attachment-identity.ts` + `archive/attachment-store.ts`: T009 immutable provider/fallback attachment identity, revision reuse, hash-drift protection, and optional SHA-256 physical byte deduplication
 - `archive/path-planner.ts`: T004 pure identity-aware archive hierarchy, sanitization, attachment naming, descendant-budget planning, and pending-collision detection
 - `archive/collision-resolver.ts`: T005 pure true-collision classification, ten-second decision-window state, safe Version N allocation, and persistence-ready result summaries
 - `archive/conversation-transaction.ts`: T006 durable per-conversation PREPARED -> COMMITTED promotion/recovery state machine
@@ -65,3 +66,9 @@ T007 does not classify candidates, acquire provider data, prune accepted Raw his
 T008 snapshots the prior accepted root `Raw Conversation.json` into `Revisions/Revision <NNNN>/` before destructive promotion, verifies byte equality, and keeps a revision manifest. After transaction COMMITTED it may clean obsolete `.prev` recovery evidence only when the retained prior Raw is present and verified. Pruning is separate and requires COMMITTED transaction state, closed deterministic/output/independent verification, durable commit evidence, and an explicit committed semantic-work cue. Only aged-out Raw bytes are deleted; revision manifests and the canonical SQLite revision ledger remain. Interrupted work prefers extra retained history over too little history, and `Revisions/Rejected Candidates/` is outside the accepted-revision window.
 
 T008 does not classify candidates, regenerate derivatives, create semantic content, or enable provider acquisition. T012 owns semantic work state and T018 owns deterministic candidate comparison. Live automated/programmatic ChatGPT acquisition remains disabled.
+
+## T009 attachment boundary
+
+T009 treats attachments as immutable logical source objects rather than conversation-style revisions. Provider attachment/file ID is preferred; source-context-bound SHA-256 fallback identity is used only when provider identity is unavailable. Same-ID/same-hash references reuse one accepted logical object across revisions, including when later retrieval is absent. Same-ID hash drift marks the object anomalous and never overwrites accepted bytes or creates an ordinary attachment revision. Optional physical deduplication stores verified staged bytes under `Asset Store/SHA-256/<prefix>/<sha256>.blob`, allowing multiple logical objects to share one byte object while SQLite preserves provider/fallback identity, original name, media metadata, provenance, and revision relationships.
+
+T009 does not acquire provider data, classify source completeness, resolve true path collisions, or implement the final problem registry/lock. Live automated/programmatic ChatGPT acquisition remains disabled.
