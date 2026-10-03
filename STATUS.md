@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T019 and T056 complete; T020 active** |
+| Implement | **In progress, T001 through T020 and T056 complete; T021 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T020 durable HTTP-500/problem registry through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T020 merged checkpoint to Google Drive, then begin T021 Full Export, Incremental Sync, Current Thread, and Recovery orchestration. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -366,9 +366,11 @@ Validate T020 durable HTTP-500/problem registry through the full PR/CI gate, mer
 - final PR-head CI run `37161780526`, verify job `111316540953`, passed strict typecheck, 32 test files, 192 tests, deterministic build, and scaffold/no-network verification on the first CI head;
 - T019 is COMPLETE.
 
-## T020 active candidate
+## T020 evidence
 
-- branch: `impl/t020-problem-registry`;
+- implementation branch: `impl/t020-problem-registry`;
+- pull request: #37;
+- merged main: `91ef983f1e8d9d8d24376b85c0002e8f8de25036`;
 - primary requirements: REQ-REC-001 through REQ-REC-004;
 - the existing T011 SQLite `problems` table remains the sole canonical persistence table, so no schema migration is introduced;
 - deterministic conversation/category problem identity accumulates cross-run observations instead of replacing prior history;
@@ -378,4 +380,5 @@ Validate T020 durable HTTP-500/problem registry through the full PR/CI gate, mer
 - later failure reopens current state while preserving recovery provenance;
 - official-mobile-app recovery behavior is stored only as empirical-hypothesis-only with spoofing/private-protocol/completeness authority all false;
 - real SQLite WASM tests cover export/reload, recovery reload, reopen, foreign-key linking, hypothesis-only behavior, filtering, and invalid 5xx classification;
-- CI validation is pending and T020 is not complete until a green PR head is merged.
+- final PR-head CI run `37162399220`, verify job `111318359368`, passed strict typecheck, 33 test files, 198 tests, deterministic build, and scaffold/no-network verification on the first CI head;
+- T020 is COMPLETE.
