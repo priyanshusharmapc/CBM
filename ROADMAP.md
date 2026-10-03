@@ -42,7 +42,10 @@ This roadmap describes lifecycle progression, not delivery dates.
 ## Active
 
 ### Implement
-Begin with T001: initialize source, dependency manifests, tests, build tooling and CI in a new implementation branch. Then execute the dependency-ordered task graph incrementally with evidence.
+- T001 COMPLETE: strict TypeScript/ES2022 scaffold, exact dependency lock, deterministic esbuild userscript build, unit tests, CI, and inert no-network bootstrap.
+- Primary next: T002, self-describing Archive Contract.
+- Also dependency-ready: T027 settings, T028 forensic logging foundation, T053 governed research intake, T056 filesystem adapter.
+- Continue the dependency-ordered task graph incrementally with evidence.
 
 ### Verify
 Run deterministic, integration, crash/recovery, Suite A, Suite B, output-fidelity and visual QA gates.

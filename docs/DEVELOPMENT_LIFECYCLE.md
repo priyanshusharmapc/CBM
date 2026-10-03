@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: authorized, T001 next
+- Implement: in progress, T001 complete
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. Production `src/`, dependency manifests and executable implementation may now be initialized only through T001 on a new implementation branch.
+Tasks and Analyze have passed. T001 has initialized the production source/build/test scaffold and passed its branch qualification. Subsequent behavior is added only through the dependency-ordered Tasks graph.

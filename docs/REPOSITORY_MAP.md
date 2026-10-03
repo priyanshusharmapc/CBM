@@ -23,7 +23,24 @@
 │   ├── REPOSITORY_METADATA.md
 │   ├── copilot-instructions.md
 │   ├── pull_request_template.md
+│   ├── workflows/
+│   │   └── ci.yml
 │   └── ISSUE_TEMPLATE/
+├── .node-version
+├── .nvmrc
+├── package.json
+├── package-lock.json
+├── tsconfig.json
+├── vitest.config.ts
+├── esbuild.config.mjs
+├── scripts/
+├── src/
+│   ├── bootstrap/
+│   ├── shared/
+│   └── README.md
+├── tests/
+│   ├── unit/
+│   └── README.md
 └── docs/
     ├── README.md
     ├── ARCHITECTURE.md
@@ -39,23 +56,11 @@
     └── adr/
 ```
 
-## Planned source layout
+## Implementation layout
 
-Only after Checklist -> Tasks -> Analyze authorizes implementation:
+T001 has initialized the source/build/test baseline. Additional planned module directories are created only when their owning tasks begin.
 
-```text
-package.json
-package-lock.json
-tsconfig.json
-esbuild.config.mjs
-src/
-tests/
-scripts/
-vendor/
-dist/
-```
-
-See `README.md` for the planned module breakdown.
+Current source is intentionally inert and does not perform provider acquisition, network requests, archive writes, or UI mutation.
 
 ## Generated artifacts
 

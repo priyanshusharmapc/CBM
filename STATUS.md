@@ -12,7 +12,7 @@ Last reconciled: 2026-10-03
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **Authorized / Next: T001** |
+| Implement | **In progress, T001 complete** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -40,9 +40,9 @@ Checklist closure:
 
 This GitHub repository is now designated as the **canonical implementation repository**.
 
-Current repo state is still foundation/documentation only.
+Current repo state includes the validated T001 implementation scaffold.
 
-The lifecycle now authorizes source initialization, but production source, package manifests, dependencies and executable CI remain absent until T001 is executed.
+T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. The current bundle is intentionally inert and contains no provider acquisition or network behavior.
 
 ## Canonical governance workspace
 
@@ -58,6 +58,16 @@ Folder ID:
 
 Live automated/programmatic ChatGPT acquisition remains separately compliance-gated. A technical implementation mechanism must not be treated as permission.
 
+## T001 evidence
+
+- implementation branch: `impl/t001-source-scaffold`;
+- exact package manager: `npm@11.19.0`;
+- Node baseline: `24.21.0`;
+- dependency versions are save-exact pinned and locked;
+- reviewed esbuild install script is explicitly allowed;
+- GitHub Actions bootstrap verification run #3 passed typecheck, unit tests, build, scaffold verification, and lockfile commit;
+- live acquisition remains explicitly disabled.
+
 ## Next action
 
-Execute T001 on a new implementation branch: initialize strict TypeScript/ES2022 source, package/lock files, deterministic esbuild userscript packaging, locally bundled archive-critical dependencies, and the CI skeleton. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Primary next task: T002, materialize the versioned self-describing Archive Contract. T027, T028, T053, and T056 are also dependency-ready after T001. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.

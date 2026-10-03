@@ -2,9 +2,9 @@
 
 ## Current verdict
 
-**READY FOR IMPLEMENTATION**
+**IMPLEMENTATION IN PROGRESS**
 
-The complete pre-implementation lifecycle has passed. Production source is still absent at this checkpoint, and T001 is authorized to initialize it.
+The complete pre-implementation lifecycle passed, and T001 has now initialized and validated the source/build/test baseline.
 
 ## Completed prerequisites
 
@@ -19,20 +19,24 @@ The complete pre-implementation lifecycle has passed. Production source is still
 - Tasks complete: 57 unique tasks, 197/197 primary stable-requirement coverage, 0 dependency cycles
 - Analyze complete / pass after four repaired findings
 
-## Active implementation step
+## Completed implementation step
 
 ### T001
 
-Initialize the strict TypeScript/ES2022 source scaffold, package/lock files, deterministic esbuild userscript build, locally bundled archive-critical dependencies, and CI skeleton on a new implementation branch.
+Complete and branch-validated:
 
-T001 may now add:
+- strict TypeScript/ES2022 source scaffold;
+- exact `package.json` and lockfile;
+- deterministic esbuild userscript build;
+- locally installed archive-critical dependencies;
+- Vitest unit-test harness;
+- GitHub Actions CI;
+- inert bootstrap with live acquisition explicitly disabled;
+- scaffold verifier rejecting forbidden network primitives.
 
-- `package.json`;
-- TypeScript source;
-- executable tests;
-- build pipeline;
-- production dependencies;
-- userscript bundle configuration.
+## Next implementation step
+
+Primary next: T002. T027, T028, T053, and T056 are also dependency-ready.
 
 ## Separate capability gate
 

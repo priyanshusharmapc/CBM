@@ -16,6 +16,13 @@ This project is not yet released.
 - Checklist review subsequently completed 40/40 after repairing CHK008 candidate-class definitions and CHK037 dependency revalidation rules.
 - Completed the persistent Tasks graph with 57 tasks and 197/197 primary stable-requirement coverage.
 - Completed Analyze PASS after repairing four cross-artifact/task-graph findings.
-- Authorized production implementation with T001 as the next task; production source is still absent in this documentation-only synchronization.
+- Authorized production implementation with T001 as the next task.
 
-No production implementation was introduced.
+### T001 source and build baseline
+- Initialized strict TypeScript/ES2022 source with an inert userscript bootstrap.
+- Added deterministic esbuild packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI.
+- Generated and committed an exact npm dependency baseline and lockfile.
+- Explicitly approved the reviewed esbuild install script through npm `allowScripts`.
+- Kept live automated/programmatic acquisition hard-disabled and verified that the T001 bundle contains no fetch/XHR/GM request/WebSocket primitives.
+- Preserved two failed bootstrap runs as engineering evidence and repaired their root causes: conflicting DOM/WebWorker compiler globals, then missing build-time version injection in Vitest.
+- Bootstrap verification run #3 passed typecheck, tests, build, scaffold verification, and lockfile commit.

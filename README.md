@@ -2,9 +2,9 @@
 
 Private, local-first ChatGPT backup and archive manager designed around deterministic revision safety, verified human-readable exports, portable SQLite indexing, and human/AI maintainability.
 
-> **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implement next**.
+> **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> Production source is still **not initialized yet**, but the pre-implementation lifecycle has passed. T001 is now authorized to initialize source in a new implementation branch.
+> **T001 is complete and validated on the implementation branch.** The repository now has a strict TypeScript/ES2022 source scaffold, exact dependency lock, deterministic esbuild userscript build, unit-test harness, CI, and an inert bootstrap with live acquisition hard-disabled.
 
 ## What this project is
 
@@ -55,13 +55,15 @@ Completed Tasks and Analyze:
 - 57 unique tasks, 197/197 primary stable-requirement coverage, 0 dependency cycles
 - Analyze Drive ID: `16uolbVauBEik2Y0vDiLUrV0mo27lKBcRh53yKnOftuY`
 - Analyze: COMPLETE / PASS after four repaired cross-artifact findings
-- T001 is the first authorized implementation task
+- T001: COMPLETE and validated through GitHub Actions
+- Primary next task: T002, materialize the self-describing Archive Contract
+- Also dependency-ready after T001: T027 settings schema, T028 forensic logging foundation, T053 governed research intake, and T056 filesystem adapter
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
 ## Current repository state
 
-This repository currently contains the **engineering foundation only**.
+This repository now contains the **engineering foundation plus the validated T001 implementation scaffold**.
 
 Present now:
 
@@ -72,22 +74,19 @@ Present now:
 - testing and release strategy;
 - requirement traceability rules;
 - issue and pull request templates;
-- current lifecycle/status documents.
+- current lifecycle/status documents;
+- strict TypeScript/ES2022 source scaffold;
+- exact `package.json` and `package-lock.json` dependency state;
+- deterministic esbuild userscript bundling;
+- Vitest unit-test harness;
+- GitHub Actions CI using `npm ci`;
+- T001 scaffold verification that rejects network primitives and requires live acquisition to remain disabled.
 
-Still absent at this checkpoint and to be created by T001:
-
-- `src/`;
-- `package.json`;
-- compiled userscript output;
-- production dependencies;
-- executable CI build/test workflows;
-- release binaries.
-
-This is intentional, not incomplete initialization.
+The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
 ## Planned implementation shape
 
-The pre-implementation lifecycle has passed. T001 will initialize the planned source structure:
+T001 initialized the first portion of the planned source structure. Remaining modules are created only by their owning tasks:
 
 ```text
 src/
@@ -142,9 +141,9 @@ Specify
   -> Release
 ```
 
-Current stage: **Implement next, beginning with T001**.
+Current stage: **Implementation in progress**.
 
-Implementation is authorized, but source initialization must follow T001, stable `REQ-*` traceability, and the Git workflow in `AGENTS.md`.
+T001 is complete. Continue through the dependency-ordered Tasks graph with stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 
