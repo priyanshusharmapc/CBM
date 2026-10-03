@@ -12,7 +12,7 @@ Last reconciled: 2026-10-03
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 complete** |
+| Implement | **In progress, T001 and T002 complete** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -40,9 +40,9 @@ Checklist closure:
 
 This GitHub repository is now designated as the **canonical implementation repository**.
 
-Current repo state includes the validated T001 implementation scaffold.
+Current repo state includes validated T001 and T002 implementation slices.
 
-T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. The current bundle is intentionally inert and contains no provider acquisition or network behavior.
+T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added a deterministic 20-artifact self-describing Archive System contract generator plus a fresh-harness contract test. The current bundle remains free of provider acquisition and network behavior.
 
 ## Canonical governance workspace
 
@@ -68,6 +68,18 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - GitHub Actions bootstrap verification run #3 passed typecheck, unit tests, build, scaffold verification, and lockfile commit;
 - live acquisition remains explicitly disabled.
 
+## T002 evidence
+
+- implementation branch: `impl/t002-archive-contract`;
+- pull request: #5;
+- implementation commit: `641234ffaccba1f5f25cd9ba46043c523619184f`;
+- GitHub Actions run: `37128220006`;
+- verify job: `111217816555`, success;
+- generated Archive System artifact count: 20;
+- bundled methodology adaptations: 3, each bound to an exact private Google Drive revision;
+- contract test proves a fresh harness can recover authority, ownership, R0-R4 semantics/work states, safe-write rules, required paths, source lineage, and live-acquisition disablement from generated archive-root artifacts only;
+- no filesystem mutation, SQLite mutation, DOM mutation, network request, or provider acquisition was introduced.
+
 ## Next action
 
-Primary next task: T002, materialize the versioned self-describing Archive Contract. T027, T028, T053, and T056 are also dependency-ready after T001. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Primary next task: T003, implement canonical identities and producer-neutral acceptance. T027, T028, T053, and T056 are also dependency-ready. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.

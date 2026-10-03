@@ -1,0 +1,241 @@
+export const HUMAN_DOCUMENTS = {
+  "Archive System/START HERE.md": `# ChatGPT Backup Manager Archive System
+
+Contract version: 1.0.0
+
+This archive is self-describing. Start here, then read the machine contract before writing anything.
+
+## Authority
+
+Accepted archive files under this archive root plus \`Index/Archive Index.sqlite\` are durable authority. Browser-private IndexedDB, OPFS, localStorage, cached directory handles, and UI state are convenience only.
+
+Deterministic archive facts are owned by the Backup Manager or another contract-conforming deterministic producer. Revision-bound R0-R4 semantic content is owned by an authorized harness/LLM within its allocated fields. Producer identity does not create stronger or weaker accepted archive authority.
+
+## Required read order for a fresh harness
+
+1. \`Archive System/archive-contract.json\`
+2. \`Archive System/archive-schema.json\`
+3. \`Archive System/source-register.json\`
+4. \`Archive System/source-lineage.json\`
+5. \`Archive System/Archive Contract.md\`
+6. \`Archive System/SQLite and Index Contract.md\`
+7. \`Archive System/R0-R4 Semantic Guide.md\`
+8. \`Archive System/Derivation and Source Binding.md\`
+9. \`Archive System/Harness Read Write Protocol.md\`
+10. \`Archive System/Incremental Safety and Revision Contract.md\`
+11. \`Archive System/Verification Recovery and Collision Guide.md\`
+12. \`Archive System/Source Methodologies.md\`
+13. \`Archive System/Source Register.md\`
+
+## Non-negotiable safety rules
+
+- Never replace accepted state before deterministic staging, comparison, required generation, independent verification, and promotion succeed.
+- Never use LLM judgment to decide archive replacement safety.
+- Never write R0-R4 against a different revision or source fingerprint.
+- Never mutate deterministic fields through a semantic write.
+- Treat an older semantic projection as historical, not as permission to mutate current deterministic state.
+- Live automated/programmatic ChatGPT acquisition is disabled unless its separate compliance gate is satisfied.
+`,
+
+  "Archive System/Archive Contract.md": `# Archive Contract
+
+Version: 1.0.0
+
+The archive is a producer-neutral local contract. Authority comes from accepted files, stable identity, source binding, schemas, provenance, deterministic safety rules, and independent verification.
+
+## Root layout
+
+- \`General/\`
+- \`Projects/\`
+- \`Archive System/\`
+- \`Index/Archive Index.sqlite\`
+- \`_integrity/\`
+- \`_issues/\`
+- \`_logs/\`
+- \`_transactions/\`
+- \`BACKUP_COMPLETE.json\`
+
+Current conversation folders contain Raw JSON, Normalized JSON, Standard Markdown/DOCX, Full Fidelity Markdown/DOCX, optional Attachments, and conversation-local Revisions.
+
+## Ownership
+
+Deterministic owner fields include canonical identity, relative paths, hashes, accepted revisions, completeness state, transactions, run/problem/collision state, verification, and semantic work cues.
+
+Semantic owner fields include R0-R4 content and allocated semantic provenance bound to an exact accepted revision and source fingerprint.
+
+Neither owner may silently overwrite the other owner's fields.
+
+## Acceptance
+
+Accepted state is an information lower bound. Unsafe candidates cannot silently destroy or regress already accepted information.
+
+Deterministic candidate classes are: identical, strict continuation, safe enrichment, valid repair, stale/truncated, wrong identity, divergent, and uncertain.
+
+Only deterministic evidence decides those classes.
+`,
+
+  "Archive System/SQLite and Index Contract.md": `# SQLite and Index Contract
+
+Canonical index path: \`Index/Archive Index.sqlite\`.
+
+SQLite stores identity, relative paths, hashes, state, relationships, accepted revision metadata, runs, verification, hierarchy, work cues, and revision-bound semantic projections.
+
+Raw/Normalized JSON, Markdown, DOCX, attachments, Project Sources, and substantive conversation bytes remain external archive files. SQLite is not the only surviving copy of conversation content.
+
+The deterministic portion of the index must be rebuildable from accepted archive files and manifests.
+
+The same SQLite contract applies to browser and external-harness producers. The executable schema/migrations are implemented by T011; this Archive System contract defines the ownership and authority boundary that T011 must satisfy.
+`,
+
+  "Archive System/R0-R4 Semantic Guide.md": `# R0-R4 Semantic Guide
+
+The full governing knowledge methodology defines R0-R6. ChatGPT Backup Manager allocates revision-bound semantic projections R0-R4 only.
+
+- R0: Semantic Identity Title.
+- R1: Compressed Canonical Index.
+- R2: Canonical Single-Sentence Essence.
+- R3: Canonical Paragraph.
+- R4: One-Page Mental Model.
+
+The deterministic exporter never invents these semantic levels.
+
+Every accepted conversation revision exposes a semantic work slot bound to that exact revision and source fingerprint. If the newest accepted revision has no current semantics, that is semantic lag. Earlier semantics remain historically valid for their own revisions.
+
+Work states are MISSING, PENDING, CLAIMED, CURRENT, STALE, FAILED, and BLOCKED.
+`,
+
+  "Archive System/Derivation and Source Binding.md": `# Derivation and Source Binding
+
+A semantic derivation is valid only for the accepted conversation revision and source fingerprint it explicitly names.
+
+Required semantic provenance includes target conversation identity, accepted revision, source fingerprint, producer/origin, schema version, derivation state, and timestamps/provenance sufficient to prove what source was described.
+
+A semantic write is rejected when:
+
+- the target conversation/revision does not exist;
+- the source fingerprint does not match;
+- the semantic schema is unsupported;
+- provenance is missing;
+- deterministic fields are modified;
+- post-write validation/readback fails.
+
+A newer accepted revision does not retroactively make older semantics false. It makes them historical and may create semantic lag.
+`,
+
+  "Archive System/Harness Read Write Protocol.md": `# Harness Read Write Protocol
+
+A fresh harness must begin from \`START HERE.md\` and the machine contract files. Prior chat context is not required.
+
+## Read protocol
+
+1. Parse \`archive-contract.json\`.
+2. Parse \`archive-schema.json\`.
+3. Parse \`source-register.json\` and \`source-lineage.json\`.
+4. Resolve canonical identities and relative paths from the archive/index contract.
+5. Distinguish deterministic fields from semantic-owned fields.
+6. Read semantic work state before attempting R0-R4 derivation.
+
+## Semantic write protocol
+
+1. Resolve the exact conversation identity and accepted revision.
+2. Verify the source fingerprint.
+3. Claim or otherwise follow the semantic work-state protocol.
+4. Write only R0-R4 and allocated semantic provenance fields.
+5. Do not mutate deterministic identity, path, hash, revision, completeness, verification, run, or collision fields.
+6. Validate schema and provenance.
+7. Re-read after write and verify the stored revision/fingerprint and semantic state.
+
+## Deterministic producer rule
+
+An external deterministic producer is an equal contract-conforming participant only after it follows the same staging, comparison, generation, independent verification, transaction, path/collision, integrity, and index rules as the Backup Manager.
+`,
+
+  "Archive System/Incremental Safety and Revision Contract.md": `# Incremental Safety and Revision Contract
+
+The accepted revision is an information lower bound.
+
+## Candidate classes
+
+- identical: no material accepted-state change;
+- strict continuation: all accepted content retained unchanged plus later appended source content;
+- safe enrichment: accepted semantic content retained while missing additive metadata/assets/references/source fields are filled;
+- valid repair: demonstrable prior deterministic defect corrected with repair evidence and no unauthorized semantic replacement;
+- stale/truncated: older, incomplete, or structurally regressive;
+- wrong identity: canonical object identity mismatch;
+- divergent: accepted nonvolatile content changed without valid-repair evidence;
+- uncertain: deterministic evidence cannot prove safety.
+
+Only identical, strict continuation, safe enrichment, and valid repair are safe. Identical does not create a changed accepted revision.
+
+## Revision retention
+
+Each conversation keeps the current accepted Raw JSON at the conversation root and up to two immediately prior accepted complete Raw revisions under \`Revisions/\`. Rejected/suspicious candidates remain separate.
+
+Pruning becomes eligible only after the newest accepted Raw revision, all required current derivatives, index state, independent verification, completion evidence, and semantic-work cue have committed successfully.
+
+Attachments do not use conversation-style revision chains. Stable provider attachment identity is immutable; same-ID hash drift is an integrity anomaly.
+
+Every accepted Raw change fully regenerates current deterministic derivatives instead of incrementally patching them.
+`,
+
+  "Archive System/Verification Recovery and Collision Guide.md": `# Verification Recovery and Collision Guide
+
+## Verification
+
+Producer success is not verified completion. Independent verification reopens source and generated outputs, checks required artifacts, compares counts, samples opening/middle/trailing regions as applicable, checks source completeness, and records PASS/WARN/FAIL.
+
+A renderer cannot upgrade PARTIAL or UNKNOWN acquisition into verified complete.
+
+## Recovery
+
+Interruption before promotion leaves the prior accepted state authoritative or a deterministic recovery state. Each conversation is an independent commit unit; a later object failure cannot roll back an earlier committed conversation.
+
+Persistent problems, including HTTP 500 history, remain visible after later recovery.
+
+## Collisions
+
+A path occupied by the same canonical identity is an update, not a collision.
+
+A true unrelated collision opens the frozen ten-second decision window. If unanswered, allocate the next safe non-overwriting \`Version N\` path. Persist the decision and final path.
+
+## Locking
+
+Cross-tab/process protection ultimately uses the planned archive-visible lease plus accepted-base-hash compare-and-swap semantics. T052 implements the executable lock mechanism.
+`,
+
+  "Archive System/Source Methodologies.md": `# Source Methodologies
+
+This private archive bundles product-local adaptations of three governing knowledge methodologies so a fresh harness can understand the semantic contract without access to the user's private Knowledge Base:
+
+1. Canonical Semantic Document Authoring - Work Philosophy & Standard.
+2. Master File Table for AI-Readable Knowledge Bases methodology.
+3. Master File Table Operating Contract.
+
+The exact source identities/revisions and bundled paths are recorded in \`source-register.json\`.
+
+These are product-local adaptations, not a claim that the private upstream documents are public or redistributable.
+
+External implementation/research references are also source-registered. A research reference is not permission to copy code. Pin and verify license/provenance before direct reuse.
+`,
+
+  "Archive System/Source Register.md": `# Source Register
+
+The machine-readable source register is \`Archive System/source-register.json\`.
+
+Every entry records:
+
+- source title;
+- stable identity;
+- source revision/fingerprint when applicable;
+- original locator;
+- bundled/local path when present;
+- license/authority status;
+- product-version relationship;
+- disposition;
+- whether an exact pin is required before reuse.
+
+Bundled methodology adaptations are revision-bound to the private governing sources listed in the register.
+
+Selected implementation references are version-bound to the exact npm dependency baseline where applicable. Other research references remain non-authoritative until explicitly adopted.
+`,
+} as const;

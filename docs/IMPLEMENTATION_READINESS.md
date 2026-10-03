@@ -4,7 +4,7 @@
 
 **IMPLEMENTATION IN PROGRESS**
 
-The complete pre-implementation lifecycle passed, and T001 has now initialized and validated the source/build/test baseline.
+The complete pre-implementation lifecycle passed. T001 initialized the source/build/test baseline and T002 validated the self-describing Archive System contract.
 
 ## Completed prerequisites
 
@@ -34,9 +34,20 @@ Complete and branch-validated:
 - inert bootstrap with live acquisition explicitly disabled;
 - scaffold verifier rejecting forbidden network primitives.
 
+### T002
+
+Complete and CI-validated:
+
+- deterministic 20-artifact Archive System generator;
+- human and machine contract surfaces;
+- versioned source register and lineage;
+- three revision-bound private methodology adaptations;
+- fresh-harness bootstrap contract test;
+- no filesystem, SQLite, DOM, network, or provider-acquisition mutation.
+
 ## Next implementation step
 
-Primary next: T002. T027, T028, T053, and T056 are also dependency-ready.
+Primary next: T003. T027, T028, T053, and T056 are also dependency-ready.
 
 ## Separate capability gate
 

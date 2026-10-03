@@ -56,3 +56,29 @@ If a requirement appears impossible, contradictory or unsafe:
 - preserve evidence;
 - reconcile through Drive governance;
 - update downstream artifacts afterward.
+
+## Implemented slices
+
+### T001
+
+Build/runtime scaffold with no product acquisition behavior.
+
+### T002
+
+Implementation paths:
+
+- `src/interop/archive-system/`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/ARCHIVE_SYSTEM_CONTRACT.md`
+- `docs/adr/0002-t002-archive-system-contract.md`
+
+Primary stable requirements:
+
+- REQ-INT-001
+- REQ-INT-006
+- REQ-HAR-001
+- REQ-HAR-002
+- REQ-HAR-005
+- REQ-HAR-006
+
+Validation evidence: GitHub PR #5 and successful Actions run `37128220006`.

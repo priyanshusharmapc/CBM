@@ -1,0 +1,93 @@
+export const ARCHIVE_CONTRACT_VERSION = "1.0.0" as const;
+export const ARCHIVE_SCHEMA_CATALOG_VERSION = "1.0.0" as const;
+export const SEMANTIC_SCHEMA_VERSION = "1.0.0" as const;
+export const SOURCE_REGISTER_VERSION = "1.0.0" as const;
+
+export type ArchiveArtifactMediaType =
+  | "application/json"
+  | "text/markdown";
+
+export type ArchiveArtifactRole =
+  | "human-guide"
+  | "machine-contract"
+  | "machine-schema"
+  | "methodology-adaptation"
+  | "source-register";
+
+export interface ArchiveSystemArtifact {
+  readonly path: string;
+  readonly mediaType: ArchiveArtifactMediaType;
+  readonly role: ArchiveArtifactRole;
+  readonly content: string;
+}
+
+export interface SourceFingerprint {
+  readonly scheme: "google-drive-revision" | "npm-version" | "locator";
+  readonly value: string;
+}
+
+export interface ArchiveSourceRegisterEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly kind:
+    | "internal-methodology"
+    | "external-methodology"
+    | "implementation-reference";
+  readonly stableIdentity: string;
+  readonly sourceRevision: string | null;
+  readonly sourceFingerprint: SourceFingerprint | null;
+  readonly originalLocator: string;
+  readonly bundledLocalPath: string | null;
+  readonly licenseAuthority: string;
+  readonly productVersionRelation: string;
+  readonly disposition:
+    | "bundled-adaptation"
+    | "methodology-reference"
+    | "implementation-reference";
+  readonly pinRequiredBeforeReuse: boolean;
+}
+
+export interface ArchiveContractMachineView {
+  readonly contractVersion: string;
+  readonly archiveSchemaVersion: string;
+  readonly semanticSchemaVersion: string;
+  readonly sourceRegisterVersion: string;
+  readonly product: {
+    readonly name: "ChatGPT Backup Manager";
+    readonly implementationStage: string;
+  };
+  readonly purpose: string;
+  readonly authority: {
+    readonly acceptedArchiveAuthority: readonly string[];
+    readonly browserPrivateState: "non-authoritative";
+    readonly deterministicOwner: string;
+    readonly semanticOwner: string;
+    readonly producerNeutralAcceptance: true;
+  };
+  readonly semantic: {
+    readonly levels: readonly ["R0", "R1", "R2", "R3", "R4"];
+    readonly workStates: readonly [
+      "MISSING",
+      "PENDING",
+      "CLAIMED",
+      "CURRENT",
+      "STALE",
+      "FAILED",
+      "BLOCKED",
+    ];
+    readonly sourceBindingRequired: true;
+  };
+  readonly safeWrite: {
+    readonly stagingBeforePromotion: true;
+    readonly preservePriorAcceptedStateUntilCommit: true;
+    readonly independentVerificationRequired: true;
+    readonly deterministicAcceptanceOnly: true;
+    readonly acceptedBaseHashCompareAndSwapRequired: true;
+  };
+  readonly liveAcquisition: {
+    readonly enabled: false;
+    readonly complianceGated: true;
+  };
+  readonly requiredRootPaths: readonly string[];
+  readonly requiredArchiveSystemPaths: readonly string[];
+}

@@ -3,6 +3,7 @@
 ## Start here
 
 - [Architecture](ARCHITECTURE.md)
+- [Archive System contract implementation](ARCHIVE_SYSTEM_CONTRACT.md)
 - [Development lifecycle](DEVELOPMENT_LIFECYCLE.md)
 - [Drive and GitHub authority](DRIVE_GITHUB_AUTHORITY.md)
 - [Repository map](REPOSITORY_MAP.md)

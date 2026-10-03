@@ -26,3 +26,13 @@ This project is not yet released.
 - Kept live automated/programmatic acquisition hard-disabled and verified that the T001 bundle contains no fetch/XHR/GM request/WebSocket primitives.
 - Preserved two failed bootstrap runs as engineering evidence and repaired their root causes: conflicting DOM/WebWorker compiler globals, then missing build-time version injection in Vitest.
 - Bootstrap verification run #3 passed typecheck, tests, build, scaffold verification, and lockfile commit.
+
+### T002 self-describing Archive System contract
+- Added deterministic generation of 20 versioned `Archive System/` artifacts.
+- Added human START HERE, Archive Contract, SQLite/Index, R0-R4, source-binding, harness, incremental-safety, recovery/collision, methodology, and source-register guides.
+- Added machine-readable archive contract, schema catalog, source lineage, source register, and JSON schemas for archive contract/source register/semantic writes.
+- Added three revision-bound product-local adaptations of the private governing methodologies.
+- Added selected pinned implementation references to the Source Register without treating research references as code-reuse permission.
+- Added fresh-harness contract tests proving bootstrap without chat context.
+- Preserved the T056 filesystem boundary, T011 SQLite implementation boundary, and live-acquisition compliance gate.
+- GitHub Actions run 37128220006 passed install, typecheck, all tests, build, and scaffold verification.

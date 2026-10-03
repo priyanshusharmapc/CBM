@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  ARCHIVE_CONTRACT,
+  REQUIRED_ARCHIVE_SYSTEM_PATHS,
+  SOURCE_REGISTER_ENTRIES,
+  buildArchiveSystemArtifacts,
+} from "../../src/interop/archive-system/index.js";
+
+interface FreshHarnessView {
+  readonly purpose: string;
+  readonly acceptedArchiveAuthority: readonly string[];
+  readonly deterministicOwner: string;
+  readonly semanticOwner: string;
+  readonly semanticLevels: readonly string[];
+  readonly semanticWorkStates: readonly string[];
+  readonly liveAcquisitionEnabled: boolean;
+  readonly requiredArchiveSystemPaths: readonly string[];
+}
+
+function bootstrapFreshHarness(
+  artifacts: ReturnType<typeof buildArchiveSystemArtifacts>,
+): FreshHarnessView {
+  const byPath = new Map(artifacts.map((artifact) => [artifact.path, artifact]));
+
+  const startHere = byPath.get("Archive System/START HERE.md");
+  if (!startHere) {
+    throw new Error("START HERE is missing");
+  }
+
+  const machineContract = byPath.get("Archive System/archive-contract.json");
+  if (!machineContract) {
+    throw new Error("archive-contract.json is missing");
+  }
+
+  const parsed = JSON.parse(machineContract.content) as {
+    purpose: string;
+    authority: {
+      acceptedArchiveAuthority: string[];
+      deterministicOwner: string;
+      semanticOwner: string;
+    };
+    semantic: {
+      levels: string[];
+      workStates: string[];
+    };
+    liveAcquisition: {
+      enabled: boolean;
+    };
+    requiredArchiveSystemPaths: string[];
+  };
+
+  for (const path of parsed.requiredArchiveSystemPaths) {
+    if (!byPath.has(path)) {
+      throw new Error(`Fresh harness could not resolve required path: ${path}`);
+    }
+  }
+
+  expect(startHere.content).toContain("archive-contract.json");
+  expect(startHere.content).toContain("R0-R4");
+  expect(startHere.content).toContain("Never use LLM judgment");
+
+  return {
+    purpose: parsed.purpose,
+    acceptedArchiveAuthority: parsed.authority.acceptedArchiveAuthority,
+    deterministicOwner: parsed.authority.deterministicOwner,
+    semanticOwner: parsed.authority.semanticOwner,
+    semanticLevels: parsed.semantic.levels,
+    semanticWorkStates: parsed.semantic.workStates,
+    liveAcquisitionEnabled: parsed.liveAcquisition.enabled,
+    requiredArchiveSystemPaths: parsed.requiredArchiveSystemPaths,
+  };
+}
+
+describe("T002 self-describing Archive System", () => {
+  it("generates the exact deterministic required artifact set", () => {
+    const artifacts = buildArchiveSystemArtifacts();
+    const paths = artifacts.map((artifact) => artifact.path);
+
+    expect(artifacts).toHaveLength(20);
+    expect(new Set(paths).size).toBe(20);
+    expect(paths).toEqual([...paths].sort((a, b) => a.localeCompare(b)));
+    expect(new Set(paths)).toEqual(new Set(REQUIRED_ARCHIVE_SYSTEM_PATHS));
+
+    for (const artifact of artifacts) {
+      expect(artifact.path.startsWith("Archive System/")).toBe(true);
+      expect(artifact.content.endsWith("\n")).toBe(true);
+    }
+  });
+
+  it("lets a fresh harness recover authority, ownership, semantic, and safety basics without chat context", () => {
+    const harness = bootstrapFreshHarness(buildArchiveSystemArtifacts());
+
+    expect(harness.purpose).toContain("producer-neutral archive contract");
+    expect(harness.acceptedArchiveAuthority).toContain(
+      "Index/Archive Index.sqlite for index/state relationships",
+    );
+    expect(harness.deterministicOwner).toContain("deterministic producer");
+    expect(harness.semanticOwner).toContain("authorized external harness");
+    expect(harness.semanticLevels).toEqual(["R0", "R1", "R2", "R3", "R4"]);
+    expect(harness.semanticWorkStates).toEqual([
+      "MISSING",
+      "PENDING",
+      "CLAIMED",
+      "CURRENT",
+      "STALE",
+      "FAILED",
+      "BLOCKED",
+    ]);
+    expect(harness.liveAcquisitionEnabled).toBe(false);
+    expect(harness.requiredArchiveSystemPaths).toHaveLength(20);
+  });
+
+  it("keeps machine contract ownership and safe-write rules explicit", () => {
+    expect(ARCHIVE_CONTRACT.authority.browserPrivateState).toBe(
+      "non-authoritative",
+    );
+    expect(ARCHIVE_CONTRACT.authority.producerNeutralAcceptance).toBe(true);
+    expect(ARCHIVE_CONTRACT.safeWrite.stagingBeforePromotion).toBe(true);
+    expect(
+      ARCHIVE_CONTRACT.safeWrite.preservePriorAcceptedStateUntilCommit,
+    ).toBe(true);
+    expect(ARCHIVE_CONTRACT.safeWrite.independentVerificationRequired).toBe(
+      true,
+    );
+    expect(ARCHIVE_CONTRACT.safeWrite.deterministicAcceptanceOnly).toBe(true);
+    expect(
+      ARCHIVE_CONTRACT.safeWrite.acceptedBaseHashCompareAndSwapRequired,
+    ).toBe(true);
+    expect(ARCHIVE_CONTRACT.liveAcquisition).toEqual({
+      enabled: false,
+      complianceGated: true,
+    });
+  });
+
+  it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
+    const bundled = SOURCE_REGISTER_ENTRIES.filter(
+      (entry) => entry.disposition === "bundled-adaptation",
+    );
+
+    expect(bundled).toHaveLength(3);
+
+    for (const entry of bundled) {
+      expect(entry.sourceRevision).toBeTruthy();
+      expect(entry.sourceFingerprint?.scheme).toBe("google-drive-revision");
+      expect(entry.sourceFingerprint?.value).toBe(entry.sourceRevision);
+      expect(entry.originalLocator).toContain("docs.google.com/document/d/");
+      expect(entry.bundledLocalPath).toMatch(
+        /^Archive System\/methodology\/.+\.md$/,
+      );
+      expect(entry.pinRequiredBeforeReuse).toBe(false);
+    }
+  });
+
+  it("keeps selected implementation references version-bound or explicitly pin-required", () => {
+    for (const entry of SOURCE_REGISTER_ENTRIES) {
+      if (entry.kind === "implementation-reference") {
+        expect(entry.sourceRevision).toMatch(/^npm:/);
+        expect(entry.sourceFingerprint?.scheme).toBe("npm-version");
+      }
+
+      if (entry.sourceRevision === null) {
+        expect(entry.pinRequiredBeforeReuse).toBe(true);
+      }
+    }
+  });
+});

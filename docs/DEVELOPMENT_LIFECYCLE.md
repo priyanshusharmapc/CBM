@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress, T001 complete
+- Implement: in progress, T001 and T002 complete
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. T001 has initialized the production source/build/test scaffold and passed its branch qualification. Subsequent behavior is added only through the dependency-ordered Tasks graph.
+Tasks and Analyze have passed. T001 initialized the production source/build/test scaffold. T002 added and validated the self-describing Archive System contract generator. Subsequent behavior is added only through the dependency-ordered Tasks graph; T003 is the primary next task.

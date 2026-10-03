@@ -36,10 +36,13 @@
 ├── scripts/
 ├── src/
 │   ├── bootstrap/
+│   ├── interop/
+│   │   └── archive-system/
 │   ├── shared/
 │   └── README.md
 ├── tests/
 │   ├── unit/
+│   ├── contract/
 │   └── README.md
 └── docs/
     ├── README.md
@@ -58,9 +61,9 @@
 
 ## Implementation layout
 
-T001 has initialized the source/build/test baseline. Additional planned module directories are created only when their owning tasks begin.
+T001 initialized the source/build/test baseline. T002 added `src/interop/archive-system/` and `tests/contract/` for the self-describing Archive System contract. Additional planned module directories are created only when their owning tasks begin.
 
-Current source is intentionally inert and does not perform provider acquisition, network requests, archive writes, or UI mutation.
+Current source still performs no provider acquisition, network request, archive filesystem write, SQLite mutation, or UI mutation.
 
 ## Generated artifacts
 

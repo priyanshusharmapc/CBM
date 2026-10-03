@@ -43,7 +43,8 @@ This roadmap describes lifecycle progression, not delivery dates.
 
 ### Implement
 - T001 COMPLETE: strict TypeScript/ES2022 scaffold, exact dependency lock, deterministic esbuild userscript build, unit tests, CI, and inert no-network bootstrap.
-- Primary next: T002, self-describing Archive Contract.
+- T002 COMPLETE: deterministic 20-artifact self-describing Archive System generator, versioned machine contracts/schemas, source lineage/register, three bundled methodology adaptations, and fresh-harness contract validation.
+- Primary next: T003, canonical identities and producer-neutral acceptance.
 - Also dependency-ready: T027 settings, T028 forensic logging foundation, T053 governed research intake, T056 filesystem adapter.
 - Continue the dependency-ordered task graph incrementally with evidence.
 
