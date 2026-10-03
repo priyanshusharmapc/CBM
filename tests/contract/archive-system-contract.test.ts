@@ -747,6 +747,93 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T018 deterministic comparison and anti-downgrade rules", () => {
+    expect(ARCHIVE_CONTRACT.candidateComparison).toEqual({
+      implementationTask: "T018",
+      classes: [
+        "identical",
+        "strict-continuation",
+        "safe-enrichment",
+        "valid-repair",
+        "stale-truncated",
+        "wrong-identity",
+        "divergent",
+        "uncertain",
+      ],
+      replacementEligibleClasses: [
+        "strict-continuation",
+        "safe-enrichment",
+        "valid-repair",
+      ],
+      identicalCreatesRevision: false,
+      acceptedStateIsInformationLowerBound: true,
+      remoteDisappearanceDeletesAcceptedLocalState: false,
+      canonicalIdentityRequired: true,
+      deterministicHashFingerprintEvidenceRequired: true,
+      timestampOrCursorAloneCanProveSkipOrReplacement: false,
+      sourceQualityDowngradeCanReplaceAcceptedState: false,
+      incompleteDiscoveryCanReplaceAcceptedState: false,
+      llmSemanticJudgmentAllowed: false,
+      transactionPromotionOwner: "T006",
+      revisionLedgerOwner: "T007",
+      sourceTrustOwner: "T017",
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const schemaCatalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "T018 deterministic candidate classes are",
+    );
+    expect(human?.content).toContain(
+      "Timestamps and cursors may optimize discovery",
+    );
+    expect(human?.content).toContain(
+      "Remote disappearance never means local deletion",
+    );
+    expect(human?.content).toContain(
+      "No LLM semantic judgment participates",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      candidateComparison?:
+        typeof ARCHIVE_CONTRACT.candidateComparison;
+    };
+    expect(parsed.candidateComparison).toEqual(
+      ARCHIVE_CONTRACT.candidateComparison,
+    );
+
+    const catalog = JSON.parse(
+      schemaCatalog?.content ?? "{}",
+    ) as {
+      candidateComparison?: {
+        implementationTask?: string;
+        acceptedStateIsInformationLowerBound?: boolean;
+        remoteDisappearanceDeletesAcceptedLocalState?: boolean;
+        timestampOrCursorAloneCanProveSafety?: boolean;
+        llmSemanticJudgmentAllowed?: boolean;
+      };
+    };
+    expect(catalog.candidateComparison).toMatchObject({
+      implementationTask: "T018",
+      acceptedStateIsInformationLowerBound: true,
+      remoteDisappearanceDeletesAcceptedLocalState: false,
+      timestampOrCursorAloneCanProveSafety: false,
+      llmSemanticJudgmentAllowed: false,
+    });
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

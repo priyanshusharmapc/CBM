@@ -176,6 +176,36 @@ export interface ArchiveContractMachineView {
     readonly trustPersistenceTable: "ingest_sources";
     readonly deterministicAcceptanceDecisionOwner: "T018";
   };
+  readonly candidateComparison: {
+    readonly implementationTask: "T018";
+    readonly classes: readonly [
+      "identical",
+      "strict-continuation",
+      "safe-enrichment",
+      "valid-repair",
+      "stale-truncated",
+      "wrong-identity",
+      "divergent",
+      "uncertain",
+    ];
+    readonly replacementEligibleClasses: readonly [
+      "strict-continuation",
+      "safe-enrichment",
+      "valid-repair",
+    ];
+    readonly identicalCreatesRevision: false;
+    readonly acceptedStateIsInformationLowerBound: true;
+    readonly remoteDisappearanceDeletesAcceptedLocalState: false;
+    readonly canonicalIdentityRequired: true;
+    readonly deterministicHashFingerprintEvidenceRequired: true;
+    readonly timestampOrCursorAloneCanProveSkipOrReplacement: false;
+    readonly sourceQualityDowngradeCanReplaceAcceptedState: false;
+    readonly incompleteDiscoveryCanReplaceAcceptedState: false;
+    readonly llmSemanticJudgmentAllowed: false;
+    readonly transactionPromotionOwner: "T006";
+    readonly revisionLedgerOwner: "T007";
+    readonly sourceTrustOwner: "T017";
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;

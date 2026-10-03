@@ -325,3 +325,25 @@ Primary stable requirements:
 - REQ-REC-005
 
 Validation evidence: GitHub PR #31, merged main `b3e3d9c84af69637459fd0a1c8be9d97e30d3014`. Failed CI run `37158724206` / verify job `111307450222` exposed strict optional-property typing and failed CI run `37158762618` / verify job `111307566977` exposed stale expectation mismatches; both were preserved and repaired without changing the accepted source-trust architecture. Final PR-head CI run `37158853061`, verify job `111307835362`, passed strict typecheck, 30 test files, 166 tests, deterministic build, and scaffold/no-network verification. Every source receives an explicit trust/completeness classification; complete structured sources require parser/mapping/reference closure plus canonical validation; independent verification is required for verified-complete; renderer success cannot upgrade partial/unknown sources; manual/DOM recovery must pass canonical validation plus independent verification before becoming eligible for the ordinary T018 path while remaining PARTIAL; unknown sources fail closed; trust evidence persists to `ingest_sources` without creating accepted conversation state.
+
+### T018
+
+Implementation paths:
+
+- `src/ingest/candidate-comparison.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/candidate-comparison.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0019-deterministic-candidate-comparison.md`
+
+Primary stable requirements:
+
+- REQ-ARCH-007
+- REQ-ARCH-008
+- REQ-INGEST-004
+- REQ-INGEST-009
+- REQ-INGEST-010
+
+Validation target: deterministic fixtures classify identical, strict continuation, safe enrichment, valid repair, stale/truncated, wrong identity, divergent and uncertain; identical skips without a revision; only continuation/enrichment/repair are replacement-eligible; newer timestamps/cursors never override deterministic regression evidence; incomplete discovery cannot replace accepted state; source-quality downgrade cannot replace stronger accepted state; remote disappearance preserves local accepted data; no LLM semantic judgment participates. PR/CI identifiers are recorded after the final head is green.

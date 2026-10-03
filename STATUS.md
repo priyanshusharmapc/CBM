@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T017 and T056 complete; T018 next** |
+| Implement | **In progress, T001 through T017 and T056 complete; T018 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T017 merged checkpoint to Google Drive, then begin T018 deterministic incremental comparison and anti-downgrade. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T018 deterministic incremental comparison and anti-downgrade through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -331,3 +331,17 @@ Persist the T017 merged checkpoint to Google Drive, then begin T018 deterministi
 - preserved failed CI run `37158762618`, verify job `111307566977`, exposed two stale unit-test expectations around structured-partial versus unknown acceptance eligibility;
 - final repaired PR-head CI run `37158853061`, verify job `111307835362`, passed strict typecheck, 30 test files, 166 tests, deterministic build, and scaffold/no-network verification;
 - T017 is COMPLETE.
+
+## T018 active candidate
+
+- branch: `impl/t018-deterministic-comparison`;
+- primary requirements: REQ-ARCH-007, REQ-ARCH-008, REQ-INGEST-004, REQ-INGEST-009, REQ-INGEST-010;
+- classes: identical, strict-continuation, safe-enrichment, valid-repair, stale-truncated, wrong-identity, divergent, uncertain;
+- only strict-continuation, safe-enrichment, and valid-repair are replacement-eligible; identical is a no-revision skip;
+- comparison evidence is canonical identity plus deterministic Raw/Normalized hashes, source fingerprints, typed normalized structure, asset relationships, source trust/completeness, structural counts, and explicit discovery evidence;
+- timestamps/cursors may optimize discovery but are never sufficient safety proof;
+- missing accepted information, source-quality downgrade, wrong identity, changed accepted known content, incomplete discovery, or insufficient deterministic proof cannot replace accepted state;
+- remote disappearance preserves local accepted data and never implies deletion;
+- result emits increment/repair/skip/reject intent for T006/T007 but never mutates accepted state directly;
+- LLM semantic judgment is explicitly excluded;
+- CI validation is pending and T018 is not complete until a green PR head is merged.

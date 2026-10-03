@@ -159,9 +159,21 @@ Neither owner may silently overwrite the other owner's fields.
 
 Accepted state is an information lower bound. Unsafe candidates cannot silently destroy or regress already accepted information.
 
-Deterministic candidate classes are: identical, strict continuation, safe enrichment, valid repair, stale/truncated, wrong identity, divergent, and uncertain.
+T018 deterministic candidate classes are: identical, strict continuation, safe enrichment, valid repair, stale/truncated, wrong identity, divergent, and uncertain.
 
-Only deterministic evidence decides those classes.
+Only strict continuation, safe enrichment, and valid repair are replacement-eligible classes. Identical is a deterministic skip and creates no accepted revision. Stale/truncated, wrong identity, divergent, and uncertain preserve the current accepted state.
+
+Comparison uses canonical identity, Raw/Normalized hashes, source fingerprints, normalized message/block structure, accepted asset relationships, source trust/completeness, and explicit discovery/termination evidence. No LLM semantic judgment participates.
+
+Timestamps and cursors may optimize discovery, but they are never sufficient proof of identity, equivalence, continuation, enrichment, repair, or safe replacement. A newer-looking timestamp cannot override deterministic evidence that accepted content is missing or changed.
+
+Strict continuation requires all accepted message evidence to remain preserved while new message identities are added. Safe enrichment requires accepted normalized evidence to remain monotonic while deterministic metadata/content/assets are added. Valid repair requires known accepted evidence to remain preserved while objectively improving a partial/recovery/unknown gap without changing accepted known content.
+
+Missing accepted messages/assets, structural count regression, or source trust/completeness downgrade is stale/truncated. Canonical identity mismatch is wrong identity. Changed accepted known content or conflicting accepted asset metadata is divergent. Incomplete discovery, failed canonical validation, an ineligible source, or a changed candidate without sufficient monotonic proof is uncertain.
+
+Remote disappearance never means local deletion. The accepted local object remains intact unless a separate explicit product requirement and deterministic deletion contract is ever introduced.
+
+A safe T018 result only authorizes the candidate to proceed into the ordinary T006 staged verification/promotion transaction. T018 itself does not mutate accepted state. T007 records the resulting accepted increment/repair, unchanged check, or rejected-candidate evidence after the appropriate path closes.
 `,
 
   "Archive System/SQLite and Index Contract.md": `# SQLite and Index Contract
