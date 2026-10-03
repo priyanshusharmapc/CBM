@@ -120,4 +120,4 @@ Primary stable requirements:
 - REQ-DATA-011
 - REQ-DATA-012
 
-Validation target: unchanged checks do not advance accepted revision/increment counters; accepted increment, accepted repair, and rejected candidate outcomes retain reconstructable evidence; SQLite export/reload preserves that evidence. PR/CI identifiers are recorded after the final repaired head is green.
+Validation evidence: GitHub PR #12, merged main `2a92a8afc9fd3f36708c0c6cc6aa9296dbcbb6c5`. Failed CI runs `37147015881` and `37147059315` were preserved and repaired. Final PR-head CI run `37147095014`, verify job `111273187014`, passed strict typecheck, 20 test files, 94 tests, deterministic build, and scaffold/no-network verification. Tests prove unchanged checks do not advance accepted revision/increment counters; accepted increment, accepted repair, and rejected candidate outcomes retain reconstructable evidence; SQLite export/reload preserves that evidence.
