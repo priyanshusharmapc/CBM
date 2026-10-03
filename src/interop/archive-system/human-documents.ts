@@ -59,6 +59,18 @@ The archive is a producer-neutral local contract. Authority comes from accepted 
 
 Current conversation folders contain Raw JSON, Normalized JSON, Standard Markdown/DOCX, Full Fidelity Markdown/DOCX, optional Attachments, and conversation-local Revisions.
 
+## Supported inventory scope
+
+Supported conversation scan scopes are General, Projects, Starred, and Archived. Project metadata, Project Sources, and conversation attachments are part of the supported inventory model.
+
+The same conversation may be observed in more than one scan scope. Scope membership is not identity. Reconciliation deduplicates by the T003 canonical conversation identity and preserves every observed scope rather than creating duplicate logical conversations. A Project conversation observed again in Starred or Archived remains the same conversation identity.
+
+Project metadata is preserved as source metadata rather than promoted into identity. Project Sources deduplicate by canonical Project Source identity. Conversation attachments use the T009 immutable logical asset identity, so same-name attachments with distinct logical IDs remain distinct while repeated observations of the same logical asset collapse.
+
+The inventory projection reports active, starred, and archived observations independently. Active means the canonical conversation was observed in the General or Projects active listing during that inventory pass; it is not inferred as the logical inverse of Archived. Conflicting Project relationships are preserved as explicit reconciliation conflicts rather than guessed away.
+
+ChatGPT Library is disabled in the current contract. Library observations are excluded and reported as LIBRARY_DISABLED; they never enter the supported conversation/project/source/attachment inventory unless a future explicit requirements decision changes the contract.
+
 ## Path planning
 
 General conversations live under \`General/<Conversation Title>/\`. Project conversations live under \`Projects/<Project Name>/Conversations/<Conversation Title>/\`. Project-level files use \`Project Attachments/\` and \`Project Sources/\`.
@@ -120,7 +132,7 @@ The executable schema is \`Archive System/sql/archive-index-schema.sql\`, schema
 
 The \`archive_hierarchy\` view exposes stable parent keys, canonical identities, relative paths, and deterministic sort keys. JSONL, TSV, and Markdown projections are read-only reproducible views and never independent editable authorities.
 
-The same SQLite contract applies to browser and external-harness producers. T006 later owns transaction promotion/integration and T052 owns cross-process writer locking.
+The same SQLite contract applies to browser and external-harness producers. T006 owns transaction promotion/integration and T052 owns cross-process writer locking.
 `,
 
   "Archive System/R0-R4 Semantic Guide.md": `# R0-R4 Semantic Guide

@@ -462,6 +462,51 @@ describe("T002 self-describing Archive System", () => {
     );
   });
 
+  it("publishes T014 supported inventory scope and Library exclusion", () => {
+    expect(ARCHIVE_CONTRACT.inventory).toEqual({
+      supportedConversationScopes: [
+        "general",
+        "projects",
+        "starred",
+        "archived",
+      ],
+      overlappingScopesAllowed: true,
+      deduplicateByCanonicalIdentity: true,
+      scopeMembershipIsIdentity: false,
+      projectMetadataSupported: true,
+      projectSourcesSupported: true,
+      conversationAttachmentsSupported: true,
+      attachmentIdentityUsesT009LogicalAsset: true,
+      libraryEnabled: false,
+      disabledScopeHandling: "exclude-and-report",
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+
+    expect(human?.content).toContain(
+      "Supported conversation scan scopes are General, Projects, Starred, and Archived",
+    );
+    expect(human?.content).toContain(
+      "Scope membership is not identity",
+    );
+    expect(human?.content).toContain(
+      "Library observations are excluded and reported as LIBRARY_DISABLED",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      inventory?: typeof ARCHIVE_CONTRACT.inventory;
+    };
+    expect(parsed.inventory).toEqual(ARCHIVE_CONTRACT.inventory);
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

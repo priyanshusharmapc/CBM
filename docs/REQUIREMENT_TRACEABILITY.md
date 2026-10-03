@@ -238,3 +238,26 @@ Primary stable requirements:
 - REQ-TEST-008
 
 Validation evidence: GitHub PR #22, merged main `229f766900c5e1a5b979e2c3603c6622b0054ad9`. Failed CI run `37153697074`, verify job `111292599223`, was preserved and repaired after independent-harness sanitation-token and contract-wording defects were exposed. Final exact PR-head CI run `37153890381`, verify job `111293180735`, passed strict typecheck, 26 test files, 131 tests, deterministic build, and scaffold/no-network verification. A fresh producer bootstraps from archive-root machine artifacts only; protocol operations expose deterministic/semantic ownership and mutation/coordination rules; unsupported versions fail closed; an independently implemented test harness, without production archive-writer/path/collision/transaction/semantic-writer functions, creates ordinary paths, five verified deterministic-output rows, transaction/verification/provenance/semantic state, exports a portable SQLite image, and production index/hierarchy/semantic readers reload and recognize it without a foreign-record branch or special import path.
+
+### T014
+
+Implementation paths:
+
+- `src/domain/archive-inventory.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/archive-inventory.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0015-supported-archive-inventory.md`
+
+Primary stable requirements:
+
+- REQ-DATA-001
+- REQ-DATA-002
+- REQ-DATA-003
+- REQ-DATA-004
+- REQ-DATA-005
+- REQ-DATA-006
+
+Validation target: synthetic General/Projects/Starred/Archived observations deduplicate by canonical identity across overlapping scopes; Project metadata, Project Sources and T009 logical attachments remain represented; same-title/different-ID conversations stay distinct; ambiguous Project relationships are reported instead of guessed; Library observations are excluded and explicit Library scope selection fails closed. PR/CI identifiers are recorded after the final head is green.

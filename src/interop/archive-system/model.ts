@@ -79,6 +79,23 @@ export interface ArchiveContractMachineView {
     readonly browserPrivateStateAuthoritative: false;
     readonly externalReorganizationRule: string;
   };
+  readonly inventory: {
+    readonly supportedConversationScopes: readonly [
+      "general",
+      "projects",
+      "starred",
+      "archived",
+    ];
+    readonly overlappingScopesAllowed: true;
+    readonly deduplicateByCanonicalIdentity: true;
+    readonly scopeMembershipIsIdentity: false;
+    readonly projectMetadataSupported: true;
+    readonly projectSourcesSupported: true;
+    readonly conversationAttachmentsSupported: true;
+    readonly attachmentIdentityUsesT009LogicalAsset: true;
+    readonly libraryEnabled: false;
+    readonly disabledScopeHandling: "exclude-and-report";
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;
