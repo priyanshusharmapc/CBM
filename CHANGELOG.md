@@ -12,6 +12,8 @@ This project is not yet released.
 - Added contribution, governance, security, support and release guidance.
 - Added issue and pull request templates.
 - Added requirement traceability and authority-split documentation.
-- Preserved the pre-implementation lifecycle gate: Checklist active, Tasks/Analyze/Implement not yet authorized.
+- Preserved the pre-implementation lifecycle gate at repository foundation.
+- Checklist review subsequently completed 40/40 after repairing CHK008 candidate-class definitions and CHK037 dependency revalidation rules.
+- Advanced lifecycle documentation to Tasks next; Analyze/Implement remain unauthorized.
 
 No production implementation was introduced.

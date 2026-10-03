@@ -29,16 +29,16 @@ Current state:
 - Specify: COMPLETE
 - Clarify: COMPLETE
 - Plan: COMPLETE and independently re-audited
-- Checklist: ACTIVE
-- Tasks: NOT YET AUTHORIZED
-- Analyze: NOT YET AUTHORIZED
+- Checklist: COMPLETE / PASS, 40/40
+- Tasks: NEXT / AUTHORIZED TO GENERATE
+- Analyze: NOT YET STARTED
 - Implementation: NOT YET AUTHORIZED
 
-The active reviewer-owned Checklist is Drive ID:
+The completed reviewer-owned Checklist is Drive ID:
 
 `11KRrhcYLTOcmOVHe4SMWttB0brbiBnBR5-GINbHIqLg`
 
-Do not initialize production source, dependency manifests, build pipelines, or implementation files until Checklist review closes and Tasks -> Analyze authorizes implementation.
+Do not initialize production source, dependency manifests, build pipelines, or implementation files until Tasks -> Analyze authorizes implementation.
 
 Repository-foundation documentation is allowed before that gate.
 
@@ -143,7 +143,7 @@ Do not mark:
 
 - a requirement satisfied because code exists;
 - a test passed because it was planned;
-- a checklist item complete because it was generated;
+- a future task or Analyze finding complete merely because it was generated;
 - a release ready because CI is green alone.
 
 Completion requires the evidence defined by the governing specification and lifecycle stage.

@@ -15,24 +15,20 @@ The GitHub repository foundation may exist, but production source initialization
 - independent Plan Completion Audit passed
 - canonical implementation repository selected
 - repository governance foundation established
+- Checklist review complete / pass, 40/40
 
 ## Active prerequisite
 
-### Checklist review
+### Tasks
 
-Drive ID:
-
-`11KRrhcYLTOcmOVHe4SMWttB0brbiBnBR5-GINbHIqLg`
-
-The checklist has 40 reviewer-owned criteria and was generated with 0 auto-checked items.
+Generate dependency-ordered Tasks with stable requirement traceability and concrete validation expectations.
 
 ## Remaining before source initialization
 
-1. Close Checklist review.
-2. Generate Tasks with stable requirement traceability.
-3. Run Analyze across all lifecycle artifacts.
-4. Repair any Analyze findings.
-5. Explicitly transition lifecycle to implementation-ready.
+1. Generate Tasks with stable requirement traceability.
+2. Run Analyze across all lifecycle artifacts.
+3. Repair any Analyze findings.
+4. Explicitly transition lifecycle to implementation-ready.
 
 Only then should this repository add:
 

@@ -2,9 +2,9 @@
 
 Private, local-first ChatGPT backup and archive manager designed around deterministic revision safety, verified human-readable exports, portable SQLite indexing, and human/AI maintainability.
 
-> **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> **Checklist review active** -> Tasks -> Analyze -> Implement.
+> **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> **Tasks next** -> Analyze -> Implement.
 >
-> Production source is intentionally **not initialized yet**. This repository is the canonical implementation repository, but the project has not passed the pre-implementation gates required to create production code.
+> Production source is intentionally **not initialized yet**. This repository is the canonical implementation repository, but Tasks and Analyze must still pass before production code is authorized.
 
 ## What this project is
 
@@ -43,11 +43,12 @@ Google Drive project root:
 - `StartupWork / Active Work Code / ChatGPT Backup Manager - Local-First Rebuild`
 - Drive folder ID: `1LAJQ7qvIbJJ-idBNP7HCMUo-_IcugSRI`
 
-Current active Checklist:
+Completed Checklist:
 
 - Drive ID: `11KRrhcYLTOcmOVHe4SMWttB0brbiBnBR5-GINbHIqLg`
-- 40 reviewer-owned requirements-quality criteria
-- Tasks are blocked until the Checklist is dispositioned
+- 40/40 reviewer-owned requirements-quality criteria satisfied
+- CHK008 and CHK037 exposed requirements-quality gaps and were repaired before closure
+- Tasks is now the next lifecycle stage
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
@@ -134,9 +135,9 @@ Specify
   -> Release
 ```
 
-Current stage: **Checklist review active**.
+Current stage: **Tasks next**.
 
-Do not create production source merely because this repository now exists.
+Do not create production source merely because this repository now exists. Tasks and Analyze must pass first.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

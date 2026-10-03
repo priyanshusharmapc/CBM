@@ -23,20 +23,18 @@ This roadmap describes lifecycle progression, not delivery dates.
 - Quickstart and planned command surface completed.
 - Independent Plan Completion Audit passed.
 
-## Active
-
 ### Checklist
-Goal: review the quality of the written requirements and Plan before turning them into executable tasks.
+- 40/40 requirements-quality criteria reviewed and satisfied.
+- CHK008 repaired by defining deterministic candidate-class boundaries.
+- CHK037 repaired by adding dependency-change revalidation rules.
+- 0 stable requirement changes.
 
-Exit condition:
-- all checklist criteria dispositioned;
-- any defects repaired in the correct authority;
-- checklist regenerated or revalidated after material corrections.
-
-## Next
+## Active
 
 ### Tasks
 Translate the frozen, checklist-cleared baseline into dependency-ordered implementation tasks with explicit `REQ-*` traceability.
+
+## Next
 
 ### Analyze
 Cross-artifact analysis of Constitution, Specify, Clarify, Plan, Checklist and Tasks. Resolve conflicts before code begins.
