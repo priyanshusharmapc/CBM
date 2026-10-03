@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T007, T011, and T056 are complete and validated. T008 three-accepted-Raw retention and delayed pruning is the active implementation slice.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T008, T011, and T056 are complete and validated. T009 immutable attachment identity and physical byte store is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -64,14 +64,15 @@ Completed Tasks and Analyze:
 - T011: COMPLETE and validated through GitHub Actions, PR #10
 - T006: COMPLETE and validated through GitHub Actions, PR #11
 - T007: COMPLETE and validated through GitHub Actions, PR #12, merged main `2a92a8afc9fd3f36708c0c6cc6aa9296dbcbb6c5`
-- T008: active implementation slice on `impl/t008-revision-retention`, pending PR validation
+- T008: COMPLETE and validated through GitHub Actions, PR #14, merged main `d85d7957a967425334198d855ee24e927e13b77d`
+- Primary next task: T009 immutable attachment identity and physical byte store
 - Also dependency-ready: T009, T010, T012, T020, T027, T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
 ## Current repository state
 
-This repository now contains the **engineering foundation plus validated T001 through T007, T011, and T056 implementation slices, with T008 under active validation**.
+This repository now contains the **engineering foundation plus validated T001 through T007, T011, and T056 implementation slices, with T008 complete and validated**.
 
 Present now:
 
@@ -98,7 +99,7 @@ Present now:
 - T011 canonical SQLite Archive Index covering schema version 1, deterministic rebuild, hierarchy/read-only projections, real SQLite WASM import/export, and canonical external index staging.
 - T006 durable per-conversation transaction promotion covering PREPARED through COMMITTED/ABORTED/RECOVERY_REQUIRED, guarded accepted-base checks, staged deterministic artifacts, SQLite promotion, commit evidence, and crash recovery.
 - T007 adds distinct observation/revision/increment/repair/rejection accounting and reconstructable accepted/rejected ledger evidence over the existing SQLite schema.
-- T008 active candidate snapshots the prior accepted Raw before destructive promotion, cleans obsolete replacement evidence only after COMMITTED, and prunes aged-out Raw bytes only after commit/verification/semantic-cue closure while preserving revision manifests and SQLite ledger metadata.
+- T008 snapshots the prior accepted Raw before destructive promotion, cleans obsolete replacement evidence only after COMMITTED, and prunes aged-out Raw bytes only after commit/verification/semantic-cue closure while preserving revision manifests and SQLite ledger metadata.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -161,7 +162,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T007, T011, and T056 are complete. T008 is the active implementation slice and remains incomplete until the final repaired PR head passes the established validation gate. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T008, T011, and T056 are complete. Continue with T009 as the next dependency-valid task in the implementation roadmap. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 
