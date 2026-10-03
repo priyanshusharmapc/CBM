@@ -1,1 +1,205 @@
-# ChatGPT-Backup-Manager-Script
+# ChatGPT Backup Manager
+
+Private, local-first ChatGPT backup and archive manager designed around deterministic revision safety, verified human-readable exports, portable SQLite indexing, and human/AI maintainability.
+
+> **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> **Checklist review active** -> Tasks -> Analyze -> Implement.
+>
+> Production source is intentionally **not initialized yet**. This repository is the canonical implementation repository, but the project has not passed the pre-implementation gates required to create production code.
+
+## What this project is
+
+ChatGPT Backup Manager is being designed as a resilient local archive system for ChatGPT conversations, Projects, attachments, source material, and derived human-readable outputs.
+
+The frozen product baseline currently defines:
+
+- deterministic anti-downgrade revision safety;
+- complete Raw and Normalized JSON representations;
+- Standard Markdown and DOCX;
+- Full Fidelity Markdown and DOCX;
+- portable `Index/Archive Index.sqlite`;
+- accepted revision history and rejected-candidate preservation;
+- crash-safe per-conversation commits;
+- external harness interoperability;
+- source-bound semantic R0-R4 projections;
+- optional Offline Reader and sanitized troubleshooting packages;
+- synthetic and browser/userscript-manager qualification;
+- strict privacy, recovery, verification, and compliance boundaries.
+
+The stable specification registry contains **197 unique requirements with 0 duplicate definitions**.
+
+## Authority model
+
+This project intentionally uses two persistent systems with different responsibilities:
+
+| System | Canonical authority |
+| --- | --- |
+| **Google Drive** | Product requirements, Specify, Clarify, Plan, Checklist, future Tasks/Analyze records, architecture/governance decisions, validation evidence |
+| **This GitHub repository** | Implementation source, tests, build tooling, implementation documentation, PR/issue history, release artifacts |
+
+Do not maintain two editable source trees.
+
+Google Drive project root:
+
+- `StartupWork / Active Work Code / ChatGPT Backup Manager - Local-First Rebuild`
+- Drive folder ID: `1LAJQ7qvIbJJ-idBNP7HCMUo-_IcugSRI`
+
+Current active Checklist:
+
+- Drive ID: `11KRrhcYLTOcmOVHe4SMWttB0brbiBnBR5-GINbHIqLg`
+- 40 reviewer-owned requirements-quality criteria
+- Tasks are blocked until the Checklist is dispositioned
+
+See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
+
+## Current repository state
+
+This repository currently contains the **engineering foundation only**.
+
+Present now:
+
+- project README and repository map;
+- human contribution and governance guidance;
+- AI operating instructions;
+- security model and support policy;
+- testing and release strategy;
+- requirement traceability rules;
+- issue and pull request templates;
+- current lifecycle/status documents.
+
+Intentionally absent until the pre-implementation lifecycle passes:
+
+- `src/`;
+- `package.json`;
+- compiled userscript output;
+- production dependencies;
+- executable CI build/test workflows;
+- release binaries.
+
+This is intentional, not incomplete initialization.
+
+## Planned implementation shape
+
+After Checklist -> Tasks -> Analyze passes, the planned source structure is:
+
+```text
+src/
+  bootstrap/
+  ui/
+  application/
+  scheduler/
+  ingest/
+  domain/
+  archive/
+  filesystem/
+  index/
+  render/
+  verify/
+  logging/
+  security/
+  interop/
+  workers/
+
+tests/
+  unit/
+  contract/
+  integration/
+  property/
+  suite-a/
+  suite-b/
+  crash-recovery/
+  conversion/
+  visual/
+  fixtures/
+
+scripts/
+vendor/
+dist/
+```
+
+The Plan currently selects strict TypeScript/ES2022, an esbuild-based userscript pipeline, official SQLite WASM, direct OOXML DOCX generation, independent Markdown/DOCX verification, and bounded local archive processing. These are implementation decisions subordinate to the frozen requirements.
+
+## Development lifecycle
+
+The repository must follow this gate order:
+
+```text
+Specify
+  -> Clarify
+  -> Plan
+  -> Checklist
+  -> Tasks
+  -> Analyze
+  -> Implement
+  -> Verify
+  -> Release
+```
+
+Current stage: **Checklist review active**.
+
+Do not create production source merely because this repository now exists.
+
+See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
+
+## For humans
+
+Start here:
+
+1. Read this README.
+2. Read [STATUS.md](STATUS.md).
+3. Read [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
+4. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+5. Read [CONTRIBUTING.md](CONTRIBUTING.md).
+6. Before code work, confirm the current lifecycle gate in Google Drive.
+
+## For AI agents
+
+Read [AGENTS.md](AGENTS.md) first.
+
+The short rule is:
+
+> Never infer that GitHub documentation supersedes the Drive requirements. GitHub owns implementation; Drive owns product intent and lifecycle governance.
+
+AI agents must inspect live repository state before mutation, preserve unexplained human changes, and persist meaningful implementation outcomes in the repository and relevant Drive control surfaces.
+
+## Security and privacy
+
+This software is intended to handle highly sensitive conversation archives.
+
+Core rules include:
+
+- no secrets committed to Git;
+- no personal ChatGPT account used for destructive qualification;
+- no bypass of rate limits or protective measures;
+- no live automated/programmatic extraction unless the exact service surface has a documented permitted basis;
+- no troubleshooting bundle that silently contains conversation bodies, credentials, signed URLs, or private absolute paths.
+
+See [SECURITY.md](SECURITY.md) and [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md).
+
+## Repository status
+
+This repository is **private** and remains the canonical future implementation repository.
+
+No public release or open-source license is currently granted.
+
+See [LICENSE.md](LICENSE.md).
+
+## Key documents
+
+- [AGENTS.md](AGENTS.md)
+- [STATUS.md](STATUS.md)
+- [ROADMAP.md](ROADMAP.md)
+- [CONTRIBUTING.md](CONTRIBUTING.md)
+- [GOVERNANCE.md](GOVERNANCE.md)
+- [SECURITY.md](SECURITY.md)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- [docs/REPOSITORY_MAP.md](docs/REPOSITORY_MAP.md)
+- [docs/REQUIREMENT_TRACEABILITY.md](docs/REQUIREMENT_TRACEABILITY.md)
+- [docs/AI_OPERATIONS.md](docs/AI_OPERATIONS.md)
+
+## Recommended GitHub About description
+
+The connected GitHub tool does not currently expose repository metadata editing. The recommended GitHub About description is:
+
+> **Private local-first ChatGPT backup/archive manager with deterministic revision safety, verified exports, SQLite indexing, and AI/harness interoperability.**
+
+The canonical metadata recommendation is also recorded in [.github/REPOSITORY_METADATA.md](.github/REPOSITORY_METADATA.md).

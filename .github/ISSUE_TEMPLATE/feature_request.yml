@@ -1,0 +1,41 @@
+name: Feature request
+description: Propose an implementation or product change
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Product behavior must be authorized by the canonical Drive specification. If no stable requirement covers the proposal, it may require reopening Specify/Clarify before implementation.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What user or engineering problem needs to be solved?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+    validations:
+      required: true
+  - type: input
+    id: requirements
+    attributes:
+      label: Existing REQ-* IDs
+      placeholder: REQ-...
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Change class
+      options:
+        - Implementation mechanism only
+        - Product behavior change
+        - Unsure
+    validations:
+      required: true

@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a reproducible defect without private user data
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach personal ChatGPT exports, credentials, signed URLs, or private conversation content.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Reproduction
+      description: Provide sanitized, minimal steps.
+    validations:
+      required: true
+  - type: input
+    id: requirements
+    attributes:
+      label: Related REQ-* IDs
+      placeholder: REQ-ARCH-017, REQ-TEST-023
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Browser, userscript manager, build, OS, archive mode.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized evidence
+      description: Include only non-sensitive logs, hashes or screenshots.
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety checks
+      options:
+        - label: I removed credentials, private conversations, signed URLs and personal exports.
+          required: true

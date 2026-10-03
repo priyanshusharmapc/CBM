@@ -1,0 +1,44 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+coverage/
+.tmp/
+temp/
+.cache/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+
+# Local test archives and user data
+test-archives/
+local-archives/
+fixtures/private/
+*.sqlite-shm
+*.sqlite-wal
+
+# Logs
+*.log
+logs/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Generated userscript artifacts
+*.user.js
+*.user.js.map
+
+# Local ODD/runtime state that may contain machine-specific paths
+.development-observer/
+
+# Preserve tracked synthetic fixtures when later introduced
+!tests/fixtures/

@@ -1,0 +1,149 @@
+# AI Agent Operating Contract
+
+This file is the first repository document an AI coding agent should read.
+
+## 1. Authority hierarchy
+
+The project uses split authority:
+
+1. **Google Drive canonical specification/governance**
+   - product intent;
+   - 197 stable requirements;
+   - Specify, Clarify, Plan, Checklist, future Tasks and Analyze;
+   - architecture decisions and validation evidence.
+
+2. **GitHub canonical implementation**
+   - source code;
+   - tests;
+   - build configuration;
+   - implementation-specific ADRs;
+   - PR and issue history;
+   - release artifacts.
+
+If repository prose conflicts with the canonical Drive specification, stop and reconcile the conflict. Do not silently choose GitHub text over a stable requirement.
+
+## 2. Current lifecycle gate
+
+Current state:
+
+- Specify: COMPLETE
+- Clarify: COMPLETE
+- Plan: COMPLETE and independently re-audited
+- Checklist: ACTIVE
+- Tasks: NOT YET AUTHORIZED
+- Analyze: NOT YET AUTHORIZED
+- Implementation: NOT YET AUTHORIZED
+
+The active reviewer-owned Checklist is Drive ID:
+
+`11KRrhcYLTOcmOVHe4SMWttB0brbiBnBR5-GINbHIqLg`
+
+Do not initialize production source, dependency manifests, build pipelines, or implementation files until Checklist review closes and Tasks -> Analyze authorizes implementation.
+
+Repository-foundation documentation is allowed before that gate.
+
+## 3. Required read order
+
+Before substantive work:
+
+1. `README.md`
+2. `STATUS.md`
+3. `docs/DRIVE_GITHUB_AUTHORITY.md`
+4. `docs/DEVELOPMENT_LIFECYCLE.md`
+5. `docs/ARCHITECTURE.md`
+6. `docs/REQUIREMENT_TRACEABILITY.md`
+7. relevant issue/PR and implementation ADRs
+8. current Google Drive lifecycle/control documents
+
+## 4. Observe before mutation
+
+Before editing:
+
+- inspect the current branch and commit;
+- inspect relevant files;
+- check for open PRs/issues touching the same area;
+- identify whether a human or another agent changed the target since planning;
+- preserve unexplained changes;
+- prefer the smallest reversible mutation.
+
+Never overwrite repository state because it differs from remembered chat context.
+
+## 5. Requirement discipline
+
+Every implementation task must trace back to one or more stable `REQ-*` requirements.
+
+If a task exposes:
+
+- missing product behavior;
+- contradictory requirements;
+- unmeasurable acceptance criteria;
+- new product scope;
+- unclear compliance behavior;
+
+do not resolve it only in code. Reopen the owning Drive Specify/Clarify authority.
+
+Implementation-specific choices may be recorded in repository ADRs if they remain subordinate to the product baseline.
+
+## 6. Safety boundaries
+
+Never:
+
+- commit secrets, cookies, tokens, signed URLs, personal exports, or private conversation bodies as fixtures;
+- use the user's personal ChatGPT account for destructive or ordinary qualification;
+- bypass rate limits, protective measures, authentication boundaries, or platform restrictions;
+- enable live automated/programmatic extraction without a documented permitted basis;
+- collapse multiple logical assets merely because bytes match;
+- make an LLM responsible for deterministic archive acceptance or replacement safety;
+- rewrite Git history to hide failed experiments without explicit human authorization.
+
+## 7. Testing discipline
+
+Tests must prove behavior, not mirror implementation.
+
+Future implementation work must preserve:
+
+- independent renderer verification;
+- crash/recovery tests;
+- anti-downgrade tests;
+- per-conversation commit isolation;
+- official-export/manual-ingestion tests;
+- Suite A synthetic browser qualification;
+- Suite B real browser/userscript-manager qualification;
+- visual QA for UI and human-readable outputs;
+- privacy and troubleshooting-bundle redaction tests.
+
+## 8. Persistence and handoff
+
+After meaningful implementation work:
+
+- update affected repository documentation;
+- update `STATUS.md` if lifecycle/runtime state changed;
+- record implementation decisions in `docs/adr/` when durable;
+- link PRs/issues to stable `REQ-*` IDs;
+- persist material lifecycle or architecture consequences back to Google Drive;
+- leave the next action explicit.
+
+Do not depend on chat history for critical continuity.
+
+## 9. Git workflow
+
+Default workflow after implementation is authorized:
+
+- branch from current default branch;
+- one coherent objective per branch;
+- descriptive commits;
+- PR with requirement IDs, tests, risk, rollback and evidence;
+- no direct main mutation for substantial production changes unless explicitly authorized.
+
+Repository bootstrap/foundation changes may be handled as a single dedicated PR.
+
+## 10. No false completion
+
+Do not mark:
+
+- a requirement satisfied because code exists;
+- a test passed because it was planned;
+- a checklist item complete because it was generated;
+- a release ready because CI is green alone.
+
+Completion requires the evidence defined by the governing specification and lifecycle stage.

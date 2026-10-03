@@ -1,0 +1,80 @@
+# Testing Strategy
+
+This describes the planned testing system. No implementation tests exist yet.
+
+## Test principles
+
+- prove observable behavior;
+- preserve requirement traceability;
+- separate generation from verification;
+- use synthetic/local surfaces for ordinary development;
+- never use the user's personal ChatGPT account for ordinary qualification;
+- inject crashes/failures instead of assuming happy-path reliability.
+
+## Planned layers
+
+### Unit
+Pure deterministic transforms, identity, hashing, path sanitation, comparison rules, state machines.
+
+### Property/model
+Archive invariants, anti-downgrade properties, transaction transitions, revision retention.
+
+### Contract
+Filesystem transaction, external harness, ingestion/completeness, renderer/verifier boundaries.
+
+### Integration
+Archive tree + SQLite + renderers + verifiers.
+
+### Crash/recovery
+Fault injection at every transaction stage.
+
+### Suite A
+Synthetic/local ChatGPT-compatible browser surface.
+
+Covers:
+- large conversations;
+- branches;
+- Projects;
+- assets;
+- 429/5xx;
+- cursor cycles;
+- truncation;
+- UI flows;
+- output fidelity;
+- visual QA.
+
+### Suite B
+Actual packaged userscript through every claimed browser/userscript-manager pair using isolated profiles and local/synthetic targets.
+
+Support is capability-based. Script injection alone is not full-support proof.
+
+### Visual QA
+Rendered screenshots for:
+- foreground UI;
+- Standard DOCX;
+- Full Fidelity DOCX;
+- long/complex fixtures.
+
+Source/CSS inspection alone is insufficient.
+
+## Planned command surface
+
+The completed Plan defines a future command interface including:
+
+- `npm ci`
+- `npm run typecheck`
+- `npm run build`
+- `npm test`
+- `npm run test:unit`
+- `npm run test:contract`
+- `npm run test:integration`
+- `npm run test:property`
+- `npm run test:crash-recovery`
+- `npm run test:conversion`
+- `npm run test:suite-a`
+- `npm run test:visual`
+- `npm run package:userscript`
+- `npm run verify:archive-fixtures`
+- parameterized `npm run test:suite-b`
+
+These commands are planned contracts, not currently executable.
