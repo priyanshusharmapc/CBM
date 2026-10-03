@@ -46,8 +46,9 @@ This roadmap describes lifecycle progression, not delivery dates.
 - T002 COMPLETE: deterministic 20-artifact self-describing Archive System generator, versioned machine contracts/schemas, source lineage/register, three bundled methodology adaptations, and fresh-harness contract validation.
 - T003 COMPLETE: canonical Project/conversation/Project Source IDs, path- and producer-independent equality, browser-local non-authority, identity-backed reorganization classification, and machine-contract identity rules.
 - T004 COMPLETE: General/Project archive hierarchy, Windows-safe name sanitation, Project Sources/Attachments, conversation Attachments/Revisions, attachment prefixes, full descendant path budgeting, collision suffix headroom, and identity-aware pending collision detection.
-- Primary next: T005, true collision decision and Version N allocation.
-- Also dependency-ready: T027 settings, T028 forensic logging foundation, T053 governed research intake, T056 filesystem adapter.
+- T005 COMPLETE: true-collision classification, exact ten-second decision window, safe manual/timeout Version N allocation, persistence-ready collision records/summaries, and Archive Contract collision policy.
+- Primary next: T056 filesystem adapter, because it unlocks T011 SQLite and T006 transaction promotion.
+- Also dependency-ready: T027 settings, T028 forensic logging foundation, T053 governed research intake.
 - Continue the dependency-ordered task graph incrementally with evidence.
 
 ### Verify

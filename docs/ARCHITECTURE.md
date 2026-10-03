@@ -22,6 +22,7 @@ Owns:
 - archive/index transactions;
 - verification;
 - run/problem/collision state;
+- deterministic collision classification, decision-window state, Version N allocation, and persistence-ready resolution records;
 - semantic work cues.
 
 No LLM determines accepted/rejected archive replacement safety.
@@ -98,6 +99,19 @@ PREPARED
 Only `COMMITTED` establishes a new accepted revision.
 
 A later conversation failure must not roll back an earlier committed conversation.
+
+## Collision resolution
+
+T004 plans canonical paths and detects distinct-identity collision candidates. T005 resolves those true collisions as pure deterministic data:
+
+- same canonical identity at the requested path is an update, not a collision;
+- unrelated identity opens an exact ten-second decision window;
+- manual choices and timeout fallback use only safe non-overwriting Version N paths;
+- final resolution rechecks current occupancy;
+- no safe path fails closed;
+- immutable resolution records are prepared for later SQLite/log/run-report persistence.
+
+T006 integrates the chosen path with transaction promotion, T011 persists authoritative collision rows, T028 persists forensic evidence, and later UI tasks render the countdown/choices/results. T052 adds cross-tab/process locking and accepted-base-hash compare-and-swap.
 
 ## Output verification
 

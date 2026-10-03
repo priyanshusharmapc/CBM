@@ -42,7 +42,7 @@ export const ARCHIVE_CONTRACT = {
   sourceRegisterVersion: SOURCE_REGISTER_VERSION,
   product: {
     name: "ChatGPT Backup Manager",
-    implementationStage: "T004-archive-path-planner",
+    implementationStage: "T005-collision-resolution",
   },
   purpose:
     "A local-first, producer-neutral archive contract for accepted ChatGPT conversation evidence, deterministic derivatives, index state, verification, and revision-bound semantic projections.",
@@ -94,6 +94,15 @@ export const ARCHIVE_CONTRACT = {
     exactOriginalNameMetadataRequired: true,
     fullDescendantBudgetRequired: true,
     collisionSuffixBudgetRequired: true,
+  },
+  collisionResolution: {
+    sameCanonicalIdentityIsUpdate: true,
+    decisionWindowMs: 10_000,
+    manualChoice: "safe non-overwriting Version N path",
+    timeoutAction: "next safe non-overwriting Version N path",
+    overwriteUnrelatedObjectAllowed: false,
+    durableResolutionRecordRequired: true,
+    finalResultsCountsAndPathsRequired: true,
   },
   semantic: {
     levels: ["R0", "R1", "R2", "R3", "R4"],
@@ -201,6 +210,7 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
     "authority",
     "identity",
     "pathPlanning",
+    "collisionResolution",
     "semantic",
     "safeWrite",
     "liveAcquisition",
@@ -254,6 +264,18 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         "exactOriginalNameMetadataRequired",
         "fullDescendantBudgetRequired",
         "collisionSuffixBudgetRequired",
+      ],
+    },
+    collisionResolution: {
+      type: "object",
+      required: [
+        "sameCanonicalIdentityIsUpdate",
+        "decisionWindowMs",
+        "manualChoice",
+        "timeoutAction",
+        "overwriteUnrelatedObjectAllowed",
+        "durableResolutionRecordRequired",
+        "finalResultsCountsAndPathsRequired",
       ],
     },
     semantic: { type: "object" },

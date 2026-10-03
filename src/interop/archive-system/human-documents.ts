@@ -67,7 +67,7 @@ Conversation attachment filenames use the \`attachment_\` prefix. Project-level 
 
 The path planner budgets all required descendants before committing a Project/conversation folder name, including current deterministic outputs, attachment filenames, retained revision history, rejected-candidate history, Project Sources, and collision suffix headroom. A path is invalid if only the core conversation file fits.
 
-The same canonical identity at an established path is an update, not a collision. T005 owns true-collision prompting and Version N allocation.
+The same canonical identity at an established path is an update, not a collision. A true unrelated collision exposes an exact ten-second decision window. Safe manual choices and the timeout path are non-overwriting \`Version N\` derivatives that must still fit the path budget. If unanswered at expiry, use the smallest safe free \`Version N\`.
 
 ## Ownership
 
@@ -208,7 +208,7 @@ Persistent problems, including HTTP 500 history, remain visible after later reco
 
 A path occupied by the same canonical identity is an update, not a collision.
 
-A true unrelated collision opens the frozen ten-second decision window. If unanswered, allocate the next safe non-overwriting \`Version N\` path. Persist the decision and final path.
+A true unrelated collision opens the frozen ten-second decision window. Present safe non-overwriting \`Version N\` choices. A manual choice is accepted only while the window is open and only if the path is still free. If unanswered at expiry, allocate the smallest safe free \`Version N\` path using current occupancy. The resolver never overwrites the unrelated object and fails closed when no safe suffix fits.\n\nEvery resolution emits a persistence-ready record containing requested path, resulting path, incoming/occupying identities, Version N, manual/timeout source, window timestamps, and the non-overwrite invariant. T011/T028 persist, index, and log that record. Final Results reports collision count, manually resolved count, automatically versioned count, and exact resulting paths.
 
 ## Locking
 

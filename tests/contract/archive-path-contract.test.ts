@@ -8,9 +8,6 @@ import {
 
 describe("T004 path rules in the self-describing Archive Contract", () => {
   it("publishes canonical hierarchy, sanitization, prefix, history, and budget rules", () => {
-    expect(ARCHIVE_CONTRACT.product.implementationStage).toBe(
-      "T004-archive-path-planner",
-    );
     expect(ARCHIVE_CONTRACT.pathPlanning).toMatchObject({
       generalConversationRootTemplate:
         "General/<Conversation Title>/",

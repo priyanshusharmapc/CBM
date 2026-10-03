@@ -32,7 +32,7 @@ Current state:
 - Checklist: COMPLETE / PASS, 40/40
 - Tasks: COMPLETE, 57 tasks with 197/197 primary requirement coverage
 - Analyze: COMPLETE / PASS
-- Implementation: IN PROGRESS, T001 THROUGH T004 COMPLETE
+- Implementation: IN PROGRESS, T001 THROUGH T005 COMPLETE
 
 The completed reviewer-owned Checklist is Drive ID:
 
@@ -46,7 +46,7 @@ Analyze Drive ID:
 
 `16uolbVauBEik2Y0vDiLUrV0mo27lKBcRh53yKnOftuY`
 
-Analyze passed. T001 initialized the source/build/test baseline. T002 materialized the deterministic self-describing Archive System contract generator. T003 implemented path/producer/browser-state-independent canonical identities. T004 implemented pure archive hierarchy/path planning, Windows-safe naming, descendant budgeting, attachment prefixes, and pending identity-aware collision detection while leaving collision decisions to T005. Primary next task: T005. T027, T028, T053, and T056 are also dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Analyze passed. T001 initialized the source/build/test baseline. T002 materialized the deterministic self-describing Archive System contract generator. T003 implemented path/producer/browser-state-independent canonical identities. T004 implemented pure archive hierarchy/path planning, Windows-safe naming, descendant budgeting, attachment prefixes, and pending identity-aware collision detection. T005 implemented pure true-collision classification, the exact ten-second decision window, safe non-overwriting Version N allocation, and persistence-ready outcome summaries. Primary next task: T056 because it unlocks T011 SQLite and the T006 transaction path. T027, T028, and T053 are also dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 ## 3. Required read order
 

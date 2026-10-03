@@ -60,3 +60,16 @@ This project is not yet released.
 - Added T004 unit and contract tests plus ADR-0004.
 - Preserved one initial CI failure caused by unescaped Markdown backticks inside a TypeScript template literal, repaired it directly, and obtained a successful corrected CI run.
 - Preserved the T005 collision-decision, T056 filesystem-write, T006 transaction, T011 SQLite, T009 attachment-identity, and live-acquisition boundaries.
+
+### T005 true-collision resolution
+- Added pure true-collision classification that distinguishes available paths, same-identity updates, and unrelated true collisions.
+- Added the exact 10,000 ms decision-window model required by REQ-ARCH-015 and REQ-UI-011.
+- Added safe manual Version N selection while the window is open and deterministic timeout allocation of the smallest currently free Version N.
+- Rechecks occupancy at final resolution so a path that became occupied cannot be overwritten.
+- Fails closed when collision suffix/path budget cannot produce a safe path.
+- Added immutable persistence-ready collision records and final-results summaries for later SQLite/log/UI integration.
+- Extended the self-describing Archive Contract and human collision guide with the same rules.
+- Added focused unit and contract tests plus ADR-0005.
+- Preserved two failed CI runs as evidence: exact optional-property typing, then a stale T004 global-stage assertion.
+- Final GitHub Actions run 37133333088 passed pinned install, typecheck, all tests, deterministic build, and scaffold/no-network verification.
+- Live automated/programmatic acquisition remains disabled.

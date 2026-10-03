@@ -99,6 +99,15 @@ export interface ArchiveContractMachineView {
     readonly fullDescendantBudgetRequired: true;
     readonly collisionSuffixBudgetRequired: true;
   };
+  readonly collisionResolution: {
+    readonly sameCanonicalIdentityIsUpdate: true;
+    readonly decisionWindowMs: 10_000;
+    readonly manualChoice: "safe non-overwriting Version N path";
+    readonly timeoutAction: "next safe non-overwriting Version N path";
+    readonly overwriteUnrelatedObjectAllowed: false;
+    readonly durableResolutionRecordRequired: true;
+    readonly finalResultsCountsAndPathsRequired: true;
+  };
   readonly semantic: {
     readonly levels: readonly ["R0", "R1", "R2", "R3", "R4"];
     readonly workStates: readonly [

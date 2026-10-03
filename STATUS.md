@@ -12,7 +12,7 @@ Last reconciled: 2026-10-03
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T004 complete** |
+| Implement | **In progress, T001 through T005 complete** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -40,9 +40,9 @@ Checklist closure:
 
 This GitHub repository is now designated as the **canonical implementation repository**.
 
-Current repo state includes validated T001 through T004 implementation slices.
+Current repo state includes validated T001 through T005 implementation slices.
 
-T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added a deterministic 20-artifact self-describing Archive System contract generator plus a fresh-harness contract test. T003 added canonical Project/conversation/Project Source identities independent from path, producer provenance, and browser-private state. T004 added the pure generalized archive path planner and contract projection for hierarchy, sanitation, prefixes, descendant budgeting, history branches, and pending collisions. The current bundle remains free of provider acquisition and network behavior.
+T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added a deterministic 20-artifact self-describing Archive System contract generator plus a fresh-harness contract test. T003 added canonical Project/conversation/Project Source identities independent from path, producer provenance, and browser-private state. T004 added the pure generalized archive path planner and contract projection for hierarchy, sanitation, prefixes, descendant budgeting, history branches, and pending collisions. T005 added the pure true-collision resolver, exact ten-second decision-window semantics, safe non-overwriting Version N allocation, persistence-ready outcomes, and matching Archive Contract projection. The current bundle remains free of provider acquisition and network behavior.
 
 ## Canonical governance workspace
 
@@ -108,4 +108,19 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Primary next task: T005, implement true collision decision and Version N allocation. T027, T028, T053, and T056 are also dependency-ready. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Primary next task: T056, implement the capability-gated local filesystem adapter and safe replace primitives. T027, T028, and T053 are also dependency-ready. T056 unlocks T011 SQLite and the T006 transaction path. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+
+## T005 evidence
+
+- implementation branch: `impl/t005-collision-resolution`;
+- pull request: #8;
+- primary requirements: REQ-ARCH-015 and REQ-UI-011;
+- exact collision window: 10,000 ms;
+- same canonical identity routes to update rather than collision;
+- manual and timeout outcomes allocate only safe non-overwriting Version N paths;
+- timeout recomputes occupancy at expiry;
+- outcomes are persistence-ready for later T011/T028 integration and final Results projection;
+- first CI run 37133169553 failed exact optional-property typing and was repaired;
+- second CI run 37133228832 passed new T005 tests but exposed a stale T004 global-stage assertion and was repaired;
+- final CI run 37133333088, verify job 111232685410, passed install, typecheck, all tests, build, and scaffold verification;
+- live automated/programmatic acquisition remains disabled.
