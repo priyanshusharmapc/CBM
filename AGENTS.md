@@ -32,7 +32,7 @@ Current state:
 - Checklist: COMPLETE / PASS, 40/40
 - Tasks: COMPLETE, 57 tasks with 197/197 primary requirement coverage
 - Analyze: COMPLETE / PASS
-- Implementation: IN PROGRESS, T001 THROUGH T012 EXCEPT T013, AND T056 COMPLETE; T013 NEXT
+- Implementation: IN PROGRESS, T001 THROUGH T012 EXCEPT T013, AND T056 COMPLETE; T013 ACTIVE
 
 The completed reviewer-owned Checklist is Drive ID:
 
@@ -46,7 +46,7 @@ Analyze Drive ID:
 
 `16uolbVauBEik2Y0vDiLUrV0mo27lKBcRh53yKnOftuY`
 
-Analyze passed. T001 initialized the source/build/test baseline. T002 materialized the deterministic self-describing Archive System contract generator. T003 implemented path/producer/browser-state-independent canonical identities. T004 implemented pure archive hierarchy/path planning. T005 implemented true-collision classification and safe Version N allocation. T056 implemented the capability-gated local filesystem adapter and verified safe-replace/recovery evidence. T011 implemented the canonical SQLite Archive Index. T006 implemented guarded per-conversation transaction promotion and deterministic recovery. T007 completed persistent revision/increment/repair/rejection evidence and distinct accounting metrics under REQ-DATA-011 and REQ-DATA-012 through PR #12. T008 completed three-accepted-Raw retention and delayed pruning for REQ-DATA-013 and REQ-TEST-020 through PR #14. T009 completed immutable attachment identity and physical byte-store behavior for REQ-DATA-014, REQ-INT-011, and REQ-TEST-022 through PR #16. T010 completed optional bounded-memory Zip64/split-volume packaging for REQ-ARCH-016, REQ-INT-008, and REQ-INT-012 through PR #18. T012 completed revision-bound R0-R4 semantic work state for REQ-SEM-001 through REQ-SEM-007 through PR #20. T013 is now the primary next task. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Analyze passed. T001 initialized the source/build/test baseline. T002 materialized the deterministic self-describing Archive System contract generator. T003 implemented path/producer/browser-state-independent canonical identities. T004 implemented pure archive hierarchy/path planning. T005 implemented true-collision classification and safe Version N allocation. T056 implemented the capability-gated local filesystem adapter and verified safe-replace/recovery evidence. T011 implemented the canonical SQLite Archive Index. T006 implemented guarded per-conversation transaction promotion and deterministic recovery. T007 completed persistent revision/increment/repair/rejection evidence and distinct accounting metrics under REQ-DATA-011 and REQ-DATA-012 through PR #12. T008 completed three-accepted-Raw retention and delayed pruning for REQ-DATA-013 and REQ-TEST-020 through PR #14. T009 completed immutable attachment identity and physical byte-store behavior for REQ-DATA-014, REQ-INT-011, and REQ-TEST-022 through PR #16. T010 completed optional bounded-memory Zip64/split-volume packaging for REQ-ARCH-016, REQ-INT-008, and REQ-INT-012 through PR #18. T012 completed revision-bound R0-R4 semantic work state for REQ-SEM-001 through REQ-SEM-007 through PR #20. T013 is active on `impl/t013-external-harness` for REQ-INT-002, REQ-HAR-003, REQ-HAR-004, and REQ-TEST-008. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 ## 3. Required read order
 

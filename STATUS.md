@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T012 except T013, and T056 complete; T013 next** |
+| Implement | **In progress, T001 through T012 except T013, and T056 complete; T013 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -40,7 +40,7 @@ Checklist closure:
 
 This GitHub repository is now designated as the **canonical implementation repository**.
 
-Current repo state includes validated T001 through T007, T011, and T056 implementation slices. T007 revision/increment/repair/rejection ledger accounting merged through PR #12 at main `2a92a8afc9fd3f36708c0c6cc6aa9296dbcbb6c5`.
+Current repo state includes validated T001 through T012 plus T056, with T013 active on `impl/t013-external-harness`. The verified default-branch checkpoint before T013 is `e571de956cb6873aeddbdb73e78ff37676fc60cc`.
 
 T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added the self-describing Archive System contract generator. T003 added canonical identities. T004 added archive path planning. T005 added safe collision resolution. T056 added the capability-gated filesystem adapter and verified safe-replace/recovery evidence. T011 added the canonical SQLite Archive Index and rebuild path. T006 added guarded per-conversation transaction promotion and recovery. T007 adds distinct sync/revision/increment/repair/rejection accounting plus reconstructable accepted and rejected candidate evidence. The current bundle remains free of provider acquisition and network behavior.
 
@@ -75,7 +75,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - implementation commit: `641234ffaccba1f5f25cd9ba46043c523619184f`;
 - GitHub Actions run: `37128220006`;
 - verify job: `111217816555`, success;
-- generated Archive System artifact count: 20;
+- T002 baseline generated Archive System artifact count: 20; T013 extends the current generated set to 23 by adding the external-harness protocol and schema;
 - bundled methodology adaptations: 3, each bound to an exact private Google Drive revision;
 - contract test proves a fresh harness can recover authority, ownership, R0-R4 semantics/work states, safe-write rules, required paths, source lineage, and live-acquisition disablement from generated archive-root artifacts only;
 - no filesystem mutation, SQLite mutation, DOM mutation, network request, or provider acquisition was introduced.
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T012 merged checkpoint to Google Drive, then begin T013 external-harness read/write interoperability. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T013 external-harness read/write interoperability through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -235,3 +235,16 @@ Persist the T012 merged checkpoint to Google Drive, then begin T013 external-har
 - focused real SQLite WASM tests cover exact binding, stale fingerprints, deterministic-field protection, lag, history, failure/blocked state, re-derivation, rebuild slots and accepted-revision queueing;
 - final PR-head CI run `37152144137`, verify job `111288038393`, passed strict typecheck, 24 test files, 121 tests, deterministic build, and scaffold/no-network verification on the first CI head;
 - T012 is COMPLETE.
+
+## T013 active candidate
+
+- branch: `impl/t013-external-harness`;
+- primary requirements: REQ-INT-002, REQ-HAR-003, REQ-HAR-004, REQ-TEST-008;
+- adds versioned language-neutral `Archive System/external-harness-protocol.json` plus JSON Schema;
+- protocol covers validate-archive, render-deterministic, plan-path, resolve-collision, update-index, update-integrity, write-semantic, and verify-output;
+- each operation declares ownership, mutation scope, writer-lease/CAS requirements, required contract sections/artifacts, and result rule;
+- fresh harness bootstrap rejects unsupported contract/schema/protocol versions and internally unsafe mutating operation definitions;
+- harness-produced accepted state uses ordinary paths/SQLite schema and requires no foreign-record namespace or special browser import path;
+- independent test-only harness writes ordinary deterministic outputs, transaction/verification state, and semantic state directly from generated machine artifacts and raw SQLite without production archive-writer/path/collision/semantic-writer functions, exports the portable SQLite image, then production readers reload and recognize it normally;
+- live automated/programmatic ChatGPT acquisition remains disabled;
+- CI validation is pending and T013 is not complete until a green PR head is merged.

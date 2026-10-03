@@ -213,3 +213,28 @@ Primary stable requirements:
 - REQ-SEM-007
 
 Validation evidence: GitHub PR #20, merged main `fb462bfe404a290833f1f0ea8cc04c2144292c77`. Final first-head CI run `37152144137`, verify job `111288038393`, passed strict typecheck, 24 test files, 121 tests, deterministic build, and scaffold/no-network verification. Tests prove every accepted revision exposes revision/fingerprint-bound semantic work without deterministic R0-R4 invention; changed accepted revisions become PENDING; exact-source writes become CURRENT with durable provenance and post-write readback; stale fingerprints and deterministic-field mutation attempts fail closed; older semantics remain historical; lag is measurable; FAILED/BLOCKED state does not downgrade accepted archive state.
+
+### T013
+
+Implementation paths:
+
+- `src/interop/archive-system/external-harness-protocol.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/index.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `src/interop/external-harness.ts`
+- `tests/unit/external-harness-bootstrap.test.ts`
+- `tests/helpers/independent-external-harness.ts`
+- `tests/contract/external-harness-interoperability.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0014-external-harness-interoperability.md`
+
+Primary stable requirements:
+
+- REQ-INT-002
+- REQ-HAR-003
+- REQ-HAR-004
+- REQ-TEST-008
+
+Validation target: a fresh producer bootstraps from archive-root machine artifacts only; protocol operations expose deterministic/semantic ownership and mutation/coordination rules; unsupported versions fail closed; an independently implemented test harness, without production archive-writer/path/collision/transaction/semantic-writer functions, creates ordinary paths, five verified deterministic-output rows, transaction/verification/provenance/semantic state, exports a portable SQLite image, and production index/hierarchy/semantic readers reload and recognize it without a foreign-record branch or special import path. PR/CI identifiers are recorded after the final head is green.

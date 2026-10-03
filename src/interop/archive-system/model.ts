@@ -2,6 +2,7 @@ export const ARCHIVE_CONTRACT_VERSION = "1.0.0" as const;
 export const ARCHIVE_SCHEMA_CATALOG_VERSION = "1.0.0" as const;
 export const SEMANTIC_SCHEMA_VERSION = "1.0.0" as const;
 export const SOURCE_REGISTER_VERSION = "1.0.0" as const;
+export const EXTERNAL_HARNESS_PROTOCOL_VERSION = "1.0.0" as const;
 
 export type ArchiveArtifactMediaType =
   | "application/json"
@@ -182,6 +183,16 @@ export interface ArchiveContractMachineView {
     readonly semanticLagIncrementsRequired: true;
     readonly deterministicFieldsWritableBySemanticProducer: false;
     readonly postWriteReadbackRequired: true;
+  };
+  readonly externalHarness: {
+    readonly protocolVersion: typeof EXTERNAL_HARNESS_PROTOCOL_VERSION;
+    readonly protocolPath: "Archive System/external-harness-protocol.json";
+    readonly protocolSchemaPath:
+      "Archive System/schemas/external-harness-protocol.schema.json";
+    readonly languageNeutral: true;
+    readonly equalContractParticipant: true;
+    readonly specialForeignRecordBranchRequired: false;
+    readonly independentInteroperabilityQualificationRequired: true;
   };
   readonly safeWrite: {
     readonly stagingBeforePromotion: true;

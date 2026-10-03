@@ -77,8 +77,8 @@ describe("T002 self-describing Archive System", () => {
     const artifacts = buildArchiveSystemArtifacts();
     const paths = artifacts.map((artifact) => artifact.path);
 
-    expect(artifacts).toHaveLength(21);
-    expect(new Set(paths).size).toBe(21);
+    expect(artifacts).toHaveLength(REQUIRED_ARCHIVE_SYSTEM_PATHS.length);
+    expect(new Set(paths).size).toBe(REQUIRED_ARCHIVE_SYSTEM_PATHS.length);
     expect(paths).toEqual([...paths].sort((a, b) => a.localeCompare(b)));
     expect(new Set(paths)).toEqual(new Set(REQUIRED_ARCHIVE_SYSTEM_PATHS));
 
@@ -108,7 +108,7 @@ describe("T002 self-describing Archive System", () => {
       "BLOCKED",
     ]);
     expect(harness.liveAcquisitionEnabled).toBe(false);
-    expect(harness.requiredArchiveSystemPaths).toHaveLength(21);
+    expect(harness.requiredArchiveSystemPaths).toHaveLength(REQUIRED_ARCHIVE_SYSTEM_PATHS.length);
   });
 
   it("keeps machine contract ownership and safe-write rules explicit", () => {
@@ -350,6 +350,116 @@ describe("T002 self-describing Archive System", () => {
     expect(
       schema.properties?.provenance?.additionalProperties,
     ).toBe(false);
+  });
+
+  it("publishes T013 producer-neutral external harness operations and ordinary-state recognition", () => {
+    expect(ARCHIVE_CONTRACT.externalHarness).toEqual({
+      protocolVersion: "1.0.0",
+      protocolPath: "Archive System/external-harness-protocol.json",
+      protocolSchemaPath:
+        "Archive System/schemas/external-harness-protocol.schema.json",
+      languageNeutral: true,
+      equalContractParticipant: true,
+      specialForeignRecordBranchRequired: false,
+      independentInteroperabilityQualificationRequired: true,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const protocolArtifact = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/external-harness-protocol.json",
+    );
+    const protocolSchema = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/schemas/external-harness-protocol.schema.json",
+    );
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/Harness Read Write Protocol.md",
+    );
+
+    expect(protocolArtifact).toBeDefined();
+    expect(protocolSchema).toBeDefined();
+    expect(human).toBeDefined();
+
+    const protocol = JSON.parse(
+      protocolArtifact?.content ?? "{}",
+    ) as {
+      protocolVersion?: string;
+      languageNeutral?: boolean;
+      producerNeutrality?: {
+        browserAndHarnessEqualParticipants?: boolean;
+        acceptedAuthorityDependsOnProducerIdentity?: boolean;
+        specialForeignRecordNamespaceRequired?: boolean;
+        browserSpecialImportRequired?: boolean;
+        producerIdentityIsProvenanceOnly?: boolean;
+      };
+      operations?: Array<{
+        id: string;
+        owner: string;
+        requiresWriterLease: boolean;
+        requiresBaseCompareAndSwap: boolean;
+        mayMutateDeterministicState: boolean;
+        mayMutateSemanticState: boolean;
+      }>;
+      recognition?: {
+        harnessProducedAcceptedStateUsesOrdinarySchema?: boolean;
+        harnessProducedAcceptedStateUsesOrdinaryPaths?: boolean;
+        browserMustRecognizeWithoutForeignRecordBranch?: boolean;
+      };
+    };
+
+    expect(protocol.protocolVersion).toBe("1.0.0");
+    expect(protocol.languageNeutral).toBe(true);
+    expect(protocol.producerNeutrality).toEqual({
+      browserAndHarnessEqualParticipants: true,
+      acceptedAuthorityDependsOnProducerIdentity: false,
+      specialForeignRecordNamespaceRequired: false,
+      browserSpecialImportRequired: false,
+      producerIdentityIsProvenanceOnly: true,
+    });
+    expect(
+      protocol.operations?.map((operation) => operation.id),
+    ).toEqual([
+      "validate-archive",
+      "render-deterministic",
+      "plan-path",
+      "resolve-collision",
+      "update-index",
+      "update-integrity",
+      "write-semantic",
+      "verify-output",
+    ]);
+    expect(
+      protocol.operations
+        ?.filter(
+          (operation) =>
+            operation.mayMutateDeterministicState ||
+            operation.mayMutateSemanticState,
+        )
+        .every(
+          (operation) =>
+            operation.requiresWriterLease &&
+            operation.requiresBaseCompareAndSwap,
+        ),
+    ).toBe(true);
+    expect(protocol.recognition).toEqual({
+      harnessProducedAcceptedStateUsesOrdinarySchema: true,
+      harnessProducedAcceptedStateUsesOrdinaryPaths: true,
+      browserMustRecognizeWithoutForeignRecordBranch: true,
+    });
+    expect(human?.content).toContain(
+      "external-harness-protocol.json",
+    );
+    expect(human?.content).toContain(
+      "Producer identity is provenance only",
+    );
+    expect(human?.content).toContain(
+      "without a foreign-record namespace",
+    );
   });
 
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {

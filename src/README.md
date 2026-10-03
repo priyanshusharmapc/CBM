@@ -6,7 +6,7 @@ Implemented module slices:
 
 - `bootstrap/`: T001 userscript startup/build boundary
 - `shared/`: cross-cutting constants
-- `interop/archive-system/`: T002 self-describing Archive System contract generator
+- `interop/archive-system/`: T002 self-describing Archive System contract generator plus T013 versioned external-harness machine protocol
 - `domain/identity.ts`: T003 canonical Project/conversation/Project Source identity and producer-neutral identity semantics
 - `domain/attachment-identity.ts` + `archive/attachment-store.ts`: T009 immutable provider/fallback attachment identity, revision reuse, hash-drift protection, and optional SHA-256 physical byte deduplication
 - `render/archive-packaging.ts` + `security/sha256.ts`: T010 optional streaming Zip64/split-volume package generation, manifest/hash evidence, and volume-set verification
@@ -15,6 +15,7 @@ Implemented module slices:
 - `archive/conversation-transaction.ts`: T006 durable per-conversation PREPARED -> COMMITTED promotion/recovery state machine
 - `filesystem/`: T056 capability-gated File System Access adapter, archive-relative path guard, bounded local I/O, and safe stage/replace/recovery primitives
 - `index/`: T011 canonical SQLite Archive Index plus T007 revision/increment/repair/rejection ledger accounting and T012 revision-bound semantic work state, deterministic rebuild/projections, external file staging, real WASM import/export, and dedicated-worker protocol
+- `interop/external-harness.ts`: T013 archive-root bootstrap/version validation for producer-neutral external harnesses
 
 Planned module boundaries:
 
@@ -85,3 +86,9 @@ Packaging failure never changes canonical archive authority. Partial package byt
 T012 uses the existing T011 `semantic_records`, `semantic_work_queue`, and `semantic_provenance` schema without introducing a second semantic authority. Deterministic rebuild exposes MISSING work slots, accepted changed revisions create PENDING work, and authorized exact-source writes may create revision-bound R0-R4 records only after schema, provenance, source-fingerprint and post-write readback validation. Historical accepted-revision semantics and earlier semantic revisions remain retrievable as STALE projections. LAGGING is a deterministic read projection from current accepted revision versus latest semantically derived accepted revision, while the stored queue states remain MISSING, PENDING, CLAIMED, CURRENT, STALE, FAILED, and BLOCKED.
 
 T012 never invokes an LLM, invents R0-R4, mutates deterministic identity/path/hash/completeness/verification/run/transaction fields, or makes semantic failure invalidate accepted deterministic archive state. T013 owns external-harness interoperability, T045 owns operator visibility, and live automated/programmatic ChatGPT acquisition remains disabled.
+
+## T013 external harness boundary
+
+T013 publishes a versioned, language-neutral operation contract as `Archive System/external-harness-protocol.json` plus JSON Schema. It maps validate, render, path, collision, index, integrity, semantic, and verification operations to explicit read-only/deterministic/semantic ownership and writer/base-CAS rules. Unsupported versions refuse mutation. Harness-produced accepted state uses the ordinary filesystem hierarchy, SQLite schema, transaction/change/verification surfaces, and T012 semantic tables, with producer identity retained only as provenance.
+
+The executable TypeScript bootstrap is a convenience validator, not a source of stronger authority. REQ-TEST-008 is qualified by a separately implemented test-only harness that interprets generated artifacts, independently plans paths/collisions, writes ordinary deterministic output/transaction/verification/semantic rows through raw SQLite, exports the portable database image, and never invokes production archive transaction/path/collision/ledger/semantic writer functions. Production readers then reload and recognize that state normally. T013 does not implement the later renderer/verifier, integrity logging, final writer lease, or provider acquisition tasks.

@@ -12,6 +12,10 @@ import {
 import { HUMAN_DOCUMENTS } from "./human-documents.js";
 import { METHODOLOGY_ADAPTATIONS } from "./methodology.js";
 import { SOURCE_REGISTER_ENTRIES } from "./source-register.js";
+import {
+  EXTERNAL_HARNESS_PROTOCOL,
+  EXTERNAL_HARNESS_PROTOCOL_JSON_SCHEMA,
+} from "./external-harness-protocol.js";
 
 function json(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
@@ -56,6 +60,12 @@ function buildMachineArtifacts(): readonly ArchiveSystemArtifact[] {
       "application/json",
     ),
     artifact(
+      "Archive System/external-harness-protocol.json",
+      "machine-contract",
+      json(EXTERNAL_HARNESS_PROTOCOL),
+      "application/json",
+    ),
+    artifact(
       "Archive System/schemas/archive-contract.schema.json",
       "machine-schema",
       json(ARCHIVE_CONTRACT_JSON_SCHEMA),
@@ -65,6 +75,12 @@ function buildMachineArtifacts(): readonly ArchiveSystemArtifact[] {
       "Archive System/schemas/source-register.schema.json",
       "machine-schema",
       json(SOURCE_REGISTER_JSON_SCHEMA),
+      "application/json",
+    ),
+    artifact(
+      "Archive System/schemas/external-harness-protocol.schema.json",
+      "machine-schema",
+      json(EXTERNAL_HARNESS_PROTOCOL_JSON_SCHEMA),
       "application/json",
     ),
     artifact(
@@ -130,4 +146,6 @@ export {
   REQUIRED_ARCHIVE_SYSTEM_PATHS,
   SOURCE_LINEAGE,
   SOURCE_REGISTER_ENTRIES,
+  EXTERNAL_HARNESS_PROTOCOL,
+  EXTERNAL_HARNESS_PROTOCOL_JSON_SCHEMA,
 };

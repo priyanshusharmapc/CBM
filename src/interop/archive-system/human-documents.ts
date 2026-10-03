@@ -34,6 +34,8 @@ Deterministic archive facts are owned by the Backup Manager or another contract-
 - Never write R0-R4 against a different revision or source fingerprint.
 - Never mutate deterministic fields through a semantic write.
 - Treat an older semantic projection as historical, not as permission to mutate current deterministic state.
+- Reject mutation when the archive contract, schema catalog, semantic schema, or external-harness protocol version is unsupported.
+- Harness-produced accepted state uses the ordinary paths and SQLite schema; no foreign-record namespace or special import branch exists.
 - Live automated/programmatic ChatGPT acquisition is disabled unless its separate compliance gate is satisfied.
 `,
 
@@ -161,30 +163,64 @@ A newer accepted revision does not retroactively make older semantics false. It 
 
   "Archive System/Harness Read Write Protocol.md": `# Harness Read Write Protocol
 
-A fresh harness must begin from \`START HERE.md\` and the machine contract files. Prior chat context is not required.
+A fresh harness starts from the archive root only. Prior chat context, browser-private state, and producer-specific hidden metadata are not required.
 
-## Read protocol
+The language-neutral machine entrypoint is \`Archive System/external-harness-protocol.json\`. Its schema is \`Archive System/schemas/external-harness-protocol.schema.json\`.
 
-1. Parse \`archive-contract.json\`.
-2. Parse \`archive-schema.json\`.
-3. Parse \`source-register.json\` and \`source-lineage.json\`.
-4. Resolve canonical identities and relative paths from the archive/index contract.
-5. Distinguish deterministic fields from semantic-owned fields.
-6. Read semantic work state before attempting R0-R4 derivation.
+## Bootstrap protocol
+
+1. Parse \`archive-contract.json\` and refuse mutation when its version is unsupported.
+2. Parse \`archive-schema.json\` and the executable SQLite schema.
+3. Parse \`external-harness-protocol.json\` and verify every declared required artifact exists.
+4. Parse \`source-register.json\` and \`source-lineage.json\`.
+5. Open \`Index/Archive Index.sqlite\` and validate schema/contract state before write work.
+6. Read archive write-coordination state before any deterministic or semantic mutation that the protocol marks as requiring it.
+7. Resolve canonical identities, paths, accepted revisions, hashes, semantic work state, and ownership from ordinary archive files plus SQLite.
+
+Unsupported contract, schema, or harness-protocol versions fail closed for mutation. Read-only inspection may continue only when it can be performed safely without guessing semantics.
+
+## Producer-neutral operations
+
+The protocol declares validate-archive, render-deterministic, plan-path, resolve-collision, update-index, update-integrity, write-semantic, and verify-output operations. Every operation declares its owner, required artifacts/contract sections, whether it requires writer coordination/base compare-and-swap, and whether it may mutate deterministic or semantic state.
+
+Pure planning and read-only validation do not establish accepted state. Deterministic mutation uses the ordinary archive transaction. Semantic mutation uses only the guarded semantic envelope.
+
+## Deterministic producer protocol
+
+A harness acting as a deterministic producer is an equal contract-conforming participant, not a foreign import format.
+
+Before accepted mutation it must:
+
+1. verify supported contract/schema/protocol versions;
+2. establish the applicable write coordination;
+3. read the canonical SQLite base hash and current accepted Raw hash when present;
+4. stage candidate files outside accepted paths;
+5. apply deterministic comparison, path/collision, rendering, integrity, index and independent-verification rules;
+6. progress the ordinary conversation transaction through PREPARED, STAGED, VERIFIED, INDEX_STAGED, PROMOTING and COMMITTED;
+7. re-read base index/Raw state immediately before promotion and abort/reconcile on drift;
+8. write ordinary transaction, verification, change-ledger and semantic-work-cue evidence;
+9. leave the same ordinary accepted paths and SQLite rows that the browser producer would leave.
+
+The browser later recognizes a harness-produced accepted state through the ordinary schema and paths. The browser recognizes this ordinary accepted state without a foreign-record namespace, special import branch, or producer-specific authority.
+
+T052 supplies the concrete cross-tab/process lease implementation. Until that task is complete, no release claim may imply that concurrent browser/harness writers are fully coordinated merely because this protocol is present.
 
 ## Semantic write protocol
 
 1. Resolve the exact conversation identity and accepted revision.
-2. Verify the source fingerprint.
+2. Verify the source fingerprint and accepted Raw binding from deterministic state.
 3. Claim or otherwise follow the semantic work-state protocol.
-4. Write only R0-R4 and allocated semantic provenance fields.
-5. Do not mutate deterministic identity, path, hash, revision, completeness, verification, run, or collision fields.
-6. Validate schema and provenance.
-7. Re-read after write and verify the stored revision/fingerprint and semantic state.
+4. Validate the semantic envelope against \`semantic-write.schema.json\`.
+5. Write only R0-R4 and allocated semantic provenance fields.
+6. Never supply or mutate deterministic identity, path, hash, revision, completeness, verification, run, transaction, collision, or semantic-work-cue fields.
+7. Persist producer plus methodology/source/model provenance.
+8. Re-read after write and verify the stored revision, fingerprint, Raw hash binding, semantic revision and state.
 
-## Deterministic producer rule
+## Independent interoperability qualification
 
-An external deterministic producer is an equal contract-conforming participant only after it follows the same staging, comparison, generation, independent verification, transaction, path/collision, integrity, and index rules as the Backup Manager.
+T013 qualification uses a harness implementation that does not call production archive-writer, path-planner, collision-resolver, transaction-writer, or semantic-writer code. The independent harness consumes only generated archive-root contracts/schemas plus the portable SQLite format, writes ordinary contract-conforming synthetic accepted state, and then the Backup Manager read/validation paths must recognize that state without a special foreign path.
+
+Producer identity is provenance only. Contract conformance, source binding, transaction completion, and independent verification determine accepted authority.
 `,
 
   "Archive System/Incremental Safety and Revision Contract.md": `# Incremental Safety and Revision Contract

@@ -21,6 +21,12 @@ import {
   type ArchiveContractMachineView,
 } from "./model.js";
 import { SOURCE_REGISTER_ENTRIES } from "./source-register.js";
+import {
+  EXTERNAL_HARNESS_PROTOCOL,
+  EXTERNAL_HARNESS_PROTOCOL_JSON_SCHEMA,
+  EXTERNAL_HARNESS_PROTOCOL_PATH,
+  EXTERNAL_HARNESS_PROTOCOL_SCHEMA_PATH,
+} from "./external-harness-protocol.js";
 
 export const REQUIRED_ARCHIVE_SYSTEM_PATHS = [
   "Archive System/START HERE.md",
@@ -37,7 +43,9 @@ export const REQUIRED_ARCHIVE_SYSTEM_PATHS = [
   "Archive System/archive-schema.json",
   "Archive System/source-lineage.json",
   "Archive System/source-register.json",
+  EXTERNAL_HARNESS_PROTOCOL_PATH,
   "Archive System/schemas/archive-contract.schema.json",
+  EXTERNAL_HARNESS_PROTOCOL_SCHEMA_PATH,
   "Archive System/schemas/source-register.schema.json",
   "Archive System/schemas/semantic-write.schema.json",
   "Archive System/sql/archive-index-schema.sql",
@@ -185,6 +193,15 @@ export const ARCHIVE_CONTRACT = {
     deterministicFieldsWritableBySemanticProducer: false,
     postWriteReadbackRequired: true,
   },
+  externalHarness: {
+    protocolVersion: EXTERNAL_HARNESS_PROTOCOL.protocolVersion,
+    protocolPath: EXTERNAL_HARNESS_PROTOCOL_PATH,
+    protocolSchemaPath: EXTERNAL_HARNESS_PROTOCOL_SCHEMA_PATH,
+    languageNeutral: true,
+    equalContractParticipant: true,
+    specialForeignRecordBranchRequired: false,
+    independentInteroperabilityQualificationRequired: true,
+  },
   safeWrite: {
     stagingBeforePromotion: true,
     preservePriorAcceptedStateUntilCommit: true,
@@ -263,7 +280,9 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     archiveContract: "Archive System/schemas/archive-contract.schema.json",
     sourceRegister: "Archive System/schemas/source-register.schema.json",
     semanticWrite: "Archive System/schemas/semantic-write.schema.json",
+    externalHarnessProtocol: EXTERNAL_HARNESS_PROTOCOL_SCHEMA_PATH,
   },
+  externalHarnessProtocol: EXTERNAL_HARNESS_PROTOCOL_PATH,
   mutableControlPaths: {
     lock: "Archive System/locks/archive-write.lock.json",
     integrityManifest: "_integrity/archive-manifest.json",
@@ -310,6 +329,7 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
     "packaging",
     "sqliteIndex",
     "semantic",
+    "externalHarness",
     "safeWrite",
     "liveAcquisition",
     "requiredRootPaths",
@@ -470,6 +490,36 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
       },
       additionalProperties: false,
     },
+    externalHarness: {
+      type: "object",
+      required: [
+        "protocolVersion",
+        "protocolPath",
+        "protocolSchemaPath",
+        "languageNeutral",
+        "equalContractParticipant",
+        "specialForeignRecordBranchRequired",
+        "independentInteroperabilityQualificationRequired",
+      ],
+      properties: {
+        protocolVersion: {
+          const: EXTERNAL_HARNESS_PROTOCOL.protocolVersion,
+        },
+        protocolPath: {
+          const: EXTERNAL_HARNESS_PROTOCOL_PATH,
+        },
+        protocolSchemaPath: {
+          const: EXTERNAL_HARNESS_PROTOCOL_SCHEMA_PATH,
+        },
+        languageNeutral: { const: true },
+        equalContractParticipant: { const: true },
+        specialForeignRecordBranchRequired: { const: false },
+        independentInteroperabilityQualificationRequired: {
+          const: true,
+        },
+      },
+      additionalProperties: false,
+    },
     safeWrite: {
       type: "object",
       required: [
@@ -584,3 +634,5 @@ export const SEMANTIC_WRITE_JSON_SCHEMA = {
   },
   additionalProperties: false,
 } as const;
+
+export { EXTERNAL_HARNESS_PROTOCOL_JSON_SCHEMA };
