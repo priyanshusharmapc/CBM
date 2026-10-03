@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T013 and T056 complete; T014 active** |
+| Implement | **In progress, T001 through T014 and T056 complete; T015 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T014 supported archive scope and inventory reconciliation through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T014 merged checkpoint to Google Drive, then begin T015 typed normalized rich-content model. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -254,9 +254,11 @@ Validate T014 supported archive scope and inventory reconciliation through the f
 - final exact PR-head CI run `37153890381`, verify job `111293180735`, passed strict typecheck, 26 test files, 131 tests, deterministic build, and scaffold/no-network verification;
 - T013 is COMPLETE.
 
-## T014 active candidate
+## T014 evidence
 
-- branch: `impl/t014-archive-inventory`;
+- implementation branch: `impl/t014-archive-inventory`;
+- pull request: #25;
+- merged main: `ea428dbb009e7293983c3834c207b250301b37f1`;
 - primary requirements: REQ-DATA-001 through REQ-DATA-006;
 - supported conversation scan scopes are General, Projects, Starred, and Archived;
 - overlapping observations deduplicate by T003 canonical conversation identity rather than scope membership or title;
@@ -267,4 +269,5 @@ Validate T014 supported archive scope and inventory reconciliation through the f
 - ambiguous conversation/Project Source Project relationships are preserved as explicit conflicts;
 - ChatGPT Library observations are excluded with `LIBRARY_DISABLED`, and Library scope selection fails closed;
 - no provider acquisition, network behavior, filesystem mutation, SQLite schema fork, or accepted-state promotion is introduced;
-- CI validation is pending and T014 is not complete until a green PR head is merged.
+- final PR-head CI run `37154551081`, verify job `111295141944`, passed strict typecheck, 27 test files, 136 tests, deterministic build, and scaffold/no-network verification on the first CI head;
+- T014 is COMPLETE.
