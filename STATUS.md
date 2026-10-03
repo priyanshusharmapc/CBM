@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T014 and T056 complete; T015 next** |
+| Implement | **In progress, T001 through T014 and T056 complete; T015 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T014 merged checkpoint to Google Drive, then begin T015 typed normalized rich-content model. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T015 typed normalized rich-content model through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -271,3 +271,17 @@ Persist the T014 merged checkpoint to Google Drive, then begin T015 typed normal
 - no provider acquisition, network behavior, filesystem mutation, SQLite schema fork, or accepted-state promotion is introduced;
 - final PR-head CI run `37154551081`, verify job `111295141944`, passed strict typecheck, 27 test files, 136 tests, deterministic build, and scaffold/no-network verification on the first CI head;
 - T014 is COMPLETE.
+
+## T015 active candidate
+
+- branch: `impl/t015-normalized-content`;
+- primary requirements: REQ-DATA-007 through REQ-DATA-010 and REQ-INGEST-005 through REQ-INGEST-006;
+- typed message blocks cover text, code, execution output, files, images, audio/transcription, video/realtime references, citations, search/source groups, tools, artifacts, Deep Research, provider-exposed reasoning summaries, and explicit unknown content;
+- provider-exposed non-message Canvas/Text Docs/artifacts remain explicit conversation-level objects rather than synthetic messages or flattened text;
+- unresolved citations require diagnostics and never receive fabricated destinations;
+- unknown roles and asset categories preserve exact source values as `other`, while unknown blocks/non-message objects retain raw JSON;
+- undeclared runtime block types, malformed known normalized shapes, cyclic/non-JSON evidence, and hidden/private chain-of-thought fail conservatively;
+- source extras remain JSON-compatible raw evidence beside typed normalized fields;
+- Archive System machine/human contracts publish the same normalized-content boundary;
+- no provider acquisition, renderer, transaction promotion, or hidden-reasoning extraction is introduced;
+- CI validation is pending and T015 is not complete until a green PR head is merged.

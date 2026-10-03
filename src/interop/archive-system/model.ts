@@ -96,6 +96,34 @@ export interface ArchiveContractMachineView {
     readonly libraryEnabled: false;
     readonly disabledScopeHandling: "exclude-and-report";
   };
+  readonly normalizedContent: {
+    readonly canonicalFilename: "Normalized Conversation.json";
+    readonly implementationTask: "T015";
+    readonly blockKinds: readonly [
+      "text",
+      "code",
+      "execution-output",
+      "file-attachment",
+      "image",
+      "audio-transcription",
+      "video-realtime-media-reference",
+      "citation-reference",
+      "search-source-group",
+      "tool-call",
+      "tool-result",
+      "artifact",
+      "deep-research",
+      "reasoning-summary",
+      "unknown",
+    ];
+    readonly nonMessageObjectsExplicit: true;
+    readonly unresolvedCitationDiagnosticRequired: true;
+    readonly unknownProviderContentPolicy:
+      "preserve-raw-or-fail-conservatively";
+    readonly sourceExtrasPreserved: true;
+    readonly privateChainOfThoughtTargeted: false;
+    readonly providerExposedReasoningSummaryAllowed: true;
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;

@@ -507,6 +507,84 @@ describe("T002 self-describing Archive System", () => {
     expect(parsed.inventory).toEqual(ARCHIVE_CONTRACT.inventory);
   });
 
+  it("publishes T015 normalized rich-content and fail-safe unknown-content rules", () => {
+    expect(ARCHIVE_CONTRACT.normalizedContent).toEqual({
+      canonicalFilename: "Normalized Conversation.json",
+      implementationTask: "T015",
+      blockKinds: [
+        "text",
+        "code",
+        "execution-output",
+        "file-attachment",
+        "image",
+        "audio-transcription",
+        "video-realtime-media-reference",
+        "citation-reference",
+        "search-source-group",
+        "tool-call",
+        "tool-result",
+        "artifact",
+        "deep-research",
+        "reasoning-summary",
+        "unknown",
+      ],
+      nonMessageObjectsExplicit: true,
+      unresolvedCitationDiagnosticRequired: true,
+      unknownProviderContentPolicy:
+        "preserve-raw-or-fail-conservatively",
+      sourceExtrasPreserved: true,
+      privateChainOfThoughtTargeted: false,
+      providerExposedReasoningSummaryAllowed: true,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const schemaCatalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "Normalized Conversation.json",
+    );
+    expect(human?.content).toContain(
+      "non-message objects remain explicit",
+    );
+    expect(human?.content).toContain(
+      "never fabricates a destination",
+    );
+    expect(human?.content).toContain(
+      "Hidden/private chain-of-thought is not",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      normalizedContent?: typeof ARCHIVE_CONTRACT.normalizedContent;
+    };
+    expect(parsed.normalizedContent).toEqual(
+      ARCHIVE_CONTRACT.normalizedContent,
+    );
+
+    const catalog = JSON.parse(
+      schemaCatalog?.content ?? "{}",
+    ) as {
+      normalizedContent?: {
+        implementationTask?: string;
+        hiddenPrivateChainOfThoughtTargeted?: boolean;
+      };
+    };
+    expect(catalog.normalizedContent).toMatchObject({
+      implementationTask: "T015",
+      hiddenPrivateChainOfThoughtTargeted: false,
+    });
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

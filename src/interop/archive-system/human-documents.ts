@@ -71,6 +71,22 @@ The inventory projection reports active, starred, and archived observations inde
 
 ChatGPT Library is disabled in the current contract. Library observations are excluded and reported as LIBRARY_DISABLED; they never enter the supported conversation/project/source/attachment inventory unless a future explicit requirements decision changes the contract.
 
+## Normalized rich-content model
+
+\`Normalized Conversation.json\` is the canonical deterministic rich-content projection of accepted provider-exposed source data. It does not replace Raw evidence.
+
+Normalized message content uses explicit typed blocks for text, code, execution output, file attachments, images, audio/transcription, video or realtime-media references, citations/references, search/source groups, tool calls/results, Canvas/Text Docs/artifacts, Deep Research content, provider-exposed reasoning summaries, and explicit unknown provider content.
+
+Provider-exposed Canvas/Text Docs/artifacts and other non-message objects remain explicit conversation-level non-message objects. They are not silently flattened into message text.
+
+Citations preserve provider-exposed title, URL, and source identity. A reference with neither URL nor source identity must retain an unresolved-reference diagnostic; the normalizer never fabricates a destination.
+
+Unknown/future provider content, roles, asset categories, fields, and non-message object types are preserved as explicit raw/unknown/other evidence when safely representable. Unsupported or non-JSON/cyclic evidence fails conservatively instead of being recursively treated as understood semantics or silently discarded.
+
+Provider-exposed reasoning summaries/metadata may be preserved as typed blocks. Hidden/private chain-of-thought is not an acquisition, extraction, normalization, rendering, or verification target.
+
+Source extras remain JSON-compatible raw evidence alongside typed normalized fields so later provider additions can survive without being promoted into guessed semantics.
+
 ## Path planning
 
 General conversations live under \`General/<Conversation Title>/\`. Project conversations live under \`Projects/<Project Name>/Conversations/<Conversation Title>/\`. Project-level files use \`Project Attachments/\` and \`Project Sources/\`.

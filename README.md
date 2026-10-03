@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T014, and T056 are complete and validated. T015 typed normalized rich-content model is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T014, and T056 are complete and validated. T015 typed normalized rich-content model is the active implementation slice.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -70,7 +70,7 @@ Completed Tasks and Analyze:
 - T012: COMPLETE and validated through GitHub Actions, PR #20, merged main `fb462bfe404a290833f1f0ea8cc04c2144292c77`
 - T013: COMPLETE and validated through GitHub Actions, PR #22, merged main `229f766900c5e1a5b979e2c3603c6622b0054ad9`
 - T014: COMPLETE and validated through GitHub Actions, PR #25, merged main `ea428dbb009e7293983c3834c207b250301b37f1`
-- Primary next task: T015 typed normalized rich-content model
+- T015: active implementation slice on `impl/t015-normalized-content`, pending PR validation
 - Also dependency-ready: T020, T027, T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
@@ -110,6 +110,7 @@ Present now:
 - T012 implements revision/fingerprint-bound semantic work slots, guarded R0-R4 writes, provenance, historical semantics, deterministic lag projection, and failed/blocked work state without allowing semantic producers to mutate deterministic archive authority.
 - T013 publishes a language-neutral external-harness protocol for validate/render/path/collision/index/integrity/semantic/verification operations, enforces producer-neutral ownership rules, and independently qualifies ordinary-schema harness output recognition.
 - T014 reconciles supported General/Projects/Starred/Archived inventory by canonical identity, preserves Project metadata/Sources and T009 logical attachments, reports ambiguous Project relationships, and excludes disabled Library observations.
+- T015 active candidate defines typed rich-content blocks, explicit non-message objects, citation diagnostics, raw unknown/future preservation, provider-exposed reasoning-summary handling, and fail-closed hidden/private chain-of-thought/readback behavior.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -172,7 +173,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T014, plus T056, are complete. Continue with T015 as the next dependency-valid task in the implementation roadmap. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T014, plus T056, are complete. T015 is the active implementation slice and remains incomplete until the final PR head passes the established validation gate. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

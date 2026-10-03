@@ -261,3 +261,26 @@ Primary stable requirements:
 - REQ-DATA-006
 
 Validation evidence: GitHub PR #25, merged main `ea428dbb009e7293983c3834c207b250301b37f1`. Final PR-head CI run `37154551081`, verify job `111295141944`, passed strict typecheck, 27 test files, 136 tests, deterministic build, and scaffold/no-network verification on the first CI head. Synthetic General/Projects/Starred/Archived observations deduplicate by canonical identity across overlapping scopes; Project metadata, Project Sources and T009 logical attachments remain represented; same-title/different-ID conversations stay distinct; ambiguous Project relationships are reported instead of guessed; Library observations are excluded and explicit Library scope selection fails closed.
+
+### T015
+
+Implementation paths:
+
+- `src/domain/normalized-content.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/normalized-content.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0016-typed-normalized-rich-content.md`
+
+Primary stable requirements:
+
+- REQ-DATA-007
+- REQ-DATA-008
+- REQ-DATA-009
+- REQ-DATA-010
+- REQ-INGEST-005
+- REQ-INGEST-006
+
+Validation target: every supported rich-content family normalizes and round-trips; provider-exposed non-message objects remain explicit; unresolved citations retain diagnostics without fabricated destinations; unknown roles/categories/content preserve exact source evidence as other/raw unknown or fail conservatively; malformed known normalized shapes fail on readback; provider-exposed reasoning summaries are allowed while hidden/private chain-of-thought is rejected and never targeted. PR/CI identifiers are recorded after the final head is green.
