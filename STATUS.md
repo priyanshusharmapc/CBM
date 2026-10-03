@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T017 and T056 complete; T018 active** |
+| Implement | **In progress, T001 through T018 and T056 complete; T019 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T018 deterministic incremental comparison and anti-downgrade through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T018 merged checkpoint to Google Drive, then begin T019 pagination progress and termination proofs. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -332,9 +332,11 @@ Validate T018 deterministic incremental comparison and anti-downgrade through th
 - final repaired PR-head CI run `37158853061`, verify job `111307835362`, passed strict typecheck, 30 test files, 166 tests, deterministic build, and scaffold/no-network verification;
 - T017 is COMPLETE.
 
-## T018 active candidate
+## T018 evidence
 
-- branch: `impl/t018-deterministic-comparison`;
+- implementation branch: `impl/t018-deterministic-comparison`;
+- pull request: #33;
+- merged main: `63f235249c4ac6e9d7a5099565b1280a356d3664`;
 - primary requirements: REQ-ARCH-007, REQ-ARCH-008, REQ-INGEST-004, REQ-INGEST-009, REQ-INGEST-010;
 - classes: identical, strict-continuation, safe-enrichment, valid-repair, stale-truncated, wrong-identity, divergent, uncertain;
 - only strict-continuation, safe-enrichment, and valid-repair are replacement-eligible; identical is a no-revision skip;
@@ -344,4 +346,6 @@ Validate T018 deterministic incremental comparison and anti-downgrade through th
 - remote disappearance preserves local accepted data and never implies deletion;
 - result emits increment/repair/skip/reject intent for T006/T007 but never mutates accepted state directly;
 - LLM semantic judgment is explicitly excluded;
-- CI validation is pending and T018 is not complete until a green PR head is merged.
+- preserved failed CI run `37159559679`, verify job `111309973192`, exposed exact-optional/JSON-safe typing defects in the synthetic comparison fixture;
+- final repaired PR-head CI run `37159597974`, verify job `111310093622`, passed strict typecheck, 31 test files, 179 tests, deterministic build, and scaffold/no-network verification;
+- T018 is COMPLETE.
