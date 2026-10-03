@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T018 and T056 complete; T019 active** |
+| Implement | **In progress, T001 through T019 and T056 complete; T020 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T019 pagination progress and termination proofs through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T019 merged checkpoint to Google Drive, then begin T020 durable HTTP-500 and problem registry. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -350,9 +350,11 @@ Validate T019 pagination progress and termination proofs through the full PR/CI 
 - final repaired PR-head CI run `37159597974`, verify job `111310093622`, passed strict typecheck, 31 test files, 179 tests, deterministic build, and scaffold/no-network verification;
 - T018 is COMPLETE.
 
-## T019 active candidate
+## T019 evidence
 
-- branch: `impl/t019-pagination-proof`;
+- implementation branch: `impl/t019-pagination-proof`;
+- pull request: #35;
+- merged main: `6979ab340d7571ed0879baa906adc892a07dbfa3`;
 - primary requirement: REQ-INGEST-007;
 - every chain tracks pages, bytes, observed items and newly discovered logical items;
 - request-cursor continuity is checked page by page and raw opaque cursor values are not required in persisted proof;
@@ -361,4 +363,5 @@ Validate T019 pagination progress and termination proofs through the full PR/CI 
 - an empty terminal page is valid positive exhaustion evidence;
 - T017 can consume the proof for structured-complete termination and T018 continues to reject incomplete discovery for replacement;
 - no provider acquisition or network behavior is introduced;
-- CI validation is pending and T019 is not complete until a green PR head is merged.
+- final PR-head CI run `37161780526`, verify job `111316540953`, passed strict typecheck, 32 test files, 192 tests, deterministic build, and scaffold/no-network verification on the first CI head;
+- T019 is COMPLETE.

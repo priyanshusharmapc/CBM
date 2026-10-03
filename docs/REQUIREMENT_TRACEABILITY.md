@@ -364,4 +364,4 @@ Primary stable requirement:
 
 - REQ-INGEST-007
 
-Validation target: normal pagination reaches COMPLETE only after explicit terminal exhaustion; empty terminal pages are valid; repeated/opaque cursor cycles, request-chain mismatch, logical non-progress, malformed pages, page/byte-bound exhaustion, uncertain upstream ending and aborts all produce INCOMPLETE; post-termination mutation is rejected; invalid bounds fail before acquisition. PR/CI identifiers are recorded after the final head is green.
+Validation evidence: GitHub PR #35, merged main `6979ab340d7571ed0879baa906adc892a07dbfa3`. Final PR-head CI run `37161780526`, verify job `111316540953`, passed strict typecheck, 32 test files, 192 tests, deterministic build, and scaffold/no-network verification on the first CI head. Normal pagination reaches COMPLETE only after explicit terminal exhaustion; empty terminal pages are valid; repeated/opaque cursor cycles, request-chain mismatch, logical non-progress, malformed pages, page/byte-bound exhaustion, uncertain upstream ending and aborts all produce INCOMPLETE; post-termination mutation is rejected; invalid bounds fail before acquisition.
