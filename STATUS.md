@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T020 and T056 complete; T021 active** |
+| Implement | **In progress, T001 through T021 and T056 complete; T057 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T021 Full Export / Incremental Sync / Current Thread / Recovery orchestration through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T021 merged checkpoint to Google Drive, then begin T057 bounded off-main-thread processing worker layer. T022 remains blocked until T057 completes. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -383,9 +383,11 @@ Validate T021 Full Export / Incremental Sync / Current Thread / Recovery orchest
 - final PR-head CI run `37162399220`, verify job `111318359368`, passed strict typecheck, 33 test files, 198 tests, deterministic build, and scaffold/no-network verification on the first CI head;
 - T020 is COMPLETE.
 
-## T021 active candidate
+## T021 evidence
 
-- branch: `impl/t021-workflow-orchestration`;
+- implementation branch: `impl/t021-workflow-orchestration`;
+- pull request: #39;
+- merged main: `cdfcf2518b6f3a0faf1815c580425062b1372066`;
 - primary requirements: REQ-PROD-001 through REQ-PROD-004;
 - public modes are Full Export, Incremental Sync, Current Thread, and Recovery;
 - all four modes normalize into one `CanonicalArchiveObjectEnginePort.processConversation()` boundary;
@@ -398,4 +400,6 @@ Validate T021 Full Export / Incremental Sync / Current Thread / Recovery orchest
 - per-object engine failure does not stop later independent objects and cannot roll back earlier commits;
 - orchestration reports counts but explicitly cannot declare final completion before T030;
 - no provider request adapter or live acquisition is introduced;
-- CI validation is pending and T021 is not complete until a green PR head is merged.
+- final PR-head CI run `37162949849`, verify job `111319993382`, passed strict typecheck, 34 test files, 208 tests, deterministic build, and scaffold/no-network verification on the first CI head;
+- T021 is COMPLETE;
+- T057 is next because T022 has dependencies T021 + T057.
