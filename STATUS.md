@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T015 and T056 complete; T016 next** |
+| Implement | **In progress, T001 through T015 and T056 complete; T016 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T015 merged checkpoint to Google Drive, then begin T016 official OpenAI export ingestion. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate the fully documented T016 official OpenAI export ingestion branch through the PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -290,3 +290,19 @@ Persist the T015 merged checkpoint to Google Drive, then begin T016 official Ope
 - preserved failed CI run `37155830517`, verify job `111298896397`, exposed strict TypeScript SHA readback narrowing;
 - final repaired PR-head CI run `37155869616`, verify job `111299005597`, passed strict typecheck, 28 test files, 147 tests, deterministic build, and scaffold/no-network verification;
 - T015 is COMPLETE.
+
+## T016 active candidate
+
+- branch: `impl/t016-official-export`;
+- primary requirements: REQ-INGEST-001 and REQ-TEST-012;
+- accepts only user-supplied ZIP, extracted-folder, or direct conversation JSON sources;
+- supports `conversations.json` plus numbered conversation JSON shards;
+- ZIP enumeration/extraction uses pinned zip.js random access with strict filename/ambiguity, CRC and overlapping-entry checks rather than eager full-archive extraction;
+- source ZIPs are SHA-256 fingerprinted in bounded Blob chunks; extracted folders use deterministic path/size/per-entry-hash manifest fingerprinting;
+- all message-bearing mapping branches are normalized, not only `current_node`;
+- unknown source fields/content remain Raw/T015 unknown evidence rather than guessed semantics;
+- related export files remain a lazy asset catalog and missing/ambiguous asset pointers become diagnostics without network fetches;
+- all producers converge on one `CanonicalIngestionCandidate` identity/Raw/Normalized/hash/verifier boundary;
+- source-neutral convergence excludes producer-specific Raw/provenance evidence but requires identity, Normalized deterministic output and asset relationships to agree;
+- formal source trust/completeness classification remains T017 and deterministic acceptance/anti-downgrade remains T018;
+- first core-code CI head `37157683133` / verify job `111304409105` passed strict typecheck, 29 test files, 155 tests, deterministic build, and scaffold/no-network verification; final documented-head CI is still required.

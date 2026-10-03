@@ -124,6 +124,30 @@ export interface ArchiveContractMachineView {
     readonly privateChainOfThoughtTargeted: false;
     readonly providerExposedReasoningSummaryAllowed: true;
   };
+  readonly officialExportIngestion: {
+    readonly implementationTask: "T016";
+    readonly acceptedInputKinds: readonly [
+      "zip",
+      "extracted-folder",
+      "conversations-json",
+    ];
+    readonly conversationJsonKinds: readonly [
+      "conversations.json",
+      "numbered-conversation-json",
+    ];
+    readonly boundedEntryReadingRequired: true;
+    readonly zipRandomAccessRequired: true;
+    readonly inputFingerprintSha256Required: true;
+    readonly fullMappingBranchesPreserved: true;
+    readonly unknownSourceEvidencePreserved: true;
+    readonly relatedAssetCatalogPreserved: true;
+    readonly eagerFullArchiveExtractionAllowed: false;
+    readonly providerNetworkRequestsAllowed: false;
+    readonly sourceNeutralCandidateRequired: true;
+    readonly sameCanonicalVerifierBoundaryRequired: true;
+    readonly formalTrustClassificationOwner: "T017";
+    readonly deterministicAcceptanceDecisionOwner: "T018";
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;

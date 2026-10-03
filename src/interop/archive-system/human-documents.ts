@@ -87,6 +87,22 @@ Provider-exposed reasoning summaries/metadata may be preserved as typed blocks. 
 
 Source extras remain JSON-compatible raw evidence alongside typed normalized fields so later provider additions can survive without being promoted into guessed semantics.
 
+## Official OpenAI export ingestion
+
+T016 accepts only user-supplied export material: a ZIP, an already extracted folder, or directly supplied conversation JSON. The adapter performs no provider network request and does not invoke live ChatGPT acquisition.
+
+The conversation source may be \`conversations.json\` or numbered conversation JSON shards. Shards are processed one at a time under configured byte/count bounds. ZIP input is read through random-access zip.js entry access with strict filename/ambiguity/integrity checks; the adapter does not eagerly extract the full archive into memory.
+
+The supplied input is fingerprinted with SHA-256. ZIP blobs are hashed incrementally in bounded chunks. Extracted folders use a deterministic manifest fingerprint over sorted entry paths, byte sizes and per-entry SHA-256 values.
+
+Every official-export conversation must expose a non-empty source/canonical conversation ID. Mapping trees preserve all reachable and orphaned message-bearing nodes in deterministic graph order rather than keeping only the current branch. Provider message roles and T015 typed rich content are normalized without changing canonical identity. Unknown top-level/source content remains raw evidence rather than being silently discarded or guessed.
+
+Related export files remain a lazy asset catalog. Provider asset pointers resolve to matching export entries when deterministic; missing or ambiguous matches produce diagnostics instead of network fetches or invented locations.
+
+T016 emits the same source-neutral canonical ingestion candidate used by other accepted producers. Raw provider evidence and producer provenance may differ by source, but canonical identity, normalized deterministic content, asset relationships and verifier semantics share one boundary. The T016 verifier checks identity binding, Raw and Normalized hashes, and Normalized JSON readback before later acceptance work can rely on the candidate.
+
+T016 does not assign the formal structured-complete/partial/manual/DOM/unknown trust classes. T017 owns that classification and the rule that partial or recovery inputs cannot claim clean verified-complete status. T018 separately owns deterministic candidate acceptance, anti-downgrade and replacement decisions.
+
 ## Path planning
 
 General conversations live under \`General/<Conversation Title>/\`. Project conversations live under \`Projects/<Project Name>/Conversations/<Conversation Title>/\`. Project-level files use \`Project Attachments/\` and \`Project Sources/\`.

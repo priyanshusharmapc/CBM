@@ -1,0 +1,1661 @@
+import {
+  BlobReader,
+  Uint8ArrayWriter,
+  ZipReader,
+} from "@zip.js/zip.js";
+
+import {
+  cloneNormalizedJson,
+  normalizeProviderExposedConversation,
+  type NormalizedJsonObject,
+  type NormalizedJsonValue,
+  type ProviderExposedContentBlock,
+  type ProviderExposedMessageInput,
+  type ProviderExposedNonMessageObjectInput,
+} from "../domain/normalized-content.js";
+import {
+  createCanonicalIngestionCandidate,
+  type CanonicalIngestionAssetReference,
+  type CanonicalIngestionCandidate,
+  type CanonicalIngestionDiagnostic,
+} from "./canonical-candidate.js";
+import {
+  sha256Blob,
+  sha256Bytes,
+  sha256Text,
+} from "../shared/sha256.js";
+
+const DEFAULT_MAX_CONVERSATION_JSON_BYTES =
+  256 * 1024 * 1024;
+const DEFAULT_MAX_CONVERSATION_SHARDS = 1024;
+const DEFAULT_MAX_CONVERSATIONS = 1_000_000;
+const DEFAULT_MAX_ENTRY_COUNT = 250_000;
+
+export type OfficialExportSourceKind =
+  | "zip"
+  | "extracted-folder"
+  | "conversations-json";
+
+export interface OfficialExportEntryDescriptor {
+  readonly path: string;
+  readonly uncompressedSize: number | null;
+  readonly compressedSize: number | null;
+}
+
+export interface OfficialExportSource {
+  readonly kind: OfficialExportSourceKind;
+  readonly sourceRef: string;
+  sourceSha256(): Promise<string>;
+  listEntries(): Promise<
+    readonly OfficialExportEntryDescriptor[]
+  >;
+  readEntryBytes(
+    path: string,
+    maxBytes: number,
+  ): Promise<Uint8Array>;
+  close(): Promise<void>;
+}
+
+export interface OfficialExportIngestOptions {
+  readonly maxConversationJsonBytes?: number;
+  readonly maxConversationShards?: number;
+  readonly maxConversations?: number;
+  readonly maxEntryCount?: number;
+}
+
+export interface OfficialExportAssetCatalogEntry {
+  readonly path: string;
+  readonly uncompressedSize: number | null;
+  readonly compressedSize: number | null;
+}
+
+export interface OfficialExportIngestionResult {
+  readonly sourceKind: OfficialExportSourceKind;
+  readonly sourceRef: string;
+  readonly sourceSha256: string;
+  readonly conversationShardPaths: readonly string[];
+  readonly candidates:
+    readonly CanonicalIngestionCandidate[];
+  readonly assetCatalog:
+    readonly OfficialExportAssetCatalogEntry[];
+  readonly diagnostics:
+    readonly CanonicalIngestionDiagnostic[];
+}
+
+export class OfficialExportIngestError extends Error {
+  readonly code:
+    | "INVALID_SOURCE_PATH"
+    | "SOURCE_CLOSED"
+    | "ENTRY_NOT_FOUND"
+    | "ENTRY_TOO_LARGE"
+    | "TOO_MANY_ENTRIES"
+    | "CONVERSATIONS_JSON_NOT_FOUND"
+    | "TOO_MANY_CONVERSATION_SHARDS"
+    | "INVALID_CONVERSATIONS_JSON"
+    | "TOO_MANY_CONVERSATIONS"
+    | "INVALID_CONVERSATION"
+    | "DUPLICATE_CONVERSATION_ID"
+    | "ZIP_READ_FAILED";
+
+  constructor(
+    code: OfficialExportIngestError["code"],
+    message: string,
+  ) {
+    super(message);
+    this.name = "OfficialExportIngestError";
+    this.code = code;
+  }
+}
+
+function nonEmpty(value: string, label: string): string {
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0
+  ) {
+    throw new OfficialExportIngestError(
+      "INVALID_CONVERSATION",
+      label + " must be non-empty",
+    );
+  }
+  return value;
+}
+
+function assertLimit(
+  value: number,
+  minimum: number,
+  label: string,
+): number {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < minimum
+  ) {
+    throw new TypeError(
+      label +
+        " must be a safe integer >= " +
+        String(minimum),
+    );
+  }
+  return value;
+}
+
+function isRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+function normalizeSourcePath(path: string): string {
+  if (typeof path !== "string") {
+    throw new OfficialExportIngestError(
+      "INVALID_SOURCE_PATH",
+      "export entry path must be a string",
+    );
+  }
+  const normalized = path.replace(/\\/g, "/");
+  const parts = normalized.split("/");
+  if (
+    normalized.length === 0 ||
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:\//.test(normalized) ||
+    parts.some(
+      (part) =>
+        part.length === 0 ||
+        part === "." ||
+        part === ".." ||
+        part.includes("\u0000"),
+    )
+  ) {
+    throw new OfficialExportIngestError(
+      "INVALID_SOURCE_PATH",
+      "unsafe export entry path: " + path,
+    );
+  }
+  return normalized;
+}
+
+function basename(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash < 0 ? path : path.slice(slash + 1);
+}
+
+function asJsonValue(value: unknown): NormalizedJsonValue {
+  return cloneNormalizedJson(value);
+}
+
+function asJsonObject(
+  value: Record<string, unknown>,
+): NormalizedJsonObject {
+  const cloned = cloneNormalizedJson(value);
+  if (
+    cloned === null ||
+    Array.isArray(cloned) ||
+    typeof cloned !== "object"
+  ) {
+    throw new OfficialExportIngestError(
+      "INVALID_CONVERSATION",
+      "expected JSON object",
+    );
+  }
+  return cloned as NormalizedJsonObject;
+}
+
+function optionalString(value: unknown): string | null {
+  return typeof value === "string" &&
+    value.trim().length > 0
+    ? value
+    : null;
+}
+
+function optionalNumber(value: unknown): number | null {
+  return typeof value === "number" &&
+    Number.isFinite(value)
+    ? value
+    : null;
+}
+
+function epochSecondsToIso(
+  value: unknown,
+): string | null {
+  const seconds = optionalNumber(value);
+  if (seconds === null) {
+    return null;
+  }
+  const milliseconds = seconds * 1000;
+  if (!Number.isFinite(milliseconds)) {
+    return null;
+  }
+  const date = new Date(milliseconds);
+  return Number.isNaN(date.getTime())
+    ? null
+    : date.toISOString();
+}
+
+function conversationShardName(
+  path: string,
+): boolean {
+  const name = basename(path);
+  return /^conversations(?:[-_]\d+(?:[-_][A-Za-z0-9.-]+)?)?\.json$/i.test(
+    name,
+  );
+}
+
+function sortShardPaths(
+  paths: readonly string[],
+): readonly string[] {
+  return Object.freeze(
+    [...paths].sort((left, right) => {
+      const leftName = basename(left).toLowerCase();
+      const rightName = basename(right).toLowerCase();
+      if (leftName === "conversations.json") {
+        return rightName === "conversations.json"
+          ? left.localeCompare(right)
+          : -1;
+      }
+      if (rightName === "conversations.json") {
+        return 1;
+      }
+      return left.localeCompare(right, undefined, {
+        numeric: true,
+      });
+    }),
+  );
+}
+
+function isLikelyMetadataFile(path: string): boolean {
+  const name = basename(path).toLowerCase();
+  return (
+    conversationShardName(path) ||
+    name === "user.json" ||
+    name === "chatgpt-models.json" ||
+    name === "message_feedback.json" ||
+    name === "model_comparisons.json" ||
+    name === "shared_conversations.json" ||
+    name === "group_chats.json" ||
+    name === "export.html"
+  );
+}
+
+function bytesOf(value: string | Uint8Array): Uint8Array {
+  return typeof value === "string"
+    ? new TextEncoder().encode(value)
+    : value.slice();
+}
+
+function manifestFingerprint(
+  entries: readonly {
+    readonly path: string;
+    readonly bytes: Uint8Array;
+  }[],
+): string {
+  const lines = [...entries]
+    .sort((left, right) =>
+      left.path.localeCompare(right.path),
+    )
+    .map(
+      (entry) =>
+        entry.path +
+        "\u0000" +
+        String(entry.bytes.byteLength) +
+        "\u0000" +
+        sha256Bytes(entry.bytes) +
+        "\n",
+    )
+    .join("");
+  return sha256Text(lines);
+}
+
+export function createOfficialExportFileMapSource(
+  entries: Readonly<
+    Record<string, string | Uint8Array>
+  >,
+  options: {
+    readonly kind?:
+      | "extracted-folder"
+      | "conversations-json";
+    readonly sourceRef?: string;
+  } = {},
+): OfficialExportSource {
+  const normalizedEntries = new Map<
+    string,
+    Uint8Array
+  >();
+  for (const [path, data] of Object.entries(entries)) {
+    const normalized = normalizeSourcePath(path);
+    if (normalizedEntries.has(normalized)) {
+      throw new OfficialExportIngestError(
+        "INVALID_SOURCE_PATH",
+        "duplicate export entry path: " + normalized,
+      );
+    }
+    normalizedEntries.set(normalized, bytesOf(data));
+  }
+
+  const sourceKind =
+    options.kind ??
+    (normalizedEntries.size === 1 &&
+    normalizedEntries.has("conversations.json")
+      ? "conversations-json"
+      : "extracted-folder");
+  const sourceRef =
+    options.sourceRef ??
+    (sourceKind === "conversations-json"
+      ? "conversations.json"
+      : "user-selected-export-folder");
+
+  let closed = false;
+
+  function assertOpen(): void {
+    if (closed) {
+      throw new OfficialExportIngestError(
+        "SOURCE_CLOSED",
+        "official export source is closed",
+      );
+    }
+  }
+
+  return Object.freeze({
+    kind: sourceKind,
+    sourceRef,
+    async sourceSha256() {
+      assertOpen();
+      const records = Array.from(
+        normalizedEntries,
+        ([path, bytes]) => ({ path, bytes }),
+      );
+      if (
+        sourceKind === "conversations-json" &&
+        records.length === 1
+      ) {
+        return sha256Bytes(records[0]?.bytes ?? new Uint8Array());
+      }
+      return manifestFingerprint(records);
+    },
+    async listEntries() {
+      assertOpen();
+      return Object.freeze(
+        Array.from(normalizedEntries, ([path, bytes]) =>
+          Object.freeze({
+            path,
+            uncompressedSize: bytes.byteLength,
+            compressedSize: null,
+          }),
+        ).sort((left, right) =>
+          left.path.localeCompare(right.path),
+        ),
+      );
+    },
+    async readEntryBytes(
+      path: string,
+      maxBytes: number,
+    ) {
+      assertOpen();
+      assertLimit(maxBytes, 0, "maxBytes");
+      const normalized = normalizeSourcePath(path);
+      const bytes = normalizedEntries.get(normalized);
+      if (bytes === undefined) {
+        throw new OfficialExportIngestError(
+          "ENTRY_NOT_FOUND",
+          "export entry not found: " + normalized,
+        );
+      }
+      if (bytes.byteLength > maxBytes) {
+        throw new OfficialExportIngestError(
+          "ENTRY_TOO_LARGE",
+          "export entry exceeds byte limit: " + normalized,
+        );
+      }
+      return bytes.slice();
+    },
+    async close() {
+      closed = true;
+    },
+  });
+}
+
+export async function createOfficialExportZipSource(
+  blob: Blob,
+  sourceRef = "user-selected-chatgpt-export.zip",
+): Promise<OfficialExportSource> {
+  if (!(blob instanceof Blob)) {
+    throw new TypeError("blob must be a Blob");
+  }
+
+  const reader = new ZipReader(
+    new BlobReader(blob),
+    {
+      checkAmbiguity: true,
+      filenameValidation: "strict",
+    },
+  );
+
+  let zipEntries;
+  try {
+    zipEntries = await reader.getEntries({
+      checkAmbiguity: true,
+      filenameValidation: "strict",
+    });
+  } catch (error) {
+    await reader.close().catch(() => undefined);
+    throw new OfficialExportIngestError(
+      "ZIP_READ_FAILED",
+      "unable to enumerate official export ZIP: " +
+        String(error),
+    );
+  }
+
+  const byPath = new Map<
+    string,
+    {
+      readonly descriptor: OfficialExportEntryDescriptor;
+      readonly read: (maxBytes: number) => Promise<Uint8Array>;
+    }
+  >();
+
+  for (const entry of zipEntries) {
+    if (entry.directory || !("getData" in entry)) {
+      continue;
+    }
+
+    const path = normalizeSourcePath(entry.filename);
+    if (byPath.has(path)) {
+      await reader.close();
+      throw new OfficialExportIngestError(
+        "ZIP_READ_FAILED",
+        "duplicate ZIP entry path: " + path,
+      );
+    }
+
+    const uncompressedSize =
+      typeof entry.uncompressedSize === "number"
+        ? entry.uncompressedSize
+        : null;
+    const compressedSize =
+      typeof entry.compressedSize === "number"
+        ? entry.compressedSize
+        : null;
+
+    byPath.set(
+      path,
+      Object.freeze({
+        descriptor: Object.freeze({
+          path,
+          uncompressedSize,
+          compressedSize,
+        }),
+        async read(maxBytes: number) {
+          assertLimit(maxBytes, 0, "maxBytes");
+          if (
+            uncompressedSize !== null &&
+            uncompressedSize > maxBytes
+          ) {
+            throw new OfficialExportIngestError(
+              "ENTRY_TOO_LARGE",
+              "ZIP entry exceeds byte limit before extraction: " +
+                path,
+            );
+          }
+
+          const bytes = await entry.getData(
+            new Uint8ArrayWriter(),
+            {
+              checkCrc32: true,
+              checkOverlappingEntry: true,
+            },
+          );
+          if (bytes.byteLength > maxBytes) {
+            throw new OfficialExportIngestError(
+              "ENTRY_TOO_LARGE",
+              "ZIP entry exceeds byte limit after extraction: " +
+                path,
+            );
+          }
+          return bytes;
+        },
+      }),
+    );
+  }
+
+  let closed = false;
+  let sourceHash: string | null = null;
+
+  function assertOpen(): void {
+    if (closed) {
+      throw new OfficialExportIngestError(
+        "SOURCE_CLOSED",
+        "official export ZIP source is closed",
+      );
+    }
+  }
+
+  return Object.freeze({
+    kind: "zip" as const,
+    sourceRef,
+    async sourceSha256() {
+      assertOpen();
+      sourceHash ??= await sha256Blob(blob);
+      return sourceHash;
+    },
+    async listEntries() {
+      assertOpen();
+      return Object.freeze(
+        Array.from(byPath.values(), (entry) =>
+          entry.descriptor,
+        ).sort((left, right) =>
+          left.path.localeCompare(right.path),
+        ),
+      );
+    },
+    async readEntryBytes(
+      path: string,
+      maxBytes: number,
+    ) {
+      assertOpen();
+      const normalized = normalizeSourcePath(path);
+      const entry = byPath.get(normalized);
+      if (entry === undefined) {
+        throw new OfficialExportIngestError(
+          "ENTRY_NOT_FOUND",
+          "ZIP entry not found: " + normalized,
+        );
+      }
+      return entry.read(maxBytes);
+    },
+    async close() {
+      if (!closed) {
+        closed = true;
+        await reader.close();
+      }
+    },
+  });
+}
+
+function cloneUnknownExtras(
+  source: Record<string, unknown>,
+  excludedKeys: ReadonlySet<string>,
+): NormalizedJsonObject | null {
+  const extras: Record<string, NormalizedJsonValue> =
+    {};
+  for (const key of Object.keys(source)) {
+    if (excludedKeys.has(key)) {
+      continue;
+    }
+    const value = source[key];
+    if (value === undefined) {
+      continue;
+    }
+    extras[key] = asJsonValue(value);
+  }
+  return Object.keys(extras).length === 0
+    ? null
+    : Object.freeze(extras);
+}
+
+function sourceAssetPointer(
+  value: unknown,
+): string | null {
+  return optionalString(value);
+}
+
+function providerIdFromAssetPointer(
+  pointer: string,
+): string | null {
+  const withoutQuery = pointer.split(/[?#]/, 1)[0] ?? pointer;
+  const slash = Math.max(
+    withoutQuery.lastIndexOf("/"),
+    withoutQuery.lastIndexOf(":"),
+  );
+  const tail = (
+    slash >= 0
+      ? withoutQuery.slice(slash + 1)
+      : withoutQuery
+  ).trim();
+  return tail.length > 0 ? tail : null;
+}
+
+function assetMatchCandidates(
+  providerId: string | null,
+  pointer: string,
+  catalog: readonly OfficialExportAssetCatalogEntry[],
+): readonly OfficialExportAssetCatalogEntry[] {
+  const normalizedPointer = pointer.replace(/^\/+/, "");
+  const direct = catalog.filter(
+    (entry) =>
+      entry.path === normalizedPointer ||
+      entry.path.endsWith("/" + normalizedPointer),
+  );
+  if (direct.length > 0) {
+    return direct;
+  }
+  if (providerId === null) {
+    return [];
+  }
+
+  return catalog.filter((entry) => {
+    const name = basename(entry.path);
+    return (
+      name === providerId ||
+      name.startsWith(providerId + ".")
+    );
+  });
+}
+
+function resolveAssetReference(
+  input: {
+    readonly pointer: string;
+    readonly originalName?: string | null;
+    readonly mimeType?: string | null;
+  },
+  catalog: readonly OfficialExportAssetCatalogEntry[],
+  diagnostics: CanonicalIngestionDiagnostic[],
+): CanonicalIngestionAssetReference {
+  const providerId = providerIdFromAssetPointer(
+    input.pointer,
+  );
+  const matches = assetMatchCandidates(
+    providerId,
+    input.pointer,
+    catalog,
+  );
+
+  let sourceEntryPath: string | null = null;
+  if (matches.length === 1) {
+    sourceEntryPath = matches[0]?.path ?? null;
+  } else if (matches.length === 0) {
+    diagnostics.push({
+      code: "UNRESOLVED_ASSET_REFERENCE",
+      severity: "warning",
+      detail:
+        "No export entry matched asset pointer " +
+        input.pointer,
+      sourcePath: null,
+    });
+  } else {
+    diagnostics.push({
+      code: "AMBIGUOUS_ASSET_REFERENCE",
+      severity: "warning",
+      detail:
+        "Multiple export entries matched asset pointer " +
+        input.pointer,
+      sourcePath: null,
+    });
+  }
+
+  return Object.freeze({
+    sourcePointer: input.pointer,
+    providerId,
+    sourceEntryPath,
+    displayName: input.originalName ?? null,
+    mimeType: input.mimeType ?? null,
+  });
+}
+
+function contentTypeOf(
+  value: Record<string, unknown>,
+): string | null {
+  return (
+    optionalString(value.content_type) ??
+    optionalString(value.type)
+  );
+}
+
+function assetBlockFromPart(
+  part: Record<string, unknown>,
+  sourceType: string,
+  catalog: readonly OfficialExportAssetCatalogEntry[],
+  assetReferences: CanonicalIngestionAssetReference[],
+  diagnostics: CanonicalIngestionDiagnostic[],
+): ProviderExposedContentBlock | null {
+  const pointer =
+    sourceAssetPointer(part.asset_pointer) ??
+    sourceAssetPointer(part.image_asset_pointer) ??
+    sourceAssetPointer(part.file_id);
+  if (pointer === null) {
+    return null;
+  }
+
+  const metadata = isRecord(part.metadata)
+    ? part.metadata
+    : null;
+  const originalName =
+    optionalString(part.name) ??
+    optionalString(part.filename) ??
+    (metadata === null
+      ? null
+      : optionalString(metadata.filename));
+  const mimeType =
+    optionalString(part.mime_type) ??
+    optionalString(part.mimeType) ??
+    (metadata === null
+      ? null
+      : optionalString(metadata.mime_type));
+
+  const resolved = resolveAssetReference(
+    {
+      pointer,
+      originalName,
+      mimeType,
+    },
+    catalog,
+    diagnostics,
+  );
+  assetReferences.push(resolved);
+
+  const asset = {
+    sourceId: pointer,
+    providerId: resolved.providerId,
+    originalName,
+    mimeType,
+    sourceCategory: sourceType,
+    sourceExtras: asJsonObject(part),
+  };
+
+  const lower = sourceType.toLowerCase();
+  if (lower.includes("image")) {
+    return {
+      type: "image",
+      asset,
+      altText:
+        optionalString(part.alt_text) ??
+        optionalString(part.alt),
+      caption: optionalString(part.caption),
+    };
+  }
+  if (
+    lower.includes("audio") ||
+    lower.includes("transcription")
+  ) {
+    return {
+      type: "audio-transcription",
+      asset,
+      transcript:
+        optionalString(part.transcript) ??
+        optionalString(part.text),
+      durationMs:
+        typeof part.duration_ms === "number"
+          ? part.duration_ms
+          : null,
+    };
+  }
+  if (
+    lower.includes("video") ||
+    lower.includes("realtime")
+  ) {
+    return {
+      type: "video-realtime-media-reference",
+      asset,
+      description:
+        optionalString(part.description) ??
+        optionalString(part.caption),
+    };
+  }
+
+  return {
+    type: "file-attachment",
+    asset,
+  };
+}
+
+function unknownBlock(
+  sourceType: string,
+  raw: unknown,
+): ProviderExposedContentBlock {
+  return {
+    type: "unknown",
+    sourceType,
+    raw: asJsonValue(raw),
+  };
+}
+
+function partToBlocks(
+  part: unknown,
+  parentContentType: string,
+  catalog: readonly OfficialExportAssetCatalogEntry[],
+  assetReferences: CanonicalIngestionAssetReference[],
+  diagnostics: CanonicalIngestionDiagnostic[],
+): readonly ProviderExposedContentBlock[] {
+  if (typeof part === "string") {
+    return [
+      {
+        type: "text",
+        text: part,
+      },
+    ];
+  }
+
+  if (!isRecord(part)) {
+    return [
+      unknownBlock(
+        parentContentType + ":part",
+        part === undefined ? null : part,
+      ),
+    ];
+  }
+
+  const sourceType =
+    contentTypeOf(part) ??
+    parentContentType + ":part";
+
+  const assetBlock = assetBlockFromPart(
+    part,
+    sourceType,
+    catalog,
+    assetReferences,
+    diagnostics,
+  );
+  if (assetBlock !== null) {
+    return [assetBlock];
+  }
+
+  if (
+    sourceType === "text" ||
+    sourceType === "input_text" ||
+    sourceType === "output_text"
+  ) {
+    const text =
+      optionalString(part.text) ??
+      optionalString(part.content);
+    return text === null
+      ? [unknownBlock(sourceType, part)]
+      : [{ type: "text", text }];
+  }
+
+  if (typeof part.text === "string") {
+    return [
+      {
+        type: "text",
+        text: part.text,
+        sourceExtras: asJsonObject(part),
+      },
+    ];
+  }
+
+  return [unknownBlock(sourceType, part)];
+}
+
+function stringPayload(
+  content: Record<string, unknown>,
+): string | null {
+  const direct =
+    optionalString(content.text) ??
+    optionalString(content.output) ??
+    optionalString(content.code) ??
+    optionalString(content.summary);
+  if (direct !== null) {
+    return direct;
+  }
+  if (Array.isArray(content.parts)) {
+    const strings = content.parts.filter(
+      (part): part is string =>
+        typeof part === "string",
+    );
+    return strings.length > 0
+      ? strings.join("\n")
+      : null;
+  }
+  return null;
+}
+
+function citationFromUnknown(
+  value: unknown,
+): {
+  readonly title?: string | null;
+  readonly url?: string | null;
+  readonly sourceId?: string | null;
+  readonly diagnostic?: string | null;
+  readonly sourceExtras?: NormalizedJsonObject | null;
+} | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const title = optionalString(value.title);
+  const url =
+    optionalString(value.url) ??
+    optionalString(value.href);
+  const sourceId =
+    optionalString(value.source_id) ??
+    optionalString(value.id);
+  const diagnostic =
+    url === null && sourceId === null
+      ? "provider export reference has no URL/source identity"
+      : null;
+  return {
+    title,
+    url,
+    sourceId,
+    diagnostic,
+    sourceExtras: asJsonObject(value),
+  };
+}
+
+function contentToBlocks(
+  content: unknown,
+  catalog: readonly OfficialExportAssetCatalogEntry[],
+  assetReferences: CanonicalIngestionAssetReference[],
+  diagnostics: CanonicalIngestionDiagnostic[],
+): readonly ProviderExposedContentBlock[] {
+  if (!isRecord(content)) {
+    return [
+      unknownBlock(
+        "missing-or-invalid-content",
+        content === undefined ? null : content,
+      ),
+    ];
+  }
+
+  const contentType =
+    contentTypeOf(content) ?? "unknown-content";
+
+  if (
+    contentType === "text" ||
+    contentType === "multimodal_text"
+  ) {
+    if (!Array.isArray(content.parts)) {
+      const direct = optionalString(content.text);
+      return direct === null
+        ? [unknownBlock(contentType, content)]
+        : [{ type: "text", text: direct }];
+    }
+
+    return content.parts.flatMap((part) =>
+      partToBlocks(
+        part,
+        contentType,
+        catalog,
+        assetReferences,
+        diagnostics,
+      ),
+    );
+  }
+
+  if (contentType === "code") {
+    const code = stringPayload(content);
+    return code === null
+      ? [unknownBlock(contentType, content)]
+      : [
+          {
+            type: "code",
+            code,
+            language:
+              optionalString(content.language) ??
+              optionalString(content.lang),
+            sourceExtras: asJsonObject(content),
+          },
+        ];
+  }
+
+  if (
+    contentType === "execution_output" ||
+    contentType === "execution-output"
+  ) {
+    const output = stringPayload(content);
+    return output === null
+      ? [unknownBlock(contentType, content)]
+      : [
+          {
+            type: "execution-output",
+            output,
+            stream:
+              content.stream === "stdout" ||
+              content.stream === "stderr" ||
+              content.stream === "result" ||
+              content.stream === "other"
+                ? content.stream
+                : "result",
+            exitCode:
+              typeof content.exit_code === "number" &&
+              Number.isSafeInteger(content.exit_code)
+                ? content.exit_code
+                : null,
+            sourceExtras: asJsonObject(content),
+          },
+        ];
+  }
+
+  if (
+    contentType === "reasoning_summary" ||
+    contentType === "reasoning-summary"
+  ) {
+    const summary = stringPayload(content);
+    return summary === null
+      ? [unknownBlock(contentType, content)]
+      : [
+          {
+            type: "reasoning-summary",
+            exposure: "provider-exposed",
+            summary,
+            metadata:
+              content.metadata === undefined
+                ? null
+                : asJsonValue(content.metadata),
+            sourceExtras: asJsonObject(content),
+          },
+        ];
+  }
+
+  if (
+    contentType === "tool_call" ||
+    contentType === "tool-call"
+  ) {
+    const toolName =
+      optionalString(content.tool_name) ??
+      optionalString(content.name);
+    if (toolName === null) {
+      return [unknownBlock(contentType, content)];
+    }
+    return [
+      {
+        type: "tool-call",
+        toolName,
+        callId:
+          optionalString(content.call_id) ??
+          optionalString(content.id),
+        arguments:
+          content.arguments === undefined
+            ? null
+            : asJsonValue(content.arguments),
+        sourceExtras: asJsonObject(content),
+      },
+    ];
+  }
+
+  if (
+    contentType === "tool_result" ||
+    contentType === "tool-result"
+  ) {
+    const toolName =
+      optionalString(content.tool_name) ??
+      optionalString(content.name);
+    if (toolName === null) {
+      return [unknownBlock(contentType, content)];
+    }
+    return [
+      {
+        type: "tool-result",
+        toolName,
+        callId:
+          optionalString(content.call_id) ??
+          optionalString(content.id),
+        result:
+          content.result === undefined
+            ? asJsonValue(content)
+            : asJsonValue(content.result),
+        sourceExtras: asJsonObject(content),
+      },
+    ];
+  }
+
+  if (
+    contentType === "deep_research" ||
+    contentType === "deep-research"
+  ) {
+    const rawSources = Array.isArray(content.sources)
+      ? content.sources
+      : [];
+    return [
+      {
+        type: "deep-research",
+        title: optionalString(content.title),
+        content: stringPayload(content),
+        sources: rawSources.flatMap((source) => {
+          const citation = citationFromUnknown(source);
+          return citation === null ? [] : [citation];
+        }),
+        rawPayload: asJsonValue(content),
+      },
+    ];
+  }
+
+  const directAsset = assetBlockFromPart(
+    content,
+    contentType,
+    catalog,
+    assetReferences,
+    diagnostics,
+  );
+  if (directAsset !== null) {
+    return [directAsset];
+  }
+
+  return [unknownBlock(contentType, content)];
+}
+
+interface ExportMappingNode {
+  readonly nodeId: string;
+  readonly node: Record<string, unknown>;
+  readonly parentId: string | null;
+  readonly childIds: readonly string[];
+}
+
+function mappingNodes(
+  mapping: unknown,
+): readonly ExportMappingNode[] {
+  if (!isRecord(mapping)) {
+    throw new OfficialExportIngestError(
+      "INVALID_CONVERSATION",
+      "conversation mapping must be an object",
+    );
+  }
+
+  const nodes = new Map<string, ExportMappingNode>();
+  for (const [key, rawNode] of Object.entries(mapping)) {
+    if (!isRecord(rawNode)) {
+      continue;
+    }
+    const nodeId =
+      optionalString(rawNode.id) ?? key;
+    const parentId = optionalString(rawNode.parent);
+    const childIds = Array.isArray(rawNode.children)
+      ? rawNode.children.flatMap((child) => {
+          const id = optionalString(child);
+          return id === null ? [] : [id];
+        })
+      : [];
+    nodes.set(
+      nodeId,
+      Object.freeze({
+        nodeId,
+        node: rawNode,
+        parentId,
+        childIds: Object.freeze(childIds),
+      }),
+    );
+  }
+
+  const roots = Array.from(nodes.values())
+    .filter(
+      (node) =>
+        node.parentId === null ||
+        !nodes.has(node.parentId),
+    )
+    .sort((left, right) =>
+      left.nodeId.localeCompare(right.nodeId),
+    );
+  const visited = new Set<string>();
+  const ordered: ExportMappingNode[] = [];
+
+  const visit = (node: ExportMappingNode): void => {
+    if (visited.has(node.nodeId)) {
+      return;
+    }
+    visited.add(node.nodeId);
+    ordered.push(node);
+    for (const childId of node.childIds) {
+      const child = nodes.get(childId);
+      if (child !== undefined) {
+        visit(child);
+      }
+    }
+  };
+
+  for (const root of roots) {
+    visit(root);
+  }
+
+  for (const node of Array.from(nodes.values()).sort(
+    (left, right) =>
+      left.nodeId.localeCompare(right.nodeId),
+  )) {
+    visit(node);
+  }
+
+  return Object.freeze(ordered);
+}
+
+function messageSourceExtras(
+  node: ExportMappingNode,
+  message: Record<string, unknown>,
+): NormalizedJsonObject {
+  const author = isRecord(message.author)
+    ? message.author
+    : {};
+  return asJsonObject({
+    sourceNodeId: node.nodeId,
+    parentNodeId: node.parentId,
+    childNodeIds: node.childIds,
+    createTime:
+      optionalNumber(message.create_time),
+    updateTime:
+      optionalNumber(message.update_time),
+    authorName:
+      optionalString(author.name),
+    recipient:
+      optionalString(message.recipient),
+    channel:
+      optionalString(message.channel),
+    status:
+      optionalString(message.status),
+    endTurn:
+      typeof message.end_turn === "boolean"
+        ? message.end_turn
+        : null,
+  });
+}
+
+function messageInputFromNode(
+  node: ExportMappingNode,
+  catalog: readonly OfficialExportAssetCatalogEntry[],
+  assetReferences: CanonicalIngestionAssetReference[],
+  diagnostics: CanonicalIngestionDiagnostic[],
+): ProviderExposedMessageInput | null {
+  const rawMessage = node.node.message;
+  if (rawMessage === null || rawMessage === undefined) {
+    return null;
+  }
+  if (!isRecord(rawMessage)) {
+    diagnostics.push({
+      code: "INVALID_MESSAGE_NODE",
+      severity: "warning",
+      detail:
+        "message node is not an object and was not normalized",
+      sourcePath: node.nodeId,
+    });
+    return null;
+  }
+
+  const author = isRecord(rawMessage.author)
+    ? rawMessage.author
+    : {};
+  const sourceRole =
+    optionalString(author.role) ?? "unknown";
+  const messageId =
+    optionalString(rawMessage.id) ?? node.nodeId;
+
+  return {
+    messageId,
+    sourceRole,
+    content: contentToBlocks(
+      rawMessage.content,
+      catalog,
+      assetReferences,
+      diagnostics,
+    ),
+    sourceExtras: messageSourceExtras(
+      node,
+      rawMessage,
+    ),
+  };
+}
+
+function nonMessageObjectsFromConversation(
+  conversation: Record<string, unknown>,
+): readonly ProviderExposedNonMessageObjectInput[] {
+  const objects: ProviderExposedNonMessageObjectInput[] = [];
+
+  const candidates = [
+    ["canvas", "canvas"] as const,
+    ["canvases", "canvas"] as const,
+    ["text_docs", "text-doc"] as const,
+    ["artifacts", "artifact"] as const,
+  ];
+
+  for (const [key, objectKind] of candidates) {
+    const value = conversation[key];
+    const values = Array.isArray(value)
+      ? value
+      : isRecord(value)
+        ? [value]
+        : [];
+
+    for (const entry of values) {
+      if (!isRecord(entry)) {
+        continue;
+      }
+      objects.push({
+        objectKind,
+        sourceType:
+          optionalString(entry.type) ??
+          optionalString(entry.content_type) ??
+          key,
+        sourceId:
+          optionalString(entry.id) ??
+          optionalString(entry.object_id),
+        title:
+          optionalString(entry.title) ??
+          optionalString(entry.name),
+        rawPayload: asJsonValue(entry),
+      });
+    }
+  }
+
+  return Object.freeze(objects);
+}
+
+const KNOWN_CONVERSATION_KEYS = new Set([
+  "id",
+  "conversation_id",
+  "title",
+  "create_time",
+  "update_time",
+  "mapping",
+  "current_node",
+  "canvas",
+  "canvases",
+  "text_docs",
+  "artifacts",
+]);
+
+function conversationIdFromRecord(
+  conversation: Record<string, unknown>,
+): string {
+  const id = optionalString(conversation.id);
+  const conversationId = optionalString(
+    conversation.conversation_id,
+  );
+  if (
+    id !== null &&
+    conversationId !== null &&
+    id !== conversationId
+  ) {
+    throw new OfficialExportIngestError(
+      "INVALID_CONVERSATION",
+      "official export conversation id fields disagree",
+    );
+  }
+  return nonEmpty(
+    id ?? conversationId ?? "",
+    "official export conversation id",
+  );
+}
+
+function titleFromRecord(
+  conversation: Record<string, unknown>,
+  diagnostics: CanonicalIngestionDiagnostic[],
+): string {
+  const title = optionalString(conversation.title);
+  if (title !== null) {
+    return title;
+  }
+  diagnostics.push({
+    code: "MISSING_CONVERSATION_TITLE",
+    severity: "warning",
+    detail:
+      "official export conversation did not contain a non-empty title",
+    sourcePath: null,
+  });
+  return "Untitled Conversation";
+}
+
+function normalizeConversationRecord(
+  conversation: Record<string, unknown>,
+  input: {
+    readonly shardPath: string;
+    readonly catalog:
+      readonly OfficialExportAssetCatalogEntry[];
+    readonly sourceRef: string;
+  },
+): CanonicalIngestionCandidate {
+  const diagnostics: CanonicalIngestionDiagnostic[] = [];
+  const assetReferences: CanonicalIngestionAssetReference[] =
+    [];
+  const conversationId =
+    conversationIdFromRecord(conversation);
+  const displayTitle = titleFromRecord(
+    conversation,
+    diagnostics,
+  );
+  const nodes = mappingNodes(conversation.mapping);
+  const messages = nodes.flatMap((node) => {
+    const message = messageInputFromNode(
+      node,
+      input.catalog,
+      assetReferences,
+      diagnostics,
+    );
+    return message === null ? [] : [message];
+  });
+
+  const topLevelExtras = cloneUnknownExtras(
+    conversation,
+    KNOWN_CONVERSATION_KEYS,
+  );
+  const normalized =
+    normalizeProviderExposedConversation({
+      conversationId,
+      messages,
+      nonMessageObjects:
+        nonMessageObjectsFromConversation(conversation),
+      sourceExtras: asJsonObject({
+        sourceFormat: "openai-official-export",
+        shardPath: input.shardPath,
+        currentNodeId:
+          optionalString(conversation.current_node),
+        createTime:
+          optionalNumber(conversation.create_time),
+        updateTime:
+          optionalNumber(conversation.update_time),
+        mappingNodeCount: nodes.length,
+        topLevelExtras,
+      }),
+    });
+
+  return createCanonicalIngestionCandidate({
+    conversationId,
+    displayTitle,
+    rawSource: asJsonValue(conversation),
+    normalized,
+    producerType: "official-openai-export",
+    producerId: "t016-official-export-adapter",
+    sourceRef:
+      input.sourceRef + "#" + input.shardPath,
+    observedAt:
+      epochSecondsToIso(conversation.update_time) ??
+      epochSecondsToIso(conversation.create_time),
+    assetReferences,
+    diagnostics,
+  });
+}
+
+function parseConversationShard(
+  bytes: Uint8Array,
+  path: string,
+): readonly Record<string, unknown>[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(
+      new TextDecoder("utf-8", {
+        fatal: true,
+      }).decode(bytes),
+    );
+  } catch (error) {
+    throw new OfficialExportIngestError(
+      "INVALID_CONVERSATIONS_JSON",
+      "unable to parse " +
+        path +
+        " as UTF-8 JSON: " +
+        String(error),
+    );
+  }
+
+  if (!Array.isArray(parsed)) {
+    throw new OfficialExportIngestError(
+      "INVALID_CONVERSATIONS_JSON",
+      path +
+        " must contain an array of conversation objects",
+    );
+  }
+
+  const conversations: Record<string, unknown>[] = [];
+  for (const value of parsed) {
+    if (!isRecord(value)) {
+      throw new OfficialExportIngestError(
+        "INVALID_CONVERSATIONS_JSON",
+        path +
+          " contains a non-object conversation record",
+      );
+    }
+    conversations.push(value);
+  }
+  return Object.freeze(conversations);
+}
+
+export async function ingestOfficialOpenAiExport(
+  source: OfficialExportSource,
+  options: OfficialExportIngestOptions = {},
+): Promise<OfficialExportIngestionResult> {
+  const maxConversationJsonBytes = assertLimit(
+    options.maxConversationJsonBytes ??
+      DEFAULT_MAX_CONVERSATION_JSON_BYTES,
+    1,
+    "maxConversationJsonBytes",
+  );
+  const maxConversationShards = assertLimit(
+    options.maxConversationShards ??
+      DEFAULT_MAX_CONVERSATION_SHARDS,
+    1,
+    "maxConversationShards",
+  );
+  const maxConversations = assertLimit(
+    options.maxConversations ??
+      DEFAULT_MAX_CONVERSATIONS,
+    1,
+    "maxConversations",
+  );
+  const maxEntryCount = assertLimit(
+    options.maxEntryCount ??
+      DEFAULT_MAX_ENTRY_COUNT,
+    1,
+    "maxEntryCount",
+  );
+
+  const entries = await source.listEntries();
+  if (entries.length > maxEntryCount) {
+    throw new OfficialExportIngestError(
+      "TOO_MANY_ENTRIES",
+      "official export has more entries than configured limit",
+    );
+  }
+
+  const shardPaths = sortShardPaths(
+    entries
+      .filter((entry) =>
+        conversationShardName(entry.path),
+      )
+      .map((entry) => entry.path),
+  );
+  if (shardPaths.length === 0) {
+    throw new OfficialExportIngestError(
+      "CONVERSATIONS_JSON_NOT_FOUND",
+      "official export contains no conversations.json or numbered conversation shard",
+    );
+  }
+  if (shardPaths.length > maxConversationShards) {
+    throw new OfficialExportIngestError(
+      "TOO_MANY_CONVERSATION_SHARDS",
+      "official export conversation shard count exceeds configured limit",
+    );
+  }
+
+  const assetCatalog = Object.freeze(
+    entries
+      .filter(
+        (entry) => !isLikelyMetadataFile(entry.path),
+      )
+      .map((entry) =>
+        Object.freeze({
+          path: entry.path,
+          uncompressedSize:
+            entry.uncompressedSize,
+          compressedSize: entry.compressedSize,
+        }),
+      )
+      .sort((left, right) =>
+        left.path.localeCompare(right.path),
+      ),
+  );
+
+  const candidatesById = new Map<
+    string,
+    CanonicalIngestionCandidate
+  >();
+  const ingestDiagnostics: CanonicalIngestionDiagnostic[] =
+    [];
+  let conversationCount = 0;
+
+  for (const shardPath of shardPaths) {
+    const bytes = await source.readEntryBytes(
+      shardPath,
+      maxConversationJsonBytes,
+    );
+    const conversations = parseConversationShard(
+      bytes,
+      shardPath,
+    );
+    conversationCount += conversations.length;
+    if (conversationCount > maxConversations) {
+      throw new OfficialExportIngestError(
+        "TOO_MANY_CONVERSATIONS",
+        "official export conversation count exceeds configured limit",
+      );
+    }
+
+    for (const conversation of conversations) {
+      const candidate = normalizeConversationRecord(
+        conversation,
+        {
+          shardPath,
+          catalog: assetCatalog,
+          sourceRef: source.sourceRef,
+        },
+      );
+      const existing = candidatesById.get(
+        candidate.identity.id,
+      );
+      if (existing === undefined) {
+        candidatesById.set(
+          candidate.identity.id,
+          candidate,
+        );
+        continue;
+      }
+
+      if (
+        existing.rawSha256 === candidate.rawSha256 &&
+        existing.normalizedSha256 ===
+          candidate.normalizedSha256
+      ) {
+        ingestDiagnostics.push({
+          code: "DUPLICATE_IDENTICAL_CONVERSATION",
+          severity: "info",
+          detail:
+            "identical canonical conversation appeared in multiple export shards: " +
+            candidate.identity.id,
+          sourcePath: shardPath,
+        });
+        continue;
+      }
+
+      throw new OfficialExportIngestError(
+        "DUPLICATE_CONVERSATION_ID",
+        "official export contains divergent records for canonical conversation " +
+          candidate.identity.id,
+      );
+    }
+  }
+
+  const candidates = Object.freeze(
+    Array.from(candidatesById.values()).sort(
+      (left, right) =>
+        left.identity.id.localeCompare(
+          right.identity.id,
+        ),
+    ),
+  );
+
+  return Object.freeze({
+    sourceKind: source.kind,
+    sourceRef: source.sourceRef,
+    sourceSha256: await source.sourceSha256(),
+    conversationShardPaths: shardPaths,
+    candidates,
+    assetCatalog,
+    diagnostics: Object.freeze(
+      ingestDiagnostics.sort((left, right) =>
+        left.code.localeCompare(right.code),
+      ),
+    ),
+  });
+}

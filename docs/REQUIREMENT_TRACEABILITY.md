@@ -284,3 +284,24 @@ Primary stable requirements:
 - REQ-INGEST-006
 
 Validation evidence: GitHub PR #27, merged main `c1ddff04adfe0026afb29c8cae31f76b11f792ca`. Failed CI runs `37155789707` / verify job `111298777228` and `37155830517` / verify job `111298896397` were preserved and repaired. Final PR-head CI run `37155869616`, verify job `111299005597`, passed strict typecheck, 28 test files, 147 tests, deterministic build, and scaffold/no-network verification. Every supported rich-content family normalizes and round-trips; provider-exposed non-message objects remain explicit; unresolved citations retain diagnostics without fabricated destinations; unknown roles/categories/content preserve exact source evidence as other/raw unknown or fail conservatively; malformed known normalized shapes fail on readback; provider-exposed reasoning summaries are allowed while hidden/private chain-of-thought is rejected and never targeted.
+
+### T016
+
+Implementation paths:
+
+- `src/ingest/canonical-candidate.ts`
+- `src/ingest/official-export.ts`
+- `src/shared/sha256.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/official-export-ingest.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0017-official-openai-export-ingestion.md`
+
+Primary stable requirements:
+
+- REQ-INGEST-001
+- REQ-TEST-012
+
+Validation target: a user-supplied official ZIP/extracted folder/direct conversation JSON is fingerprinted and parsed without provider network requests; conversations.json and numbered shards map every message-bearing source branch into T003 identity plus T015 normalized content; unknown source evidence remains raw/unknown; related assets stay lazily addressable with unresolved diagnostics; configured bounds fail closed; divergent duplicate canonical IDs fail closed; official-export and equivalent native producers pass the same canonical candidate verifier and converge on the source-neutral identity/Normalized/asset projection. T017 retains trust/completeness ownership and T018 retains deterministic acceptance ownership. Core implementation CI run `37157683133` / verify job `111304409105` passed 29 files / 155 tests before final documentation reconciliation. Final PR-head CI identifiers are recorded after the documented head is green.

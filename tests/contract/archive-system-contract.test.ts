@@ -585,6 +585,86 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T016 bounded no-network official-export ingestion rules", () => {
+    expect(ARCHIVE_CONTRACT.officialExportIngestion).toEqual({
+      implementationTask: "T016",
+      acceptedInputKinds: [
+        "zip",
+        "extracted-folder",
+        "conversations-json",
+      ],
+      conversationJsonKinds: [
+        "conversations.json",
+        "numbered-conversation-json",
+      ],
+      boundedEntryReadingRequired: true,
+      zipRandomAccessRequired: true,
+      inputFingerprintSha256Required: true,
+      fullMappingBranchesPreserved: true,
+      unknownSourceEvidencePreserved: true,
+      relatedAssetCatalogPreserved: true,
+      eagerFullArchiveExtractionAllowed: false,
+      providerNetworkRequestsAllowed: false,
+      sourceNeutralCandidateRequired: true,
+      sameCanonicalVerifierBoundaryRequired: true,
+      formalTrustClassificationOwner: "T017",
+      deterministicAcceptanceDecisionOwner: "T018",
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const schemaCatalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "Official OpenAI export ingestion",
+    );
+    expect(human?.content).toContain(
+      "performs no provider network request",
+    );
+    expect(human?.content).toContain(
+      "all reachable and orphaned message-bearing nodes",
+    );
+    expect(human?.content).toContain(
+      "T017 owns that classification",
+    );
+    expect(human?.content).toContain(
+      "T018 separately owns deterministic candidate acceptance",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      officialExportIngestion?:
+        typeof ARCHIVE_CONTRACT.officialExportIngestion;
+    };
+    expect(parsed.officialExportIngestion).toEqual(
+      ARCHIVE_CONTRACT.officialExportIngestion,
+    );
+
+    const catalog = JSON.parse(
+      schemaCatalog?.content ?? "{}",
+    ) as {
+      officialExportIngestion?: {
+        implementationTask?: string;
+        providerNetworkRequestsAllowed?: boolean;
+        sourceNeutralCandidateRequired?: boolean;
+      };
+    };
+    expect(catalog.officialExportIngestion).toMatchObject({
+      implementationTask: "T016",
+      providerNetworkRequestsAllowed: false,
+      sourceNeutralCandidateRequired: true,
+    });
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",
