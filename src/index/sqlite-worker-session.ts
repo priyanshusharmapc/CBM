@@ -1,0 +1,219 @@
+import {
+  assertArchiveIndexValid,
+  initializeArchiveIndex,
+  type SqliteDatabasePort,
+} from "./archive-index.js";
+import {
+  buildArchiveIndexProjections,
+  readArchiveHierarchy,
+} from "./projections.js";
+import {
+  rebuildDeterministicArchiveIndex,
+} from "./rebuild.js";
+import {
+  exportSqliteDatabase,
+  openTransientSqliteDatabase,
+  type SqliteRuntimePort,
+} from "./sqlite-runtime.js";
+import type {
+  ArchiveIndexWorkerFailure,
+  ArchiveIndexWorkerRequest,
+  ArchiveIndexWorkerResponse,
+  ArchiveIndexWorkerSuccess,
+} from "./worker-protocol.js";
+
+export interface ArchiveIndexWorkerDispatch {
+  readonly response: ArchiveIndexWorkerResponse;
+  readonly transfer: readonly Transferable[];
+}
+
+type RuntimeInitializer =
+  () => Promise<SqliteRuntimePort>;
+
+function errorCode(error: unknown): string | undefined {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof (error as { readonly code?: unknown }).code ===
+      "string"
+  ) {
+    return (error as { readonly code: string }).code;
+  }
+  return undefined;
+}
+
+function failure(
+  request: ArchiveIndexWorkerRequest,
+  error: unknown,
+): ArchiveIndexWorkerFailure {
+  const name =
+    error instanceof Error ? error.name : "Error";
+  const message =
+    error instanceof Error
+      ? error.message
+      : String(error);
+  const code = errorCode(error);
+
+  return {
+    id: request.id,
+    ok: false,
+    type: request.type,
+    error: {
+      name,
+      message,
+      ...(code === undefined ? {} : { code }),
+    },
+  };
+}
+
+function success(
+  response: ArchiveIndexWorkerSuccess,
+  transfer: readonly Transferable[] = [],
+): ArchiveIndexWorkerDispatch {
+  return Object.freeze({
+    response,
+    transfer,
+  });
+}
+
+function copiedArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = bytes.slice();
+  return copy.buffer.slice(
+    copy.byteOffset,
+    copy.byteOffset + copy.byteLength,
+  ) as ArrayBuffer;
+}
+
+export function createArchiveIndexWorkerSession(
+  initializeRuntime: RuntimeInitializer,
+): {
+  handle(
+    request: ArchiveIndexWorkerRequest,
+  ): Promise<ArchiveIndexWorkerDispatch>;
+  close(): void;
+} {
+  let runtimePromise: Promise<SqliteRuntimePort> | undefined;
+  let database: SqliteDatabasePort | undefined;
+
+  async function runtime(): Promise<SqliteRuntimePort> {
+    runtimePromise ??= initializeRuntime();
+    return runtimePromise;
+  }
+
+  function requireDatabase(): SqliteDatabasePort {
+    if (database === undefined) {
+      throw new Error(
+        "Archive Index worker is not initialized",
+      );
+    }
+    return database;
+  }
+
+  async function handle(
+    request: ArchiveIndexWorkerRequest,
+  ): Promise<ArchiveIndexWorkerDispatch> {
+    try {
+      switch (request.type) {
+        case "initialize": {
+          database?.close();
+          const sqlite = await runtime();
+          database = openTransientSqliteDatabase(
+            sqlite,
+            request.databaseBytes === undefined
+              ? undefined
+              : new Uint8Array(request.databaseBytes),
+          );
+          initializeArchiveIndex(database, {
+            archiveUuid: request.archiveUuid,
+            now: request.now,
+          });
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: assertArchiveIndexValid(database),
+          });
+        }
+        case "validate":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: assertArchiveIndexValid(
+              requireDatabase(),
+            ),
+          });
+        case "rebuild":
+          rebuildDeterministicArchiveIndex(
+            requireDatabase(),
+            request.snapshot,
+          );
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: assertArchiveIndexValid(
+              requireDatabase(),
+            ),
+          });
+        case "hierarchy":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: readArchiveHierarchy(
+              requireDatabase(),
+            ),
+          });
+        case "projections":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: buildArchiveIndexProjections(
+              requireDatabase(),
+            ),
+          });
+        case "export": {
+          const bytes = exportSqliteDatabase(
+            await runtime(),
+            requireDatabase(),
+          );
+          const databaseBytes = copiedArrayBuffer(bytes);
+          return success(
+            {
+              id: request.id,
+              ok: true,
+              type: request.type,
+              result: { databaseBytes },
+            },
+            [databaseBytes],
+          );
+        }
+        case "close":
+          database?.close();
+          database = undefined;
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: { closed: true },
+          });
+      }
+    } catch (error) {
+      return Object.freeze({
+        response: failure(request, error),
+        transfer: [],
+      });
+    }
+  }
+
+  return Object.freeze({
+    handle,
+    close(): void {
+      database?.close();
+      database = undefined;
+    },
+  });
+}

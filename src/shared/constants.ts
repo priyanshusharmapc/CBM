@@ -1,5 +1,5 @@
 export const APP_NAME = "ChatGPT Backup Manager" as const;
-export const IMPLEMENTATION_STAGE = "T056-filesystem-adapter" as const;
+export const IMPLEMENTATION_STAGE = "T011-sqlite-index" as const;
 
 /**
  * Live automated/programmatic ChatGPT acquisition is a separate compliance

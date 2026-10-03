@@ -5,7 +5,8 @@ export const SOURCE_REGISTER_VERSION = "1.0.0" as const;
 
 export type ArchiveArtifactMediaType =
   | "application/json"
-  | "text/markdown";
+  | "text/markdown"
+  | "text/sql";
 
 export type ArchiveArtifactRole =
   | "human-guide"
@@ -122,6 +123,22 @@ export interface ArchiveContractMachineView {
       readonly retainRecoveryEvidenceUntilVerifiedCleanup: true;
       readonly verifyPromotionAndRecoveryCopies: true;
     };
+  };
+  readonly sqliteIndex: {
+    readonly canonicalPath: "Index/Archive Index.sqlite";
+    readonly schemaVersion: number;
+    readonly schemaSqlPath: "Archive System/sql/archive-index-schema.sql";
+    readonly substantiveContentStoredInSqlite: false;
+    readonly deterministicRebuildable: true;
+    readonly semanticRecordsRevisionBound: true;
+    readonly hierarchyView: "archive_hierarchy";
+    readonly workerRuntime: "dedicated-worker";
+    readonly browserPrivateStorageAuthoritative: false;
+    readonly readOnlyProjectionFormats: readonly [
+      "jsonl",
+      "tsv",
+      "markdown",
+    ];
   };
   readonly semantic: {
     readonly levels: readonly ["R0", "R1", "R2", "R3", "R4"];

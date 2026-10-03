@@ -212,7 +212,7 @@ export const SOURCE_REGISTER_ENTRIES = [
     originalLocator: "https://sqlite.org/wasm",
     bundledLocalPath: null,
     licenseAuthority: "Governed by SQLite upstream terms and pinned package provenance.",
-    productVersionRelation: "Planned canonical Archive Index engine",
+    productVersionRelation: "Canonical Archive Index engine",
     disposition: "implementation-reference",
     pinRequiredBeforeReuse: false,
   },

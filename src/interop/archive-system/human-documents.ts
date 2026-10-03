@@ -104,9 +104,13 @@ SQLite stores identity, relative paths, hashes, state, relationships, accepted r
 
 Raw/Normalized JSON, Markdown, DOCX, attachments, Project Sources, and substantive conversation bytes remain external archive files. SQLite is not the only surviving copy of conversation content.
 
-The deterministic portion of the index must be rebuildable from accepted archive files and manifests.
+The deterministic portion of the index is rebuildable from accepted archive files and manifests. Revision-bound semantic history is never silently erased by a deterministic rebuild.
 
-The same SQLite contract applies to browser and external-harness producers. The executable schema/migrations are implemented by T011; this Archive System contract defines the ownership and authority boundary that T011 must satisfy.
+The executable schema is \`Archive System/sql/archive-index-schema.sql\`, schema version 1. The browser implementation runs the official pinned SQLite WASM engine inside a dedicated Worker, imports/exports SQLite bytes, and keeps the canonical database file external at \`Index/Archive Index.sqlite\`. OPFS/browser-private persistence is not archive authority.
+
+The \`archive_hierarchy\` view exposes stable parent keys, canonical identities, relative paths, and deterministic sort keys. JSONL, TSV, and Markdown projections are read-only reproducible views and never independent editable authorities.
+
+The same SQLite contract applies to browser and external-harness producers. T006 later owns transaction promotion/integration and T052 owns cross-process writer locking.
 `,
 
   "Archive System/R0-R4 Semantic Guide.md": `# R0-R4 Semantic Guide

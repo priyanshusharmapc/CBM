@@ -5,6 +5,12 @@ import {
   PROJECT_ATTACHMENT_PREFIX,
 } from "../../archive/path-planner.js";
 import {
+  ARCHIVE_INDEX_HIERARCHY_VIEW,
+  ARCHIVE_INDEX_SCHEMA_SQL,
+  ARCHIVE_INDEX_SCHEMA_VERSION,
+  CANONICAL_ARCHIVE_INDEX_PATH,
+} from "../../index/schema.js";
+import {
   ARCHIVE_CONTRACT_VERSION,
   ARCHIVE_SCHEMA_CATALOG_VERSION,
   SEMANTIC_SCHEMA_VERSION,
@@ -31,6 +37,7 @@ export const REQUIRED_ARCHIVE_SYSTEM_PATHS = [
   "Archive System/schemas/archive-contract.schema.json",
   "Archive System/schemas/source-register.schema.json",
   "Archive System/schemas/semantic-write.schema.json",
+  "Archive System/sql/archive-index-schema.sql",
   "Archive System/methodology/canonical-semantic-document-authoring.md",
   "Archive System/methodology/master-file-table-methodology.md",
   "Archive System/methodology/master-file-table-operating-contract.md",
@@ -120,6 +127,18 @@ export const ARCHIVE_CONTRACT = {
       verifyPromotionAndRecoveryCopies: true,
     },
   },
+  sqliteIndex: {
+    canonicalPath: CANONICAL_ARCHIVE_INDEX_PATH,
+    schemaVersion: ARCHIVE_INDEX_SCHEMA_VERSION,
+    schemaSqlPath: "Archive System/sql/archive-index-schema.sql",
+    substantiveContentStoredInSqlite: false,
+    deterministicRebuildable: true,
+    semanticRecordsRevisionBound: true,
+    hierarchyView: ARCHIVE_INDEX_HIERARCHY_VIEW,
+    workerRuntime: "dedicated-worker",
+    browserPrivateStorageAuthoritative: false,
+    readOnlyProjectionFormats: ["jsonl", "tsv", "markdown"],
+  },
   semantic: {
     levels: ["R0", "R1", "R2", "R3", "R4"],
     workStates: [
@@ -163,6 +182,17 @@ export const ARCHIVE_SCHEMA_CATALOG = {
   contractVersion: ARCHIVE_CONTRACT_VERSION,
   canonicalIndexPath: "Index/Archive Index.sqlite",
   canonicalIndexImplementationTask: "T011",
+  sqliteIndex: {
+    schemaVersion: ARCHIVE_INDEX_SCHEMA_VERSION,
+    schemaSqlPath: "Archive System/sql/archive-index-schema.sql",
+    workerRuntime: "dedicated-worker",
+    canonicalExternalFile: CANONICAL_ARCHIVE_INDEX_PATH,
+    deterministicRebuildable: true,
+    hierarchyView: ARCHIVE_INDEX_HIERARCHY_VIEW,
+    readOnlyProjectionFormats: ["jsonl", "tsv", "markdown"],
+    browserPrivateStorageAuthoritative: false,
+    executableSchemaBytes: ARCHIVE_INDEX_SCHEMA_SQL.length,
+  },
   substantiveContentStoredInSqlite: false,
   identityColumns: {
     project: "projects.project_id",
@@ -228,6 +258,7 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
     "pathPlanning",
     "collisionResolution",
     "filesystemAccess",
+    "sqliteIndex",
     "semantic",
     "safeWrite",
     "liveAcquisition",
@@ -306,6 +337,21 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         "browserPrivateStateAuthoritative",
         "cachedHandleAuthoritative",
         "safeReplace",
+      ],
+    },
+    sqliteIndex: {
+      type: "object",
+      required: [
+        "canonicalPath",
+        "schemaVersion",
+        "schemaSqlPath",
+        "substantiveContentStoredInSqlite",
+        "deterministicRebuildable",
+        "semanticRecordsRevisionBound",
+        "hierarchyView",
+        "workerRuntime",
+        "browserPrivateStorageAuthoritative",
+        "readOnlyProjectionFormats",
       ],
     },
     semantic: { type: "object" },

@@ -1,3 +1,4 @@
+import { ARCHIVE_INDEX_SCHEMA_SQL } from "../../index/schema.js";
 import type { ArchiveSystemArtifact } from "./model.js";
 import {
   ARCHIVE_CONTRACT,
@@ -71,6 +72,12 @@ function buildMachineArtifacts(): readonly ArchiveSystemArtifact[] {
       "machine-schema",
       json(SEMANTIC_WRITE_JSON_SCHEMA),
       "application/json",
+    ),
+    artifact(
+      "Archive System/sql/archive-index-schema.sql",
+      "machine-schema",
+      ARCHIVE_INDEX_SCHEMA_SQL,
+      "text/sql",
     ),
   ];
 }

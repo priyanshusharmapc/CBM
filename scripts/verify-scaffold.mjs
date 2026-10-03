@@ -9,6 +9,8 @@ const requiredPaths = [
   "src/shared/constants.ts",
   "tests/unit/scaffold.test.ts",
   "dist/chatgpt-backup-manager.user.js",
+  "dist/sqlite-index-worker.js",
+  "dist/sqlite3.wasm",
 ];
 
 for (const path of requiredPaths) {
@@ -67,3 +69,25 @@ for (const pattern of forbiddenNetworkPrimitives) {
 }
 
 console.log("T001 scaffold verification passed.");
+
+
+const sqliteWasm = await readFile(
+  new URL("../dist/sqlite3.wasm", import.meta.url),
+);
+if (
+  sqliteWasm.byteLength < 4 ||
+  sqliteWasm[0] !== 0x00 ||
+  sqliteWasm[1] !== 0x61 ||
+  sqliteWasm[2] !== 0x73 ||
+  sqliteWasm[3] !== 0x6d
+) {
+  throw new Error("dist/sqlite3.wasm is not a valid WebAssembly binary");
+}
+
+const sqliteWorker = await readFile(
+  new URL("../dist/sqlite-index-worker.js", import.meta.url),
+  "utf8",
+);
+if (!sqliteWorker.includes("archive-index")) {
+  throw new Error("SQLite worker bundle does not contain the Archive Index protocol");
+}

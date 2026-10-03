@@ -77,8 +77,8 @@ describe("T002 self-describing Archive System", () => {
     const artifacts = buildArchiveSystemArtifacts();
     const paths = artifacts.map((artifact) => artifact.path);
 
-    expect(artifacts).toHaveLength(20);
-    expect(new Set(paths).size).toBe(20);
+    expect(artifacts).toHaveLength(21);
+    expect(new Set(paths).size).toBe(21);
     expect(paths).toEqual([...paths].sort((a, b) => a.localeCompare(b)));
     expect(new Set(paths)).toEqual(new Set(REQUIRED_ARCHIVE_SYSTEM_PATHS));
 
@@ -108,7 +108,7 @@ describe("T002 self-describing Archive System", () => {
       "BLOCKED",
     ]);
     expect(harness.liveAcquisitionEnabled).toBe(false);
-    expect(harness.requiredArchiveSystemPaths).toHaveLength(20);
+    expect(harness.requiredArchiveSystemPaths).toHaveLength(21);
   });
 
   it("keeps machine contract ownership and safe-write rules explicit", () => {
