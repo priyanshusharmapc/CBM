@@ -245,6 +245,40 @@ describe("T002 self-describing Archive System", () => {
     );
   });
 
+  it("publishes T010 optional streaming Zip64 and split-volume package semantics", () => {
+    expect(ARCHIVE_CONTRACT.packaging).toEqual({
+      enabledByDefault: false,
+      canonicalArchiveAuthority: false,
+      library: "@zip.js/zip.js",
+      streamingRequired: true,
+      zip64Capable: true,
+      splitVolumesSupported: true,
+      defaultMaxVolumeBytes: 2147483648,
+      manifestRequired: true,
+      manifestIncludesArchiveGeneration: true,
+      manifestIncludesPartSizeAndSha256: true,
+      failureCanInvalidateCanonicalArchive: false,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    expect(human?.content).toContain(
+      "ZIP/package output is an explicit derived action and is off by default",
+    );
+    expect(human?.content).toContain(
+      "package-manifest.json",
+    );
+    expect(human?.content).toContain(
+      "SplitDataReader",
+    );
+    expect(human?.content).toContain(
+      "cannot change canonical archive files or SQLite accepted state",
+    );
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

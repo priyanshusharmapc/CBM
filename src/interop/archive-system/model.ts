@@ -137,6 +137,19 @@ export interface ArchiveContractMachineView {
     readonly fallbackIdentitySourceBound: true;
     readonly signedOrTransientUrlsInIdentity: false;
   };
+  readonly packaging: {
+    readonly enabledByDefault: false;
+    readonly canonicalArchiveAuthority: false;
+    readonly library: "@zip.js/zip.js";
+    readonly streamingRequired: true;
+    readonly zip64Capable: true;
+    readonly splitVolumesSupported: true;
+    readonly defaultMaxVolumeBytes: 2147483648;
+    readonly manifestRequired: true;
+    readonly manifestIncludesArchiveGeneration: true;
+    readonly manifestIncludesPartSizeAndSha256: true;
+    readonly failureCanInvalidateCanonicalArchive: false;
+  };
   readonly sqliteIndex: {
     readonly canonicalPath: "Index/Archive Index.sqlite";
     readonly schemaVersion: number;

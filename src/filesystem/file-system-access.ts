@@ -60,6 +60,10 @@ export interface ArchiveFileSystem {
     chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
     options?: { readonly chunkSize?: number },
   ): Promise<void>;
+  createWritableStream(
+    relativePath: string,
+    options?: { readonly chunkSize?: number },
+  ): Promise<WritableStream<Uint8Array>>;
   removeFile(relativePath: string): Promise<boolean>;
   copyFile(
     sourcePath: string,
@@ -425,6 +429,52 @@ export class FileSystemAccessArchiveAdapter
       }
       throw error;
     }
+  }
+
+  async createWritableStream(
+    relativePath: string,
+    options: { readonly chunkSize?: number } = {},
+  ): Promise<WritableStream<Uint8Array>> {
+    assertSafeArchiveRelativePath(relativePath);
+    const chunkSize =
+      options.chunkSize ?? DEFAULT_ARCHIVE_IO_CHUNK_SIZE;
+    assertChunkSize(chunkSize);
+    const handle = await this.#fileHandle(relativePath, true);
+    const writable = await handle.createWritable({
+      keepExistingData: false,
+    });
+    let closed = false;
+
+    return new WritableStream<Uint8Array>({
+      async write(chunk) {
+        if (!(chunk instanceof Uint8Array)) {
+          throw new TypeError(
+            "archive writes accept Uint8Array chunks only",
+          );
+        }
+        for (
+          let offset = 0;
+          offset < chunk.byteLength;
+          offset += chunkSize
+        ) {
+          await writable.write(
+            chunk.slice(
+              offset,
+              Math.min(offset + chunkSize, chunk.byteLength),
+            ),
+          );
+        }
+      },
+      async close() {
+        await writable.close();
+        closed = true;
+      },
+      async abort(reason) {
+        if (!closed && typeof writable.abort === "function") {
+          await writable.abort(reason);
+        }
+      },
+    });
   }
 
   async writeBytes(

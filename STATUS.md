@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T009, T011, and T056 complete; T010 next** |
+| Implement | **In progress, T001 through T009, T011, and T056 complete; T010 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -200,3 +200,16 @@ Persist the T008 merged checkpoint to Google Drive, then begin T009 immutable at
 - preserved failed CI run `37150242389`, verify job `111282421420`, exposed exact-optional provider-ID typing;
 - final repaired PR-head CI run `37150283126`, verify job `111282537878`, passed strict typecheck, 22 test files, 106 tests, deterministic build, and scaffold/no-network verification;
 - T009 is COMPLETE.
+
+## T010 active candidate
+
+- branch: `impl/t010-streaming-packages`;
+- primary requirements: REQ-ARCH-016, REQ-INT-008, REQ-INT-012;
+- packaging is opt-in/off by default and remains derived non-authoritative output;
+- pinned `@zip.js/zip.js` ZipWriter + SplitDataWriter streams archive files into one or more bounded filesystem volumes with Zip64 capability;
+- default maximum volume size is 2 GiB;
+- `package-manifest.json` records archive generation, entry mapping, ordered part paths, byte sizes, streaming SHA-256 hashes, and zip.js SplitDataReader reassembly instructions;
+- verification fails on partial, missing, duplicate, reordered, size-mismatched, hash-mismatched, or oversized parts;
+- interrupted packaging preserves canonical archive state and best-effort partial derived evidence;
+- focused tests cover single/split output, split re-open, SHA-256, missing/changed parts, bounded writes, disabled-by-default behavior, and interruption safety;
+- CI validation is pending and T010 is not complete until the final repaired PR head is green and merged.

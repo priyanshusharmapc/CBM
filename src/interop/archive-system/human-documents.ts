@@ -69,6 +69,14 @@ The path planner budgets all required descendants before committing a Project/co
 
 The same canonical identity at an established path is an update, not a collision. A true unrelated collision exposes an exact ten-second decision window. Safe manual choices and the timeout path are non-overwriting \`Version N\` derivatives that must still fit the path budget. If unanswered at expiry, use the smallest safe free \`Version N\`.
 
+## Optional portable packaging
+
+Normal archive operation writes and verifies the canonical filesystem tree directly. ZIP/package output is an explicit derived action and is off by default; it never becomes archive authority.
+
+T010 streams archive entries through pinned \`@zip.js/zip.js\` with Zip64 capability and split-volume output rather than materializing the complete package in memory. The default maximum part size is 2 GiB. A package is stored under \`Packages/<package-id>/\`; whether it uses one part or many, \`package-manifest.json\` records the source archive generation, entry mapping, ordered parts, per-part byte sizes and streaming SHA-256 hashes, declared maximum part size, and local reassembly instructions using zip.js \`SplitDataReader\`.
+
+A COMPLETE volume set verifies only when part numbers and manifest order are contiguous and unique and every required part exists with the declared byte size and SHA-256. Missing, changed, duplicated, reordered, or conflicting parts fail visibly. Interrupted packaging leaves only derived partial-package evidence and cannot change canonical archive files or SQLite accepted state.
+
 ## Filesystem capability
 
 Full-directory archive operation is capability-gated. The archive root is a user-selected writable directory. A directory picker only makes the environment eligible; full-directory support is claimed only after create/write/close/readback/remove semantics qualify successfully.

@@ -163,3 +163,24 @@ Primary stable requirements:
 - REQ-TEST-022
 
 Validation evidence: GitHub PR #16, merged main `509fe2d207151a3db51d442c806b00e1a7ca3b71`. Failed CI runs `37150115636`, `37150206003`, and `37150242389` were preserved and repaired. Final PR-head CI run `37150283126`, verify job `111282537878`, passed strict typecheck, 22 test files, 106 tests, deterministic build, and scaffold/no-network verification. Tests cover same-name/different-ID logical separation, same-ID revision reuse, missing-later-retrieval preservation, same-ID hash-drift fail-closed behavior, optional SHA-256 physical deduplication, and deterministic fallback identity.
+
+### T010
+
+Implementation paths:
+
+- `src/render/archive-packaging.ts`
+- `src/security/sha256.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/archive-packaging.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0012-streaming-split-packaging.md`
+
+Primary stable requirements:
+
+- REQ-ARCH-016
+- REQ-INT-008
+- REQ-INT-012
+
+Validation target: packaging off by default; one-volume and split-volume packages use bounded streaming I/O; manifest binds archive generation and ordered volume size/SHA-256 evidence; zip.js split parts re-open correctly; missing/conflicting parts fail visibly; interruption creates only derived partial evidence and leaves canonical archive state unchanged. PR/CI identifiers are recorded after the final repaired head is green.
