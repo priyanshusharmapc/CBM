@@ -994,6 +994,92 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T021 one-engine workflow orchestration rules", () => {
+    expect(ARCHIVE_CONTRACT.workflowOrchestration).toEqual({
+      implementationTask: "T021",
+      modes: [
+        "full-export",
+        "incremental-sync",
+        "current-thread",
+        "recovery",
+      ],
+      oneCanonicalObjectEngineRequired: true,
+      canonicalArchiveAuthority:
+        "canonical-filesystem-and-index",
+      inventoryOwner: "T014",
+      comparisonOwner: "T018",
+      transactionOwner: "T006",
+      requiredOutputRolesSharedAcrossModes: true,
+      independentVerificationRequiredAcrossModes: true,
+      modeSpecificArchiveAuthorityAllowed: false,
+      currentThreadReducedQualityAllowed: false,
+      recoveryBypassesOrdinaryAcceptancePath: false,
+      filesystemFirstRecoverySelectionAllowed: true,
+      perConversationCommitIsolationRequired: true,
+      finalCompletionAuthority: "T030",
+      workflowCanDeclareFinalCompletion: false,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "Top-level workflow orchestration",
+    );
+    expect(human?.content).toContain(
+      "mode adapters over one canonical conversation-object engine",
+    );
+    expect(human?.content).toContain(
+      "Current Thread is a one-conversation selection over the same engine",
+    );
+    expect(human?.content).toContain(
+      "Recovery may begin from filesystem-first conversation state",
+    );
+    expect(human?.content).toContain(
+      "T030 remains the authority for multi-axis terminal completion classification",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      workflowOrchestration?:
+        typeof ARCHIVE_CONTRACT.workflowOrchestration;
+    };
+    expect(parsed.workflowOrchestration).toEqual(
+      ARCHIVE_CONTRACT.workflowOrchestration,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      workflowOrchestration?: {
+        implementationTask?: string;
+        oneCanonicalObjectEngineRequired?: boolean;
+        modeSpecificArchiveAuthorityAllowed?: boolean;
+        currentThreadReducedQualityAllowed?: boolean;
+        recoveryBypassesOrdinaryAcceptancePath?: boolean;
+      };
+    };
+    expect(
+      schemaCatalog.workflowOrchestration,
+    ).toMatchObject({
+      implementationTask: "T021",
+      oneCanonicalObjectEngineRequired: true,
+      modeSpecificArchiveAuthorityAllowed: false,
+      currentThreadReducedQualityAllowed: false,
+      recoveryBypassesOrdinaryAcceptancePath: false,
+    });
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

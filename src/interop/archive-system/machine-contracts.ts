@@ -254,6 +254,30 @@ export const ARCHIVE_CONTRACT = {
     privateProtocolEmulationAllowed: false,
     mobileObservationCanUpgradeSourceCompleteness: false,
   },
+  workflowOrchestration: {
+    implementationTask: "T021",
+    modes: [
+      "full-export",
+      "incremental-sync",
+      "current-thread",
+      "recovery",
+    ],
+    oneCanonicalObjectEngineRequired: true,
+    canonicalArchiveAuthority:
+      "canonical-filesystem-and-index",
+    inventoryOwner: "T014",
+    comparisonOwner: "T018",
+    transactionOwner: "T006",
+    requiredOutputRolesSharedAcrossModes: true,
+    independentVerificationRequiredAcrossModes: true,
+    modeSpecificArchiveAuthorityAllowed: false,
+    currentThreadReducedQualityAllowed: false,
+    recoveryBypassesOrdinaryAcceptancePath: false,
+    filesystemFirstRecoverySelectionAllowed: true,
+    perConversationCommitIsolationRequired: true,
+    finalCompletionAuthority: "T030",
+    workflowCanDeclareFinalCompletion: false,
+  },
   pathPlanning: {
     generalConversationRootTemplate:
       "General/<Conversation Title>/",
@@ -567,6 +591,27 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     mobileSpoofingAllowed: false,
     privateProtocolEmulationAllowed: false,
   },
+  workflowOrchestration: {
+    implementationTask: "T021",
+    modes: [
+      "full-export",
+      "incremental-sync",
+      "current-thread",
+      "recovery",
+    ],
+    canonicalArchiveAuthority:
+      "canonical-filesystem-and-index",
+    oneCanonicalObjectEngineRequired: true,
+    sharedOwners: {
+      inventory: "T014",
+      comparison: "T018",
+      transaction: "T006",
+      completion: "T030",
+    },
+    modeSpecificArchiveAuthorityAllowed: false,
+    currentThreadReducedQualityAllowed: false,
+    recoveryBypassesOrdinaryAcceptancePath: false,
+  },
   machineSchemas: {
     archiveContract: "Archive System/schemas/archive-contract.schema.json",
     sourceRegister: "Archive System/schemas/source-register.schema.json",
@@ -620,6 +665,7 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
     "candidateComparison",
     "paginationProof",
     "problemRegistry",
+    "workflowOrchestration",
     "pathPlanning",
     "collisionResolution",
     "filesystemAccess",
@@ -1032,6 +1078,71 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         mobileSpoofingAllowed: { const: false },
         privateProtocolEmulationAllowed: { const: false },
         mobileObservationCanUpgradeSourceCompleteness: {
+          const: false,
+        },
+      },
+      additionalProperties: false,
+    },
+    workflowOrchestration: {
+      type: "object",
+      required: [
+        "implementationTask",
+        "modes",
+        "oneCanonicalObjectEngineRequired",
+        "canonicalArchiveAuthority",
+        "inventoryOwner",
+        "comparisonOwner",
+        "transactionOwner",
+        "requiredOutputRolesSharedAcrossModes",
+        "independentVerificationRequiredAcrossModes",
+        "modeSpecificArchiveAuthorityAllowed",
+        "currentThreadReducedQualityAllowed",
+        "recoveryBypassesOrdinaryAcceptancePath",
+        "filesystemFirstRecoverySelectionAllowed",
+        "perConversationCommitIsolationRequired",
+        "finalCompletionAuthority",
+        "workflowCanDeclareFinalCompletion",
+      ],
+      properties: {
+        implementationTask: { const: "T021" },
+        modes: {
+          const: [
+            "full-export",
+            "incremental-sync",
+            "current-thread",
+            "recovery",
+          ],
+        },
+        oneCanonicalObjectEngineRequired: { const: true },
+        canonicalArchiveAuthority: {
+          const: "canonical-filesystem-and-index",
+        },
+        inventoryOwner: { const: "T014" },
+        comparisonOwner: { const: "T018" },
+        transactionOwner: { const: "T006" },
+        requiredOutputRolesSharedAcrossModes: {
+          const: true,
+        },
+        independentVerificationRequiredAcrossModes: {
+          const: true,
+        },
+        modeSpecificArchiveAuthorityAllowed: {
+          const: false,
+        },
+        currentThreadReducedQualityAllowed: {
+          const: false,
+        },
+        recoveryBypassesOrdinaryAcceptancePath: {
+          const: false,
+        },
+        filesystemFirstRecoverySelectionAllowed: {
+          const: true,
+        },
+        perConversationCommitIsolationRequired: {
+          const: true,
+        },
+        finalCompletionAuthority: { const: "T030" },
+        workflowCanDeclareFinalCompletion: {
           const: false,
         },
       },

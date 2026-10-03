@@ -387,3 +387,25 @@ Primary stable requirements:
 - REQ-REC-004
 
 Validation evidence: GitHub PR #37, merged main `91ef983f1e8d9d8d24376b85c0002e8f8de25036`. Final PR-head CI run `37162399220`, verify job `111318359368`, passed strict typecheck, 33 test files, 198 tests, deterministic build, and scaffold/no-network verification on the first CI head. Repeated HTTP-5xx observations across different run IDs survive SQLite export/reload with conversation/title/Project/archive context, first/last occurrence, attempts, affected runs, current retry/error state and evidence; recovery persists without erasing failures; a later 5xx reopens current state without deleting recovery provenance; optional run/conversation FK links never become the sole source of identity; the mobile recovery observation remains hypothesis-only and cannot authorize spoofing/private-protocol emulation/completeness upgrades.
+
+### T021
+
+Implementation paths:
+
+- `src/application/archive-workflows.ts`
+- `src/application/index.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/archive-workflows.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0022-shared-workflow-orchestration.md`
+
+Primary stable requirements:
+
+- REQ-PROD-001
+- REQ-PROD-002
+- REQ-PROD-003
+- REQ-PROD-004
+
+Validation target: Full Export, Incremental Sync, Current Thread, and filesystem-first Recovery resolve into one canonical object engine with identical archive authority, output roles, T018 comparison ownership, T006 transaction closure, index semantics, independent verification, and reporting shape. Canonical identity deduplicates overlapping scan scopes; Current Thread is not reduced quality; Recovery cannot bypass ordinary acceptance; one object failure does not undo prior independent commits; false COMMITTED/foreign-authority results fail closed; final completion remains T030-owned. PR/CI identifiers are recorded after the final head is green.

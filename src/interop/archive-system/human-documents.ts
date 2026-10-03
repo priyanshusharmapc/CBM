@@ -71,6 +71,18 @@ The inventory projection reports active, starred, and archived observations inde
 
 ChatGPT Library is disabled in the current contract. Library observations are excluded and reported as LIBRARY_DISABLED; they never enter the supported conversation/project/source/attachment inventory unless a future explicit requirements decision changes the contract.
 
+## Top-level workflow orchestration
+
+T021 exposes four top-level workflow modes: Full Export, Incremental Sync, Current Thread, and Recovery.
+
+They are mode adapters over one canonical conversation-object engine, not four archive implementations. Every selected conversation is normalized into the same object request with the same Archive System authority, T014 canonical inventory identity, T018 deterministic comparison boundary, T006 conversation transaction boundary, required deterministic output roles, canonical SQLite/index semantics, independent verification requirement, and reporting shape.
+
+Full Export and Incremental Sync use reconciled inventory selection and deduplicate by canonical conversation identity rather than scan scope membership. Current Thread is a one-conversation selection over the same engine and may not reduce output quality or skip the ordinary verification/output contract. Recovery may begin from filesystem-first conversation state, but it does not gain special acceptance authority and cannot bypass ordinary source validation, T018 comparison, or T006 promotion rules.
+
+Each conversation remains an independent commit unit. A failed object does not retroactively roll back a prior committed object. Mode-specific archive authorities, namespaces, alternate SQLite authorities, or reduced-quality Current Thread outputs are forbidden.
+
+T021 reports per-object outcomes and reconciled counts, but it does not declare the product's final completion headline. T030 remains the authority for multi-axis terminal completion classification, so a finished orchestration loop cannot by itself claim Verified complete.
+
 ## Normalized rich-content model
 
 \`Normalized Conversation.json\` is the canonical deterministic rich-content projection of accepted provider-exposed source data. It does not replace Raw evidence.

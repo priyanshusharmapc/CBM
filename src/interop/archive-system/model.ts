@@ -247,6 +247,30 @@ export interface ArchiveContractMachineView {
     readonly privateProtocolEmulationAllowed: false;
     readonly mobileObservationCanUpgradeSourceCompleteness: false;
   };
+  readonly workflowOrchestration: {
+    readonly implementationTask: "T021";
+    readonly modes: readonly [
+      "full-export",
+      "incremental-sync",
+      "current-thread",
+      "recovery",
+    ];
+    readonly oneCanonicalObjectEngineRequired: true;
+    readonly canonicalArchiveAuthority:
+      "canonical-filesystem-and-index";
+    readonly inventoryOwner: "T014";
+    readonly comparisonOwner: "T018";
+    readonly transactionOwner: "T006";
+    readonly requiredOutputRolesSharedAcrossModes: true;
+    readonly independentVerificationRequiredAcrossModes: true;
+    readonly modeSpecificArchiveAuthorityAllowed: false;
+    readonly currentThreadReducedQualityAllowed: false;
+    readonly recoveryBypassesOrdinaryAcceptancePath: false;
+    readonly filesystemFirstRecoverySelectionAllowed: true;
+    readonly perConversationCommitIsolationRequired: true;
+    readonly finalCompletionAuthority: "T030";
+    readonly workflowCanDeclareFinalCompletion: false;
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;

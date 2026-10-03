@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T020 and T056 complete; T021 next** |
+| Implement | **In progress, T001 through T020 and T056 complete; T021 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T020 merged checkpoint to Google Drive, then begin T021 Full Export, Incremental Sync, Current Thread, and Recovery orchestration. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T021 Full Export / Incremental Sync / Current Thread / Recovery orchestration through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -382,3 +382,20 @@ Persist the T020 merged checkpoint to Google Drive, then begin T021 Full Export,
 - real SQLite WASM tests cover export/reload, recovery reload, reopen, foreign-key linking, hypothesis-only behavior, filtering, and invalid 5xx classification;
 - final PR-head CI run `37162399220`, verify job `111318359368`, passed strict typecheck, 33 test files, 198 tests, deterministic build, and scaffold/no-network verification on the first CI head;
 - T020 is COMPLETE.
+
+## T021 active candidate
+
+- branch: `impl/t021-workflow-orchestration`;
+- primary requirements: REQ-PROD-001 through REQ-PROD-004;
+- public modes are Full Export, Incremental Sync, Current Thread, and Recovery;
+- all four modes normalize into one `CanonicalArchiveObjectEnginePort.processConversation()` boundary;
+- fixed object pipeline is selection -> source ingestion -> source trust -> candidate comparison -> transaction -> outputs -> index -> verification -> reporting;
+- ownership remains T014 inventory, T018 comparison, T006 transaction, T021 workflow composition, and T030 final completion classification;
+- Full Export/Incremental deduplicate by canonical identity rather than scan scope;
+- Current Thread is exactly one selected canonical conversation and is not allowed to reduce output or verification quality;
+- Recovery may start from safe filesystem-first selection but cannot bypass ordinary acceptance/transaction rules;
+- COMMITTED object results require COMMITTED transaction state, satisfied outputs, updated index, PASS verification, matching identity, and canonical archive authority;
+- per-object engine failure does not stop later independent objects and cannot roll back earlier commits;
+- orchestration reports counts but explicitly cannot declare final completion before T030;
+- no provider request adapter or live acquisition is introduced;
+- CI validation is pending and T021 is not complete until a green PR head is merged.

@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T020, and T056 are complete and validated. T021 Full Export, Incremental Sync, Current Thread, and Recovery orchestration is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T020, and T056 are complete and validated. T021 Full Export, Incremental Sync, Current Thread, and Recovery orchestration is the active implementation slice.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -76,7 +76,7 @@ Completed Tasks and Analyze:
 - T018: COMPLETE and validated through GitHub Actions, PR #33, merged main `63f235249c4ac6e9d7a5099565b1280a356d3664`
 - T019: COMPLETE and validated through GitHub Actions, PR #35, merged main `6979ab340d7571ed0879baa906adc892a07dbfa3`
 - T020: COMPLETE and validated through GitHub Actions, PR #37, merged main `91ef983f1e8d9d8d24376b85c0002e8f8de25036`
-- Primary next task: T021 Full Export, Incremental Sync, Current Thread, and Recovery orchestration
+- T021: active implementation slice on `impl/t021-workflow-orchestration`, pending PR validation
 - Also dependency-ready: T027, T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
@@ -122,6 +122,7 @@ Present now:
 - T018 deterministically classifies identical, strict-continuation, safe-enrichment, valid-repair, stale-truncated, wrong-identity, divergent, and uncertain candidates; preserves accepted state on every unsafe class; requires deterministic evidence for replacement decisions; and treats remote disappearance as preserve-local, never delete.
 - T019 proves page/cursor/byte progress and explicit terminal exhaustion, and converts repeated/opaque cursor cycles, chain mismatch, non-progress, malformed pages, exhausted bounds, uncertain termination, and aborts into INCOMPLETE evidence.
 - T020 persists durable cross-run problem/HTTP-5xx state over the canonical SQLite `problems` table, retaining append-only occurrence/recovery history, Project/title/archive context, affected runs/attempts, and non-authoritative mobile-recovery hypotheses.
+- T021 active candidate routes all four top-level workflows through one canonical object engine with fixed T014/T018/T006 ownership, shared required output and verification rules, per-conversation isolation, filesystem-first Recovery selection, and no mode-specific archive authority.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -184,7 +185,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T020, plus T056, are complete. Continue with T021 as the next dependency-valid task in the implementation roadmap. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T020, plus T056, are complete. T021 is the active implementation slice and remains incomplete until the final PR head passes the established validation gate. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 
