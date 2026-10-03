@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T011 except T012, and T056 complete; T012 next** |
+| Implement | **In progress, T001 through T011 except T012, and T056 complete; T012 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T010 merged checkpoint to Google Drive, then begin T012 revision-bound R0-R4 semantic work state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T012 revision-bound R0-R4 semantic work through the full PR/CI gate. Preserve failed evidence, merge only a green repaired head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -217,3 +217,18 @@ Persist the T010 merged checkpoint to Google Drive, then begin T012 revision-bou
 - preserved failed/superseded CI evidence includes runs `37150898663`, `37150946455`, `37151107810`, `37151165755`, and cancelled/superseded `37151097846`;
 - final repaired PR-head CI run `37151297692`, verify job `111285577079`, passed strict typecheck, 23 test files, 113 tests, deterministic build, and scaffold/no-network verification;
 - T010 is COMPLETE.
+
+## T012 active candidate
+
+- branch: `impl/t012-semantic-work`;
+- primary requirements: REQ-SEM-001 through REQ-SEM-007;
+- deterministic rebuild exposes MISSING semantic-work slots without inventing R0-R4;
+- accepted changed revisions automatically queue PENDING semantic work;
+- source revision/fingerprint binding is checked before any semantic write;
+- semantic producers may write only R0-R4 and allocated provenance fields, never deterministic archive fields;
+- producer, methodology, source, model and generated/verified provenance is persisted;
+- CURRENT, MISSING/PENDING, LAGGING, FAILED/BLOCKED and historical/superseded states are reconstructable;
+- older R0-R4 and earlier semantic revisions remain retrievable as STALE historical projections;
+- semantic failure never downgrades accepted deterministic archive state;
+- focused real SQLite WASM tests cover exact binding, stale fingerprints, deterministic-field protection, lag, history, failure/blocked state, re-derivation, rebuild slots and accepted-revision queueing;
+- CI validation is pending and T012 is not complete until the final repaired PR head is green and merged.

@@ -178,6 +178,10 @@ export interface ArchiveContractMachineView {
       "BLOCKED",
     ];
     readonly sourceBindingRequired: true;
+    readonly historicalRevisionSemanticsRetained: true;
+    readonly semanticLagIncrementsRequired: true;
+    readonly deterministicFieldsWritableBySemanticProducer: false;
+    readonly postWriteReadbackRequired: true;
   };
   readonly safeWrite: {
     readonly stagingBeforePromotion: true;

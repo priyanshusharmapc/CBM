@@ -170,6 +170,39 @@ describe("T011 deterministic rebuild and projections", () => {
           "SELECT COUNT(*) AS count FROM conversations",
         )[0]?.count,
       ).toBe(2);
+      expect(
+        queryRows<{
+          conversation_id: string;
+          revision_no: number;
+          state: string;
+        }>(
+          db,
+          `SELECT conversation_id, revision_no, state
+           FROM semantic_work_queue
+           ORDER BY conversation_id, revision_no`,
+        ),
+      ).toEqual([
+        {
+          conversation_id: "conversation-general",
+          revision_no: 1,
+          state: "MISSING",
+        },
+        {
+          conversation_id: "conversation-project",
+          revision_no: 1,
+          state: "MISSING",
+        },
+      ]);
+
+      expect(() =>
+        rebuildDeterministicArchiveIndex(db, snapshot()),
+      ).not.toThrow();
+      expect(
+        queryRows<{ count: number }>(
+          db,
+          "SELECT COUNT(*) AS count FROM semantic_work_queue",
+        )[0]?.count,
+      ).toBe(2);
 
       const hierarchy = readArchiveHierarchy(db);
       expect(hierarchy.map((row) => row.node_key)).toEqual([

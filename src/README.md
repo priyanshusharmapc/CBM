@@ -14,7 +14,7 @@ Implemented module slices:
 - `archive/collision-resolver.ts`: T005 pure true-collision classification, ten-second decision-window state, safe Version N allocation, and persistence-ready result summaries
 - `archive/conversation-transaction.ts`: T006 durable per-conversation PREPARED -> COMMITTED promotion/recovery state machine
 - `filesystem/`: T056 capability-gated File System Access adapter, archive-relative path guard, bounded local I/O, and safe stage/replace/recovery primitives
-- `index/`: T011 canonical SQLite Archive Index plus T007 revision/increment/repair/rejection ledger accounting, deterministic rebuild/projections, external file staging, real WASM import/export, and dedicated-worker protocol
+- `index/`: T011 canonical SQLite Archive Index plus T007 revision/increment/repair/rejection ledger accounting and T012 revision-bound semantic work state, deterministic rebuild/projections, external file staging, real WASM import/export, and dedicated-worker protocol
 
 Planned module boundaries:
 
@@ -79,3 +79,9 @@ T009 does not acquire provider data, classify source completeness, resolve true 
 T010 is an explicitly opt-in derived-output workflow. It streams accepted archive files through pinned `@zip.js/zip.js` using `ZipWriter` plus `SplitDataWriter`, with a default 2 GiB maximum part size, Zip64 capability, and no whole-package buffering. Package parts live under `Packages/<package-id>/` and are described by a final `package-manifest.json` containing the archive generation, ordered volumes, byte sizes, streaming SHA-256 hashes, source/package entry mapping, and zip.js split-reader reassembly instructions. A single part is still represented by the same manifest protocol. Missing, reordered, duplicate, size-mismatched, or hash-mismatched parts fail verification visibly.
 
 Packaging failure never changes canonical archive authority. Partial package bytes remain derived evidence and may be accompanied by `package-manifest.partial.json`; the canonical filesystem archive and SQLite state are untouched. T010 does not implement package UI, provider acquisition, or release qualification.
+
+## T012 semantic work boundary
+
+T012 uses the existing T011 `semantic_records`, `semantic_work_queue`, and `semantic_provenance` schema without introducing a second semantic authority. Deterministic rebuild exposes MISSING work slots, accepted changed revisions create PENDING work, and authorized exact-source writes may create revision-bound R0-R4 records only after schema, provenance, source-fingerprint and post-write readback validation. Historical accepted-revision semantics and earlier semantic revisions remain retrievable as STALE projections. LAGGING is a deterministic read projection from current accepted revision versus latest semantically derived accepted revision, while the stored queue states remain MISSING, PENDING, CLAIMED, CURRENT, STALE, FAILED, and BLOCKED.
+
+T012 never invokes an LLM, invents R0-R4, mutates deterministic identity/path/hash/completeness/verification/run/transaction fields, or makes semantic failure invalidate accepted deterministic archive state. T013 owns external-harness interoperability, T045 owns operator visibility, and live automated/programmatic ChatGPT acquisition remains disabled.

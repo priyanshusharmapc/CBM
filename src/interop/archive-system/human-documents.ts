@@ -133,9 +133,9 @@ The full governing knowledge methodology defines R0-R6. ChatGPT Backup Manager a
 
 The deterministic exporter never invents these semantic levels.
 
-Every accepted conversation revision exposes a semantic work slot bound to that exact revision and source fingerprint. If the newest accepted revision has no current semantics, that is semantic lag. Earlier semantics remain historically valid for their own revisions.
+Every accepted conversation revision exposes a semantic work slot bound to that exact revision and source fingerprint. Deterministic rebuild exposes missing slots without inventing semantic content, while a newly accepted changed revision queues PENDING work. If the newest accepted revision has no current semantics but an earlier accepted revision does, the operator projection reports LAGGING and exposes semantic_lag_increments as the difference between current accepted revision and latest semantically derived accepted revision. Earlier semantics remain historically valid for their own revisions.
 
-Work states are MISSING, PENDING, CLAIMED, CURRENT, STALE, FAILED, and BLOCKED.
+Work states persisted in the queue are MISSING, PENDING, CLAIMED, CURRENT, STALE, FAILED, and BLOCKED. LAGGING is a deterministic read projection over accepted revision state plus the latest accepted semantic row. Semantic failure never invalidates deterministic archive acceptance.
 `,
 
   "Archive System/Derivation and Source Binding.md": `# Derivation and Source Binding
@@ -150,8 +150,11 @@ A semantic write is rejected when:
 - the source fingerprint does not match;
 - the semantic schema is unsupported;
 - provenance is missing;
-- deterministic fields are modified;
+- deterministic fields are modified or even supplied in the semantic write envelope;
+- the R0-R4 payload does not satisfy the semantic schema;
 - post-write validation/readback fails.
+
+Accepted semantic writes create a monotonically increasing semantic revision for that accepted conversation revision. A write targeting the current accepted revision becomes CURRENT only after source-binding and post-write readback succeed. Earlier semantic revisions and semantics for older accepted revisions remain retrievable as STALE historical projections. FAILED/BLOCKED queue state is durable but never downgrades the deterministic accepted archive.
 
 A newer accepted revision does not retroactively make older semantics false. It makes them historical and may create semantic lag.
 `,

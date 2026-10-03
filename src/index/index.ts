@@ -3,6 +3,7 @@ export * from "./archive-index-file.js";
 export * from "./projections.js";
 export * from "./rebuild.js";
 export * from "./revision-ledger.js";
+export * from "./semantic-work.js";
 export * from "./schema.js";
 export * from "./sqlite-runtime.js";
 export * from "./sqlite-worker-client.js";

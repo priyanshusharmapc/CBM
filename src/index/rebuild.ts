@@ -285,9 +285,8 @@ const DELETE_ORDER: readonly DeterministicRebuildTable[] = [
   "projects",
 ];
 
-const SEMANTIC_TABLES = [
+const SEMANTIC_HISTORY_TABLES = [
   "semantic_provenance",
-  "semantic_work_queue",
   "semantic_records",
 ] as const;
 
@@ -303,16 +302,33 @@ function rowCount(
   return typeof value === "bigint" ? Number(value) : value;
 }
 
-function assertSemanticStateEmpty(
+function assertSemanticStateRebuildSafe(
   database: SqliteDatabasePort,
 ): void {
-  for (const table of SEMANTIC_TABLES) {
+  for (const table of SEMANTIC_HISTORY_TABLES) {
     if (rowCount(database, table) !== 0) {
       throw new ArchiveIndexRebuildError(
         "SEMANTIC_STATE_PRESENT",
         "deterministic rebuild refuses to erase revision-bound semantic history",
       );
     }
+  }
+
+  const unsafeQueue = queryRows<{ count: number | bigint }>(
+    database,
+    `SELECT COUNT(*) AS count
+     FROM semantic_work_queue
+     WHERE state NOT IN ('MISSING', 'PENDING')`,
+  )[0];
+  const unsafeCount =
+    typeof unsafeQueue?.count === "bigint"
+      ? Number(unsafeQueue.count)
+      : (unsafeQueue?.count ?? 0);
+  if (unsafeCount !== 0) {
+    throw new ArchiveIndexRebuildError(
+      "SEMANTIC_STATE_PRESENT",
+      "deterministic rebuild refuses to erase claimed/current/failed semantic work state",
+    );
   }
 }
 
@@ -358,7 +374,7 @@ export function rebuildDeterministicArchiveIndex(
   database: SqliteDatabasePort,
   snapshot: ArchiveIndexRebuildSnapshot,
 ): void {
-  assertSemanticStateEmpty(database);
+  assertSemanticStateRebuildSafe(database);
 
   execute(database, "BEGIN IMMEDIATE");
   try {
@@ -393,6 +409,26 @@ export function rebuildDeterministicArchiveIndex(
         insertRow(database, table, TABLE_COLUMNS[table], row);
       }
     }
+
+    execute(
+      database,
+      `INSERT OR IGNORE INTO semantic_work_queue(
+         conversation_id,
+         revision_no,
+         state,
+         priority,
+         reason,
+         detected_at
+       )
+       SELECT
+         conversation_id,
+         revision_no,
+         'MISSING',
+         0,
+         'accepted revision has no R0-R4 derivation',
+         accepted_at
+       FROM conversation_revisions`,
+    );
 
     execute(database, "COMMIT");
   } catch (error) {

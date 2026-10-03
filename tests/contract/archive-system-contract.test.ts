@@ -279,6 +279,79 @@ describe("T002 self-describing Archive System", () => {
     );
   });
 
+  it("publishes T012 revision-bound semantic work and guarded-write semantics", () => {
+    expect(ARCHIVE_CONTRACT.semantic).toEqual({
+      levels: ["R0", "R1", "R2", "R3", "R4"],
+      workStates: [
+        "MISSING",
+        "PENDING",
+        "CLAIMED",
+        "CURRENT",
+        "STALE",
+        "FAILED",
+        "BLOCKED",
+      ],
+      sourceBindingRequired: true,
+      historicalRevisionSemanticsRetained: true,
+      semanticLagIncrementsRequired: true,
+      deterministicFieldsWritableBySemanticProducer: false,
+      postWriteReadbackRequired: true,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const guide = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/R0-R4 Semantic Guide.md",
+    );
+    const binding = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/Derivation and Source Binding.md",
+    );
+    const writeSchema = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/schemas/semantic-write.schema.json",
+    );
+
+    expect(guide?.content).toContain(
+      "semantic_lag_increments",
+    );
+    expect(guide?.content).toContain(
+      "LAGGING is a deterministic read projection",
+    );
+    expect(binding?.content).toContain(
+      "deterministic fields are modified or even supplied",
+    );
+    expect(binding?.content).toContain(
+      "post-write readback",
+    );
+
+    const schema = JSON.parse(writeSchema?.content ?? "{}") as {
+      properties?: {
+        levels?: { required?: string[]; additionalProperties?: boolean };
+        provenance?: { required?: string[]; additionalProperties?: boolean };
+      };
+    };
+    expect(schema.properties?.levels?.required).toEqual([
+      "R0",
+      "R1",
+      "R2",
+      "R3",
+      "R4",
+    ]);
+    expect(
+      schema.properties?.levels?.additionalProperties,
+    ).toBe(false);
+    expect(schema.properties?.provenance?.required).toContain(
+      "methodologyId",
+    );
+    expect(
+      schema.properties?.provenance?.additionalProperties,
+    ).toBe(false);
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

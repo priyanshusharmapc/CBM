@@ -184,3 +184,32 @@ Primary stable requirements:
 - REQ-INT-012
 
 Validation evidence: GitHub PR #18, merged main `32070a3a49339c1fc0ed5f9649c3d3b4355cbbbf`. Failed/superseded CI runs `37150898663`, `37150946455`, `37151107810`, `37151165755`, and cancelled run `37151097846` were preserved during repair. Final PR-head CI run `37151297692`, verify job `111285577079`, passed strict typecheck, 23 test files, 113 tests, deterministic build, and scaffold/no-network verification. Tests prove packaging is off by default, one-volume and split-volume packages use bounded streaming I/O, manifests bind archive generation and volume size/SHA-256 evidence, split parts re-open correctly, missing/conflicting parts fail visibly, and interruption leaves canonical archive state unchanged.
+
+### T012
+
+Implementation paths:
+
+- `src/index/semantic-work.ts`
+- `src/index/revision-ledger.ts`
+- `src/index/rebuild.ts`
+- `src/index/index.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/semantic-work.test.ts`
+- `tests/unit/revision-ledger.test.ts`
+- `tests/unit/archive-index-rebuild.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0013-revision-bound-semantic-work.md`
+
+Primary stable requirements:
+
+- REQ-SEM-001
+- REQ-SEM-002
+- REQ-SEM-003
+- REQ-SEM-004
+- REQ-SEM-005
+- REQ-SEM-006
+- REQ-SEM-007
+
+Validation target: every accepted revision exposes revision/fingerprint-bound semantic work without deterministic R0-R4 invention; changed accepted revisions become PENDING; exact-source writes become CURRENT with durable provenance and post-write readback; stale fingerprints and deterministic-field mutation attempts fail closed; older semantics remain historical; lag is measurable; FAILED/BLOCKED state does not downgrade accepted archive state. PR/CI identifiers are recorded after the final repaired head is green.

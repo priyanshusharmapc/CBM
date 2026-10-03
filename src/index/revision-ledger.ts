@@ -3,6 +3,7 @@ import {
   queryRows,
   type SqliteDatabasePort,
 } from "./archive-index.js";
+import { registerAcceptedSemanticRevision } from "./semantic-work.js";
 
 export const REVISION_LEDGER_SCHEMA_VERSION = 1 as const;
 export const REJECTED_CANDIDATE_PROBLEM_CATEGORY =
@@ -751,6 +752,16 @@ export function recordAcceptedRevisionLedger(
       input.acceptedAt,
       input.commitId,
     );
+    registerAcceptedSemanticRevision(database, {
+      conversationId: input.conversationId,
+      acceptedRevision: currentRevision + 1,
+      sourceFingerprint: input.sourceFingerprint,
+      detectedAt: input.acceptedAt,
+      reason:
+        input.kind === "repair"
+          ? "accepted repair requires R0-R4 re-derivation"
+          : "accepted revision requires R0-R4 derivation",
+    });
 
     return Object.freeze({
       changeId: input.changeId,

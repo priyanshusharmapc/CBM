@@ -290,6 +290,25 @@ describe("T007 revision/increment/repair/rejection ledgers", () => {
           previous_raw_sha256: RAW_1,
         },
       ]);
+      expect(
+        queryRows<{
+          revision_no: number;
+          state: string;
+          reason: string;
+        }>(
+          database,
+          `SELECT revision_no, state, reason
+           FROM semantic_work_queue
+           WHERE conversation_id = 'conversation-1'
+             AND revision_no = 2`,
+        ),
+      ).toEqual([
+        {
+          revision_no: 2,
+          state: "PENDING",
+          reason: "accepted revision requires R0-R4 derivation",
+        },
+      ]);
     } finally {
       database.close();
     }
