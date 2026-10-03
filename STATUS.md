@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T007, T011, and T056 complete; T008 next** |
+| Implement | **In progress, T001 through T007, T011, and T056 complete; T008 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T007 merged checkpoint to Google Drive, then begin T008 three-accepted-Raw retention and delayed pruning. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T008 three-accepted-Raw retention and delayed pruning through PR/CI. Preserve failed evidence, merge only a green repaired head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -164,3 +164,16 @@ Persist the T007 merged checkpoint to Google Drive, then begin T008 three-accept
 - preserved failed CI run `37147059315`, verify job `111273081004`, exposed incorrect narrowing placement;
 - final repaired PR-head CI run `37147095014`, verify job `111273187014`, passed strict typecheck, 20 test files, 94 tests, deterministic build, and scaffold/no-network verification;
 - T007 is COMPLETE.
+
+## T008 active candidate
+
+- branch: `impl/t008-revision-retention`;
+- primary requirements: REQ-DATA-013 and REQ-TEST-020;
+- prior accepted root Raw is snapshotted and byte-verified under `Revisions/Revision <NNNN>/` before destructive promotion;
+- `revision-manifest.json` remains after aged-out Raw pruning;
+- rejected candidates remain outside the accepted-revision retention window;
+- transaction replacement `.prev` evidence is cleaned only after COMMITTED and only after retained Raw verification for the Raw artifact;
+- Raw pruning requires COMMITTED state, closed deterministic/output/independent verification, durable commit evidence, and explicit committed semantic-work cue evidence;
+- interrupted promotion may leave extra accepted Raw history and never triggers premature pruning;
+- revision 4/5 tests cover the three-revision window and ledger continuity;
+- CI validation is pending and T008 is not complete until the final repaired PR head is green and merged.

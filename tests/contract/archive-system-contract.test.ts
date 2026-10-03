@@ -156,6 +156,48 @@ describe("T002 self-describing Archive System", () => {
     expect(contract?.content).toContain("reconstructable after normal SQLite export/reload");
   });
 
+
+  it("publishes T008 three-accepted-Raw retention and delayed-pruning semantics", () => {
+    const artifacts = buildArchiveSystemArtifacts();
+    const contract = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/Incremental Safety and Revision Contract.md",
+    );
+    const recovery = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/Verification Recovery and Collision Guide.md",
+    );
+
+    expect(contract).toBeDefined();
+    expect(contract?.content).toContain(
+      "Revisions/Revision <NNNN>/Raw Conversation.json",
+    );
+    expect(contract?.content).toContain(
+      "Revisions/Rejected Candidates/",
+    );
+    expect(contract?.content).toContain(
+      "extra safe history",
+    );
+    expect(contract?.content).toContain(
+      "revision 5 prunes Raw revision 2",
+    );
+    expect(contract?.content).toContain(
+      "committed semantic-work cue",
+    );
+    expect(contract?.content).toContain(
+      "canonical SQLite revision-ledger metadata remain",
+    );
+    expect(recovery).toBeDefined();
+    expect(recovery?.content).toContain(
+      "materializes and verifies the prior accepted Raw",
+    );
+    expect(recovery?.content).toContain(
+      "after COMMITTED safely removes obsolete replacement",
+    );
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

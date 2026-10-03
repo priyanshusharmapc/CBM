@@ -328,15 +328,25 @@ describe("T006 conversation transaction state machine", () => {
     expect(result.cleanupPendingPaths).toEqual([]);
     for (const artifact of result.manifest.artifacts) {
       expect(memory.getFile(artifact.targetPath)).toEqual(bytes(2));
-      expect(memory.getFile(artifact.previousPath)).toEqual(bytes(1));
+      expect(memory.getFile(artifact.previousPath)).toBeUndefined();
       expect(memory.getFile(artifact.stagedPath)).toBeUndefined();
     }
+    expect(
+      memory.getFile(
+        root + "/Revisions/Revision 0001/Raw Conversation.json",
+      ),
+    ).toEqual(bytes(1));
+    expect(
+      memory.getFile(
+        root + "/Revisions/Revision 0001/revision-manifest.json",
+      ),
+    ).toBeDefined();
     expect(memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH)).toEqual(
       bytes(2, 2),
     );
     expect(
       memory.getFile(`${CANONICAL_ARCHIVE_INDEX_PATH}.prev`),
-    ).toEqual(bytes(7, 7));
+    ).toBeUndefined();
     expect(
       memory.getFile(transactionCommitEvidencePath("tx-commit")),
     ).toBeDefined();

@@ -11,6 +11,10 @@ import {
   type SafeReplacePaths,
 } from "../filesystem/safe-replace.js";
 import { stageCanonicalArchiveIndexBytes } from "../index/archive-index-file.js";
+import {
+  cleanupCommittedReplacementEvidence,
+  retainPriorAcceptedRawRevision,
+} from "./revision-retention.js";
 import { CANONICAL_ARCHIVE_INDEX_PATH } from "../index/schema.js";
 
 export const TRANSACTION_SCHEMA_VERSION = 1 as const;
@@ -916,6 +920,12 @@ export async function promoteConversationTransaction(
   await persistManifest(filesystem, promoting);
 
   try {
+    await retainPriorAcceptedRawRevision(
+      filesystem,
+      promoting,
+      now,
+    );
+
     for (const artifact of promoting.artifacts) {
       const targetPath = artifact.targetPath;
       const replacement =
@@ -1000,13 +1010,19 @@ export async function promoteConversationTransaction(
       committedAt: now,
     });
     await persistManifest(filesystem, committed);
-    const cleanupPendingPaths = await cleanupCommittedStages(
-      filesystem,
-      committed,
-    );
+    const stageCleanupPendingPaths =
+      await cleanupCommittedStages(filesystem, committed);
+    const replacementCleanupPendingPaths =
+      await cleanupCommittedReplacementEvidence(
+        filesystem,
+        committed,
+      );
     return Object.freeze({
       manifest: committed,
-      cleanupPendingPaths,
+      cleanupPendingPaths: Object.freeze([
+        ...stageCleanupPendingPaths,
+        ...replacementCleanupPendingPaths,
+      ]),
     });
   } catch (error) {
     const recoveryRequired = manifestWith(promoting, {
@@ -1203,6 +1219,10 @@ export async function recoverConversationTransaction(
       });
       await persistManifest(filesystem, committed);
       await cleanupCommittedStages(filesystem, committed);
+      await cleanupCommittedReplacementEvidence(
+        filesystem,
+        committed,
+      );
       return committed;
     }
 

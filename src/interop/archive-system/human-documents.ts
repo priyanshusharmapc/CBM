@@ -201,9 +201,11 @@ Every accepted changed revision retains previous/current Raw hashes, previous/cu
 
 ## Revision retention
 
-Each conversation keeps the current accepted Raw JSON at the conversation root and up to two immediately prior accepted complete Raw revisions under \`Revisions/\`. Rejected/suspicious candidates remain separate.
+Each conversation keeps the current accepted Raw JSON at the conversation root and up to two immediately prior accepted complete Raw revisions under \`Revisions/Revision <NNNN>/Raw Conversation.json\`. A matching \`revision-manifest.json\` preserves revision/hash/path retention evidence. Rejected/suspicious candidates remain under \`Revisions/Rejected Candidates/\` and never count toward the three-accepted-Raw window.
 
-Pruning becomes eligible only after the newest accepted Raw revision, all required current derivatives, index state, independent verification, completion evidence, and semantic-work cue have committed successfully.
+Before destructive promotion of a changed accepted candidate, T008 copies and verifies the prior accepted root Raw into its deterministic revision folder. If promotion is interrupted, that snapshot is left in place even when it creates extra safe history. A rollback never prunes accepted Raw history.
+
+After COMMITTED, T008 may clean transaction \`.prev\` replacement evidence only after the retained prior Raw has been verified. Raw pruning is a separate finalization step. The oldest accepted Raw is eligible only after the newest accepted revision, all current derivatives, SQLite/index state, independent verification, completion/commit evidence, and a committed semantic-work cue are proven closed. Revision 4 therefore prunes Raw revision 1 only after closure; revision 5 prunes Raw revision 2 after closure. Aged-out \`revision-manifest.json\` and canonical SQLite revision-ledger metadata remain after Raw bytes are pruned.
 
 Attachments do not use conversation-style revision chains. Stable provider attachment identity is immutable; same-ID hash drift is an integrity anomaly.
 
@@ -224,7 +226,7 @@ Interruption before promotion leaves the prior accepted state authoritative or a
 
 Persistent problems, including HTTP 500 history, remain visible after later recovery.
 
-T056 provides filesystem-level \`.next\` staging and \`.prev\` recovery primitives. Promotion never deletes retained recovery evidence automatically. A prior accepted snapshot is verified before target overwrite; promotion and recovery copies are verified before success is reported.
+T056 provides filesystem-level \`.next\` staging and \`.prev\` recovery primitives. The prior accepted snapshot is verified before target overwrite. T006 retains replacement evidence through commit. T008 first materializes and verifies the prior accepted Raw under \`Revisions/Revision <NNNN>/\`, then after COMMITTED safely removes obsolete replacement \`.prev\` evidence. If retention or cleanup is interrupted, extra safe history is preferred over premature deletion. Promotion and recovery copies remain independently verified before success is reported.
 
 T006 implements one independent transaction per conversation under \`_transactions/<commit-id>/\`. The durable states are PREPARED, STAGED, VERIFIED, INDEX_STAGED, PROMOTING, COMMITTED, ABORTED, and RECOVERY_REQUIRED.
 
