@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T014 and T056 complete; T015 active** |
+| Implement | **In progress, T001 through T015 and T056 complete; T016 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T015 typed normalized rich-content model through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T015 merged checkpoint to Google Drive, then begin T016 official OpenAI export ingestion. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -272,9 +272,11 @@ Validate T015 typed normalized rich-content model through the full PR/CI gate, m
 - final PR-head CI run `37154551081`, verify job `111295141944`, passed strict typecheck, 27 test files, 136 tests, deterministic build, and scaffold/no-network verification on the first CI head;
 - T014 is COMPLETE.
 
-## T015 active candidate
+## T015 evidence
 
-- branch: `impl/t015-normalized-content`;
+- implementation branch: `impl/t015-normalized-content`;
+- pull request: #27;
+- merged main: `c1ddff04adfe0026afb29c8cae31f76b11f792ca`;
 - primary requirements: REQ-DATA-007 through REQ-DATA-010 and REQ-INGEST-005 through REQ-INGEST-006;
 - typed message blocks cover text, code, execution output, files, images, audio/transcription, video/realtime references, citations, search/source groups, tools, artifacts, Deep Research, provider-exposed reasoning summaries, and explicit unknown content;
 - provider-exposed non-message Canvas/Text Docs/artifacts remain explicit conversation-level objects rather than synthetic messages or flattened text;
@@ -284,4 +286,7 @@ Validate T015 typed normalized rich-content model through the full PR/CI gate, m
 - source extras remain JSON-compatible raw evidence beside typed normalized fields;
 - Archive System machine/human contracts publish the same normalized-content boundary;
 - no provider acquisition, renderer, transaction promotion, or hidden-reasoning extraction is introduced;
-- CI validation is pending and T015 is not complete until a green PR head is merged.
+- preserved failed CI run `37155789707`, verify job `111298777228`, exposed an unescaped generated-human-contract filename;
+- preserved failed CI run `37155830517`, verify job `111298896397`, exposed strict TypeScript SHA readback narrowing;
+- final repaired PR-head CI run `37155869616`, verify job `111299005597`, passed strict typecheck, 28 test files, 147 tests, deterministic build, and scaffold/no-network verification;
+- T015 is COMPLETE.
