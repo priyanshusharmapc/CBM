@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T015 and T056 complete; T016 active** |
+| Implement | **In progress, T001 through T016 and T056 complete; T017 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate the fully documented T016 official OpenAI export ingestion branch through the PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T016 merged checkpoint to Google Drive, then begin T017 source trust classification and manual/DOM recovery. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -291,9 +291,11 @@ Validate the fully documented T016 official OpenAI export ingestion branch throu
 - final repaired PR-head CI run `37155869616`, verify job `111299005597`, passed strict typecheck, 28 test files, 147 tests, deterministic build, and scaffold/no-network verification;
 - T015 is COMPLETE.
 
-## T016 active candidate
+## T016 evidence
 
-- branch: `impl/t016-official-export`;
+- implementation branch: `impl/t016-official-export`;
+- pull request: #29;
+- merged main: `d88703271fb068febae6255b81276d02900bdeb1`;
 - primary requirements: REQ-INGEST-001 and REQ-TEST-012;
 - accepts only user-supplied ZIP, extracted-folder, or direct conversation JSON sources;
 - supports `conversations.json` plus numbered conversation JSON shards;
@@ -305,4 +307,7 @@ Validate the fully documented T016 official OpenAI export ingestion branch throu
 - all producers converge on one `CanonicalIngestionCandidate` identity/Raw/Normalized/hash/verifier boundary;
 - source-neutral convergence excludes producer-specific Raw/provenance evidence but requires identity, Normalized deterministic output and asset relationships to agree;
 - formal source trust/completeness classification remains T017 and deterministic acceptance/anti-downgrade remains T018;
-- first core-code CI head `37157683133` / verify job `111304409105` passed strict typecheck, 29 test files, 155 tests, deterministic build, and scaffold/no-network verification; final documented-head CI is still required.
+- first core-code CI head `37157683133` / verify job `111304409105` passed strict typecheck, 29 test files, 155 tests, deterministic build, and scaffold/no-network verification;
+- preserved documentation failure `37157888194` / verify job `111305024818` exposed an unescaped generated-human-contract `conversations.json` literal and was repaired without changing requirements or ingestion behavior;
+- final exact PR-head CI run `37157975966` / verify job `111305276848` passed strict typecheck, 29 test files, 156 tests, deterministic build, and scaffold/no-network verification;
+- T016 is COMPLETE.
