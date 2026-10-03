@@ -162,4 +162,4 @@ Primary stable requirements:
 - REQ-INT-011
 - REQ-TEST-022
 
-Validation target: same-name/different-ID logical separation, same-ID revision reuse, missing-later-retrieval preservation, same-ID hash-drift fail-closed behavior, optional SHA-256 physical deduplication, deterministic fallback identity, and full CI regression. PR/CI identifiers are recorded after the final repaired head is green.
+Validation evidence: GitHub PR #16, merged main `509fe2d207151a3db51d442c806b00e1a7ca3b71`. Failed CI runs `37150115636`, `37150206003`, and `37150242389` were preserved and repaired. Final PR-head CI run `37150283126`, verify job `111282537878`, passed strict typecheck, 22 test files, 106 tests, deterministic build, and scaffold/no-network verification. Tests cover same-name/different-ID logical separation, same-ID revision reuse, missing-later-retrieval preservation, same-ID hash-drift fail-closed behavior, optional SHA-256 physical deduplication, and deterministic fallback identity.

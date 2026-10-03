@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T008, T011, and T056 are complete and validated. T009 immutable attachment identity and physical byte store is the active implementation slice.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T009, T011, and T056 are complete and validated. T010 optional bounded-memory packaging and split volumes is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -65,7 +65,8 @@ Completed Tasks and Analyze:
 - T006: COMPLETE and validated through GitHub Actions, PR #11
 - T007: COMPLETE and validated through GitHub Actions, PR #12, merged main `2a92a8afc9fd3f36708c0c6cc6aa9296dbcbb6c5`
 - T008: COMPLETE and validated through GitHub Actions, PR #14, merged main `d85d7957a967425334198d855ee24e927e13b77d`
-- T009: active implementation slice on `impl/t009-attachment-store`, pending PR validation
+- T009: COMPLETE and validated through GitHub Actions, PR #16, merged main `509fe2d207151a3db51d442c806b00e1a7ca3b71`
+- Primary next task: T010 optional bounded-memory packaging and split volumes
 - Also dependency-ready: T009, T010, T012, T020, T027, T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).

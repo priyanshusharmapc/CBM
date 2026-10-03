@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T008, T011, and T056 complete; T009 active** |
+| Implement | **In progress, T001 through T009, T011, and T056 complete; T010 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -182,9 +182,11 @@ Persist the T008 merged checkpoint to Google Drive, then begin T009 immutable at
 - final repaired PR-head CI run `37148526800`, verify job `111277327170`, passed strict typecheck, 21 test files, 99 tests, deterministic build, and scaffold/no-network verification;
 - T008 is COMPLETE.
 
-## T009 active candidate
+## T009 evidence
 
-- branch: `impl/t009-attachment-store`;
+- implementation branch: `impl/t009-attachment-store`;
+- pull request: #16;
+- merged main: `509fe2d207151a3db51d442c806b00e1a7ca3b71`;
 - pull request: #16;
 - primary requirements: REQ-DATA-014, REQ-INT-011, REQ-TEST-022;
 - provider attachment/file ID is the preferred immutable logical identity, with deterministic source-bound fallback identity when provider ID is absent;
@@ -193,4 +195,8 @@ Persist the T008 merged checkpoint to Google Drive, then begin T009 immutable at
 - optional SHA-256 physical deduplication may share one verified physical byte object across distinct logical assets;
 - SQLite `assets` and `conversation_assets` preserve logical identity, media metadata, provenance, and revision relationships;
 - focused tests cover all REQ-TEST-022 cases plus fallback identity and physical deduplication;
-- CI validation is pending and T009 is not complete until the final repaired PR head is green and merged.
+- preserved failed CI run `37150115636`, verify job `111282034727`, exposed an unescaped Archive Contract path literal;
+- preserved failed CI run `37150206003`, verify job `111282310411`, exposed exact-optional fallback-context typing;
+- preserved failed CI run `37150242389`, verify job `111282421420`, exposed exact-optional provider-ID typing;
+- final repaired PR-head CI run `37150283126`, verify job `111282537878`, passed strict typecheck, 22 test files, 106 tests, deterministic build, and scaffold/no-network verification;
+- T009 is COMPLETE.
