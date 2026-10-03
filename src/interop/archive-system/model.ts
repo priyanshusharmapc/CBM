@@ -148,6 +148,34 @@ export interface ArchiveContractMachineView {
     readonly formalTrustClassificationOwner: "T017";
     readonly deterministicAcceptanceDecisionOwner: "T018";
   };
+  readonly sourceTrust: {
+    readonly implementationTask: "T017";
+    readonly classes: readonly [
+      "structured-complete",
+      "structured-partial",
+      "dom-fallback",
+      "manual-recovery",
+      "unknown",
+    ];
+    readonly completenessStates: readonly [
+      "COMPLETE",
+      "PARTIAL",
+      "UNKNOWN",
+    ];
+    readonly rendererCanUpgradeSourceCompleteness: false;
+    readonly structuredCompleteRequiresParserTermination: true;
+    readonly structuredCompleteRequiresMappingClosure: true;
+    readonly structuredCompleteRequiresRequiredReferences: true;
+    readonly structuredCompleteRequiresCanonicalCandidateValidation: true;
+    readonly verifiedCompleteRequiresIndependentVerification: true;
+    readonly recoveryInputIsArchivalAuthorityByCaptureAlone: false;
+    readonly recoveryRequiresCanonicalCandidateValidation: true;
+    readonly recoveryRequiresIndependentVerification: true;
+    readonly recoveryAcceptedThroughOrdinaryPathOnly: true;
+    readonly unknownSourceEligibleForAcceptance: false;
+    readonly trustPersistenceTable: "ingest_sources";
+    readonly deterministicAcceptanceDecisionOwner: "T018";
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;

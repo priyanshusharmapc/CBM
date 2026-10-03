@@ -103,6 +103,20 @@ T016 emits the same source-neutral canonical ingestion candidate used by other a
 
 T016 does not assign the formal structured-complete/partial/manual/DOM/unknown trust classes. T017 owns that classification and the rule that partial or recovery inputs cannot claim clean verified-complete status. T018 separately owns deterministic candidate acceptance, anti-downgrade and replacement decisions.
 
+## Source trust, completeness, and recovery
+
+Every ingestion source is explicitly classified as one of: structured-complete, structured-partial, DOM-fallback, manual-recovery, or unknown. The durable source record stores both the trust class and a completeness state of COMPLETE, PARTIAL, or UNKNOWN.
+
+A structured source may be called structured-complete only when parser termination is proven, conversation mapping is closed, required referenced material is accounted for, the canonical candidate validates, and no unsupported material prevents a complete claim. Canonical validation alone does not make an output verified-complete; independent verification evidence is also required.
+
+A renderer cannot upgrade PARTIAL or UNKNOWN acquisition into COMPLETE. A visually successful DOM capture cannot become archival authority merely because rendering succeeded.
+
+DOM-fallback and manual-recovery are recovery inputs. They remain visibly PARTIAL even after canonical candidate validation and independent verification. Passing those checks only makes the recovery input eligible to enter the ordinary T018 deterministic acceptance path. T017 never directly promotes recovery input, bypasses the T006 transaction, or changes accepted state.
+
+Unknown sources remain UNKNOWN and are not eligible for acceptance until they can be classified under a supported structured or recovery class.
+
+Source trust/completeness plus evidence IDs and diagnostics are persisted in the canonical SQLite ingest_sources table. If a recovery candidate is later accepted by the ordinary deterministic path, the accepted revision continues to carry its source class/completeness rather than being relabeled as structured-complete.
+
 ## Path planning
 
 General conversations live under \`General/<Conversation Title>/\`. Project conversations live under \`Projects/<Project Name>/Conversations/<Conversation Title>/\`. Project-level files use \`Project Attachments/\` and \`Project Sources/\`.

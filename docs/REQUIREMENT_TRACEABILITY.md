@@ -305,3 +305,23 @@ Primary stable requirements:
 - REQ-TEST-012
 
 Validation evidence: GitHub PR #29, merged main `d88703271fb068febae6255b81276d02900bdeb1`. Core CI run `37157683133` / verify job `111304409105` passed 29 files / 155 tests. Preserved documentation failure `37157888194` / verify job `111305024818` was repaired without changing product requirements or ingestion behavior. Final exact PR-head CI run `37157975966` / verify job `111305276848` passed strict typecheck, 29 test files, 156 tests, deterministic build, and scaffold/no-network verification. A user-supplied official ZIP/extracted folder/direct conversation JSON is fingerprinted and parsed without provider network requests; conversations.json and numbered shards map every message-bearing source branch into T003 identity plus T015 normalized content; unknown source evidence remains raw/unknown; related assets stay lazily addressable with unresolved diagnostics; configured bounds fail closed; divergent duplicate canonical IDs fail closed; official-export and equivalent native producers pass the same canonical candidate verifier and converge on the source-neutral identity/Normalized/asset projection. T017 retains trust/completeness ownership and T018 retains deterministic acceptance ownership.
+
+### T017
+
+Implementation paths:
+
+- `src/ingest/source-trust.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/source-trust.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0018-source-trust-recovery-admission.md`
+
+Primary stable requirements:
+
+- REQ-INGEST-002
+- REQ-INGEST-003
+- REQ-REC-005
+
+Validation target: every source receives an explicit trust/completeness classification; complete structured sources require parser/mapping/reference closure plus canonical validation; independent verification is still required for verified-complete; renderer success cannot upgrade partial/unknown sources; manual/DOM recovery must pass canonical validation plus independent verification before becoming eligible for the ordinary T018 path while remaining PARTIAL; unknown sources fail closed; trust evidence persists to `ingest_sources` without creating accepted conversation state. PR/CI identifiers are recorded after the final head is green.

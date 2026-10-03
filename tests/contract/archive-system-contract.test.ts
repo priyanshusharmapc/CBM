@@ -665,6 +665,88 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T017 source trust, completeness, and recovery admission rules", () => {
+    expect(ARCHIVE_CONTRACT.sourceTrust).toEqual({
+      implementationTask: "T017",
+      classes: [
+        "structured-complete",
+        "structured-partial",
+        "dom-fallback",
+        "manual-recovery",
+        "unknown",
+      ],
+      completenessStates: [
+        "COMPLETE",
+        "PARTIAL",
+        "UNKNOWN",
+      ],
+      rendererCanUpgradeSourceCompleteness: false,
+      structuredCompleteRequiresParserTermination: true,
+      structuredCompleteRequiresMappingClosure: true,
+      structuredCompleteRequiresRequiredReferences: true,
+      structuredCompleteRequiresCanonicalCandidateValidation: true,
+      verifiedCompleteRequiresIndependentVerification: true,
+      recoveryInputIsArchivalAuthorityByCaptureAlone: false,
+      recoveryRequiresCanonicalCandidateValidation: true,
+      recoveryRequiresIndependentVerification: true,
+      recoveryAcceptedThroughOrdinaryPathOnly: true,
+      unknownSourceEligibleForAcceptance: false,
+      trustPersistenceTable: "ingest_sources",
+      deterministicAcceptanceDecisionOwner: "T018",
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const schemaCatalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "Source trust, completeness, and recovery",
+    );
+    expect(human?.content).toContain(
+      "A renderer cannot upgrade PARTIAL or UNKNOWN acquisition into COMPLETE",
+    );
+    expect(human?.content).toContain(
+      "only makes the recovery input eligible to enter the ordinary T018 deterministic acceptance path",
+    );
+    expect(human?.content).toContain(
+      "Unknown sources remain UNKNOWN and are not eligible for acceptance",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      sourceTrust?: typeof ARCHIVE_CONTRACT.sourceTrust;
+    };
+    expect(parsed.sourceTrust).toEqual(
+      ARCHIVE_CONTRACT.sourceTrust,
+    );
+
+    const catalog = JSON.parse(
+      schemaCatalog?.content ?? "{}",
+    ) as {
+      sourceTrust?: {
+        implementationTask?: string;
+        persistenceTable?: string;
+        recoveryAcceptedThroughOrdinaryPathOnly?: boolean;
+        deterministicAcceptanceDecisionOwner?: string;
+      };
+    };
+    expect(catalog.sourceTrust).toMatchObject({
+      implementationTask: "T017",
+      persistenceTable: "ingest_sources",
+      recoveryAcceptedThroughOrdinaryPathOnly: true,
+      deterministicAcceptanceDecisionOwner: "T018",
+    });
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

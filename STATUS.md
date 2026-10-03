@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T016 and T056 complete; T017 next** |
+| Implement | **In progress, T001 through T016 and T056 complete; T017 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T016 merged checkpoint to Google Drive, then begin T017 source trust classification and manual/DOM recovery. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T017 source trust classification and manual/DOM recovery through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -311,3 +311,18 @@ Persist the T016 merged checkpoint to Google Drive, then begin T017 source trust
 - preserved documentation failure `37157888194` / verify job `111305024818` exposed an unescaped generated-human-contract `conversations.json` literal and was repaired without changing requirements or ingestion behavior;
 - final exact PR-head CI run `37157975966` / verify job `111305276848` passed strict typecheck, 29 test files, 156 tests, deterministic build, and scaffold/no-network verification;
 - T016 is COMPLETE.
+
+## T017 active candidate
+
+- branch: `impl/t017-source-trust-recovery`;
+- primary requirements: REQ-INGEST-002, REQ-INGEST-003, REQ-REC-005;
+- trust classes: structured-complete, structured-partial, DOM-fallback, manual-recovery, unknown;
+- completeness states: COMPLETE, PARTIAL, UNKNOWN;
+- structured-complete requires parser termination, mapping closure, required references accounted for, supported semantics, and canonical candidate validation;
+- verified-complete additionally requires independent verification evidence;
+- renderer success cannot upgrade PARTIAL/UNKNOWN source completeness;
+- manual/DOM recovery remains PARTIAL and becomes eligible only after canonical candidate validation plus independent verification;
+- eligible recovery is routed onward to T018 and never accepted/promoted directly by T017;
+- unknown sources fail closed for ordinary acceptance;
+- trust/completeness/evidence/diagnostics persist in the existing SQLite `ingest_sources` table without creating accepted conversation state;
+- CI validation is pending and T017 is not complete until a green PR head is merged.
