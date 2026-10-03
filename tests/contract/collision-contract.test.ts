@@ -7,9 +7,6 @@ import {
 
 describe("T005 collision rules in the self-describing Archive Contract", () => {
   it("publishes the frozen ten-second non-overwriting collision policy", () => {
-    expect(ARCHIVE_CONTRACT.product.implementationStage).toBe(
-      "T005-collision-resolution",
-    );
     expect(ARCHIVE_CONTRACT.collisionResolution).toEqual({
       sameCanonicalIdentityIsUpdate: true,
       decisionWindowMs: 10_000,

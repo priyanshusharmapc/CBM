@@ -61,6 +61,20 @@ This project is not yet released.
 - Preserved one initial CI failure caused by unescaped Markdown backticks inside a TypeScript template literal, repaired it directly, and obtained a successful corrected CI run.
 - Preserved the T005 collision-decision, T056 filesystem-write, T006 transaction, T011 SQLite, T009 attachment-identity, and live-acquisition boundaries.
 
+### T056 capability-gated filesystem adapter
+- Added structural File System Access adapter interfaces around a user-selected writable archive root.
+- Added capability detection separated from full-directory qualification through create/write/close/readback/remove semantics.
+- Added strict archive-relative path safety before handle traversal.
+- Added bounded chunk reads and internal splitting of oversized caller write chunks.
+- Added non-authoritative volatile handle caching.
+- Added .next staging and .prev prior-state recovery evidence, including verification before destructive overwrite and readback verification after promotion/recovery.
+- Added deterministic recovery inspection/actions while leaving transaction commit state to T006 and cross-process locking to T052.
+- Extended the self-describing Archive Contract and JSON schema with T056 filesystem rules.
+- Added focused path, adapter, safe-replace, recovery, and contract tests plus ADR-0006.
+- Preserved initial CI run 37136079586 failure as evidence and repaired its three strict typecheck defects.
+- Corrected CI run 37136206776 passed pinned install, strict typecheck, all tests, deterministic build, and scaffold/no-network verification.
+- Live automated/programmatic acquisition remains disabled.
+
 ### T005 true-collision resolution
 - Added pure true-collision classification that distinguishes available paths, same-identity updates, and unrelated true collisions.
 - Added the exact 10,000 ms decision-window model required by REQ-ARCH-015 and REQ-UI-011.

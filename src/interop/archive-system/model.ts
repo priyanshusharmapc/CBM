@@ -108,6 +108,21 @@ export interface ArchiveContractMachineView {
     readonly durableResolutionRecordRequired: true;
     readonly finalResultsCountsAndPathsRequired: true;
   };
+  readonly filesystemAccess: {
+    readonly archiveRootAuthority: "user-selected writable directory";
+    readonly fullDirectoryModeRequiresQualification: true;
+    readonly relativePathsOnly: true;
+    readonly traversalRejected: true;
+    readonly boundedChunkIoRequired: true;
+    readonly browserPrivateStateAuthoritative: false;
+    readonly cachedHandleAuthoritative: false;
+    readonly safeReplace: {
+      readonly stageBeforeTargetMutation: true;
+      readonly verifyPriorSnapshotBeforeOverwrite: true;
+      readonly retainRecoveryEvidenceUntilVerifiedCleanup: true;
+      readonly verifyPromotionAndRecoveryCopies: true;
+    };
+  };
   readonly semantic: {
     readonly levels: readonly ["R0", "R1", "R2", "R3", "R4"];
     readonly workStates: readonly [

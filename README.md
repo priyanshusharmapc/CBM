@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T005 are complete and validated.** The repository now has the strict TypeScript/ES2022 build/test baseline, deterministic self-describing Archive System contract generator, path/producer/browser-state-independent canonical identities, and a pure identity-aware archive layout/path-planning domain. Live acquisition remains hard-disabled.
+> **T001 through T005 are complete and validated; T056 is CI-validated pending merge.** The repository now also has the capability-gated local filesystem layer with traversal protection, bounded I/O, writable-directory qualification, non-authoritative handle caching, and verified safe-replace/recovery evidence. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -60,14 +60,15 @@ Completed Tasks and Analyze:
 - T003: COMPLETE and validated through GitHub Actions, PR #6
 - T004: COMPLETE and validated through GitHub Actions, PR #7
 - T005: COMPLETE and validated through GitHub Actions, PR #8
-- Primary next task: T056 filesystem adapter, which unlocks T011 SQLite and T006 transaction promotion
+- T056: CI-validated on PR #9 and pending merge
+- Primary next task after T056 merge: T011 SQLite, which then unlocks T006 transaction promotion
 - Also dependency-ready: T027 settings schema, T028 forensic logging foundation, and T053 governed research intake
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
 ## Current repository state
 
-This repository now contains the **engineering foundation plus validated T001 through T005 implementation slices**.
+This repository now contains the **engineering foundation plus validated T001 through T005 implementation slices and a CI-validated T056 candidate**.
 
 Present now:
 
@@ -90,6 +91,7 @@ Present now:
 - T003 canonical Project/conversation/Project Source identity types, producer-neutral identity equality, path-reorganization classification, and browser-local-state non-authority tests;
 - T004 pure archive path planner covering General/Project hierarchy, Windows-safe title sanitation, attachment prefixes, Project Sources/Attachments, conversation Revisions, full descendant path budgeting, collision suffix headroom, and identity-aware pending collision detection.
 - T005 pure collision resolver covering same-identity update routing, exact ten-second decision-window state, safe non-overwriting manual/timeout Version N allocation, persistence-ready resolution records, final-results summaries, and the matching Archive System collision policy.
+- T056 capability-gated filesystem adapter covering user-selected writable roots, strict archive-relative path safety, bounded local I/O, capability qualification, non-authoritative handle caching, and verified .next/.prev replacement/recovery evidence.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -152,7 +154,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T005 are complete. Continue with T056 as the primary critical-path task, or another dependency-ready task from the approved graph, preserving stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T005 are complete and T056 is CI-validated pending merge. After T056 merges, continue with T011 as the primary critical-path task because it unlocks T006 transaction promotion. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

@@ -32,7 +32,7 @@ Current state:
 - Checklist: COMPLETE / PASS, 40/40
 - Tasks: COMPLETE, 57 tasks with 197/197 primary requirement coverage
 - Analyze: COMPLETE / PASS
-- Implementation: IN PROGRESS, T001 THROUGH T005 COMPLETE
+- Implementation: IN PROGRESS, T001 THROUGH T005 COMPLETE; T056 CI-VALIDATED PENDING MERGE
 
 The completed reviewer-owned Checklist is Drive ID:
 
@@ -46,7 +46,7 @@ Analyze Drive ID:
 
 `16uolbVauBEik2Y0vDiLUrV0mo27lKBcRh53yKnOftuY`
 
-Analyze passed. T001 initialized the source/build/test baseline. T002 materialized the deterministic self-describing Archive System contract generator. T003 implemented path/producer/browser-state-independent canonical identities. T004 implemented pure archive hierarchy/path planning, Windows-safe naming, descendant budgeting, attachment prefixes, and pending identity-aware collision detection. T005 implemented pure true-collision classification, the exact ten-second decision window, safe non-overwriting Version N allocation, and persistence-ready outcome summaries. Primary next task: T056 because it unlocks T011 SQLite and the T006 transaction path. T027, T028, and T053 are also dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Analyze passed. T001 initialized the source/build/test baseline. T002 materialized the deterministic self-describing Archive System contract generator. T003 implemented path/producer/browser-state-independent canonical identities. T004 implemented pure archive hierarchy/path planning, Windows-safe naming, descendant budgeting, attachment prefixes, and pending identity-aware collision detection. T005 implemented pure true-collision classification, the exact ten-second decision window, safe non-overwriting Version N allocation, and persistence-ready outcome summaries. T056 implements the capability-gated local filesystem adapter, traversal protection, bounded local I/O, non-authoritative handle caching, writable-directory qualification, and verified safe-replace/recovery evidence. After T056 merges, primary next task is T011 SQLite, then T006 transaction promotion. T027, T028, and T053 are also dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 ## 3. Required read order
 
@@ -130,6 +130,10 @@ After meaningful implementation work:
 - leave the next action explicit.
 
 Do not depend on chat history for critical continuity.
+
+### Remote-adapter persistence mode
+
+When the repository is operated only through the remote GitHub connector and no real local checkout path exists, do not synthesize a fake `.development-observer/CURRENT_STATE.json` root/hash. Persist continuity through this file, `STATUS.md`, ADRs, Git/PR/CI evidence, and the canonical Drive control documents. Initialize the canonical `.development-observer/` machine state when an actual local checkout is available and its resolved root can be fingerprinted truthfully.
 
 ## 9. Git workflow
 

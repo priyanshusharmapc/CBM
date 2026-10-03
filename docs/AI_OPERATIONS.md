@@ -55,6 +55,10 @@ At the end of meaningful work, leave:
 - next recommended action;
 - any Drive governance updates required.
 
+## Remote GitHub adapter persistence
+
+When operating through the remote GitHub connector without a real local checkout, the ODD machine-state root cannot be truthfully fingerprinted to a resolved local path. In that mode, persist continuity through `AGENTS.md`, `STATUS.md`, implementation ADRs, Git/PR/CI evidence, and the canonical Drive project. Do not fabricate `.development-observer/CURRENT_STATE.json` values. Initialize that machine state when a real local checkout is available.
+
 ## Temporary artifacts
 
 Do not commit local screenshots, private archives or raw diagnostics unless they are intentionally sanitized and part of approved evidence.

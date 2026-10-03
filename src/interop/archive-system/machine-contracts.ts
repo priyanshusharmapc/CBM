@@ -1,3 +1,4 @@
+import { IMPLEMENTATION_STAGE } from "../../shared/constants.js";
 import {
   CONVERSATION_ATTACHMENT_PREFIX,
   CURRENT_CONVERSATION_FILENAMES,
@@ -42,7 +43,7 @@ export const ARCHIVE_CONTRACT = {
   sourceRegisterVersion: SOURCE_REGISTER_VERSION,
   product: {
     name: "ChatGPT Backup Manager",
-    implementationStage: "T005-collision-resolution",
+    implementationStage: IMPLEMENTATION_STAGE,
   },
   purpose:
     "A local-first, producer-neutral archive contract for accepted ChatGPT conversation evidence, deterministic derivatives, index state, verification, and revision-bound semantic projections.",
@@ -103,6 +104,21 @@ export const ARCHIVE_CONTRACT = {
     overwriteUnrelatedObjectAllowed: false,
     durableResolutionRecordRequired: true,
     finalResultsCountsAndPathsRequired: true,
+  },
+  filesystemAccess: {
+    archiveRootAuthority: "user-selected writable directory",
+    fullDirectoryModeRequiresQualification: true,
+    relativePathsOnly: true,
+    traversalRejected: true,
+    boundedChunkIoRequired: true,
+    browserPrivateStateAuthoritative: false,
+    cachedHandleAuthoritative: false,
+    safeReplace: {
+      stageBeforeTargetMutation: true,
+      verifyPriorSnapshotBeforeOverwrite: true,
+      retainRecoveryEvidenceUntilVerifiedCleanup: true,
+      verifyPromotionAndRecoveryCopies: true,
+    },
   },
   semantic: {
     levels: ["R0", "R1", "R2", "R3", "R4"],
@@ -211,6 +227,7 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
     "identity",
     "pathPlanning",
     "collisionResolution",
+    "filesystemAccess",
     "semantic",
     "safeWrite",
     "liveAcquisition",
@@ -276,6 +293,19 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         "overwriteUnrelatedObjectAllowed",
         "durableResolutionRecordRequired",
         "finalResultsCountsAndPathsRequired",
+      ],
+    },
+    filesystemAccess: {
+      type: "object",
+      required: [
+        "archiveRootAuthority",
+        "fullDirectoryModeRequiresQualification",
+        "relativePathsOnly",
+        "traversalRejected",
+        "boundedChunkIoRequired",
+        "browserPrivateStateAuthoritative",
+        "cachedHandleAuthoritative",
+        "safeReplace",
       ],
     },
     semantic: { type: "object" },

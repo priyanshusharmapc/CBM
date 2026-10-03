@@ -1,0 +1,615 @@
+import {
+  archiveRelativePathSegments,
+  assertSafeArchiveRelativePath,
+} from "./path-safety.js";
+
+export const DEFAULT_ARCHIVE_IO_CHUNK_SIZE = 1024 * 1024;
+export const MAX_ARCHIVE_IO_CHUNK_SIZE = 8 * 1024 * 1024;
+
+export interface ArchiveBlobLike {
+  readonly size: number;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  slice(start?: number, end?: number): ArchiveBlobLike;
+}
+
+export interface ArchiveWritableFileStreamLike {
+  write(data: Uint8Array): Promise<void>;
+  close(): Promise<void>;
+  abort?(reason?: unknown): Promise<void>;
+}
+
+export interface ArchiveFileHandleLike {
+  readonly kind: "file";
+  readonly name: string;
+  getFile(): Promise<ArchiveBlobLike>;
+  createWritable(options?: {
+    readonly keepExistingData?: boolean;
+  }): Promise<ArchiveWritableFileStreamLike>;
+}
+
+export interface ArchiveDirectoryHandleLike {
+  readonly kind: "directory";
+  readonly name: string;
+  getDirectoryHandle(
+    name: string,
+    options?: { readonly create?: boolean },
+  ): Promise<ArchiveDirectoryHandleLike>;
+  getFileHandle(
+    name: string,
+    options?: { readonly create?: boolean },
+  ): Promise<ArchiveFileHandleLike>;
+  removeEntry(
+    name: string,
+    options?: { readonly recursive?: boolean },
+  ): Promise<void>;
+}
+
+export interface ArchiveFileSystem {
+  readonly authority: "selected-local-archive-root";
+  readonly browserPrivateStateAuthoritative: false;
+  readonly cachedHandleAuthoritative: false;
+  fileExists(relativePath: string): Promise<boolean>;
+  directoryExists(relativePath: string): Promise<boolean>;
+  ensureDirectory(relativePath: string): Promise<void>;
+  readChunks(
+    relativePath: string,
+    options?: { readonly chunkSize?: number },
+  ): AsyncIterable<Uint8Array>;
+  writeChunks(
+    relativePath: string,
+    chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
+    options?: { readonly chunkSize?: number },
+  ): Promise<void>;
+  removeFile(relativePath: string): Promise<boolean>;
+  copyFile(
+    sourcePath: string,
+    destinationPath: string,
+    options?: {
+      readonly overwrite?: boolean;
+      readonly chunkSize?: number;
+    },
+  ): Promise<void>;
+  filesEqual(
+    leftPath: string,
+    rightPath: string,
+    options?: { readonly chunkSize?: number },
+  ): Promise<boolean>;
+}
+
+export interface FileSystemAccessCapability {
+  readonly pickerAvailable: boolean;
+  readonly fullDirectoryModeEligible: boolean;
+  readonly reason: string;
+  readonly browserPrivateStateAuthoritative: false;
+  readonly cachedHandleAuthoritative: false;
+}
+
+export interface WritableDirectoryQualification {
+  readonly qualified: boolean;
+  readonly fullDirectoryModeSupported: boolean;
+  readonly probePath: string;
+  readonly reason: string;
+  readonly cleanupSucceeded: boolean;
+}
+
+export interface DirectoryPickerHostLike {
+  readonly showDirectoryPicker?: (
+    options?: Readonly<Record<string, unknown>>,
+  ) => Promise<ArchiveDirectoryHandleLike>;
+}
+
+export interface DirectoryHandleCache {
+  readonly authoritative: false;
+  get(key: string): Promise<ArchiveDirectoryHandleLike | undefined>;
+  set(key: string, handle: ArchiveDirectoryHandleLike): Promise<void>;
+  delete(key: string): Promise<void>;
+  clear(): Promise<void>;
+}
+
+export class VolatileDirectoryHandleCache
+  implements DirectoryHandleCache
+{
+  readonly authoritative = false as const;
+  readonly #handles = new Map<string, ArchiveDirectoryHandleLike>();
+
+  async get(
+    key: string,
+  ): Promise<ArchiveDirectoryHandleLike | undefined> {
+    return this.#handles.get(key);
+  }
+
+  async set(
+    key: string,
+    handle: ArchiveDirectoryHandleLike,
+  ): Promise<void> {
+    this.#handles.set(key, handle);
+  }
+
+  async delete(key: string): Promise<void> {
+    this.#handles.delete(key);
+  }
+
+  async clear(): Promise<void> {
+    this.#handles.clear();
+  }
+}
+
+export class ArchiveFileSystemError extends Error {
+  readonly code:
+    | "NOT_FOUND"
+    | "DESTINATION_EXISTS"
+    | "INVALID_CHUNK_SIZE"
+    | "QUALIFICATION_FAILED";
+
+  constructor(code: ArchiveFileSystemError["code"], message: string) {
+    super(message);
+    this.name = "ArchiveFileSystemError";
+    this.code = code;
+  }
+}
+
+function isNamedError(error: unknown, name: string): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error as { readonly name?: unknown }).name === name
+  );
+}
+
+function assertChunkSize(chunkSize: number): void {
+  if (
+    !Number.isSafeInteger(chunkSize) ||
+    chunkSize < 1 ||
+    chunkSize > MAX_ARCHIVE_IO_CHUNK_SIZE
+  ) {
+    throw new ArchiveFileSystemError(
+      "INVALID_CHUNK_SIZE",
+      "chunkSize must be an integer between 1 byte and 8 MiB",
+    );
+  }
+}
+
+function concatChunks(
+  chunks: readonly Uint8Array[],
+  totalLength: number,
+): Uint8Array {
+  const result = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return result;
+}
+
+export function detectFileSystemAccessCapability(
+  host: DirectoryPickerHostLike,
+): FileSystemAccessCapability {
+  const pickerAvailable =
+    typeof host.showDirectoryPicker === "function";
+
+  return Object.freeze({
+    pickerAvailable,
+    fullDirectoryModeEligible: pickerAvailable,
+    reason: pickerAvailable
+      ? "directory picker is available; writable semantics still require qualification"
+      : "directory picker is unavailable; full directory mode must not be claimed",
+    browserPrivateStateAuthoritative: false,
+    cachedHandleAuthoritative: false,
+  });
+}
+
+export async function selectArchiveDirectory(
+  host: DirectoryPickerHostLike,
+  options: Readonly<Record<string, unknown>> = {},
+): Promise<ArchiveDirectoryHandleLike> {
+  if (typeof host.showDirectoryPicker !== "function") {
+    throw new ArchiveFileSystemError(
+      "QUALIFICATION_FAILED",
+      "showDirectoryPicker is unavailable",
+    );
+  }
+
+  return host.showDirectoryPicker({
+    ...options,
+    mode: "readwrite",
+  });
+}
+
+export class FileSystemAccessArchiveAdapter
+  implements ArchiveFileSystem
+{
+  readonly authority = "selected-local-archive-root" as const;
+  readonly browserPrivateStateAuthoritative = false as const;
+  readonly cachedHandleAuthoritative = false as const;
+  readonly #root: ArchiveDirectoryHandleLike;
+
+  constructor(root: ArchiveDirectoryHandleLike) {
+    if (root.kind !== "directory") {
+      throw new TypeError(
+        "archive filesystem root must be a directory handle",
+      );
+    }
+    this.#root = root;
+  }
+
+  get rootHandle(): ArchiveDirectoryHandleLike {
+    return this.#root;
+  }
+
+  async #directory(
+    segments: readonly string[],
+    create: boolean,
+  ): Promise<ArchiveDirectoryHandleLike> {
+    let current = this.#root;
+    for (const segment of segments) {
+      current = await current.getDirectoryHandle(segment, {
+        create,
+      });
+    }
+    return current;
+  }
+
+  async #fileHandle(
+    relativePath: string,
+    create: boolean,
+  ): Promise<ArchiveFileHandleLike> {
+    const segments = archiveRelativePathSegments(relativePath);
+    const filename = segments.at(-1);
+    if (filename === undefined) {
+      throw new ArchiveFileSystemError(
+        "NOT_FOUND",
+        "file path does not contain a filename",
+      );
+    }
+
+    const parent = await this.#directory(
+      segments.slice(0, -1),
+      create,
+    );
+    return parent.getFileHandle(filename, { create });
+  }
+
+  async fileExists(relativePath: string): Promise<boolean> {
+    assertSafeArchiveRelativePath(relativePath);
+    try {
+      await this.#fileHandle(relativePath, false);
+      return true;
+    } catch (error) {
+      if (isNamedError(error, "NotFoundError")) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async directoryExists(relativePath: string): Promise<boolean> {
+    const segments = archiveRelativePathSegments(relativePath, {
+      allowEmpty: true,
+    });
+    if (segments.length === 0) {
+      return true;
+    }
+
+    try {
+      await this.#directory(segments, false);
+      return true;
+    } catch (error) {
+      if (isNamedError(error, "NotFoundError")) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async ensureDirectory(relativePath: string): Promise<void> {
+    const segments = archiveRelativePathSegments(relativePath, {
+      allowEmpty: true,
+    });
+    await this.#directory(segments, true);
+  }
+
+  async *readChunks(
+    relativePath: string,
+    options: { readonly chunkSize?: number } = {},
+  ): AsyncIterable<Uint8Array> {
+    assertSafeArchiveRelativePath(relativePath);
+    const chunkSize =
+      options.chunkSize ?? DEFAULT_ARCHIVE_IO_CHUNK_SIZE;
+    assertChunkSize(chunkSize);
+
+    let file: ArchiveBlobLike;
+    try {
+      file = await (
+        await this.#fileHandle(relativePath, false)
+      ).getFile();
+    } catch (error) {
+      if (isNamedError(error, "NotFoundError")) {
+        throw new ArchiveFileSystemError(
+          "NOT_FOUND",
+          "archive file does not exist: " + relativePath,
+        );
+      }
+      throw error;
+    }
+
+    for (
+      let offset = 0;
+      offset < file.size;
+      offset += chunkSize
+    ) {
+      const end = Math.min(file.size, offset + chunkSize);
+      const buffer = await file.slice(offset, end).arrayBuffer();
+      yield new Uint8Array(buffer);
+    }
+  }
+
+  async readAllBytes(
+    relativePath: string,
+    options: {
+      readonly chunkSize?: number;
+      readonly maxBytes?: number;
+    } = {},
+  ): Promise<Uint8Array> {
+    const maxBytes = options.maxBytes ?? 16 * 1024 * 1024;
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+      throw new RangeError(
+        "maxBytes must be a non-negative safe integer",
+      );
+    }
+
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for await (const chunk of this.readChunks(relativePath, {
+      ...(options.chunkSize === undefined
+        ? {}
+        : { chunkSize: options.chunkSize }),
+    })) {
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        throw new RangeError(
+          "file exceeds readAllBytes maxBytes guard",
+        );
+      }
+      chunks.push(chunk);
+    }
+
+    return concatChunks(chunks, total);
+  }
+
+  async writeChunks(
+    relativePath: string,
+    chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
+    options: { readonly chunkSize?: number } = {},
+  ): Promise<void> {
+    assertSafeArchiveRelativePath(relativePath);
+    const chunkSize =
+      options.chunkSize ?? DEFAULT_ARCHIVE_IO_CHUNK_SIZE;
+    assertChunkSize(chunkSize);
+    const handle = await this.#fileHandle(relativePath, true);
+    const writable = await handle.createWritable({
+      keepExistingData: false,
+    });
+
+    let closed = false;
+    try {
+      for await (const chunk of chunks) {
+        if (!(chunk instanceof Uint8Array)) {
+          throw new TypeError(
+            "archive writes accept Uint8Array chunks only",
+          );
+        }
+        for (
+          let offset = 0;
+          offset < chunk.byteLength;
+          offset += chunkSize
+        ) {
+          await writable.write(
+            chunk.slice(
+              offset,
+              Math.min(offset + chunkSize, chunk.byteLength),
+            ),
+          );
+        }
+      }
+      await writable.close();
+      closed = true;
+    } catch (error) {
+      if (!closed && typeof writable.abort === "function") {
+        try {
+          await writable.abort(error);
+        } catch {
+          // The original write failure remains authoritative.
+        }
+      }
+      throw error;
+    }
+  }
+
+  async writeBytes(
+    relativePath: string,
+    bytes: Uint8Array,
+  ): Promise<void> {
+    await this.writeChunks(relativePath, [bytes]);
+  }
+
+  async removeFile(relativePath: string): Promise<boolean> {
+    const segments = archiveRelativePathSegments(relativePath);
+    const filename = segments.at(-1);
+    if (filename === undefined) {
+      return false;
+    }
+
+    const parent = await this.#directory(
+      segments.slice(0, -1),
+      false,
+    );
+
+    try {
+      await parent.removeEntry(filename);
+      return true;
+    } catch (error) {
+      if (isNamedError(error, "NotFoundError")) {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  async copyFile(
+    sourcePath: string,
+    destinationPath: string,
+    options: {
+      readonly overwrite?: boolean;
+      readonly chunkSize?: number;
+    } = {},
+  ): Promise<void> {
+    assertSafeArchiveRelativePath(sourcePath);
+    assertSafeArchiveRelativePath(destinationPath);
+
+    if (
+      options.overwrite !== true &&
+      (await this.fileExists(destinationPath))
+    ) {
+      throw new ArchiveFileSystemError(
+        "DESTINATION_EXISTS",
+        "destination already exists: " + destinationPath,
+      );
+    }
+
+    const chunkSize =
+      options.chunkSize ?? DEFAULT_ARCHIVE_IO_CHUNK_SIZE;
+    assertChunkSize(chunkSize);
+    await this.writeChunks(
+      destinationPath,
+      this.readChunks(sourcePath, { chunkSize }),
+      { chunkSize },
+    );
+  }
+
+  async filesEqual(
+    leftPath: string,
+    rightPath: string,
+    options: { readonly chunkSize?: number } = {},
+  ): Promise<boolean> {
+    assertSafeArchiveRelativePath(leftPath);
+    assertSafeArchiveRelativePath(rightPath);
+    const chunkSize =
+      options.chunkSize ?? DEFAULT_ARCHIVE_IO_CHUNK_SIZE;
+    assertChunkSize(chunkSize);
+
+    const left = await (
+      await this.#fileHandle(leftPath, false)
+    ).getFile();
+    const right = await (
+      await this.#fileHandle(rightPath, false)
+    ).getFile();
+
+    if (left.size !== right.size) {
+      return false;
+    }
+
+    for (
+      let offset = 0;
+      offset < left.size;
+      offset += chunkSize
+    ) {
+      const end = Math.min(left.size, offset + chunkSize);
+      const leftBytes = new Uint8Array(
+        await left.slice(offset, end).arrayBuffer(),
+      );
+      const rightBytes = new Uint8Array(
+        await right.slice(offset, end).arrayBuffer(),
+      );
+
+      for (let index = 0; index < leftBytes.byteLength; index += 1) {
+        if (leftBytes[index] !== rightBytes[index]) {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+}
+
+function qualificationTokenIsSafe(token: string): boolean {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(token);
+}
+
+export async function qualifyWritableDirectory(
+  adapter: FileSystemAccessArchiveAdapter,
+  token: string,
+): Promise<WritableDirectoryQualification> {
+  if (!qualificationTokenIsSafe(token)) {
+    throw new ArchiveFileSystemError(
+      "QUALIFICATION_FAILED",
+      "qualification token must match [A-Za-z0-9_-]{1,64}",
+    );
+  }
+
+  const probePath =
+    ".chatgpt-backup-manager-capability-" + token + ".bin";
+  const expected = new Uint8Array([0x43, 0x42, 0x4d, 0x01]);
+  let createdProbe = false;
+  let byteSemanticsQualified = false;
+  let reason = "writable-directory qualification did not run";
+
+  try {
+    if (await adapter.fileExists(probePath)) {
+      reason =
+        "capability probe path already exists and will not be overwritten";
+    } else {
+      createdProbe = true;
+      await adapter.writeBytes(probePath, expected);
+      const actual = await adapter.readAllBytes(probePath, {
+        maxBytes: 1024,
+      });
+
+      byteSemanticsQualified =
+        actual.byteLength === expected.byteLength &&
+        actual.every(
+          (value, index) => value === expected[index],
+        );
+
+      reason = byteSemanticsQualified
+        ? "create/write/close/readback semantics qualified"
+        : "writable-directory readback did not match the probe bytes";
+    }
+  } catch (error) {
+    reason =
+      error instanceof Error
+        ? error.name + ": " + error.message
+        : "unknown writable-directory qualification failure";
+  }
+
+  let cleanupSucceeded = true;
+  if (createdProbe) {
+    try {
+      await adapter.removeFile(probePath);
+      cleanupSucceeded = !(await adapter.fileExists(probePath));
+    } catch {
+      cleanupSucceeded = false;
+    }
+  }
+
+  const qualified =
+    byteSemanticsQualified && cleanupSucceeded;
+
+  if (byteSemanticsQualified && !cleanupSucceeded) {
+    reason =
+      "create/write/readback passed but remove cleanup failed";
+  } else if (qualified) {
+    reason =
+      "create/write/close/readback/remove semantics qualified";
+  }
+
+  return Object.freeze({
+    qualified,
+    fullDirectoryModeSupported: qualified,
+    probePath,
+    reason,
+    cleanupSucceeded,
+  });
+}

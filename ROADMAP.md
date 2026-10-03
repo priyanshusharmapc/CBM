@@ -47,7 +47,8 @@ This roadmap describes lifecycle progression, not delivery dates.
 - T003 COMPLETE: canonical Project/conversation/Project Source IDs, path- and producer-independent equality, browser-local non-authority, identity-backed reorganization classification, and machine-contract identity rules.
 - T004 COMPLETE: General/Project archive hierarchy, Windows-safe name sanitation, Project Sources/Attachments, conversation Attachments/Revisions, attachment prefixes, full descendant path budgeting, collision suffix headroom, and identity-aware pending collision detection.
 - T005 COMPLETE: true-collision classification, exact ten-second decision window, safe manual/timeout Version N allocation, persistence-ready collision records/summaries, and Archive Contract collision policy.
-- Primary next: T056 filesystem adapter, because it unlocks T011 SQLite and T006 transaction promotion.
+- T056 CI-VALIDATED / PENDING MERGE: capability-gated File System Access adapter, traversal protection, bounded I/O, writable-directory qualification, non-authoritative handle caching, and verified .next/.prev replacement/recovery evidence.
+- Primary next after T056 merge: T011 canonical SQLite Archive Index, then T006 transaction promotion.
 - Also dependency-ready: T027 settings, T028 forensic logging foundation, T053 governed research intake.
 - Continue the dependency-ordered task graph incrementally with evidence.
 

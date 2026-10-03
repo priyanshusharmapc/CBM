@@ -69,6 +69,16 @@ The path planner budgets all required descendants before committing a Project/co
 
 The same canonical identity at an established path is an update, not a collision. A true unrelated collision exposes an exact ten-second decision window. Safe manual choices and the timeout path are non-overwriting \`Version N\` derivatives that must still fit the path budget. If unanswered at expiry, use the smallest safe free \`Version N\`.
 
+## Filesystem capability
+
+Full-directory archive operation is capability-gated. The archive root is a user-selected writable directory. A directory picker only makes the environment eligible; full-directory support is claimed only after create/write/close/readback/remove semantics qualify successfully.
+
+All adapter paths are canonical archive-relative forward-slash paths. Absolute paths, backslashes, empty segments, dot segments, parent traversal, and NUL bytes are rejected before handle traversal.
+
+Reads and writes are chunk-bounded. Cached directory handles and other browser-private state are convenience only and never archive authority.
+
+Safe replacement stages new bytes before target mutation. If an accepted target exists, a verified \`.prev\` snapshot is created before destructive overwrite. Staged and recovery evidence remain until the caller completes independent verification/transaction closure. Promotion and recovery copies are read back and compared before success is reported.
+
 ## Ownership
 
 Deterministic owner fields include canonical identity, relative paths, hashes, accepted revisions, completeness state, transactions, run/problem/collision state, verification, and semantic work cues.
@@ -203,6 +213,8 @@ A renderer cannot upgrade PARTIAL or UNKNOWN acquisition into verified complete.
 Interruption before promotion leaves the prior accepted state authoritative or a deterministic recovery state. Each conversation is an independent commit unit; a later object failure cannot roll back an earlier committed conversation.
 
 Persistent problems, including HTTP 500 history, remain visible after later recovery.
+
+T056 provides filesystem-level \`.next\` staging and \`.prev\` recovery primitives. Promotion never deletes retained recovery evidence automatically. A prior accepted snapshot is verified before target overwrite; promotion and recovery copies are verified before success is reported. T006 owns transaction-state integration and T052 owns cross-tab/process locking.
 
 ## Collisions
 

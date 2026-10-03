@@ -1,0 +1,250 @@
+import type {
+  ArchiveBlobLike,
+  ArchiveDirectoryHandleLike,
+  ArchiveFileHandleLike,
+  ArchiveWritableFileStreamLike,
+} from "../../src/filesystem/file-system-access.js";
+
+function notFound(message: string): Error {
+  const error = new Error(message);
+  error.name = "NotFoundError";
+  return error;
+}
+
+function normalize(prefix: string, name: string): string {
+  return prefix.length === 0 ? name : prefix + "/" + name;
+}
+
+export interface MemoryFileSystemFaults {
+  readonly failWriteFor?: ReadonlySet<string>;
+  readonly partialWriteFailureFor?: ReadonlySet<string>;
+  readonly failCloseFor?: ReadonlySet<string>;
+  readonly corruptReadbackFor?: ReadonlySet<string>;
+  readonly failRemoveFor?: ReadonlySet<string>;
+}
+
+class MemoryBlob implements ArchiveBlobLike {
+  readonly #bytes: Uint8Array;
+
+  constructor(bytes: Uint8Array) {
+    this.#bytes = bytes.slice();
+  }
+
+  get size(): number {
+    return this.#bytes.byteLength;
+  }
+
+  async arrayBuffer(): Promise<ArrayBuffer> {
+    return this.#bytes.slice().buffer;
+  }
+
+  slice(start = 0, end = this.size): ArchiveBlobLike {
+    return new MemoryBlob(this.#bytes.slice(start, end));
+  }
+}
+
+class MemoryWritable implements ArchiveWritableFileStreamLike {
+  readonly #filesystem: MemoryFileSystemAccess;
+  readonly #path: string;
+  readonly #chunks: Uint8Array[] = [];
+  #aborted = false;
+
+  constructor(
+    filesystem: MemoryFileSystemAccess,
+    path: string,
+  ) {
+    this.#filesystem = filesystem;
+    this.#path = path;
+  }
+
+  async write(data: Uint8Array): Promise<void> {
+    if (this.#aborted) {
+      throw new Error("write after abort");
+    }
+
+    if (this.#filesystem.faults.failWriteFor?.has(this.#path)) {
+      throw new Error("injected write failure: " + this.#path);
+    }
+
+    if (
+      this.#filesystem.faults.partialWriteFailureFor?.has(
+        this.#path,
+      )
+    ) {
+      const half = Math.max(1, Math.floor(data.byteLength / 2));
+      this.#filesystem.files.set(
+        this.#path,
+        data.slice(0, half),
+      );
+      throw new Error(
+        "injected partial write failure: " + this.#path,
+      );
+    }
+
+    this.#filesystem.maxObservedWriteChunkBytes = Math.max(
+      this.#filesystem.maxObservedWriteChunkBytes,
+      data.byteLength,
+    );
+    this.#chunks.push(data.slice());
+  }
+
+  async close(): Promise<void> {
+    if (this.#filesystem.faults.failCloseFor?.has(this.#path)) {
+      throw new Error("injected close failure: " + this.#path);
+    }
+
+    const total = this.#chunks.reduce(
+      (sum, chunk) => sum + chunk.byteLength,
+      0,
+    );
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of this.#chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    this.#filesystem.files.set(this.#path, bytes);
+  }
+
+  async abort(): Promise<void> {
+    this.#aborted = true;
+  }
+}
+
+class MemoryFileHandle implements ArchiveFileHandleLike {
+  readonly kind = "file" as const;
+  readonly #filesystem: MemoryFileSystemAccess;
+  readonly #path: string;
+
+  constructor(
+    filesystem: MemoryFileSystemAccess,
+    path: string,
+  ) {
+    this.#filesystem = filesystem;
+    this.#path = path;
+  }
+
+  get name(): string {
+    return this.#path.split("/").at(-1) ?? "";
+  }
+
+  async getFile(): Promise<ArchiveBlobLike> {
+    const bytes = this.#filesystem.files.get(this.#path);
+    if (bytes === undefined) {
+      throw notFound("file not found: " + this.#path);
+    }
+
+    if (
+      this.#filesystem.faults.corruptReadbackFor?.has(
+        this.#path,
+      )
+    ) {
+      const corrupted = bytes.slice();
+      if (corrupted.byteLength === 0) {
+        return new MemoryBlob(new Uint8Array([0xff]));
+      }
+      corrupted[0] = (corrupted[0] ?? 0) ^ 0xff;
+      return new MemoryBlob(corrupted);
+    }
+
+    return new MemoryBlob(bytes);
+  }
+
+  async createWritable(): Promise<ArchiveWritableFileStreamLike> {
+    return new MemoryWritable(this.#filesystem, this.#path);
+  }
+}
+
+class MemoryDirectoryHandle
+  implements ArchiveDirectoryHandleLike
+{
+  readonly kind = "directory" as const;
+  readonly #filesystem: MemoryFileSystemAccess;
+  readonly #prefix: string;
+
+  constructor(
+    filesystem: MemoryFileSystemAccess,
+    prefix: string,
+  ) {
+    this.#filesystem = filesystem;
+    this.#prefix = prefix;
+  }
+
+  get name(): string {
+    return this.#prefix.split("/").at(-1) ?? "";
+  }
+
+  async getDirectoryHandle(
+    name: string,
+    options: { readonly create?: boolean } = {},
+  ): Promise<ArchiveDirectoryHandleLike> {
+    const path = normalize(this.#prefix, name);
+    if (!this.#filesystem.directories.has(path)) {
+      if (options.create !== true) {
+        throw notFound("directory not found: " + path);
+      }
+      this.#filesystem.directories.add(path);
+    }
+    return new MemoryDirectoryHandle(this.#filesystem, path);
+  }
+
+  async getFileHandle(
+    name: string,
+    options: { readonly create?: boolean } = {},
+  ): Promise<ArchiveFileHandleLike> {
+    const path = normalize(this.#prefix, name);
+    if (!this.#filesystem.files.has(path)) {
+      if (options.create !== true) {
+        throw notFound("file not found: " + path);
+      }
+      this.#filesystem.files.set(path, new Uint8Array());
+    }
+    return new MemoryFileHandle(this.#filesystem, path);
+  }
+
+  async removeEntry(name: string): Promise<void> {
+    const path = normalize(this.#prefix, name);
+    if (this.#filesystem.faults.failRemoveFor?.has(path)) {
+      throw new Error("injected remove failure: " + path);
+    }
+    if (this.#filesystem.files.delete(path)) {
+      return;
+    }
+    if (this.#filesystem.directories.delete(path)) {
+      return;
+    }
+    throw notFound("entry not found: " + path);
+  }
+}
+
+export class MemoryFileSystemAccess {
+  readonly files = new Map<string, Uint8Array>();
+  readonly directories = new Set<string>();
+  faults: MemoryFileSystemFaults = {};
+  maxObservedWriteChunkBytes = 0;
+
+  readonly root: ArchiveDirectoryHandleLike =
+    new MemoryDirectoryHandle(this, "");
+
+  setFaults(faults: MemoryFileSystemFaults): void {
+    this.faults = faults;
+  }
+
+  clearFaults(): void {
+    this.faults = {};
+  }
+
+  setFile(path: string, bytes: Uint8Array): void {
+    const segments = path.split("/");
+    for (let index = 1; index < segments.length; index += 1) {
+      this.directories.add(
+        segments.slice(0, index).join("/"),
+      );
+    }
+    this.files.set(path, bytes.slice());
+  }
+
+  getFile(path: string): Uint8Array | undefined {
+    return this.files.get(path)?.slice();
+  }
+}
