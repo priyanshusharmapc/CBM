@@ -364,6 +364,16 @@ Interruption before promotion leaves the prior accepted state authoritative or a
 
 Persistent problems, including HTTP 500 history, remain visible after later recovery.
 
+## Durable problem registry
+
+T020 stores persistent problem state in the canonical SQLite problems table. One deterministic conversation/category problem identity accumulates cross-run history instead of replacing prior observations.
+
+For conversation HTTP 5xx problems the durable detail retains conversation ID and title, General/Project context, Project identity/name when known, first/last occurrence, per-occurrence attempt number, affected run IDs, HTTP status/error/retry evidence, current archive path, recovery provenance, and append-only recovery history. The row may link to canonical run/conversation foreign keys when those rows exist, but source IDs remain in durable detail so a problem can be recorded before the conversation is accepted or after a linked run row is removed.
+
+Recovery changes the current problem state to RECOVERED and disables retry eligibility, but it does not erase prior HTTP 5xx occurrences or change their first/last occurrence timestamps. A later failure reopens current state while preserving prior recovery events.
+
+The observed official-mobile-app message-recovery behavior is recorded only as an empirical hypothesis. It is not protocol authority, does not authorize mobile spoofing, does not authorize private-protocol emulation, and cannot upgrade source completeness.
+
 T056 provides filesystem-level \`.next\` staging and \`.prev\` recovery primitives. The prior accepted snapshot is verified before target overwrite. T006 retains replacement evidence through commit. T008 first materializes and verifies the prior accepted Raw under \`Revisions/Revision <NNNN>/\`, then after COMMITTED safely removes obsolete replacement \`.prev\` evidence. If retention or cleanup is interrupted, extra safe history is preferred over premature deletion. Promotion and recovery copies remain independently verified before success is reported.
 
 T006 implements one independent transaction per conversation under \`_transactions/<commit-id>/\`. The durable states are PREPARED, STAGED, VERIFIED, INDEX_STAGED, PROMOTING, COMMITTED, ABORTED, and RECOVERY_REQUIRED.

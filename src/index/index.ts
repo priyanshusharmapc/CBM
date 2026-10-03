@@ -1,6 +1,7 @@
 export * from "./archive-index.js";
 export * from "./archive-index-file.js";
 export * from "./projections.js";
+export * from "./problem-registry.js";
 export * from "./rebuild.js";
 export * from "./revision-ledger.js";
 export * from "./semantic-work.js";

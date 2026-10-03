@@ -227,6 +227,26 @@ export interface ArchiveContractMachineView {
     readonly structuredCompleteConsumer: "T017";
     readonly antiDowngradeConsumer: "T018";
   };
+  readonly problemRegistry: {
+    readonly implementationTask: "T020";
+    readonly persistenceTable: "problems";
+    readonly durableCrossRunHistoryRequired: true;
+    readonly deterministicProblemIdentityRequired: true;
+    readonly occurrenceHistoryAppendOnly: true;
+    readonly recoveryHistoryAppendOnly: true;
+    readonly recoveredStateErasesPriorHttp5xxHistory: false;
+    readonly laterFailureReopensCurrentStateWithoutErasingRecovery: true;
+    readonly preservesConversationTitleAndProjectContext: true;
+    readonly preservesFirstAndLastOccurrence: true;
+    readonly preservesAttemptsAndRunsAffected: true;
+    readonly preservesArchivePathAndRecoveryProvenance: true;
+    readonly sourceIdentitySurvivesMissingForeignKeyTarget: true;
+    readonly mobileRecoveryObservationAuthority:
+      "empirical-hypothesis-only";
+    readonly mobileSpoofingAllowed: false;
+    readonly privateProtocolEmulationAllowed: false;
+    readonly mobileObservationCanUpgradeSourceCompleteness: false;
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;

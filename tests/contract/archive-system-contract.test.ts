@@ -918,6 +918,82 @@ describe("T002 self-describing Archive System", () => {
     ]);
   });
 
+  it("publishes T020 durable problem-history and mobile-hypothesis boundaries", () => {
+    expect(ARCHIVE_CONTRACT.problemRegistry).toEqual({
+      implementationTask: "T020",
+      persistenceTable: "problems",
+      durableCrossRunHistoryRequired: true,
+      deterministicProblemIdentityRequired: true,
+      occurrenceHistoryAppendOnly: true,
+      recoveryHistoryAppendOnly: true,
+      recoveredStateErasesPriorHttp5xxHistory: false,
+      laterFailureReopensCurrentStateWithoutErasingRecovery: true,
+      preservesConversationTitleAndProjectContext: true,
+      preservesFirstAndLastOccurrence: true,
+      preservesAttemptsAndRunsAffected: true,
+      preservesArchivePathAndRecoveryProvenance: true,
+      sourceIdentitySurvivesMissingForeignKeyTarget: true,
+      mobileRecoveryObservationAuthority:
+        "empirical-hypothesis-only",
+      mobileSpoofingAllowed: false,
+      privateProtocolEmulationAllowed: false,
+      mobileObservationCanUpgradeSourceCompleteness: false,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/Verification Recovery and Collision Guide.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "Durable problem registry",
+    );
+    expect(human?.content).toContain(
+      "RECOVERED and disables retry eligibility, but it does not erase prior HTTP 5xx occurrences",
+    );
+    expect(human?.content).toContain(
+      "recorded only as an empirical hypothesis",
+    );
+    expect(human?.content).toContain(
+      "does not authorize private-protocol emulation",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      problemRegistry?: typeof ARCHIVE_CONTRACT.problemRegistry;
+    };
+    expect(parsed.problemRegistry).toEqual(
+      ARCHIVE_CONTRACT.problemRegistry,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      problemRegistry?: {
+        implementationTask?: string;
+        persistenceTable?: string;
+        recoveryHistoryAppendOnly?: boolean;
+        mobileRecoveryObservationAuthority?: string;
+      };
+    };
+    expect(schemaCatalog.problemRegistry).toMatchObject({
+      implementationTask: "T020",
+      persistenceTable: "problems",
+      recoveryHistoryAppendOnly: true,
+      mobileRecoveryObservationAuthority:
+        "empirical-hypothesis-only",
+    });
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

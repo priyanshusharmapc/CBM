@@ -365,3 +365,25 @@ Primary stable requirement:
 - REQ-INGEST-007
 
 Validation evidence: GitHub PR #35, merged main `6979ab340d7571ed0879baa906adc892a07dbfa3`. Final PR-head CI run `37161780526`, verify job `111316540953`, passed strict typecheck, 32 test files, 192 tests, deterministic build, and scaffold/no-network verification on the first CI head. Normal pagination reaches COMPLETE only after explicit terminal exhaustion; empty terminal pages are valid; repeated/opaque cursor cycles, request-chain mismatch, logical non-progress, malformed pages, page/byte-bound exhaustion, uncertain upstream ending and aborts all produce INCOMPLETE; post-termination mutation is rejected; invalid bounds fail before acquisition.
+
+### T020
+
+Implementation paths:
+
+- `src/index/problem-registry.ts`
+- `src/index/index.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/problem-registry.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0021-durable-problem-registry.md`
+
+Primary stable requirements:
+
+- REQ-REC-001
+- REQ-REC-002
+- REQ-REC-003
+- REQ-REC-004
+
+Validation target: repeated HTTP-5xx observations across different run IDs survive SQLite export/reload with conversation/title/Project/archive context, first/last occurrence, attempts, affected runs, current retry/error state and evidence; recovery persists without erasing failures; a later 5xx reopens current state without deleting recovery provenance; optional run/conversation FK links never become the sole source of identity; the mobile recovery observation remains hypothesis-only and cannot authorize spoofing/private-protocol emulation/completeness upgrades. PR/CI identifiers are recorded after the final head is green.
