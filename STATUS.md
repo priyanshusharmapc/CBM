@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T009, T011, and T056 complete; T010 active** |
+| Implement | **In progress, T001 through T011 except T012, and T056 complete; T012 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T008 merged checkpoint to Google Drive, then begin T009 immutable attachment identity and physical byte store. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T010 merged checkpoint to Google Drive, then begin T012 revision-bound R0-R4 semantic work state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -201,9 +201,11 @@ Persist the T008 merged checkpoint to Google Drive, then begin T009 immutable at
 - final repaired PR-head CI run `37150283126`, verify job `111282537878`, passed strict typecheck, 22 test files, 106 tests, deterministic build, and scaffold/no-network verification;
 - T009 is COMPLETE.
 
-## T010 active candidate
+## T010 evidence
 
-- branch: `impl/t010-streaming-packages`;
+- implementation branch: `impl/t010-streaming-packages`;
+- pull request: #18;
+- merged main: `32070a3a49339c1fc0ed5f9649c3d3b4355cbbbf`;
 - primary requirements: REQ-ARCH-016, REQ-INT-008, REQ-INT-012;
 - packaging is opt-in/off by default and remains derived non-authoritative output;
 - pinned `@zip.js/zip.js` ZipWriter + SplitDataWriter streams archive files into one or more bounded filesystem volumes with Zip64 capability;
@@ -212,4 +214,6 @@ Persist the T008 merged checkpoint to Google Drive, then begin T009 immutable at
 - verification fails on partial, missing, duplicate, reordered, size-mismatched, hash-mismatched, or oversized parts;
 - interrupted packaging preserves canonical archive state and best-effort partial derived evidence;
 - focused tests cover single/split output, split re-open, SHA-256, missing/changed parts, bounded writes, disabled-by-default behavior, and interruption safety;
-- CI validation is pending and T010 is not complete until the final repaired PR head is green and merged.
+- preserved failed/superseded CI evidence includes runs `37150898663`, `37150946455`, `37151107810`, `37151165755`, and cancelled/superseded `37151097846`;
+- final repaired PR-head CI run `37151297692`, verify job `111285577079`, passed strict typecheck, 23 test files, 113 tests, deterministic build, and scaffold/no-network verification;
+- T010 is COMPLETE.
