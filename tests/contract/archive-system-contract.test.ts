@@ -133,6 +133,29 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+
+  it("publishes T007 observation and outcome ledger semantics to a fresh harness", () => {
+    const artifacts = buildArchiveSystemArtifacts();
+    const contract = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/Incremental Safety and Revision Contract.md",
+    );
+
+    expect(contract).toBeDefined();
+    expect(contract?.content).toContain("sync_check_count");
+    expect(contract?.content).toContain("accepted_revision_number");
+    expect(contract?.content).toContain("increment_count");
+    expect(contract?.content).toContain("repair_count");
+    expect(contract?.content).toContain("rejected_candidate_count");
+    expect(contract?.content).toContain(
+      "unchanged check never increments accepted revision or increment counters",
+    );
+    expect(contract?.content).toContain("COMMITTED conversation transaction");
+    expect(contract?.content).toContain("change_ledger");
+    expect(contract?.content).toContain("reconstructable after normal SQLite export/reload");
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

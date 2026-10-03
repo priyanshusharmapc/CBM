@@ -12,7 +12,7 @@ Implemented module slices:
 - `archive/collision-resolver.ts`: T005 pure true-collision classification, ten-second decision-window state, safe Version N allocation, and persistence-ready result summaries
 - `archive/conversation-transaction.ts`: T006 durable per-conversation PREPARED -> COMMITTED promotion/recovery state machine
 - `filesystem/`: T056 capability-gated File System Access adapter, archive-relative path guard, bounded local I/O, and safe stage/replace/recovery primitives
-- `index/`: T011 canonical SQLite Archive Index schema, deterministic rebuild/projections, external file staging, real WASM import/export, and dedicated-worker protocol
+- `index/`: T011 canonical SQLite Archive Index plus T007 revision/increment/repair/rejection ledger accounting, deterministic rebuild/projections, external file staging, real WASM import/export, and dedicated-worker protocol
 
 Planned module boundaries:
 
@@ -53,3 +53,9 @@ T006 coordinates staged current artifacts, independent verification closure, sta
 T006 requires positive injected coordination/base guards at both preparation and promotion. The preparation guard prevents staging from starting on an uncoordinated or stale base; the promotion guard re-observes the accepted revision, Raw hash, and SQLite hash immediately before mutation. T052 supplies the final cross-tab/process lease implementation behind those interfaces.
 
 T006 deliberately leaves accepted Raw history/pruning to T008 and semantic derivation to T012. Live automated/programmatic ChatGPT acquisition remains disabled.
+
+## T007 ledger boundary
+
+T007 adds deterministic SQLite accounting over the existing T011 schema. Qualifying checks advance `sync_check_count`; unchanged checks do not advance accepted revision or increment counters. Accepted changed revisions persist previous/current Raw hashes, structural counts, timestamps, run identity, classification/reason, completeness, metrics, a COMMITTED transaction row, and a `change_ledger` row. Accepted repairs also advance `repair_count`. Rejected candidates advance only check/rejection metrics and preserve reconstructable rejection details through the existing durable problem/run-item surfaces while accepted revision state remains unchanged.
+
+T007 does not classify candidates, acquire provider data, prune accepted Raw history, or implement cross-process locking. T018 owns deterministic candidate comparison, T008 owns three-accepted-Raw retention/pruning, and T052 owns the final writer lease. Live automated/programmatic ChatGPT acquisition remains disabled.

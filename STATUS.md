@@ -1,6 +1,6 @@
 # Project Status
 
-Last reconciled: 2026-10-03
+Last reconciled: 2026-10-04
 
 ## Lifecycle
 
@@ -12,7 +12,7 @@ Last reconciled: 2026-10-03
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T005 and T056 complete on candidate branch** |
+| Implement | **In progress, T001 through T006, T011, and T056 complete; T007 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -40,9 +40,9 @@ Checklist closure:
 
 This GitHub repository is now designated as the **canonical implementation repository**.
 
-Current repo state includes validated T001 through T005 implementation slices plus the CI-validated T056 filesystem slice pending merge.
+Current repo state includes validated T001 through T006, T011, and T056 implementation slices. T007 revision/increment/repair/rejection ledger accounting is active on `impl/t007-revision-ledgers` and remains pending PR/CI validation.
 
-T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added a deterministic 20-artifact self-describing Archive System contract generator plus a fresh-harness contract test. T003 added canonical Project/conversation/Project Source identities independent from path, producer provenance, and browser-private state. T004 added the pure generalized archive path planner and contract projection for hierarchy, sanitation, prefixes, descendant budgeting, history branches, and pending collisions. T005 added the pure true-collision resolver, exact ten-second decision-window semantics, safe non-overwriting Version N allocation, persistence-ready outcomes, and matching Archive Contract projection. T056 adds the capability-gated local filesystem adapter, path safety, bounded I/O, writable-directory qualification, verified .next/.prev replacement/recovery evidence, and matching Archive Contract projection. The current bundle remains free of provider acquisition and network behavior.
+T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added the self-describing Archive System contract generator. T003 added canonical identities. T004 added archive path planning. T005 added safe collision resolution. T056 added the capability-gated filesystem adapter and verified safe-replace/recovery evidence. T011 added the canonical SQLite Archive Index and rebuild path. T006 added guarded per-conversation transaction promotion and recovery. T007 now adds distinct sync/revision/increment/repair/rejection accounting plus reconstructable accepted and rejected candidate evidence. The current bundle remains free of provider acquisition and network behavior.
 
 ## Canonical governance workspace
 
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Primary next task after T056 merge: T011, implement the canonical SQLite Archive Index and rebuild path. T056 unlocks T011; T011 then unlocks T006 transaction promotion. T027, T028, and T053 remain dependency-ready. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T007 through the full PR/CI gate, repair any failures without erasing failure evidence, merge only a green final head, persist the merged checkpoint to Google Drive, then begin T008 three-accepted-Raw retention and delayed pruning. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -139,3 +139,23 @@ Primary next task after T056 merge: T011, implement the canonical SQLite Archive
 - second CI run 37133228832 passed new T005 tests but exposed a stale T004 global-stage assertion and was repaired;
 - final CI run 37133333088, verify job 111232685410, passed install, typecheck, all tests, build, and scaffold verification;
 - live automated/programmatic acquisition remains disabled.
+
+## T011 and T006 evidence
+
+- T011 merged through PR #10 at main `b3f83b797e098d8b049e74847d9e9a456ced090d` after a preserved and repaired build-config failure.
+- T011 provides schema version 1, deterministic rebuild, hierarchy/read-only projections, SQLite WASM import/export, worker protocol, and external canonical index staging.
+- T006 merged through PR #11 at main `ee98d22a4d704389fccabf47a1553db12c0a1ac9` after a preserved and repaired fresh-harness projection failure.
+- T006 final PR-head validation reported 19 test files and 88 tests passing, strict typecheck, deterministic userscript/SQLite-worker builds, and scaffold/no-network verification.
+- T006 provides durable PREPARED, STAGED, VERIFIED, INDEX_STAGED, PROMOTING, COMMITTED, ABORTED, and RECOVERY_REQUIRED state plus guarded base checks and deterministic recovery.
+
+## T007 active candidate
+
+- branch: `impl/t007-revision-ledgers`;
+- primary requirements: REQ-DATA-011 and REQ-DATA-012;
+- uses the existing T011 schema instead of creating a second ledger authority;
+- unchanged checks advance only observation accounting;
+- accepted changed revisions persist previous/current hashes, structural counts, timestamps, run identity, classification/reason, completeness, metrics, COMMITTED transaction state, and change-ledger evidence;
+- accepted repairs additionally advance `repair_count`;
+- rejected candidates preserve reconstructable accepted/candidate evidence while leaving accepted revision state unchanged;
+- focused real SQLite WASM tests cover unchanged, increment, repair, rejection, and export/reload reconstructability;
+- CI validation is pending and T007 is not complete until the final repaired PR head is green and merged.

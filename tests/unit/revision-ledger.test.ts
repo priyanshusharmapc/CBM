@@ -1,0 +1,477 @@
+import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
+import { describe, expect, it } from "vitest";
+
+import {
+  execute,
+  initializeArchiveIndex,
+  queryRows,
+  type SqliteDatabasePort,
+} from "../../src/index/archive-index.js";
+import {
+  readAcceptedRevisionLedgerEntry,
+  readConversationLedgerMetrics,
+  readRejectedCandidateLedgerEntry,
+  recordAcceptedRevisionLedger,
+  recordRejectedCandidate,
+  recordUnchangedConversationCheck,
+} from "../../src/index/revision-ledger.js";
+import {
+  exportSqliteDatabase,
+  openTransientSqliteDatabase,
+  type SqliteRuntimePort,
+} from "../../src/index/sqlite-runtime.js";
+
+const RAW_1 = "1".repeat(64);
+const RAW_2 = "2".repeat(64);
+const RAW_3 = "3".repeat(64);
+const INDEX_1 = "a".repeat(64);
+
+async function sqlite(): Promise<SqliteRuntimePort> {
+  return (await sqlite3InitModule()) as unknown as SqliteRuntimePort;
+}
+
+async function seededDatabase(
+  runtime: SqliteRuntimePort,
+): Promise<SqliteDatabasePort> {
+  const database = openTransientSqliteDatabase(runtime);
+  initializeArchiveIndex(database, {
+    archiveUuid: "archive-ledger-test",
+    now: "2026-10-04T00:00:00.000Z",
+  });
+
+  execute(
+    database,
+    `INSERT INTO conversations(
+       conversation_id,
+       project_id,
+       display_title,
+       canonical_relpath,
+       source_scope,
+       current_revision,
+       current_raw_sha256,
+       current_normalized_sha256,
+       completeness_state,
+       status,
+       first_archived_at,
+       last_checked_at,
+       last_accepted_at,
+       sync_check_count,
+       increment_count,
+       repair_count,
+       rejected_candidate_count
+     ) VALUES(
+       'conversation-1',
+       NULL,
+       'Ledger Test',
+       'General/Ledger Test/',
+       'general',
+       1,
+       ?1,
+       NULL,
+       'COMPLETE',
+       'ACCEPTED',
+       '2026-10-04T00:00:00.000Z',
+       '2026-10-04T00:00:00.000Z',
+       '2026-10-04T00:00:00.000Z',
+       0, 0, 0, 0
+     )`,
+    [RAW_1],
+  );
+
+  execute(
+    database,
+    `INSERT INTO conversation_revisions(
+       conversation_id,
+       revision_no,
+       accepted_at,
+       source_observed_at,
+       raw_relpath,
+       raw_sha256,
+       source_fingerprint,
+       source_class,
+       completeness_state,
+       message_count,
+       exchange_count,
+       asset_count,
+       previous_raw_sha256,
+       acceptance_class,
+       acceptance_reason,
+       run_id,
+       is_current
+     ) VALUES(
+       'conversation-1',
+       1,
+       '2026-10-04T00:00:00.000Z',
+       '2026-10-04T00:00:00.000Z',
+       'General/Ledger Test/Raw Conversation.json',
+       ?1,
+       'fingerprint-1',
+       'STRUCTURED_COMPLETE',
+       'COMPLETE',
+       4,
+       2,
+       1,
+       NULL,
+       'initial',
+       'initial archive',
+       NULL,
+       1
+     )`,
+    [RAW_1],
+  );
+
+  for (const runId of [
+    "run-unchanged",
+    "run-increment",
+    "run-repair",
+    "run-rejected",
+  ]) {
+    execute(
+      database,
+      `INSERT INTO runs(
+         run_id,
+         mode,
+         started_at,
+         ended_at,
+         status,
+         scope_json,
+         settings_fingerprint,
+         archive_base_generation,
+         archive_final_generation,
+         summary_relpath,
+         forensic_manifest_relpath
+       ) VALUES(
+         ?1,
+         'incremental-sync',
+         '2026-10-04T00:00:00.000Z',
+         NULL,
+         'RUNNING',
+         '{}',
+         'settings-1',
+         0,
+         NULL,
+         NULL,
+         NULL
+       )`,
+      [runId],
+    );
+  }
+
+  return database;
+}
+
+describe("T007 revision/increment/repair/rejection ledgers", () => {
+  it("counts an unchanged check without advancing revision or increment metrics", async () => {
+    const runtime = await sqlite();
+    const database = await seededDatabase(runtime);
+    try {
+      const metrics = recordUnchangedConversationCheck(database, {
+        conversationId: "conversation-1",
+        runId: "run-unchanged",
+        checkedAt: "2026-10-04T00:01:00.000Z",
+        classification: "identical",
+        candidateRawSha256: RAW_1,
+      });
+
+      expect(metrics).toEqual({
+        syncCheckCount: 1,
+        acceptedRevisionNumber: 1,
+        incrementCount: 0,
+        repairCount: 0,
+        rejectedCandidateCount: 0,
+      });
+      expect(
+        queryRows<{ status: string; commit_id: string | null }>(
+          database,
+          `SELECT status, commit_id
+           FROM run_items
+           WHERE run_id = 'run-unchanged'
+             AND conversation_id = 'conversation-1'`,
+        ),
+      ).toEqual([{ status: "UNCHANGED", commit_id: null }]);
+      expect(
+        queryRows<{ count: number }>(
+          database,
+          "SELECT COUNT(*) AS count FROM change_ledger",
+        )[0]?.count,
+      ).toBe(0);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("records an accepted changed revision with reconstructable COMMITTED ledger evidence", async () => {
+    const runtime = await sqlite();
+    const database = await seededDatabase(runtime);
+    try {
+      const entry = recordAcceptedRevisionLedger(database, {
+        changeId: "change-2",
+        commitId: "commit-2",
+        conversationId: "conversation-1",
+        runId: "run-increment",
+        kind: "increment",
+        classification: "strict continuation",
+        acceptanceReason: "later exchange appended",
+        acceptedAt: "2026-10-04T00:02:00.000Z",
+        observedAt: "2026-10-04T00:01:30.000Z",
+        transactionStartedAt: "2026-10-04T00:01:35.000Z",
+        rawRelpath: "General/Ledger Test/Raw Conversation.json",
+        currentRawSha256: RAW_2,
+        sourceFingerprint: "fingerprint-2",
+        sourceClass: "STRUCTURED_COMPLETE",
+        completenessState: "COMPLETE",
+        counts: {
+          messageCount: 6,
+          exchangeCount: 3,
+          assetCount: 1,
+        },
+        baseIndexSha256: INDEX_1,
+      });
+
+      expect(entry.changeType).toBe("ACCEPTED_INCREMENT");
+      expect(entry.details.previous).toMatchObject({
+        revisionNumber: 1,
+        rawSha256: RAW_1,
+        counts: {
+          messageCount: 4,
+          exchangeCount: 2,
+          assetCount: 1,
+        },
+      });
+      expect(entry.details.current).toMatchObject({
+        revisionNumber: 2,
+        rawSha256: RAW_2,
+        counts: {
+          messageCount: 6,
+          exchangeCount: 3,
+          assetCount: 1,
+        },
+      });
+      expect(entry.details.metrics).toEqual({
+        syncCheckCount: 1,
+        acceptedRevisionNumber: 2,
+        incrementCount: 1,
+        repairCount: 0,
+        rejectedCandidateCount: 0,
+      });
+
+      const reread = readAcceptedRevisionLedgerEntry(
+        database,
+        "change-2",
+      );
+      expect(reread).toEqual(entry);
+      expect(
+        readConversationLedgerMetrics(
+          database,
+          "conversation-1",
+        ),
+      ).toEqual(entry.details.metrics);
+      expect(
+        queryRows<{
+          revision_no: number;
+          is_current: number;
+          previous_raw_sha256: string | null;
+        }>(
+          database,
+          `SELECT revision_no, is_current, previous_raw_sha256
+           FROM conversation_revisions
+           WHERE conversation_id = 'conversation-1'
+           ORDER BY revision_no`,
+        ),
+      ).toEqual([
+        {
+          revision_no: 1,
+          is_current: 0,
+          previous_raw_sha256: null,
+        },
+        {
+          revision_no: 2,
+          is_current: 1,
+          previous_raw_sha256: RAW_1,
+        },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("accounts an accepted repair independently while still advancing the changed revision count", async () => {
+    const runtime = await sqlite();
+    const database = await seededDatabase(runtime);
+    try {
+      const entry = recordAcceptedRevisionLedger(database, {
+        changeId: "change-repair",
+        commitId: "commit-repair",
+        conversationId: "conversation-1",
+        runId: "run-repair",
+        kind: "repair",
+        classification: "valid repair",
+        acceptanceReason: "corrected deterministic source defect",
+        acceptedAt: "2026-10-04T00:03:00.000Z",
+        observedAt: "2026-10-04T00:02:30.000Z",
+        transactionStartedAt: "2026-10-04T00:02:35.000Z",
+        rawRelpath: "General/Ledger Test/Raw Conversation.json",
+        currentRawSha256: RAW_3,
+        sourceFingerprint: "fingerprint-repair",
+        sourceClass: "STRUCTURED_COMPLETE",
+        completenessState: "COMPLETE",
+        counts: {
+          messageCount: 4,
+          exchangeCount: 2,
+          assetCount: 1,
+        },
+        baseIndexSha256: INDEX_1,
+      });
+
+      expect(entry.changeType).toBe("ACCEPTED_REPAIR");
+      expect(entry.details.metrics).toEqual({
+        syncCheckCount: 1,
+        acceptedRevisionNumber: 2,
+        incrementCount: 1,
+        repairCount: 1,
+        rejectedCandidateCount: 0,
+      });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("records rejected candidate evidence without advancing accepted revision or increment counters", async () => {
+    const runtime = await sqlite();
+    const database = await seededDatabase(runtime);
+    try {
+      const entry = recordRejectedCandidate(database, {
+        rejectionId: "reject-1",
+        conversationId: "conversation-1",
+        runId: "run-rejected",
+        observedAt: "2026-10-04T00:04:00.000Z",
+        classification: "stale/truncated",
+        rejectionReason: "candidate omitted accepted messages",
+        completenessState: "PARTIAL",
+        candidateRawSha256: RAW_2,
+        counts: {
+          messageCount: 2,
+          exchangeCount: 1,
+          assetCount: 0,
+        },
+      });
+
+      expect(entry.details.accepted).toMatchObject({
+        revisionNumber: 1,
+        rawSha256: RAW_1,
+      });
+      expect(entry.details.candidate).toMatchObject({
+        rawSha256: RAW_2,
+        counts: {
+          messageCount: 2,
+          exchangeCount: 1,
+          assetCount: 0,
+        },
+      });
+      expect(entry.details.metrics).toEqual({
+        syncCheckCount: 1,
+        acceptedRevisionNumber: 1,
+        incrementCount: 0,
+        repairCount: 0,
+        rejectedCandidateCount: 1,
+      });
+      expect(
+        readRejectedCandidateLedgerEntry(
+          database,
+          "reject-1",
+        ),
+      ).toEqual(entry);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("survives SQLite export/reload with accepted and rejected evidence reconstructable", async () => {
+    const runtime = await sqlite();
+    const database = await seededDatabase(runtime);
+    try {
+      recordRejectedCandidate(database, {
+        rejectionId: "reject-reload",
+        conversationId: "conversation-1",
+        runId: "run-rejected",
+        observedAt: "2026-10-04T00:05:00.000Z",
+        classification: "uncertain",
+        rejectionReason: "deterministic evidence could not prove safety",
+        completenessState: "UNKNOWN",
+        candidateRawSha256: RAW_2,
+        counts: {
+          messageCount: 4,
+          exchangeCount: 2,
+          assetCount: 0,
+        },
+      });
+      recordAcceptedRevisionLedger(database, {
+        changeId: "change-reload",
+        commitId: "commit-reload",
+        conversationId: "conversation-1",
+        runId: "run-increment",
+        kind: "increment",
+        classification: "safe enrichment",
+        acceptanceReason: "missing metadata was added safely",
+        acceptedAt: "2026-10-04T00:06:00.000Z",
+        observedAt: "2026-10-04T00:05:30.000Z",
+        transactionStartedAt: "2026-10-04T00:05:35.000Z",
+        rawRelpath: "General/Ledger Test/Raw Conversation.json",
+        currentRawSha256: RAW_3,
+        sourceFingerprint: "fingerprint-reload",
+        sourceClass: "STRUCTURED_COMPLETE",
+        completenessState: "COMPLETE",
+        counts: {
+          messageCount: 4,
+          exchangeCount: 2,
+          assetCount: 1,
+        },
+        baseIndexSha256: INDEX_1,
+      });
+
+      const bytes = exportSqliteDatabase(runtime, database);
+      database.close();
+
+      const reopened = openTransientSqliteDatabase(
+        runtime,
+        bytes,
+      );
+      try {
+        expect(
+          readAcceptedRevisionLedgerEntry(
+            reopened,
+            "change-reload",
+          ).details.reason,
+        ).toBe("missing metadata was added safely");
+        expect(
+          readRejectedCandidateLedgerEntry(
+            reopened,
+            "reject-reload",
+          ).details.reason,
+        ).toBe(
+          "deterministic evidence could not prove safety",
+        );
+        expect(
+          readConversationLedgerMetrics(
+            reopened,
+            "conversation-1",
+          ),
+        ).toEqual({
+          syncCheckCount: 2,
+          acceptedRevisionNumber: 2,
+          incrementCount: 1,
+          repairCount: 0,
+          rejectedCandidateCount: 1,
+        });
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      try {
+        database.close();
+      } catch {
+        // The database may already be closed after export.
+      }
+    }
+  });
+});

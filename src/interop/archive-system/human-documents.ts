@@ -193,6 +193,12 @@ The accepted revision is an information lower bound.
 
 Only identical, strict continuation, safe enrichment, and valid repair are safe. Identical does not create a changed accepted revision.
 
+## Revision and outcome ledger
+
+SQLite keeps observation and acceptance accounting separate. \`sync_check_count\` advances for each qualifying check. \`accepted_revision_number\` advances only when a changed candidate is accepted. \`increment_count\` advances only with an accepted changed revision, including an accepted valid repair; \`repair_count\` additionally marks accepted repairs; and \`rejected_candidate_count\` advances only for non-promoted unsafe candidates. An unchanged check never increments accepted revision or increment counters.
+
+Every accepted changed revision retains previous/current Raw hashes, previous/current structural counts, timestamps, run identity, deterministic classification, acceptance/repair reason, completeness state, and post-event metrics. Accepted evidence is tied to a COMMITTED conversation transaction and \`change_ledger\` row. Rejected candidates retain accepted/candidate hashes and structural counts, run identity, classification, rejection reason, completeness state, timestamp, and post-event metrics in durable rejected-candidate evidence. These records remain reconstructable after normal SQLite export/reload.
+
 ## Revision retention
 
 Each conversation keeps the current accepted Raw JSON at the conversation root and up to two immediately prior accepted complete Raw revisions under \`Revisions/\`. Rejected/suspicious candidates remain separate.

@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T005 are complete and validated; T056 is CI-validated pending merge.** The repository now also has the capability-gated local filesystem layer with traversal protection, bounded I/O, writable-directory qualification, non-authoritative handle caching, and verified safe-replace/recovery evidence. Live acquisition remains hard-disabled.
+> **T001 through T006, T011, and T056 are complete and validated. T007 revision/increment/repair/rejection ledgers are the active implementation slice.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and the T007 ledger candidate. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -60,15 +60,18 @@ Completed Tasks and Analyze:
 - T003: COMPLETE and validated through GitHub Actions, PR #6
 - T004: COMPLETE and validated through GitHub Actions, PR #7
 - T005: COMPLETE and validated through GitHub Actions, PR #8
-- T056: CI-validated on PR #9 and pending merge
-- Primary next task after T056 merge: T011 SQLite, which then unlocks T006 transaction promotion
-- Also dependency-ready: T027 settings schema, T028 forensic logging foundation, and T053 governed research intake
+- T056: COMPLETE and validated through GitHub Actions, PR #9
+- T011: COMPLETE and validated through GitHub Actions, PR #10
+- T006: COMPLETE and validated through GitHub Actions, PR #11
+- T007: active implementation slice on `impl/t007-revision-ledgers`, pending PR validation
+- Primary next task after T007 closes: T008 three-accepted-Raw retention and delayed pruning
+- Also dependency-ready: T009, T010, T012, T020, T027, T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
 ## Current repository state
 
-This repository now contains the **engineering foundation plus validated T001 through T005 implementation slices and a CI-validated T056 candidate**.
+This repository now contains the **engineering foundation plus validated T001 through T006, T011, and T056 implementation slices, with T007 under active validation**.
 
 Present now:
 
@@ -92,6 +95,9 @@ Present now:
 - T004 pure archive path planner covering General/Project hierarchy, Windows-safe title sanitation, attachment prefixes, Project Sources/Attachments, conversation Revisions, full descendant path budgeting, collision suffix headroom, and identity-aware pending collision detection.
 - T005 pure collision resolver covering same-identity update routing, exact ten-second decision-window state, safe non-overwriting manual/timeout Version N allocation, persistence-ready resolution records, final-results summaries, and the matching Archive System collision policy.
 - T056 capability-gated filesystem adapter covering user-selected writable roots, strict archive-relative path safety, bounded local I/O, capability qualification, non-authoritative handle caching, and verified .next/.prev replacement/recovery evidence.
+- T011 canonical SQLite Archive Index covering schema version 1, deterministic rebuild, hierarchy/read-only projections, real SQLite WASM import/export, and canonical external index staging.
+- T006 durable per-conversation transaction promotion covering PREPARED through COMMITTED/ABORTED/RECOVERY_REQUIRED, guarded accepted-base checks, staged deterministic artifacts, SQLite promotion, commit evidence, and crash recovery.
+- T007 active candidate adds distinct observation/revision/increment/repair/rejection accounting and reconstructable accepted/rejected ledger evidence over the existing SQLite schema.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -154,7 +160,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T005 are complete and T056 is CI-validated pending merge. After T056 merges, continue with T011 as the primary critical-path task because it unlocks T006 transaction promotion. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T006, T011, and T056 are complete. T007 is the active implementation slice and must pass the established PR/CI gate before merge. After T007 closes, continue with T008 as the primary dependency-unlocked task. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

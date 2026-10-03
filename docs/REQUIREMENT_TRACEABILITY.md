@@ -103,3 +103,21 @@ Primary stable requirements:
 - REQ-INT-004
 
 Validation evidence: GitHub PR #6 and successful Actions run `37129155815`.
+
+### T007
+
+Implementation paths:
+
+- `src/index/revision-ledger.ts`
+- `src/index/index.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/revision-ledger.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0009-revision-ledger-accounting.md`
+
+Primary stable requirements:
+
+- REQ-DATA-011
+- REQ-DATA-012
+
+Validation target: unchanged checks do not advance accepted revision/increment counters; accepted increment, accepted repair, and rejected candidate outcomes retain reconstructable evidence; SQLite export/reload preserves that evidence. PR/CI identifiers are recorded after the final repaired head is green.

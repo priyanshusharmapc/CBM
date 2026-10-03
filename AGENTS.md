@@ -32,7 +32,7 @@ Current state:
 - Checklist: COMPLETE / PASS, 40/40
 - Tasks: COMPLETE, 57 tasks with 197/197 primary requirement coverage
 - Analyze: COMPLETE / PASS
-- Implementation: IN PROGRESS, T001 THROUGH T005 COMPLETE; T056 CI-VALIDATED PENDING MERGE
+- Implementation: IN PROGRESS, T001 THROUGH T006, T011, AND T056 COMPLETE; T007 ACTIVE
 
 The completed reviewer-owned Checklist is Drive ID:
 
@@ -46,7 +46,7 @@ Analyze Drive ID:
 
 `16uolbVauBEik2Y0vDiLUrV0mo27lKBcRh53yKnOftuY`
 
-Analyze passed. T001 initialized the source/build/test baseline. T002 materialized the deterministic self-describing Archive System contract generator. T003 implemented path/producer/browser-state-independent canonical identities. T004 implemented pure archive hierarchy/path planning, Windows-safe naming, descendant budgeting, attachment prefixes, and pending identity-aware collision detection. T005 implemented pure true-collision classification, the exact ten-second decision window, safe non-overwriting Version N allocation, and persistence-ready outcome summaries. T056 implements the capability-gated local filesystem adapter, traversal protection, bounded local I/O, non-authoritative handle caching, writable-directory qualification, and verified safe-replace/recovery evidence. After T056 merges, primary next task is T011 SQLite, then T006 transaction promotion. T027, T028, and T053 are also dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Analyze passed. T001 initialized the source/build/test baseline. T002 materialized the deterministic self-describing Archive System contract generator. T003 implemented path/producer/browser-state-independent canonical identities. T004 implemented pure archive hierarchy/path planning. T005 implemented true-collision classification and safe Version N allocation. T056 implemented the capability-gated local filesystem adapter and verified safe-replace/recovery evidence. T011 implemented the canonical SQLite Archive Index. T006 implemented guarded per-conversation transaction promotion and deterministic recovery. T007 is the active slice for persistent revision/increment/repair/rejection evidence and distinct accounting metrics under REQ-DATA-011 and REQ-DATA-012. T008 becomes the primary next task after T007 closes. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 ## 3. Required read order
 
