@@ -5,6 +5,9 @@ import {
   PROJECT_ATTACHMENT_PREFIX,
 } from "../../archive/path-planner.js";
 import {
+  REQUIRED_TRANSACTION_ARTIFACT_ROLES,
+} from "../../archive/conversation-transaction.js";
+import {
   ARCHIVE_INDEX_HIERARCHY_VIEW,
   ARCHIVE_INDEX_SCHEMA_SQL,
   ARCHIVE_INDEX_SCHEMA_VERSION,
@@ -158,6 +161,21 @@ export const ARCHIVE_CONTRACT = {
     independentVerificationRequired: true,
     deterministicAcceptanceOnly: true,
     acceptedBaseHashCompareAndSwapRequired: true,
+    transactionStates: [
+      "PREPARED",
+      "STAGED",
+      "VERIFIED",
+      "INDEX_STAGED",
+      "PROMOTING",
+      "COMMITTED",
+      "ABORTED",
+      "RECOVERY_REQUIRED",
+    ],
+    commitUnit: "conversation",
+    requiredCurrentArtifactRoles: REQUIRED_TRANSACTION_ARTIFACT_ROLES,
+    laterObjectFailureCanRollbackCommitted: false,
+    commitEvidenceRequired: true,
+    writerCoordinationRequired: true,
   },
   liveAcquisition: {
     enabled: false,
@@ -355,7 +373,22 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
       ],
     },
     semantic: { type: "object" },
-    safeWrite: { type: "object" },
+    safeWrite: {
+      type: "object",
+      required: [
+        "stagingBeforePromotion",
+        "preservePriorAcceptedStateUntilCommit",
+        "independentVerificationRequired",
+        "deterministicAcceptanceOnly",
+        "acceptedBaseHashCompareAndSwapRequired",
+        "transactionStates",
+        "commitUnit",
+        "requiredCurrentArtifactRoles",
+        "laterObjectFailureCanRollbackCommitted",
+        "commitEvidenceRequired",
+        "writerCoordinationRequired",
+      ],
+    },
     liveAcquisition: { type: "object" },
     requiredRootPaths: { type: "array", items: { type: "string" } },
     requiredArchiveSystemPaths: { type: "array", items: { type: "string" } },

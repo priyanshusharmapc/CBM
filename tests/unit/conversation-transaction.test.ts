@@ -1,0 +1,693 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  abortConversationTransaction,
+  markConversationTransactionVerified,
+  prepareConversationTransaction,
+  promoteConversationTransaction,
+  readConversationTransactionManifest,
+  recoverConversationTransaction,
+  stageConversationTransactionArtifacts,
+  stageConversationTransactionIndex,
+  transactionCommitEvidencePath,
+  type ConversationTransactionPreparation,
+  type ConversationTransactionPreparationGuard,
+  type ConversationTransactionPromotionGuard,
+} from "../../src/archive/conversation-transaction.js";
+import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system-access.js";
+import { CANONICAL_ARCHIVE_INDEX_PATH } from "../../src/index/schema.js";
+import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
+
+const bytes = (...values: number[]): Uint8Array =>
+  new Uint8Array(values);
+const sha = (character: string): string =>
+  character.repeat(64);
+
+function targetsFor(root: string) {
+  return [
+    ["raw", `${root}/Raw Conversation.json`, "a"],
+    ["normalized", `${root}/Normalized Conversation.json`, "b"],
+    ["standard-markdown", `${root}/Conversation.md`, "c"],
+    ["standard-docx", `${root}/Conversation.docx`, "d"],
+    [
+      "full-fidelity-markdown",
+      `${root}/Conversation - Full Fidelity.md`,
+      "e",
+    ],
+    [
+      "full-fidelity-docx",
+      `${root}/Conversation - Full Fidelity.docx`,
+      "f",
+    ],
+  ] as const;
+}
+
+function preparation(
+  commitId: string,
+  conversationId: string,
+  root: string,
+  options: {
+    readonly baseRevision?: number | null;
+    readonly baseRawSha256?: string | null;
+    readonly baseIndexSha256?: string | null;
+    readonly candidateIndexSha256?: string;
+  } = {},
+): ConversationTransactionPreparation {
+  const baseRevision = options.baseRevision ?? null;
+  const baseRawSha256 =
+    options.baseRawSha256 === undefined
+      ? baseRevision === null
+        ? null
+        : sha("1")
+      : options.baseRawSha256;
+  const baseIndexSha256 =
+    options.baseIndexSha256 === undefined
+      ? baseRevision === null
+        ? null
+        : sha("2")
+      : options.baseIndexSha256;
+  const targets = targetsFor(root);
+
+  return {
+    commitId,
+    conversationId,
+    runId: "run-1",
+    startedAt: "2026-10-03T18:10:00Z",
+    baseRevision,
+    candidateRevision: (baseRevision ?? 0) + 1,
+    baseRawSha256,
+    candidateRawSha256: sha("a"),
+    baseIndexSha256,
+    candidateIndexSha256:
+      options.candidateIndexSha256 ?? sha("9"),
+    artifacts: targets.map(([role, targetPath, hash]) => ({
+      role,
+      targetPath,
+      candidateSha256: sha(hash),
+      expectedByteLength: 1,
+    })),
+  };
+}
+
+function candidates(root: string, value: number) {
+  return targetsFor(root).map(([, targetPath]) => ({
+    targetPath,
+    chunks: [bytes(value)],
+  }));
+}
+
+const verifiedGate = {
+  deterministicComparisonPassed: true,
+  normalizationPassed: true,
+  requiredOutputsGenerated: true,
+  independentVerificationPassed: true,
+  completenessPassed: true,
+  evidenceIds: ["verification:t006"],
+} as const;
+
+function guardFor(
+  input: ConversationTransactionPreparation,
+  overrides: Partial<{
+    writerCoordinationValidated: boolean;
+    baseRevision: number | null;
+    baseRawSha256: string | null;
+    baseIndexSha256: string | null;
+  }> = {},
+): ConversationTransactionPreparationGuard &
+  ConversationTransactionPromotionGuard {
+  return {
+    async observeAcceptedBase() {
+      return {
+        writerCoordinationValidated:
+          overrides.writerCoordinationValidated ?? true,
+        baseRevision:
+          overrides.baseRevision === undefined
+            ? input.baseRevision
+            : overrides.baseRevision,
+        baseRawSha256:
+          overrides.baseRawSha256 === undefined
+            ? input.baseRawSha256
+            : overrides.baseRawSha256,
+        baseIndexSha256:
+          overrides.baseIndexSha256 === undefined
+            ? input.baseIndexSha256
+            : overrides.baseIndexSha256,
+      };
+    },
+  };
+}
+
+async function advanceToIndexStaged(
+  filesystem: FileSystemAccessArchiveAdapter,
+  input: ConversationTransactionPreparation,
+  root: string,
+  candidateValue: number,
+): Promise<
+  ConversationTransactionPreparationGuard &
+    ConversationTransactionPromotionGuard
+> {
+  const guard = guardFor(input);
+  await prepareConversationTransaction(
+    filesystem,
+    input,
+    guard,
+  );
+  await stageConversationTransactionArtifacts(
+    filesystem,
+    input.commitId,
+    candidates(root, candidateValue),
+    "2026-10-03T18:11:00Z",
+  );
+  await markConversationTransactionVerified(
+    filesystem,
+    input.commitId,
+    verifiedGate,
+    "2026-10-03T18:12:00Z",
+  );
+  await stageConversationTransactionIndex(
+    filesystem,
+    input.commitId,
+    bytes(candidateValue, candidateValue),
+    "2026-10-03T18:13:00Z",
+  );
+  return guard;
+}
+
+describe("T006 conversation transaction state machine", () => {
+  it("requires positive writer coordination and matching base evidence at PREPARED", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-prepare-guard",
+      "conversation-1",
+      "General/C",
+    );
+
+    await expect(
+      prepareConversationTransaction(
+        filesystem,
+        input,
+        guardFor(input, {
+          writerCoordinationValidated: false,
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: "WRITER_COORDINATION_REQUIRED",
+    });
+
+    await expect(
+      prepareConversationTransaction(
+        filesystem,
+        input,
+        guardFor(input, {
+          baseIndexSha256: sha("7"),
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: "CONCURRENT_BASE_CHANGED",
+    });
+
+    expect(
+      await filesystem.fileExists(
+        "_transactions/tx-prepare-guard/transaction.json",
+      ),
+    ).toBe(false);
+  });
+
+  it("stages all required current artifacts without mutating accepted targets", async () => {
+    const root = "General/C";
+    const targets = targetsFor(root);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-stage",
+      "conversation-1",
+      root,
+      { baseRevision: 1 },
+    );
+
+    const prepared = await prepareConversationTransaction(
+      filesystem,
+      input,
+      guardFor(input),
+    );
+    expect(prepared.state).toBe("PREPARED");
+
+    const staged = await stageConversationTransactionArtifacts(
+      filesystem,
+      "tx-stage",
+      candidates(root, 2),
+      "2026-10-03T18:11:00Z",
+    );
+
+    expect(staged.state).toBe("STAGED");
+    for (const artifact of staged.artifacts) {
+      expect(memory.getFile(artifact.targetPath)).toEqual(bytes(1));
+      expect(memory.getFile(artifact.stagedPath)).toEqual(bytes(2));
+    }
+  });
+
+  it("refuses verification closure until every required gate passes with evidence", async () => {
+    const root = "General/C";
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-gate",
+      "conversation-1",
+      root,
+    );
+    await prepareConversationTransaction(
+      filesystem,
+      input,
+      guardFor(input),
+    );
+    await stageConversationTransactionArtifacts(
+      filesystem,
+      "tx-gate",
+      candidates(root, 2),
+      "2026-10-03T18:11:00Z",
+    );
+
+    await expect(
+      markConversationTransactionVerified(
+        filesystem,
+        "tx-gate",
+        {
+          ...verifiedGate,
+          independentVerificationPassed: false,
+        },
+        "2026-10-03T18:12:00Z",
+      ),
+    ).rejects.toMatchObject({
+      code: "VERIFICATION_GATE_FAILED",
+    });
+
+    expect(
+      (
+        await readConversationTransactionManifest(
+          filesystem,
+          "tx-gate",
+        )
+      ).state,
+    ).toBe("STAGED");
+  });
+
+  it("commits current artifacts and SQLite independently while retaining recovery evidence", async () => {
+    const root = "General/C";
+    const targets = targetsFor(root);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    memory.setFile(CANONICAL_ARCHIVE_INDEX_PATH, bytes(7, 7));
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-commit",
+      "conversation-1",
+      root,
+      { baseRevision: 1 },
+    );
+    const guard = await advanceToIndexStaged(
+      filesystem,
+      input,
+      root,
+      2,
+    );
+
+    const result = await promoteConversationTransaction(
+      filesystem,
+      "tx-commit",
+      guard,
+      "2026-10-03T18:14:00Z",
+    );
+
+    expect(result.manifest.state).toBe("COMMITTED");
+    expect(result.cleanupPendingPaths).toEqual([]);
+    for (const artifact of result.manifest.artifacts) {
+      expect(memory.getFile(artifact.targetPath)).toEqual(bytes(2));
+      expect(memory.getFile(artifact.previousPath)).toEqual(bytes(1));
+      expect(memory.getFile(artifact.stagedPath)).toBeUndefined();
+    }
+    expect(memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH)).toEqual(
+      bytes(2, 2),
+    );
+    expect(
+      memory.getFile(`${CANONICAL_ARCHIVE_INDEX_PATH}.prev`),
+    ).toEqual(bytes(7, 7));
+    expect(
+      memory.getFile(transactionCommitEvidencePath("tx-commit")),
+    ).toBeDefined();
+  });
+
+  it("rechecks the accepted base immediately before promotion", async () => {
+    const root = "General/C";
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-cas",
+      "conversation-1",
+      root,
+    );
+    await advanceToIndexStaged(
+      filesystem,
+      input,
+      root,
+      2,
+    );
+
+    await expect(
+      promoteConversationTransaction(
+        filesystem,
+        "tx-cas",
+        guardFor(input, {
+          baseRevision: 1,
+          baseRawSha256: sha("1"),
+          baseIndexSha256: sha("2"),
+        }),
+        "2026-10-03T18:14:00Z",
+      ),
+    ).rejects.toMatchObject({
+      code: "CONCURRENT_BASE_CHANGED",
+    });
+
+    expect(
+      (
+        await readConversationTransactionManifest(
+          filesystem,
+          "tx-cas",
+        )
+      ).state,
+    ).toBe("INDEX_STAGED");
+  });
+
+  it("recovers an interrupted promotion back to the prior accepted state", async () => {
+    const root = "General/C";
+    const targets = targetsFor(root);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    memory.setFile(CANONICAL_ARCHIVE_INDEX_PATH, bytes(7, 7));
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-recover",
+      "conversation-1",
+      root,
+      { baseRevision: 1 },
+    );
+    const guard = await advanceToIndexStaged(
+      filesystem,
+      input,
+      root,
+      2,
+    );
+
+    memory.setFaults({
+      partialWriteFailureFor: new Set([targets[1][1]]),
+    });
+
+    await expect(
+      promoteConversationTransaction(
+        filesystem,
+        "tx-recover",
+        guard,
+        "2026-10-03T18:14:00Z",
+      ),
+    ).rejects.toMatchObject({ code: "PROMOTION_FAILED" });
+
+    expect(
+      (
+        await readConversationTransactionManifest(
+          filesystem,
+          "tx-recover",
+        )
+      ).state,
+    ).toBe("RECOVERY_REQUIRED");
+
+    memory.clearFaults();
+    const recovered = await recoverConversationTransaction(
+      filesystem,
+      "tx-recover",
+      "2026-10-03T18:15:00Z",
+    );
+
+    expect(recovered.state).toBe("ABORTED");
+    expect(recovered.recoveryAction).toBe(
+      "restored-prior-accepted-state",
+    );
+    for (const [, targetPath] of targets) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(1));
+    }
+    expect(memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH)).toEqual(
+      bytes(7, 7),
+    );
+  });
+
+  it("keeps an earlier committed conversation accepted when a different later conversation fails", async () => {
+    const firstRoot = "General/First";
+    const laterRoot = "General/Later";
+    const firstTargets = targetsFor(firstRoot);
+    const laterTargets = targetsFor(laterRoot);
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+
+    const firstInput = preparation(
+      "tx-first",
+      "conversation-1",
+      firstRoot,
+      { candidateIndexSha256: sha("9") },
+    );
+    const firstGuard = await advanceToIndexStaged(
+      filesystem,
+      firstInput,
+      firstRoot,
+      2,
+    );
+    const first = await promoteConversationTransaction(
+      filesystem,
+      "tx-first",
+      firstGuard,
+      "2026-10-03T18:14:00Z",
+    );
+    expect(first.manifest.state).toBe("COMMITTED");
+
+    const firstRaw = memory.getFile(firstTargets[0][1]);
+    const firstIndex = memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH);
+
+    const laterInput = preparation(
+      "tx-later",
+      "conversation-2",
+      laterRoot,
+      {
+        baseIndexSha256: sha("9"),
+        candidateIndexSha256: sha("8"),
+      },
+    );
+    const laterGuard = await advanceToIndexStaged(
+      filesystem,
+      laterInput,
+      laterRoot,
+      3,
+    );
+    memory.setFaults({
+      partialWriteFailureFor: new Set([laterTargets[2][1]]),
+    });
+
+    await expect(
+      promoteConversationTransaction(
+        filesystem,
+        "tx-later",
+        laterGuard,
+        "2026-10-03T18:16:00Z",
+      ),
+    ).rejects.toMatchObject({ code: "PROMOTION_FAILED" });
+
+    expect(
+      (
+        await readConversationTransactionManifest(
+          filesystem,
+          "tx-first",
+        )
+      ).state,
+    ).toBe("COMMITTED");
+    expect(memory.getFile(firstTargets[0][1])).toEqual(firstRaw);
+    expect(memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH)).toEqual(
+      firstIndex,
+    );
+  });
+
+  it("can explicitly abort a pre-promotion transaction without touching accepted state", async () => {
+    const root = "General/C";
+    const targets = targetsFor(root);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-abort",
+      "conversation-1",
+      root,
+      { baseRevision: 1 },
+    );
+    await prepareConversationTransaction(
+      filesystem,
+      input,
+      guardFor(input),
+    );
+    await stageConversationTransactionArtifacts(
+      filesystem,
+      "tx-abort",
+      candidates(root, 2),
+      "2026-10-03T18:11:00Z",
+    );
+
+    const aborted = await abortConversationTransaction(
+      filesystem,
+      "tx-abort",
+      "2026-10-03T18:12:00Z",
+    );
+    expect(aborted.state).toBe("ABORTED");
+    for (const artifact of aborted.artifacts) {
+      expect(memory.getFile(artifact.targetPath)).toEqual(bytes(1));
+      expect(memory.getFile(artifact.stagedPath)).toBeUndefined();
+    }
+  });
+  it("does not restore unverified .prev residue when recovery snapshot preparation fails", async () => {
+    const root = "General/CrashBeforePreviousVerified";
+    const targets = targetsFor(root);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targets) {
+      memory.setFile(targetPath, bytes(1, 2, 3, 4));
+    }
+    memory.setFile(CANONICAL_ARCHIVE_INDEX_PATH, bytes(7, 7));
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-prev-copy-crash",
+      "conversation-prev-copy-crash",
+      root,
+      { baseRevision: 1 },
+    );
+    const guard = await advanceToIndexStaged(
+      filesystem,
+      input,
+      root,
+      2,
+    );
+
+    const firstTarget = targets[0][1];
+    memory.setFaults({
+      partialWriteFailureFor: new Set([
+        `${firstTarget}.prev`,
+      ]),
+    });
+
+    await expect(
+      promoteConversationTransaction(
+        filesystem,
+        input.commitId,
+        guard,
+        "2026-10-03T18:14:00Z",
+      ),
+    ).rejects.toMatchObject({ code: "PROMOTION_FAILED" });
+
+    const failed =
+      await readConversationTransactionManifest(
+        filesystem,
+        input.commitId,
+      );
+    expect(failed.state).toBe("RECOVERY_REQUIRED");
+    expect(failed.recoveryPreparedTargets).not.toContain(
+      firstTarget,
+    );
+    expect(memory.getFile(firstTarget)).toEqual(
+      bytes(1, 2, 3, 4),
+    );
+    expect(memory.getFile(`${firstTarget}.prev`)).toBeDefined();
+
+    memory.clearFaults();
+    const recovered = await recoverConversationTransaction(
+      filesystem,
+      input.commitId,
+      "2026-10-03T18:15:00Z",
+    );
+
+    expect(recovered.state).toBe("ABORTED");
+    expect(memory.getFile(firstTarget)).toEqual(
+      bytes(1, 2, 3, 4),
+    );
+    expect(memory.getFile(`${firstTarget}.prev`)).toBeUndefined();
+  });
+
+
+  it("recovers a crash while replacing the durable transaction manifest", async () => {
+    const root = "General/ControlManifestCrash";
+    const targets = targetsFor(root);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-control-crash",
+      "conversation-control-crash",
+      root,
+      { baseRevision: 1 },
+    );
+    await prepareConversationTransaction(
+      filesystem,
+      input,
+      guardFor(input),
+    );
+
+    const manifestPath =
+      "_transactions/tx-control-crash/transaction.json";
+    memory.setFaults({
+      partialWriteFailureFor: new Set([
+        `${manifestPath}.prev`,
+      ]),
+    });
+
+    await expect(
+      stageConversationTransactionArtifacts(
+        filesystem,
+        input.commitId,
+        candidates(root, 2),
+        "2026-10-03T18:11:00Z",
+      ),
+    ).rejects.toThrow("injected partial write failure");
+
+    memory.clearFaults();
+    const recoveredControl =
+      await readConversationTransactionManifest(
+        filesystem,
+        input.commitId,
+      );
+
+    expect(recoveredControl.state).toBe("PREPARED");
+    expect(
+      memory.getFile(`${manifestPath}.next`),
+    ).toBeUndefined();
+    expect(
+      memory.getFile(`${manifestPath}.prev`),
+    ).toBeUndefined();
+
+    const aborted = await recoverConversationTransaction(
+      filesystem,
+      input.commitId,
+      "2026-10-03T18:12:00Z",
+    );
+    expect(aborted.state).toBe("ABORTED");
+    for (const artifact of aborted.artifacts) {
+      expect(memory.getFile(artifact.targetPath)).toEqual(
+        bytes(1),
+      );
+      expect(memory.getFile(artifact.stagedPath)).toBeUndefined();
+    }
+  });
+
+
+});

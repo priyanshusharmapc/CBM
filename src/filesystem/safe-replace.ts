@@ -24,6 +24,12 @@ export interface SafeReplaceInspection {
   readonly state: SafeReplaceState;
 }
 
+export interface SafeReplaceRecoveryPreparation {
+  readonly paths: SafeReplacePaths;
+  readonly hadPreviousTarget: boolean;
+  readonly recoveryEvidencePrepared: true;
+}
+
 export interface SafeReplacePromotionResult {
   readonly paths: SafeReplacePaths;
   readonly hadPreviousTarget: boolean;
@@ -164,10 +170,15 @@ export async function stageReplacement(
   await filesystem.writeChunks(paths.stagedPath, chunks);
 }
 
-export async function promoteStagedReplacement(
+/**
+ * Prepares and verifies the prior accepted snapshot without mutating the
+ * target. Transaction layers may durably record this returned milestone
+ * before they call promotePreparedReplacement().
+ */
+export async function prepareSafeReplaceRecoveryEvidence(
   filesystem: ArchiveFileSystem,
   paths: SafeReplacePaths,
-): Promise<SafeReplacePromotionResult> {
+): Promise<SafeReplaceRecoveryPreparation> {
   const inspection = await inspectSafeReplace(
     filesystem,
     paths,
@@ -176,14 +187,14 @@ export async function promoteStagedReplacement(
   if (!inspection.stagedExists) {
     throw new SafeReplaceError(
       "STAGE_MISSING",
-      "cannot promote without a staged replacement",
+      "cannot prepare recovery evidence without a staged replacement",
     );
   }
 
   if (inspection.previousExists) {
     throw new SafeReplaceError(
       "RECOVERY_EVIDENCE_EXISTS",
-      "previous recovery evidence already exists; reconcile before promotion",
+      "previous recovery evidence already exists; reconcile before preparation",
     );
   }
 
@@ -206,15 +217,62 @@ export async function promoteStagedReplacement(
     }
   }
 
+  return Object.freeze({
+    paths,
+    hadPreviousTarget: inspection.targetExists,
+    recoveryEvidencePrepared: true,
+  });
+}
+
+/**
+ * Performs only the destructive target replacement after prior recovery
+ * evidence has already been prepared and verified.
+ */
+export async function promotePreparedReplacement(
+  filesystem: ArchiveFileSystem,
+  preparation: SafeReplaceRecoveryPreparation,
+): Promise<SafeReplacePromotionResult> {
+  const inspection = await inspectSafeReplace(
+    filesystem,
+    preparation.paths,
+  );
+
+  if (!inspection.stagedExists) {
+    throw new SafeReplaceError(
+      "STAGE_MISSING",
+      "cannot promote without a staged replacement",
+    );
+  }
+
+  if (
+    preparation.hadPreviousTarget &&
+    !inspection.previousExists
+  ) {
+    throw new SafeReplaceError(
+      "PREVIOUS_MISSING",
+      "verified prior recovery evidence disappeared before promotion",
+    );
+  }
+
+  if (
+    !preparation.hadPreviousTarget &&
+    inspection.previousExists
+  ) {
+    throw new SafeReplaceError(
+      "RECOVERY_EVIDENCE_EXISTS",
+      "unexpected previous recovery evidence exists for a new target",
+    );
+  }
+
   await filesystem.copyFile(
-    paths.stagedPath,
-    paths.targetPath,
+    preparation.paths.stagedPath,
+    preparation.paths.targetPath,
     { overwrite: true },
   );
   if (
     !(await filesystem.filesEqual(
-      paths.stagedPath,
-      paths.targetPath,
+      preparation.paths.stagedPath,
+      preparation.paths.targetPath,
     ))
   ) {
     throw new SafeReplaceError(
@@ -224,11 +282,26 @@ export async function promoteStagedReplacement(
   }
 
   return Object.freeze({
-    paths,
-    hadPreviousTarget: inspection.targetExists,
+    paths: preparation.paths,
+    hadPreviousTarget: preparation.hadPreviousTarget,
     recoveryEvidenceRetained: true,
     callerMustVerifyBeforeCleanup: true,
   });
+}
+
+export async function promoteStagedReplacement(
+  filesystem: ArchiveFileSystem,
+  paths: SafeReplacePaths,
+): Promise<SafeReplacePromotionResult> {
+  const preparation =
+    await prepareSafeReplaceRecoveryEvidence(
+      filesystem,
+      paths,
+    );
+  return promotePreparedReplacement(
+    filesystem,
+    preparation,
+  );
 }
 
 export async function recoverSafeReplace(

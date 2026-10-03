@@ -4,6 +4,8 @@ import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system
 import {
   cleanupSafeReplaceEvidence,
   inspectSafeReplace,
+  prepareSafeReplaceRecoveryEvidence,
+  promotePreparedReplacement,
   promoteStagedReplacement,
   recoverSafeReplace,
   safeReplacePaths,
@@ -250,4 +252,44 @@ describe("T056 safe replace and recovery", () => {
     expect(memory.getFile(target)).toEqual(bytes(1));
     expect(memory.getFile(paths.previousPath)).toEqual(bytes(0));
   });
+  it("separates verified prior snapshot preparation from destructive promotion", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const target = "General/C/Conversation.md";
+    const paths = safeReplacePaths(target);
+    memory.setFile(target, bytes(1, 2, 3));
+
+    const filesystem = new FileSystemAccessArchiveAdapter(
+      memory.root,
+    );
+    await stageReplacement(filesystem, paths, [bytes(9, 8, 7)]);
+
+    const preparation =
+      await prepareSafeReplaceRecoveryEvidence(
+        filesystem,
+        paths,
+      );
+
+    expect(preparation).toMatchObject({
+      hadPreviousTarget: true,
+      recoveryEvidencePrepared: true,
+    });
+    expect(memory.getFile(target)).toEqual(bytes(1, 2, 3));
+    expect(memory.getFile(paths.previousPath)).toEqual(
+      bytes(1, 2, 3),
+    );
+
+    memory.setFaults({
+      partialWriteFailureFor: new Set([target]),
+    });
+    await expect(
+      promotePreparedReplacement(filesystem, preparation),
+    ).rejects.toThrow("injected partial write failure");
+
+    expect(memory.getFile(paths.previousPath)).toEqual(
+      bytes(1, 2, 3),
+    );
+    expect(memory.getFile(target)).not.toEqual(bytes(9, 8, 7));
+  });
+
+
 });

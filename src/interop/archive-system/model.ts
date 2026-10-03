@@ -159,6 +159,28 @@ export interface ArchiveContractMachineView {
     readonly independentVerificationRequired: true;
     readonly deterministicAcceptanceOnly: true;
     readonly acceptedBaseHashCompareAndSwapRequired: true;
+    readonly transactionStates: readonly [
+      "PREPARED",
+      "STAGED",
+      "VERIFIED",
+      "INDEX_STAGED",
+      "PROMOTING",
+      "COMMITTED",
+      "ABORTED",
+      "RECOVERY_REQUIRED",
+    ];
+    readonly commitUnit: "conversation";
+    readonly requiredCurrentArtifactRoles: readonly [
+      "raw",
+      "normalized",
+      "standard-markdown",
+      "standard-docx",
+      "full-fidelity-markdown",
+      "full-fidelity-docx",
+    ];
+    readonly laterObjectFailureCanRollbackCommitted: false;
+    readonly commitEvidenceRequired: true;
+    readonly writerCoordinationRequired: true;
   };
   readonly liveAcquisition: {
     readonly enabled: false;

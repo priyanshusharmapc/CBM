@@ -10,7 +10,9 @@ Implemented module slices:
 - `domain/identity.ts`: T003 canonical Project/conversation/Project Source identity and producer-neutral identity semantics
 - `archive/path-planner.ts`: T004 pure identity-aware archive hierarchy, sanitization, attachment naming, descendant-budget planning, and pending-collision detection
 - `archive/collision-resolver.ts`: T005 pure true-collision classification, ten-second decision-window state, safe Version N allocation, and persistence-ready result summaries
-- `filesystem/`: T056 capability-gated File System Access adapter, archive-relative path guard, bounded local I/O, and safe stage/replace/recovery primitives\n- `index/`: T011 canonical SQLite Archive Index schema, deterministic rebuild/projections, external file staging, real WASM import/export, and dedicated-worker protocol
+- `archive/conversation-transaction.ts`: T006 durable per-conversation PREPARED -> COMMITTED promotion/recovery state machine
+- `filesystem/`: T056 capability-gated File System Access adapter, archive-relative path guard, bounded local I/O, and safe stage/replace/recovery primitives
+- `index/`: T011 canonical SQLite Archive Index schema, deterministic rebuild/projections, external file staging, real WASM import/export, and dedicated-worker protocol
 
 Planned module boundaries:
 
@@ -43,3 +45,11 @@ T056 is the first local filesystem mutation layer. It operates only under a user
 ## T011 SQLite index boundary
 
 T011 owns schema version 1, real SQLite WASM import/export, hierarchy/read-only projections, deterministic rebuild mechanics, canonical external index-path staging, and the dedicated worker protocol. Substantive conversation/source bytes remain outside SQLite. T011 does not decide transaction COMMITTED state, cross-process locking, semantic derivation, or provider acquisition. T006, T052, and T012 own those later layers.
+
+## T006 transaction boundary
+
+T006 coordinates staged current artifacts, independent verification closure, staged SQLite state, guarded promotion, commit evidence, and deterministic crash recovery. Every conversation commits independently. A later object failure cannot roll back an earlier COMMITTED conversation.
+
+T006 requires positive injected coordination/base guards at both preparation and promotion. The preparation guard prevents staging from starting on an uncoordinated or stale base; the promotion guard re-observes the accepted revision, Raw hash, and SQLite hash immediately before mutation. T052 supplies the final cross-tab/process lease implementation behind those interfaces.
+
+T006 deliberately leaves accepted Raw history/pruning to T008 and semantic derivation to T012. Live automated/programmatic ChatGPT acquisition remains disabled.

@@ -218,7 +218,15 @@ Interruption before promotion leaves the prior accepted state authoritative or a
 
 Persistent problems, including HTTP 500 history, remain visible after later recovery.
 
-T056 provides filesystem-level \`.next\` staging and \`.prev\` recovery primitives. Promotion never deletes retained recovery evidence automatically. A prior accepted snapshot is verified before target overwrite; promotion and recovery copies are verified before success is reported. T006 owns transaction-state integration and T052 owns cross-tab/process locking.
+T056 provides filesystem-level \`.next\` staging and \`.prev\` recovery primitives. Promotion never deletes retained recovery evidence automatically. A prior accepted snapshot is verified before target overwrite; promotion and recovery copies are verified before success is reported.
+
+T006 implements one independent transaction per conversation under \`_transactions/<commit-id>/\`. The durable states are PREPARED, STAGED, VERIFIED, INDEX_STAGED, PROMOTING, COMMITTED, ABORTED, and RECOVERY_REQUIRED.
+
+Writer coordination and the accepted revision/Raw/index base must be positively observed before PREPARED is persisted. The six required current deterministic artifacts must then be staged before verification closure, the SQLite image must be staged before PROMOTING, writer coordination/base observation must be revalidated immediately before promotion, and commit evidence is durable before COMMITTED.
+
+If interruption happens before PROMOTING, staged candidate evidence can be discarded without changing accepted state. If interruption happens during PROMOTING, deterministic recovery either proves every current artifact and SQLite target equals staged evidence and finishes COMMITTED, or restores the prior accepted state from retained recovery evidence. A later conversation/object failure cannot roll back, invalidate, or delete an earlier COMMITTED conversation.
+
+T052 owns the concrete cross-tab/process lock/lease implementation behind T006's injected coordination guards.
 
 ## Collisions
 
