@@ -29,18 +29,20 @@ This roadmap describes lifecycle progression, not delivery dates.
 - CHK037 repaired by adding dependency-change revalidation rules.
 - 0 stable requirement changes.
 
-## Active
-
 ### Tasks
-Translate the frozen, checklist-cleared baseline into dependency-ordered implementation tasks with explicit `REQ-*` traceability.
-
-## Next
+- 57 unique implementation tasks completed as a persistent task graph.
+- 197/197 stable requirements have exactly one primary task.
+- 0 unknown dependencies and 0 dependency cycles.
 
 ### Analyze
-Cross-artifact analysis of Constitution, Specify, Clarify, Plan, Checklist and Tasks. Resolve conflicts before code begins.
+- COMPLETE / PASS.
+- Four cross-artifact findings repaired before implementation authorization.
+- 0 stable requirement changes.
+
+## Active
 
 ### Implement
-Initialize source, dependency manifests, tests, build tooling and CI. Implement incrementally with evidence.
+Begin with T001: initialize source, dependency manifests, tests, build tooling and CI in a new implementation branch. Then execute the dependency-ordered task graph incrementally with evidence.
 
 ### Verify
 Run deterministic, integration, crash/recovery, Suite A, Suite B, output-fidelity and visual QA gates.
