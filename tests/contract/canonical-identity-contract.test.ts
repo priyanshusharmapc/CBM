@@ -28,12 +28,8 @@ describe("T003 identity rules in the self-describing Archive Contract", () => {
 
     const parsed = JSON.parse(artifact?.content ?? "{}") as {
       identity?: typeof ARCHIVE_CONTRACT.identity;
-      product?: { implementationStage?: string };
     };
 
     expect(parsed.identity).toEqual(ARCHIVE_CONTRACT.identity);
-    expect(parsed.product?.implementationStage).toBe(
-      "T003-canonical-identities",
-    );
   });
 });

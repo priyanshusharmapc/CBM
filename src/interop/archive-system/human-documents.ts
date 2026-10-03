@@ -57,6 +57,18 @@ The archive is a producer-neutral local contract. Authority comes from accepted 
 
 Current conversation folders contain Raw JSON, Normalized JSON, Standard Markdown/DOCX, Full Fidelity Markdown/DOCX, optional Attachments, and conversation-local Revisions.
 
+## Path planning
+
+General conversations live under \`General/<Conversation Title>/\`. Project conversations live under \`Projects/<Project Name>/Conversations/<Conversation Title>/\`. Project-level files use \`Project Attachments/\` and \`Project Sources/\`.
+
+Filesystem-forbidden title characters become spaces, repeated whitespace collapses, leading/trailing whitespace is trimmed, trailing dots/spaces are removed, and Windows reserved or empty segments receive only a minimal deterministic safe fallback. Exact original names remain metadata.
+
+Conversation attachment filenames use the \`attachment_\` prefix. Project-level attachment filenames use \`project_attachment_\`.
+
+The path planner budgets all required descendants before committing a Project/conversation folder name, including current deterministic outputs, attachment filenames, retained revision history, rejected-candidate history, Project Sources, and collision suffix headroom. A path is invalid if only the core conversation file fits.
+
+The same canonical identity at an established path is an update, not a collision. T005 owns true-collision prompting and Version N allocation.
+
 ## Ownership
 
 Deterministic owner fields include canonical identity, relative paths, hashes, accepted revisions, completeness state, transactions, run/problem/collision state, verification, and semantic work cues.

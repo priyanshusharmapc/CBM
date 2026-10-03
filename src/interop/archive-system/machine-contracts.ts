@@ -1,4 +1,9 @@
 import {
+  CONVERSATION_ATTACHMENT_PREFIX,
+  CURRENT_CONVERSATION_FILENAMES,
+  PROJECT_ATTACHMENT_PREFIX,
+} from "../../archive/path-planner.js";
+import {
   ARCHIVE_CONTRACT_VERSION,
   ARCHIVE_SCHEMA_CATALOG_VERSION,
   SEMANTIC_SCHEMA_VERSION,
@@ -37,7 +42,7 @@ export const ARCHIVE_CONTRACT = {
   sourceRegisterVersion: SOURCE_REGISTER_VERSION,
   product: {
     name: "ChatGPT Backup Manager",
-    implementationStage: "T003-canonical-identities",
+    implementationStage: "T004-archive-path-planner",
   },
   purpose:
     "A local-first, producer-neutral archive contract for accepted ChatGPT conversation evidence, deterministic derivatives, index state, verification, and revision-bound semantic projections.",
@@ -61,6 +66,34 @@ export const ARCHIVE_CONTRACT = {
     browserPrivateStateAuthoritative: false,
     externalReorganizationRule:
       "The same canonical identity at a different archive-relative path is a reorganization of the same object, not a deletion or new identity.",
+  },
+  pathPlanning: {
+    generalConversationRootTemplate:
+      "General/<Conversation Title>/",
+    projectConversationRootTemplate:
+      "Projects/<Project Name>/Conversations/<Conversation Title>/",
+    projectAttachmentsRootTemplate:
+      "Projects/<Project Name>/Project Attachments/",
+    projectSourcesRootTemplate:
+      "Projects/<Project Name>/Project Sources/",
+    currentConversationFiles: CURRENT_CONVERSATION_FILENAMES,
+    conversationAttachmentPrefix: CONVERSATION_ATTACHMENT_PREFIX,
+    projectAttachmentPrefix: PROJECT_ATTACHMENT_PREFIX,
+    revisionRootTemplate: "Revisions/Revision <NNNN>/",
+    rejectedCandidatesRoot: "Revisions/Rejected Candidates/",
+    titleSanitization: {
+      forbiddenCharacters:
+        '<>:"/\\|?* plus ASCII control characters',
+      replacement: "space",
+      collapseWhitespace: true,
+      trimWhitespace: true,
+      trimTrailingDotsAndSpaces: true,
+      reservedOrEmptyFallback:
+        "minimal deterministic safe underscore fallback/prefix",
+    },
+    exactOriginalNameMetadataRequired: true,
+    fullDescendantBudgetRequired: true,
+    collisionSuffixBudgetRequired: true,
   },
   semantic: {
     levels: ["R0", "R1", "R2", "R3", "R4"],
@@ -120,14 +153,7 @@ export const ARCHIVE_SCHEMA_CATALOG = {
       "Projects/<Project Name>/Conversations/<Conversation Title>/",
     projectAttachmentsRoot: "Projects/<Project Name>/Project Attachments/",
     projectSourcesRoot: "Projects/<Project Name>/Project Sources/",
-    conversationCurrentFiles: [
-      "Raw Conversation.json",
-      "Normalized Conversation.json",
-      "Conversation.md",
-      "Conversation.docx",
-      "Conversation - Full Fidelity.md",
-      "Conversation - Full Fidelity.docx",
-    ],
+    conversationCurrentFiles: CURRENT_CONVERSATION_FILENAMES,
     conversationOptionalDirectories: ["Attachments/", "Revisions/"],
   },
   machineSchemas: {
@@ -174,6 +200,7 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
     "purpose",
     "authority",
     "identity",
+    "pathPlanning",
     "semantic",
     "safeWrite",
     "liveAcquisition",
@@ -210,6 +237,24 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         externalReorganizationRule: { type: "string", minLength: 1 },
       },
       additionalProperties: false,
+    },
+    pathPlanning: {
+      type: "object",
+      required: [
+        "generalConversationRootTemplate",
+        "projectConversationRootTemplate",
+        "projectAttachmentsRootTemplate",
+        "projectSourcesRootTemplate",
+        "currentConversationFiles",
+        "conversationAttachmentPrefix",
+        "projectAttachmentPrefix",
+        "revisionRootTemplate",
+        "rejectedCandidatesRoot",
+        "titleSanitization",
+        "exactOriginalNameMetadataRequired",
+        "fullDescendantBudgetRequired",
+        "collisionSuffixBudgetRequired",
+      ],
     },
     semantic: { type: "object" },
     safeWrite: { type: "object" },

@@ -47,3 +47,16 @@ This project is not yet released.
 - Added T003 unit and contract tests.
 - Preserved T004 path-planner, T011 SQLite, T018 anti-downgrade, and live-acquisition boundaries.
 - GitHub Actions run 37129155815 passed install, typecheck, all tests, build, and scaffold verification.
+
+
+### T004 archive layout and generalized path planner
+- Added a pure identity-aware archive path planner for General and Project hierarchies.
+- Added Windows-safe title/filename sanitation while preserving exact original names in plan metadata.
+- Added conversation `attachment_` and Project `project_attachment_` naming prefixes.
+- Added Project Attachments, Project Sources, conversation Attachments, current outputs, Revisions, revision-manifest, and rejected-candidate descendant planning.
+- Added full descendant path-budget enforcement with caller-supplied filesystem capability limits and collision suffix headroom.
+- Added pending distinct-canonical-identity collision detection while preserving T005 as the collision decision/Version N owner.
+- Extended the self-describing Archive Contract with path-planning hierarchy, sanitation, prefix, history, and budgeting rules.
+- Added T004 unit and contract tests plus ADR-0004.
+- Preserved one initial CI failure caused by unescaped Markdown backticks inside a TypeScript template literal, repaired it directly, and obtained a successful corrected CI run.
+- Preserved the T005 collision-decision, T056 filesystem-write, T006 transaction, T011 SQLite, T009 attachment-identity, and live-acquisition boundaries.

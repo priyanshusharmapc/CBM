@@ -1,5 +1,5 @@
 export const APP_NAME = "ChatGPT Backup Manager" as const;
-export const IMPLEMENTATION_STAGE = "T003-canonical-identities" as const;
+export const IMPLEMENTATION_STAGE = "T004-archive-path-planner" as const;
 
 /**
  * Live automated/programmatic ChatGPT acquisition is a separate compliance

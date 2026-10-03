@@ -12,7 +12,7 @@ Last reconciled: 2026-10-03
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T003 complete** |
+| Implement | **In progress, T001 through T004 complete** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -40,9 +40,9 @@ Checklist closure:
 
 This GitHub repository is now designated as the **canonical implementation repository**.
 
-Current repo state includes validated T001 through T003 implementation slices.
+Current repo state includes validated T001 through T004 implementation slices.
 
-T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added a deterministic 20-artifact self-describing Archive System contract generator plus a fresh-harness contract test. T003 added canonical Project/conversation/Project Source identities independent from path, producer provenance, and browser-private state. The current bundle remains free of provider acquisition and network behavior.
+T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added a deterministic 20-artifact self-describing Archive System contract generator plus a fresh-harness contract test. T003 added canonical Project/conversation/Project Source identities independent from path, producer provenance, and browser-private state. T004 added the pure generalized archive path planner and contract projection for hierarchy, sanitation, prefixes, descendant budgeting, history branches, and pending collisions. The current bundle remains free of provider acquisition and network behavior.
 
 ## Canonical governance workspace
 
@@ -94,6 +94,18 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - machine Archive Contract exposes the same path/producer/browser-state identity rules;
 - no path allocation, filesystem mutation, SQLite mutation, candidate promotion, network request, or provider acquisition was introduced.
 
+## T004 evidence
+
+- implementation branch: `impl/t004-archive-path-planner`;
+- pull request: #7;
+- primary requirements: REQ-ARCH-011 through REQ-ARCH-014 and REQ-INT-005;
+- pure path planner performs no filesystem writes, transaction promotion, SQLite mutation, provider acquisition, or network access;
+- Windows-invalid characters become spaces, whitespace is collapsed/trimmed, trailing dots/spaces are removed, reserved/empty names receive a minimal underscore safeguard;
+- General/Project conversation hierarchy, Project Attachments, Project Sources, conversation Attachments/Revisions, attachment prefixes, exact-original-name metadata, path budgeting, collision suffix headroom, and pending distinct-identity collision detection are covered;
+- initial CI run 37131480097 failed only because new Markdown backticks were not escaped inside a TypeScript template literal;
+- corrected code CI run 37131574706 passed;
+- live automated/programmatic acquisition remains disabled.
+
 ## Next action
 
-Primary next task: T004, implement archive layout and generalized path planner. T027, T028, T053, and T056 are also dependency-ready. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Primary next task: T005, implement true collision decision and Version N allocation. T027, T028, T053, and T056 are also dependency-ready. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.

@@ -32,7 +32,7 @@ Current state:
 - Checklist: COMPLETE / PASS, 40/40
 - Tasks: COMPLETE, 57 tasks with 197/197 primary requirement coverage
 - Analyze: COMPLETE / PASS
-- Implementation: IN PROGRESS, T001 THROUGH T003 COMPLETE
+- Implementation: IN PROGRESS, T001 THROUGH T004 COMPLETE
 
 The completed reviewer-owned Checklist is Drive ID:
 
@@ -46,7 +46,7 @@ Analyze Drive ID:
 
 `16uolbVauBEik2Y0vDiLUrV0mo27lKBcRh53yKnOftuY`
 
-Analyze passed. T001 initialized the source/build/test baseline. T002 materialized the deterministic self-describing Archive System contract generator. T003 implemented path/producer/browser-state-independent canonical identities and extended the machine Archive Contract with those identity rules. Primary next task: T004. T027, T028, T053, and T056 are also dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Analyze passed. T001 initialized the source/build/test baseline. T002 materialized the deterministic self-describing Archive System contract generator. T003 implemented path/producer/browser-state-independent canonical identities. T004 implemented pure archive hierarchy/path planning, Windows-safe naming, descendant budgeting, attachment prefixes, and pending identity-aware collision detection while leaving collision decisions to T005. Primary next task: T005. T027, T028, T053, and T056 are also dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 ## 3. Required read order
 

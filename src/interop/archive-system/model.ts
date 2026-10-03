@@ -77,6 +77,28 @@ export interface ArchiveContractMachineView {
     readonly browserPrivateStateAuthoritative: false;
     readonly externalReorganizationRule: string;
   };
+  readonly pathPlanning: {
+    readonly generalConversationRootTemplate: string;
+    readonly projectConversationRootTemplate: string;
+    readonly projectAttachmentsRootTemplate: string;
+    readonly projectSourcesRootTemplate: string;
+    readonly currentConversationFiles: readonly string[];
+    readonly conversationAttachmentPrefix: string;
+    readonly projectAttachmentPrefix: string;
+    readonly revisionRootTemplate: string;
+    readonly rejectedCandidatesRoot: string;
+    readonly titleSanitization: {
+      readonly forbiddenCharacters: string;
+      readonly replacement: "space";
+      readonly collapseWhitespace: true;
+      readonly trimWhitespace: true;
+      readonly trimTrailingDotsAndSpaces: true;
+      readonly reservedOrEmptyFallback: string;
+    };
+    readonly exactOriginalNameMetadataRequired: true;
+    readonly fullDescendantBudgetRequired: true;
+    readonly collisionSuffixBudgetRequired: true;
+  };
   readonly semantic: {
     readonly levels: readonly ["R0", "R1", "R2", "R3", "R4"];
     readonly workStates: readonly [
