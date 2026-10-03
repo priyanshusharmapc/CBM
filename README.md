@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T011 except T012, and T056 are complete and validated. T012 revision-bound R0-R4 semantic work state is the active implementation slice.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T012 except T013, and T056 are complete and validated. T013 external-harness read/write interoperability is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -67,7 +67,8 @@ Completed Tasks and Analyze:
 - T008: COMPLETE and validated through GitHub Actions, PR #14, merged main `d85d7957a967425334198d855ee24e927e13b77d`
 - T009: COMPLETE and validated through GitHub Actions, PR #16, merged main `509fe2d207151a3db51d442c806b00e1a7ca3b71`
 - T010: COMPLETE and validated through GitHub Actions, PR #18, merged main `32070a3a49339c1fc0ed5f9649c3d3b4355cbbbf`
-- T012: active implementation slice on `impl/t012-semantic-work`, pending PR validation
+- T012: COMPLETE and validated through GitHub Actions, PR #20, merged main `fb462bfe404a290833f1f0ea8cc04c2144292c77`
+- Primary next task: T013 external-harness read/write interoperability
 - Also dependency-ready: T014, T020, T027, T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
@@ -104,7 +105,7 @@ Present now:
 - T008 snapshots the prior accepted Raw before destructive promotion, cleans obsolete replacement evidence only after COMMITTED, and prunes aged-out Raw bytes only after commit/verification/semantic-cue closure while preserving revision manifests and SQLite ledger metadata.
 - T009 implements immutable logical attachment identity, fail-closed same-ID hash-drift handling, revision reuse, and optional SHA-256 physical deduplication.
 - T010 provides optional derived streaming Zip64/split-volume packaging with 2 GiB default parts, per-part SHA-256 evidence, complete/partial manifests, and visible failure on missing or conflicting parts.
-- T012 active candidate implements revision/fingerprint-bound semantic work slots, guarded R0-R4 writes, provenance, historical semantics, deterministic lag projection, and failed/blocked work state without allowing semantic producers to mutate deterministic archive authority.
+- T012 implements revision/fingerprint-bound semantic work slots, guarded R0-R4 writes, provenance, historical semantics, deterministic lag projection, and failed/blocked work state without allowing semantic producers to mutate deterministic archive authority.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -167,7 +168,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T011 except T012, plus T056, are complete. T012 is the active implementation slice and remains incomplete until the final repaired PR head passes the established validation gate. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T012 except T013, plus T056, are complete. Continue with T013 as the next dependency-valid task in the implementation roadmap. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

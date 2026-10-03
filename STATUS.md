@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T011 except T012, and T056 complete; T012 active** |
+| Implement | **In progress, T001 through T012 except T013, and T056 complete; T013 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T012 revision-bound R0-R4 semantic work through the full PR/CI gate. Preserve failed evidence, merge only a green repaired head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T012 merged checkpoint to Google Drive, then begin T013 external-harness read/write interoperability. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -218,9 +218,11 @@ Validate T012 revision-bound R0-R4 semantic work through the full PR/CI gate. Pr
 - final repaired PR-head CI run `37151297692`, verify job `111285577079`, passed strict typecheck, 23 test files, 113 tests, deterministic build, and scaffold/no-network verification;
 - T010 is COMPLETE.
 
-## T012 active candidate
+## T012 evidence
 
-- branch: `impl/t012-semantic-work`;
+- implementation branch: `impl/t012-semantic-work`;
+- pull request: #20;
+- merged main: `fb462bfe404a290833f1f0ea8cc04c2144292c77`;
 - primary requirements: REQ-SEM-001 through REQ-SEM-007;
 - deterministic rebuild exposes MISSING semantic-work slots without inventing R0-R4;
 - accepted changed revisions automatically queue PENDING semantic work;
@@ -231,4 +233,5 @@ Validate T012 revision-bound R0-R4 semantic work through the full PR/CI gate. Pr
 - older R0-R4 and earlier semantic revisions remain retrievable as STALE historical projections;
 - semantic failure never downgrades accepted deterministic archive state;
 - focused real SQLite WASM tests cover exact binding, stale fingerprints, deterministic-field protection, lag, history, failure/blocked state, re-derivation, rebuild slots and accepted-revision queueing;
-- CI validation is pending and T012 is not complete until the final repaired PR head is green and merged.
+- final PR-head CI run `37152144137`, verify job `111288038393`, passed strict typecheck, 24 test files, 121 tests, deterministic build, and scaffold/no-network verification on the first CI head;
+- T012 is COMPLETE.
