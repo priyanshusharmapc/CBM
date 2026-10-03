@@ -82,3 +82,24 @@ Primary stable requirements:
 - REQ-HAR-006
 
 Validation evidence: GitHub PR #5 and successful Actions run `37128220006`.
+
+### T003
+
+Implementation paths:
+
+- `src/domain/identity.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `tests/unit/canonical-identity.test.ts`
+- `tests/contract/canonical-identity-contract.test.ts`
+- `docs/CANONICAL_IDENTITIES.md`
+- `docs/adr/0003-canonical-identities.md`
+
+Primary stable requirements:
+
+- REQ-ARCH-004
+- REQ-ARCH-005
+- REQ-ARCH-006
+- REQ-INT-003
+- REQ-INT-004
+
+Validation evidence: GitHub PR #6 and successful Actions run `37129155815`.

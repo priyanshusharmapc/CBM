@@ -7,6 +7,7 @@ Implemented module slices:
 - `bootstrap/`: T001 userscript startup/build boundary
 - `shared/`: cross-cutting constants
 - `interop/archive-system/`: T002 self-describing Archive System contract generator
+- `domain/identity.ts`: T003 canonical Project/conversation/Project Source identity and producer-neutral identity semantics
 
 Planned module boundaries:
 
@@ -14,7 +15,7 @@ Planned module boundaries:
 - `application/`: workflow orchestration
 - `scheduler/`: permitted request admission, pacing, retry and cooldown
 - `ingest/`: source adapters and completeness
-- `domain/`: identities, normalized models and deterministic comparisons
+- `domain/`: remaining normalized models and deterministic comparisons
 - `archive/`: transactions, paths and revisions
 - `filesystem/`: capability-gated local filesystem adapter
 - `index/`: canonical SQLite index integration
@@ -26,8 +27,8 @@ Planned module boundaries:
 
 Empty planned modules are not populated ahead of their dependency-ordered tasks.
 
-## T001/T002 safety boundary
+## T001-T003 safety boundary
 
-The bootstrap and Archive System contract generator remain free of provider acquisition, network requests, DOM mutation, filesystem mutation, SQLite mutation, and browser-state authority.
+The bootstrap, Archive System contract generator, and canonical identity domain layer remain free of provider acquisition, network requests, DOM mutation, filesystem mutation, SQLite mutation, and browser-state authority.
 
-T002 produces deterministic in-memory Archive System artifacts only. T056 later owns safe materialization into the user-selected archive root. Live automated/programmatic ChatGPT acquisition remains disabled until its separate compliance gate passes.
+T003 does not allocate paths, derive fallback identities, or accept/promote archive candidates. Those responsibilities remain with their owning later tasks. Live automated/programmatic ChatGPT acquisition remains disabled until its separate compliance gate passes.

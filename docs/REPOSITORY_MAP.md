@@ -36,6 +36,8 @@
 ├── scripts/
 ├── src/
 │   ├── bootstrap/
+│   ├── domain/
+│   │   └── identity.ts
 │   ├── interop/
 │   │   └── archive-system/
 │   ├── shared/
@@ -61,7 +63,7 @@
 
 ## Implementation layout
 
-T001 initialized the source/build/test baseline. T002 added `src/interop/archive-system/` and `tests/contract/` for the self-describing Archive System contract. Additional planned module directories are created only when their owning tasks begin.
+T001 initialized the source/build/test baseline. T002 added `src/interop/archive-system/` and `tests/contract/` for the self-describing Archive System contract. T003 added `src/domain/identity.ts` plus identity unit/contract tests. Additional planned module directories are created only when their owning tasks begin.
 
 Current source still performs no provider acquisition, network request, archive filesystem write, SQLite mutation, or UI mutation.
 

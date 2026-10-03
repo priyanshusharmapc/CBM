@@ -36,3 +36,14 @@ This project is not yet released.
 - Added fresh-harness contract tests proving bootstrap without chat context.
 - Preserved the T056 filesystem boundary, T011 SQLite implementation boundary, and live-acquisition compliance gate.
 - GitHub Actions run 37128220006 passed install, typecheck, all tests, build, and scaffold verification.
+
+### T003 canonical identities and producer-neutral semantics
+- Added branded non-empty canonical Project, conversation, and Project Source IDs.
+- Kept display names, filesystem paths, producer provenance, and browser-local hints outside canonical identity.
+- Added identity equality that is stable across path moves and producer changes.
+- Added identity-backed reorganization classification so a path move is not mistaken for deletion.
+- Added explicit browser-local-state-loss invariants.
+- Extended the generated machine Archive Contract with canonical identity rules while preserving the 20-artifact T002 set.
+- Added T003 unit and contract tests.
+- Preserved T004 path-planner, T011 SQLite, T018 anti-downgrade, and live-acquisition boundaries.
+- GitHub Actions run 37129155815 passed install, typecheck, all tests, build, and scaffold verification.

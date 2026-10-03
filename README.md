@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 and T002 are complete and validated.** The repository now has the strict TypeScript/ES2022 build/test baseline plus a deterministic self-describing Archive System contract generator with a fresh-harness contract test. Live acquisition remains hard-disabled.
+> **T001, T002, and T003 are complete and validated.** The repository now has the strict TypeScript/ES2022 build/test baseline, deterministic self-describing Archive System contract generator, and a path/producer/browser-state-independent canonical identity domain. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -57,14 +57,15 @@ Completed Tasks and Analyze:
 - Analyze: COMPLETE / PASS after four repaired cross-artifact findings
 - T001: COMPLETE and validated through GitHub Actions
 - T002: COMPLETE and validated through GitHub Actions, PR #5
-- Primary next task: T003, canonical identities and producer-neutral acceptance
+- T003: COMPLETE and validated through GitHub Actions, PR #6
+- Primary next task: T004, archive layout and generalized path planner
 - Also dependency-ready: T027 settings schema, T028 forensic logging foundation, T053 governed research intake, and T056 filesystem adapter
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
 ## Current repository state
 
-This repository now contains the **engineering foundation plus validated T001 and T002 implementation slices**.
+This repository now contains the **engineering foundation plus validated T001, T002, and T003 implementation slices**.
 
 Present now:
 
@@ -83,7 +84,8 @@ Present now:
 - GitHub Actions CI using `npm ci`;
 - T001 scaffold verification that rejects network primitives and requires live acquisition to remain disabled;
 - T002 `interop/archive-system/` generator for 20 versioned human/machine Archive System artifacts;
-- fresh-harness contract tests proving archive authority, deterministic/semantic ownership, R0-R4 work state, safe-write rules, source lineage, and live-acquisition disablement can be recovered without chat context.
+- fresh-harness contract tests proving archive authority, deterministic/semantic ownership, R0-R4 work state, safe-write rules, source lineage, and live-acquisition disablement can be recovered without chat context;
+- T003 canonical Project/conversation/Project Source identity types, producer-neutral identity equality, path-reorganization classification, and browser-local-state non-authority tests.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -146,7 +148,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 and T002 are complete. Continue with T003 or another dependency-ready task from the approved graph, preserving stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001, T002, and T003 are complete. Continue with T004 or another dependency-ready task from the approved graph, preserving stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

@@ -64,6 +64,19 @@ export interface ArchiveContractMachineView {
     readonly semanticOwner: string;
     readonly producerNeutralAcceptance: true;
   };
+  readonly identity: {
+    readonly canonicalKinds: readonly [
+      "project",
+      "conversation",
+      "project-source",
+    ];
+    readonly sourceCanonicalIdRequired: true;
+    readonly displayNamePrimaryKey: false;
+    readonly pathIndependent: true;
+    readonly producerIndependent: true;
+    readonly browserPrivateStateAuthoritative: false;
+    readonly externalReorganizationRule: string;
+  };
   readonly semantic: {
     readonly levels: readonly ["R0", "R1", "R2", "R3", "R4"];
     readonly workStates: readonly [

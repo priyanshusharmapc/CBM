@@ -12,7 +12,7 @@ Last reconciled: 2026-10-03
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 and T002 complete** |
+| Implement | **In progress, T001 through T003 complete** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -40,9 +40,9 @@ Checklist closure:
 
 This GitHub repository is now designated as the **canonical implementation repository**.
 
-Current repo state includes validated T001 and T002 implementation slices.
+Current repo state includes validated T001 through T003 implementation slices.
 
-T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added a deterministic 20-artifact self-describing Archive System contract generator plus a fresh-harness contract test. The current bundle remains free of provider acquisition and network behavior.
+T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added a deterministic 20-artifact self-describing Archive System contract generator plus a fresh-harness contract test. T003 added canonical Project/conversation/Project Source identities independent from path, producer provenance, and browser-private state. The current bundle remains free of provider acquisition and network behavior.
 
 ## Canonical governance workspace
 
@@ -80,6 +80,20 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - contract test proves a fresh harness can recover authority, ownership, R0-R4 semantics/work states, safe-write rules, required paths, source lineage, and live-acquisition disablement from generated archive-root artifacts only;
 - no filesystem mutation, SQLite mutation, DOM mutation, network request, or provider acquisition was introduced.
 
+## T003 evidence
+
+- implementation branch: `impl/t003-canonical-identities`;
+- pull request: #6;
+- implementation commit: `68dade5467415b9eefeb0d76430295a2709eaadb`;
+- GitHub Actions run: `37129155815`;
+- verify job: `111220601246`, success;
+- canonical Project, conversation, and Project Source IDs reject empty identities and remain distinct from display names/paths;
+- producer provenance and browser-local hints are non-authoritative metadata;
+- same canonical identity remains the same accepted-authority object across producer/path changes;
+- identity-backed path change is classified as reorganization rather than deletion;
+- machine Archive Contract exposes the same path/producer/browser-state identity rules;
+- no path allocation, filesystem mutation, SQLite mutation, candidate promotion, network request, or provider acquisition was introduced.
+
 ## Next action
 
-Primary next task: T003, implement canonical identities and producer-neutral acceptance. T027, T028, T053, and T056 are also dependency-ready. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Primary next task: T004, implement archive layout and generalized path planner. T027, T028, T053, and T056 are also dependency-ready. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.

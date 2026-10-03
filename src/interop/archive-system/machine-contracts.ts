@@ -37,7 +37,7 @@ export const ARCHIVE_CONTRACT = {
   sourceRegisterVersion: SOURCE_REGISTER_VERSION,
   product: {
     name: "ChatGPT Backup Manager",
-    implementationStage: "T002-archive-contract",
+    implementationStage: "T003-canonical-identities",
   },
   purpose:
     "A local-first, producer-neutral archive contract for accepted ChatGPT conversation evidence, deterministic derivatives, index state, verification, and revision-bound semantic projections.",
@@ -51,6 +51,16 @@ export const ARCHIVE_CONTRACT = {
       "ChatGPT Backup Manager or any contract-conforming deterministic producer",
     semanticOwner: "authorized external harness/LLM for allocated R0-R4 fields",
     producerNeutralAcceptance: true,
+  },
+  identity: {
+    canonicalKinds: ["project", "conversation", "project-source"],
+    sourceCanonicalIdRequired: true,
+    displayNamePrimaryKey: false,
+    pathIndependent: true,
+    producerIndependent: true,
+    browserPrivateStateAuthoritative: false,
+    externalReorganizationRule:
+      "The same canonical identity at a different archive-relative path is a reorganization of the same object, not a deletion or new identity.",
   },
   semantic: {
     levels: ["R0", "R1", "R2", "R3", "R4"],
@@ -96,6 +106,14 @@ export const ARCHIVE_SCHEMA_CATALOG = {
   canonicalIndexPath: "Index/Archive Index.sqlite",
   canonicalIndexImplementationTask: "T011",
   substantiveContentStoredInSqlite: false,
+  identityColumns: {
+    project: "projects.project_id",
+    conversation: "conversations.conversation_id",
+    projectSource: "project_sources.source_id",
+    displayNamesArePrimaryKeys: false,
+    pathsAreIdentity: false,
+    producerProvenanceIsIdentity: false,
+  },
   hierarchy: {
     generalConversationRoot: "General/<Conversation Title>/",
     projectConversationRoot:
@@ -155,6 +173,7 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
     "product",
     "purpose",
     "authority",
+    "identity",
     "semantic",
     "safeWrite",
     "liveAcquisition",
@@ -168,6 +187,30 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
     sourceRegisterVersion: { type: "string" },
     purpose: { type: "string", minLength: 1 },
     authority: { type: "object" },
+    identity: {
+      type: "object",
+      required: [
+        "canonicalKinds",
+        "sourceCanonicalIdRequired",
+        "displayNamePrimaryKey",
+        "pathIndependent",
+        "producerIndependent",
+        "browserPrivateStateAuthoritative",
+        "externalReorganizationRule",
+      ],
+      properties: {
+        canonicalKinds: {
+          const: ["project", "conversation", "project-source"],
+        },
+        sourceCanonicalIdRequired: { const: true },
+        displayNamePrimaryKey: { const: false },
+        pathIndependent: { const: true },
+        producerIndependent: { const: true },
+        browserPrivateStateAuthoritative: { const: false },
+        externalReorganizationRule: { type: "string", minLength: 1 },
+      },
+      additionalProperties: false,
+    },
     semantic: { type: "object" },
     safeWrite: { type: "object" },
     liveAcquisition: { type: "object" },

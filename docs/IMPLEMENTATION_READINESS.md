@@ -4,7 +4,7 @@
 
 **IMPLEMENTATION IN PROGRESS**
 
-The complete pre-implementation lifecycle passed. T001 initialized the source/build/test baseline and T002 validated the self-describing Archive System contract.
+The complete pre-implementation lifecycle passed. T001 initialized the source/build/test baseline, T002 validated the self-describing Archive System contract, and T003 validated canonical identity semantics.
 
 ## Completed prerequisites
 
@@ -45,9 +45,20 @@ Complete and CI-validated:
 - fresh-harness bootstrap contract test;
 - no filesystem, SQLite, DOM, network, or provider-acquisition mutation.
 
+### T003
+
+Complete and CI-validated:
+
+- canonical Project/conversation/Project Source ID types;
+- path-independent and producer-independent identity equality;
+- browser-private-state non-authority;
+- identity-backed path-reorganization classification;
+- matching machine Archive Contract identity rules;
+- no path planner, filesystem, SQLite, candidate promotion, network, or provider acquisition behavior.
+
 ## Next implementation step
 
-Primary next: T003. T027, T028, T053, and T056 are also dependency-ready.
+Primary next: T004. T027, T028, T053, and T056 are also dependency-ready.
 
 ## Separate capability gate
 
