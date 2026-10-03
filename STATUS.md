@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T016 and T056 complete; T017 active** |
+| Implement | **In progress, T001 through T017 and T056 complete; T018 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T017 source trust classification and manual/DOM recovery through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T017 merged checkpoint to Google Drive, then begin T018 deterministic incremental comparison and anti-downgrade. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -312,9 +312,11 @@ Validate T017 source trust classification and manual/DOM recovery through the fu
 - final exact PR-head CI run `37157975966` / verify job `111305276848` passed strict typecheck, 29 test files, 156 tests, deterministic build, and scaffold/no-network verification;
 - T016 is COMPLETE.
 
-## T017 active candidate
+## T017 evidence
 
-- branch: `impl/t017-source-trust-recovery`;
+- implementation branch: `impl/t017-source-trust-recovery`;
+- pull request: #31;
+- merged main: `b3e3d9c84af69637459fd0a1c8be9d97e30d3014`;
 - primary requirements: REQ-INGEST-002, REQ-INGEST-003, REQ-REC-005;
 - trust classes: structured-complete, structured-partial, DOM-fallback, manual-recovery, unknown;
 - completeness states: COMPLETE, PARTIAL, UNKNOWN;
@@ -325,4 +327,7 @@ Validate T017 source trust classification and manual/DOM recovery through the fu
 - eligible recovery is routed onward to T018 and never accepted/promoted directly by T017;
 - unknown sources fail closed for ordinary acceptance;
 - trust/completeness/evidence/diagnostics persist in the existing SQLite `ingest_sources` table without creating accepted conversation state;
-- CI validation is pending and T017 is not complete until a green PR head is merged.
+- preserved failed CI run `37158724206`, verify job `111307450222`, exposed strict `exactOptionalPropertyTypes` handling at the optional independent-verification boundary;
+- preserved failed CI run `37158762618`, verify job `111307566977`, exposed two stale unit-test expectations around structured-partial versus unknown acceptance eligibility;
+- final repaired PR-head CI run `37158853061`, verify job `111307835362`, passed strict typecheck, 30 test files, 166 tests, deterministic build, and scaffold/no-network verification;
+- T017 is COMPLETE.

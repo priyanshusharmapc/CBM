@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T016, and T056 are complete and validated. T017 source trust classification and manual/DOM recovery is the active implementation slice.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T017, and T056 are complete and validated. T018 deterministic incremental comparison and anti-downgrade is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -72,7 +72,8 @@ Completed Tasks and Analyze:
 - T014: COMPLETE and validated through GitHub Actions, PR #25, merged main `ea428dbb009e7293983c3834c207b250301b37f1`
 - T015: COMPLETE and validated through GitHub Actions, PR #27, merged main `c1ddff04adfe0026afb29c8cae31f76b11f792ca`
 - T016: COMPLETE and validated through GitHub Actions, PR #29, merged main `d88703271fb068febae6255b81276d02900bdeb1`
-- T017: active implementation slice on `impl/t017-source-trust-recovery`, pending PR validation
+- T017: COMPLETE and validated through GitHub Actions, PR #31, merged main `b3e3d9c84af69637459fd0a1c8be9d97e30d3014`
+- Primary next task: T018 deterministic incremental comparison and anti-downgrade
 - Also dependency-ready: T020, T027, T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
@@ -114,7 +115,7 @@ Present now:
 - T014 reconciles supported General/Projects/Starred/Archived inventory by canonical identity, preserves Project metadata/Sources and T009 logical attachments, reports ambiguous Project relationships, and excludes disabled Library observations.
 - T015 defines typed rich-content blocks, explicit non-message objects, citation diagnostics, raw unknown/future preservation, provider-exposed reasoning-summary handling, and fail-closed hidden/private chain-of-thought/readback behavior.
 - T016 ingests user-supplied official exports from ZIP, extracted folders, or conversation JSON through the T003/T015 source-neutral candidate boundary, supports numbered shards, bounded random-access ZIP reads, complete mapping branches, related asset catalogs, and no provider network requests.
-- T017 active candidate classifies every ingestion source as structured-complete, structured-partial, DOM-fallback, manual-recovery, or unknown; persists trust/completeness evidence; prevents renderer-based completeness upgrades; and allows verified recovery input only into the ordinary T018 acceptance path.
+- T017 classifies every ingestion source as structured-complete, structured-partial, DOM-fallback, manual-recovery, or unknown; persists trust/completeness evidence; prevents renderer-based completeness upgrades; and allows verified recovery input only into the ordinary T018 acceptance path.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -177,7 +178,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T016, plus T056, are complete. T017 is the active implementation slice and remains incomplete until the final PR head passes the established validation gate. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T017, plus T056, are complete. Continue with T018 as the next dependency-valid task in the implementation roadmap. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 
