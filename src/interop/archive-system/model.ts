@@ -206,6 +206,27 @@ export interface ArchiveContractMachineView {
     readonly revisionLedgerOwner: "T007";
     readonly sourceTrustOwner: "T017";
   };
+  readonly paginationProof: {
+    readonly implementationTask: "T019";
+    readonly proofStates: readonly [
+      "ACTIVE",
+      "COMPLETE",
+      "INCOMPLETE",
+    ];
+    readonly completeRequiresExplicitTerminalCursor: true;
+    readonly tracksPagesBytesItemsAndNewItems: true;
+    readonly opaqueCursorCycleDetectionRequired: true;
+    readonly cursorChainContinuityRequired: true;
+    readonly nonProgressIsIncomplete: true;
+    readonly malformedPageIsIncomplete: true;
+    readonly exhaustedPageBoundIsIncomplete: true;
+    readonly exhaustedByteBoundIsIncomplete: true;
+    readonly uncertainTerminationIsIncomplete: true;
+    readonly abortedPaginationIsIncomplete: true;
+    readonly rawCursorPersistenceRequired: false;
+    readonly structuredCompleteConsumer: "T017";
+    readonly antiDowngradeConsumer: "T018";
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;

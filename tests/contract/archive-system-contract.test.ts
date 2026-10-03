@@ -834,6 +834,90 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T019 pagination progress and termination proof rules", () => {
+    expect(ARCHIVE_CONTRACT.paginationProof).toEqual({
+      implementationTask: "T019",
+      proofStates: [
+        "ACTIVE",
+        "COMPLETE",
+        "INCOMPLETE",
+      ],
+      completeRequiresExplicitTerminalCursor: true,
+      tracksPagesBytesItemsAndNewItems: true,
+      opaqueCursorCycleDetectionRequired: true,
+      cursorChainContinuityRequired: true,
+      nonProgressIsIncomplete: true,
+      malformedPageIsIncomplete: true,
+      exhaustedPageBoundIsIncomplete: true,
+      exhaustedByteBoundIsIncomplete: true,
+      uncertainTerminationIsIncomplete: true,
+      abortedPaginationIsIncomplete: true,
+      rawCursorPersistenceRequired: false,
+      structuredCompleteConsumer: "T017",
+      antiDowngradeConsumer: "T018",
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "Pagination progress and termination proof",
+    );
+    expect(human?.content).toContain(
+      "A pagination chain is COMPLETE only after an explicit terminal cursor is observed",
+    );
+    expect(human?.content).toContain(
+      "A changing cursor alone is never proof of progress or completion",
+    );
+    expect(human?.content).toContain(
+      "An INCOMPLETE pagination proof cannot support T017 structured-complete status",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      paginationProof?: typeof ARCHIVE_CONTRACT.paginationProof;
+    };
+    expect(parsed.paginationProof).toEqual(
+      ARCHIVE_CONTRACT.paginationProof,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      paginationProof?: {
+        implementationTask?: string;
+        incompleteReasons?: string[];
+        rawCursorPersistenceRequired?: boolean;
+      };
+    };
+    expect(schemaCatalog.paginationProof).toMatchObject({
+      implementationTask: "T019",
+      rawCursorPersistenceRequired: false,
+    });
+    expect(
+      schemaCatalog.paginationProof?.incompleteReasons,
+    ).toEqual([
+      "REPEATED_CURSOR",
+      "CURSOR_CHAIN_MISMATCH",
+      "NON_PROGRESS",
+      "MALFORMED_PAGE",
+      "PAGE_BOUND_EXHAUSTED",
+      "BYTE_BOUND_EXHAUSTED",
+      "UNCERTAIN_TERMINATION",
+      "ABORTED",
+    ]);
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

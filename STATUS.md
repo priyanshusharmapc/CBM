@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T018 and T056 complete; T019 next** |
+| Implement | **In progress, T001 through T018 and T056 complete; T019 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T018 merged checkpoint to Google Drive, then begin T019 pagination progress and termination proofs. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T019 pagination progress and termination proofs through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -349,3 +349,16 @@ Persist the T018 merged checkpoint to Google Drive, then begin T019 pagination p
 - preserved failed CI run `37159559679`, verify job `111309973192`, exposed exact-optional/JSON-safe typing defects in the synthetic comparison fixture;
 - final repaired PR-head CI run `37159597974`, verify job `111310093622`, passed strict typecheck, 31 test files, 179 tests, deterministic build, and scaffold/no-network verification;
 - T018 is COMPLETE.
+
+## T019 active candidate
+
+- branch: `impl/t019-pagination-proof`;
+- primary requirement: REQ-INGEST-007;
+- every chain tracks pages, bytes, observed items and newly discovered logical items;
+- request-cursor continuity is checked page by page and raw opaque cursor values are not required in persisted proof;
+- a chain is COMPLETE only after explicit terminal cursor observation;
+- repeated/opaque cursor cycles, chain mismatch, non-progress, malformed pages, exhausted page/byte bounds, uncertain termination and aborts become INCOMPLETE;
+- an empty terminal page is valid positive exhaustion evidence;
+- T017 can consume the proof for structured-complete termination and T018 continues to reject incomplete discovery for replacement;
+- no provider acquisition or network behavior is introduced;
+- CI validation is pending and T019 is not complete until a green PR head is merged.

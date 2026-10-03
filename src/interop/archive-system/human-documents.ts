@@ -174,6 +174,27 @@ Missing accepted messages/assets, structural count regression, or source trust/c
 Remote disappearance never means local deletion. The accepted local object remains intact unless a separate explicit product requirement and deterministic deletion contract is ever introduced.
 
 A safe T018 result only authorizes the candidate to proceed into the ordinary T006 staged verification/promotion transaction. T018 itself does not mutate accepted state. T007 records the resulting accepted increment/repair, unchanged check, or rejected-candidate evidence after the appropriate path closes.
+
+## Pagination progress and termination proof
+
+T019 requires every paginated inventory/detail/source chain to carry explicit progress and termination evidence.
+
+Each page observation records page number, bytes, items, newly discovered logical items, whether request/next cursors are present, and cumulative totals. Opaque cursor values are used only at runtime for chain/cycle detection; raw cursor persistence is not required.
+
+A pagination chain is COMPLETE only after an explicit terminal cursor is observed. A changing cursor alone is never proof of progress or completion.
+
+The chain becomes INCOMPLETE when any of the following occurs:
+
+- a next cursor repeats a cursor already used as a page request, including opaque multi-page cycles;
+- the request cursor does not match the prior page's expected next cursor;
+- a non-terminal page discovers zero new logical items;
+- page/cursor/count fields are malformed;
+- the configured page bound is exhausted while another page is required;
+- the configured byte bound is exhausted while another page is required, or a page exceeds it;
+- the upstream ends without explicit terminal proof;
+- pagination is aborted before terminal proof.
+
+An empty terminal page is valid because explicit source exhaustion is positive termination evidence. An INCOMPLETE pagination proof cannot support T017 structured-complete status and cannot override T018 anti-downgrade protection.
 `,
 
   "Archive System/SQLite and Index Contract.md": `# SQLite and Index Contract

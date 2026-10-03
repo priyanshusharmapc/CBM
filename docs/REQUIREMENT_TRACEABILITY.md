@@ -347,3 +347,21 @@ Primary stable requirements:
 - REQ-INGEST-010
 
 Validation evidence: GitHub PR #33, merged main `63f235249c4ac6e9d7a5099565b1280a356d3664`. Failed CI run `37159559679` / verify job `111309973192` exposed exact-optional and JSON-safe fixture typing defects and was preserved/repaired without changing comparison semantics. Final PR-head CI run `37159597974`, verify job `111310093622`, passed strict typecheck, 31 test files, 179 tests, deterministic build, and scaffold/no-network verification. Deterministic fixtures classify identical, strict continuation, safe enrichment, valid repair, stale/truncated, wrong identity, divergent and uncertain; identical skips without a revision; only continuation/enrichment/repair are replacement-eligible; newer timestamps/cursors never override deterministic regression evidence; incomplete discovery cannot replace accepted state; source-quality downgrade cannot replace stronger accepted state; remote disappearance preserves local accepted data; replacement safety uses deterministic evidence only.
+
+### T019
+
+Implementation paths:
+
+- `src/ingest/pagination-progress.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/pagination-progress.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0020-pagination-progress-termination.md`
+
+Primary stable requirement:
+
+- REQ-INGEST-007
+
+Validation target: normal pagination reaches COMPLETE only after explicit terminal exhaustion; empty terminal pages are valid; repeated/opaque cursor cycles, request-chain mismatch, logical non-progress, malformed pages, page/byte-bound exhaustion, uncertain upstream ending and aborts all produce INCOMPLETE; post-termination mutation is rejected; invalid bounds fail before acquisition. PR/CI identifiers are recorded after the final head is green.
