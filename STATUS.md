@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T022 plus T056/T057 complete; T023 active** |
+| Implement | **In progress, T001 through T023 plus T056/T057 complete; T027 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T023 central request admission and conservative acquisition concurrency through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep T024 spacing/jitter and T026 cooldown policy deferred to their owning tasks; live automated/programmatic acquisition remains disabled unless its separate compliance gate is satisfied.
+Persist the T023 merged checkpoint to Google Drive, then begin T027 settings schema, persistence, migration, and runtime binding because T024 depends on T027. Keep T024 spacing/jitter and T026 cooldown policy deferred to their owning tasks; live automated/programmatic acquisition remains disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -443,9 +443,11 @@ Validate T023 central request admission and conservative acquisition concurrency
 - final repaired PR-head CI run `37164375635`, verify job `111324179659`, passed strict typecheck, 37 test files, 232 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T022 is COMPLETE.
 
-## T023 active candidate
+## T023 evidence
 
-- branch: `impl/t023-request-scheduler`;
+- implementation branch: `impl/t023-request-scheduler`;
+- pull request: #45;
+- merged main: `07368a6b5c62518c3d312dc873a3e118d3aab935`;
 - primary requirements: REQ-API-001 and REQ-API-002;
 - every qualified provider-facing inventory/detail/page/file/source read is admitted through one central scheduler;
 - Plan provider concurrency is exactly one active provider-facing executor;
@@ -456,4 +458,6 @@ Validate T023 central request admission and conservative acquisition concurrency
 - T057 local processing remains a separate lane and may complete while one remote request runs and another waits;
 - T024 still owns request spacing/jitter/timeouts and T026 still owns 429/global cooldown/retry timing;
 - current permission fixtures remain synthetic-only and live automated/programmatic acquisition stays disabled;
-- CI validation is pending and T023 is not complete until a green PR head is merged.
+- preserved failed CI run `37165176384`, verify job `111326503811`, exposed a strict TypeScript observation-fixture narrowing defect;
+- final repaired PR-head CI run `37165212364`, verify job `111326607793`, passed strict typecheck, 38 test files, 238 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T023 is COMPLETE.
