@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **Revalidated 2026-10-04: 42/57 tasks are accepted-complete. T037 full downstream regeneration is merged and green; T041-T055 remain to be implemented. See `STATUS.md` and `docs/REQUIREMENT_TRACEABILITY.md`.** Live acquisition remains hard-disabled.
+> **Revalidated 2026-10-04: 43/57 tasks are accepted-complete. T037 and T041 are merged and green; T042-T055 remain to be implemented. See `STATUS.md` and `docs/REQUIREMENT_TRACEABILITY.md`.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -97,14 +97,15 @@ Completed Tasks and Analyze:
 - T039: COMPLETE and validated through GitHub Actions, PR #75, merged main `3ef24fda02ff6599ac493f9a0b5eddfda00b56bc`. Independent remark parse with pinned unified 11.0.5, remark-parse 11.0.0, and remark-gfm 4.0.1. Does not import the Markdown producer. T039 does not claim T040 success.
 - T040: COMPLETE after integrity repair PR #82, merge `709b9f2234d9272026be5fa7938de38c92724520`, CI `37205056543` success. Independent semantic and docx-preview paths now verify ordinary message prose including assistant text.
 - T037: COMPLETE and validated through PR #85, corrected CI `37207584897`, merged main `dbf34eb5239750532ed4a266637597c93f771a4c`.
-- Not started: T041-T055.
+- T041: COMPLETE and validated through PR #87, corrected CI `37208156601`, merged main `681f55a032bb4d89c4ab83992e4ce14cb73bfd03`.
+- Not started: T042-T055.
 - Also dependency-ready and not started: T052 and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
 ## Current repository state
 
-This repository reached the T040 implementation checkpoint, completed the T033/T038/T040/T030 integrity repair chain, and then completed T037 full downstream regeneration. The current accepted-complete count is 42/57.
+This repository reached the T040 implementation checkpoint, completed the T033/T038/T040/T030 integrity repair chain, and then completed T037 full downstream regeneration. The current accepted-complete count is 43/57.
 
 Present now:
 
@@ -217,7 +218,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-Current audited state: 42/57 tasks accepted-complete. T037 is complete and revalidated. T041-T055 remain not complete. T041, T042, T047, T052, and T053 are dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Current audited state: 43/57 tasks accepted-complete. T037 and T041 are complete and revalidated. T042-T055 remain not complete. T042, T047, T052, and T053 are dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

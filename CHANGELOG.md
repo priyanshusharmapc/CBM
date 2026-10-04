@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-04 T041 optional derived verification
+
+- Added an independent verifier for unsupported normalized content and optional Redacted Share Copy / Offline Reader outputs.
+- Silent disappearance of normalized unknown content fails unless an exact conversion limitation is declared.
+- Share/reader identity, source hashes/content, manifest file hashes, and non-authority flags are independently checked.
+- Optional verification remains non-authoritative and cannot upgrade canonical completeness.
+- PR #87 corrected CI `37208156601` passed 58 test files / 359 tests plus typecheck/build/scaffold; merge `681f55a032bb4d89c4ab83992e4ce14cb73bfd03`. Initial failed CI `37208116535` is preserved.
+- Accepted-complete state advances to 43/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T037 downstream regeneration
 
 - Implemented full source-bound regeneration after an accepted Raw revision changes.

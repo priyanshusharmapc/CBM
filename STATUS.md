@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 42/57 tasks are accepted-complete. T037 is merged and validated; T041-T055 are not yet complete.** |
+| Implement | **In progress. 43/57 tasks are accepted-complete. T037 and T041 are merged and validated; T042-T055 are not yet complete.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -819,5 +819,25 @@ Begin T037 full downstream regeneration from accepted Raw. T041, T042, T047, T05
 - stale candidate index state still bound to the prior Raw is rejected before staging;
 - prior readable files and Archive Index remain authoritative through `INDEX_STAGED`; T006 promotion publishes the complete replacement set atomically;
 - retained historical revision stores prior Raw evidence without retaining historical rendered derivatives by default;
+- stable requirement changes: 0;
+- live automated/programmatic acquisition remains disabled.
+
+## T041 evidence
+
+- task: T041 unsupported normalized types and optional derived output verification;
+- primary requirements: REQ-VERIFY-012 and REQ-VERIFY-013;
+- implementation branch: `impl/t041-optional-output-verifier`;
+- pull request: #87;
+- initial CI run `37208116535`, verify job `111453502391`, failed on a TypeScript JSON-object narrowing issue and remains preserved;
+- corrected head: `b933e4635aa49468e9685646abb0d9a532a0d432`;
+- corrected CI run: `37208156601`, verify job `111453620940`, success;
+- production merge: `681f55a032bb4d89c4ab83992e4ce14cb73bfd03`;
+- validated baseline: 58 test files / 359 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- normalized unknown message blocks and unknown non-message objects must be explicitly represented in canonical Full Fidelity Markdown or have an exact declared conversion limitation;
+- share-copy manifests are independently checked against canonical conversation identity and both accepted Markdown source hashes;
+- reader data is checked against canonical conversation identity and exact accepted Standard/Full Fidelity Markdown;
+- optional file manifest hashes/lengths, authority disclaimers, and reader-cache non-evidence status are independently checked;
+- T041 itself declares completionAuthority=false, evidenceAuthority=false, upgradesCanonicalCompleteness=false;
+- optional success never upgrades canonical completeness;
 - stable requirement changes: 0;
 - live automated/programmatic acquisition remains disabled.

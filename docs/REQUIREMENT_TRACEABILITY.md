@@ -982,3 +982,16 @@ Implementation paths:
 Validation evidence: PR #85. Initial CI run `37207551830` / verify job `111451815613` failed on a TypeScript narrowing issue and is preserved. Corrected head `2ca776daabee99338d8f3a897f9e8872e0d7bdef`; corrected CI `37207584897` / verify job `111451918492` passed 57 test files / 356 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Production merge `dbf34eb5239750532ed4a266637597c93f771a4c`.
 
 Behavioral evidence: accepted changed Raw is freshly normalized and fully rerendered; T038/T039/T040 independently gate replacement; a regenerated verification record and current SQLite derivative/verification bindings are candidate-revision-bound; stale candidate index bindings to the prior Raw fail before staging; root current artifacts and Archive Index remain unchanged through INDEX_STAGED; T006 promotion publishes the complete replacement set; only prior Raw is retained as historical revision evidence by default. Stable requirements changed: 0.
+
+
+### T041 closure
+
+Primary requirements: REQ-VERIFY-012 and REQ-VERIFY-013.
+
+Implementation paths:
+- `src/verify/optional-derived-output-verifier.ts`;
+- `tests/unit/optional-derived-output-verifier.test.ts`.
+
+Validation evidence: PR #87. Initial CI `37208116535` / job `111453502391` failed on a TypeScript JSON-object narrowing issue and is preserved. Corrected head `b933e4635aa49468e9685646abb0d9a532a0d432`; corrected CI `37208156601` / job `111453620940` passed 58 test files / 359 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Production merge `681f55a032bb4d89c4ab83992e4ce14cb73bfd03`.
+
+Behavioral evidence: normalized unknown content must be explicitly represented in canonical Full Fidelity Markdown or carry an exact declared conversion limitation; Redacted Share Copy identity is checked against canonical conversation ID and accepted Markdown source hashes; Offline Reader identity is checked against canonical conversation IDs and exact accepted Markdown; optional file inventories and authority disclaimers are independently checked; reader cache explicitly has no evidence authority; the T041 result itself is non-authoritative and cannot upgrade canonical completeness. Stable requirements changed: 0.

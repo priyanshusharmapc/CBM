@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress; 42/57 accepted-complete; T037 full downstream regeneration merged and validated
+- Implement: in progress; 43/57 accepted-complete; T037 and T041 merged and validated
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. The integrity-repair chain is closed. T037 then implemented source-bound full derivative regeneration and atomic authority handoff through PR #85, corrected CI `37207584897`, merged at `dbf34eb5239750532ed4a266637597c93f771a4c`. T041 is the primary next task; T042, T047, T052, and T053 are also dependency-ready.
+Tasks and Analyze have passed. The integrity-repair chain is closed. T037 then implemented source-bound full derivative regeneration and atomic authority handoff through PR #85, corrected CI `37207584897`, merged at `dbf34eb5239750532ed4a266637597c93f771a4c`. T041 is complete through PR #87. T042 is the primary next task; T047, T052, and T053 are also dependency-ready.

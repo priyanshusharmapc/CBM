@@ -58,15 +58,15 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 42/57 tasks accepted-complete.
+- 43/57 tasks accepted-complete.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
-- T037 is accepted-complete through PR #85 / corrected CI `37207584897`; T041-T055 are not accepted-complete.
-- Current implementation checkpoint before this documentation merge: `dbf34eb5239750532ed4a266637597c93f771a4c`.
+- T037 and T041 are accepted-complete; T041 closed through PR #87 / corrected CI `37208156601`. T042-T055 are not accepted-complete.
+- Current implementation checkpoint before this documentation merge: `681f55a032bb4d89c4ab83992e4ce14cb73bfd03`.
 - Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
 
 ## Next implementation step
 
-Primary next: T041 unsupported-normalized-type and optional-derived-output verification. T042, T047, T052, and T053 are also dependency-ready. Continue dependency-ordered implementation toward T055.
+Primary next: T042 compact launcher and foreground operational manager. T047, T052, and T053 are also dependency-ready. Continue dependency-ordered implementation toward T055.
 
 ## Separate capability gate
 
