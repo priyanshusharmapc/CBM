@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T036 and T038 plus T056/T057 complete; T030 dependency-unblocked but not started; T037, T039, and T040 not started** |
+| Implement | **In progress, T001 through T036 and T038 plus T056/T057 complete; T030 implemented on impl/t030-completion-evaluator and not merged; T037, T039, and T040 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,9 +108,30 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T038 merged checkpoint to Google Drive. T030 is now dependency-unblocked but not started. Do not start T030, T039, or T040 from this checkpoint. T037 and T041 are not complete. The verifier does not import render modules, recomputes SHA-256, and ignores producer verificationStatus. No T039 Markdown parser verification and no T040 DOCX package verification are included. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Review the unmerged T030 completion-evaluator pull request. Do not merge it in this change. Do not start T039, T040, or T037. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. T039 Markdown fidelity and T040 DOCX package verification are not claimed. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 
+
+
+## T030 evidence
+
+- implementation branch: `impl/t030-completion-evaluator`;
+- primary requirements: REQ-COMP-001, REQ-COMP-002, REQ-COMP-003, REQ-COMP-004, REQ-COMP-005, REQ-COMP-006, REQ-COMP-008;
+- dependencies: T006, T011, T019, T020, T028, T038;
+- one completion authority in `src/application/completion-evaluator.ts`;
+- T021 still cannot declare final completion;
+- source/content, asset, output, verifier, logger, problem, transaction, and index axes stay separate;
+- filesystem and catalog/manifest integrity are additional whole-run dimensions;
+- T038 is an input axis. Producer success is not verifier success;
+- output presence does not claim T039 Markdown fidelity or T040 DOCX package verification;
+- pending, retry, partial, missing-asset, and logger-failed scenarios cannot become clean complete;
+- persistent HTTP 500 problems remain visible and force an error-bearing partial headline;
+- durable report path: `_logs/<run-id>/execution-report.json`;
+- no schema migration and no new dependency;
+- T037, T039, and T040 are not started;
+- local `npm run ci` passed strict typecheck, 54 test files, 335 tests, deterministic builds, and scaffold/no-network verification;
+- this pull request is not merged;
+- live automated/programmatic acquisition remains disabled.
 
 ## T038 evidence
 

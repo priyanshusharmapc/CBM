@@ -145,6 +145,8 @@ Renderer success alone is never proof of verified completeness.
 
 T038 is the core reopen, hash, count, representative-region, coverage, and source-completeness verifier. It does not parse Markdown and it does not validate the DOCX package. T039 and T040 remain those layers. T030 remains the multi-axis completion evaluator.
 
+T030 is that evaluator. It does not replace T038 and it does not parse Markdown or validate DOCX packages. Source/content, asset, output presence, verifier, logger, problem, transaction, and index states stay separate. A durable execution report is written under `_logs/<run-id>/execution-report.json`. T021 still cannot declare final completion.
+
 ## Live acquisition
 
 The architecture may define an adapter boundary for provider-facing acquisition, but live automated/programmatic ChatGPT extraction remains disabled until the exact service surface has a documented permitted basis.

@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T036 and T038 plus T056 and T057 are complete and validated. T030 is dependency-unblocked but not started. T037, T039, and T040 are not started. T041 is not complete. The core verifier does not import render modules, recomputes SHA-256, and ignores producer verificationStatus. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. The share copy and offline reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. There is no completeness upgrade and no live acquisition. No HTML, no fabricated timestamps, and no private chain-of-thought.** Live acquisition remains hard-disabled.
+> **T001 through T036 and T038 plus T056 and T057 are complete and validated. T030 is implemented on `impl/t030-completion-evaluator` and is not merged. T037, T039, and T040 are not started. T041 is not complete. The core verifier does not import render modules, recomputes SHA-256, and ignores producer verificationStatus. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. The share copy and offline reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. There is no completeness upgrade and no live acquisition. No HTML, no fabricated timestamps, and no private chain-of-thought.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -86,7 +86,7 @@ Completed Tasks and Analyze:
 - T026: COMPLETE and validated through GitHub Actions, PR #53, merged main `8574b410ecf97dcffc2f2d061a95aec00dbfbf50`
 - T028: COMPLETE and validated through GitHub Actions, PR #55, merged main `8453bc963294b0d64bbd31ef032f61b33ad7d294`
 - T029: COMPLETE and validated through GitHub Actions, PR #57, merged main `3b2a64ae9ea3430da3e267ff653fe3e801e59f29`
-- T030: dependency-unblocked by T038 and not started
+- T030: implemented on `impl/t030-completion-evaluator`, not merged. Axes stay separate. T039 and T040 success is not claimed.
 - T038: COMPLETE and validated through GitHub Actions, PR #71, merged main `ccab4cfc953738f5b51abc8bd37032a35e72b873`
 - T031: COMPLETE and validated through GitHub Actions, PR #59, merged main `936e3b93056dd1f59579f91862e8ff4d73179bc2`
 - T032: COMPLETE and validated through GitHub Actions, PR #61, merged main `09515e352f89b7cba61a8a0b3e4ef7b1676114e9`
@@ -94,7 +94,7 @@ Completed Tasks and Analyze:
 - T034: COMPLETE and validated through GitHub Actions, PR #65, merged main `bef1736a9e7a571be6e4c2f23200f7fd4b1464e5`
 - T035: COMPLETE and validated through GitHub Actions, PR #67, merged main `b2065580a0019190704ad14e9a3c74085cfa02d3`
 - T036: COMPLETE and validated through GitHub Actions, PR #69, merged main `2a0ba756047463f6bfbc7f01c043d25c4a9fdbe4`
-- Not started: T037 regeneration, T039 independent Markdown verifier, T040 independent DOCX verifier, T041 optional-output verification, T030 completion evaluator (dependency-unblocked, not started)
+- Not started: T037 regeneration, T039 independent Markdown verifier, T040 independent DOCX verifier, T041 optional-output verification
 - Also dependency-ready and not started: T052 and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
@@ -214,7 +214,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T036 and T038 plus T056 and T057 are complete. T030 is dependency-unblocked but not started. T037, T039, and T040 are not started. T041 is not complete. The core verifier does not import render modules, recomputes SHA-256, and ignores producer verificationStatus. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. The share copy and reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. No completeness upgrade and no live acquisition are included. No HTML, no fabricated timestamps, and no private chain-of-thought are included. No T039 independent Markdown verifier and no T040 independent DOCX verifier are included. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T036 and T038 plus T056 and T057 are complete. T030 is implemented on this branch and is not merged. T037, T039, and T040 are not started. T041 is not complete. The core verifier does not import render modules, recomputes SHA-256, and ignores producer verificationStatus. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. The share copy and reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. No completeness upgrade and no live acquisition are included. No HTML, no fabricated timestamps, and no private chain-of-thought are included. No T039 independent Markdown verifier and no T040 independent DOCX verifier are included. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

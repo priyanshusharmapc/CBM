@@ -856,3 +856,45 @@ Not claimed by this task:
 
 Validation evidence: GitHub PR #71, implementation head `66565107e52d1e020d3a650756ae2ce64ca85865`, merged main `ccab4cfc953738f5b51abc8bd37032a35e72b873`. No failed CI runs were produced for this implementation head. PR-head CI run `37197453320`, verify job `111422142100`, passed strict typecheck, 53 test files, 328 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. The verifier does not import `src/render` and does not call `renderCanonicalMarkdown`, `renderStructuralDocx`, or `projectHumanReadablePath`. It reopens source and output bytes, recomputes SHA-256 and byte length, checks counts and opening/middle/trailing coverage, and blocks clean verified-complete for partial, unknown, DOM/manual/other non-`structured-complete`, missing-completeness, or incomplete-pagination sources. Producer `_record.json` `verificationStatus` is ignored. Producer success is not verifier success. Remark, Mammoth, and docx-preview are not used. No new dependency. T039, T040, and T037 are not started and are not complete. T030 is now dependency-unblocked but not started. T038 did not implement T039, T040, or T030.
 
+
+### T030
+
+Implementation paths:
+
+- `src/application/completion-evaluator.ts`
+- `src/index/problem-registry.ts`
+- `src/logging/forensic-logger.ts`
+- `src/archive/conversation-transaction.ts`
+- `src/index/archive-index.ts`
+- `tests/unit/completion-evaluator.test.ts`
+- `docs/adr/0039-multi-axis-completion-evaluator.md`
+
+Primary stable requirements:
+
+- REQ-COMP-001
+- REQ-COMP-002
+- REQ-COMP-003
+- REQ-COMP-004
+- REQ-COMP-005
+- REQ-COMP-006
+- REQ-COMP-008
+
+Dependencies:
+
+- T006 conversation transactions
+- T011 Archive Index validation
+- T019 pagination evidence remains an input to T038; T030 does not reimplement it
+- T020 problem registry
+- T028 forensic logger health and log locator
+- T038 core verifier result as an input axis
+
+Not claimed by this task:
+
+- REQ-COMP-007 remains T006
+- REQ-OUT-012 and REQ-VERIFY-010 remain T039
+- REQ-VERIFY-011 and REQ-VERIFY-014 remain T040
+- REQ-OUT-026 and REQ-TEST-021 remain T037
+- T041 optional-output verification is not started
+
+Validation evidence: local `npm run ci` on `impl/t030-completion-evaluator` passed strict typecheck, 54 test files, 335 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. The pull request is not merged. Pending, retry, partial, missing-asset, and logger-failed cases cannot become clean complete. Producer success is not verifier success. T039 and T040 success is not claimed. No dependency was added.
+

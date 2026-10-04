@@ -963,3 +963,75 @@ export function listProblems(
 
   return Object.freeze(rows.map(toRecord));
 }
+
+const UNRESOLVED_PROBLEM_STATES = [
+  "OPEN",
+  "RETRY_WAIT",
+  "DEFERRED",
+  "BLOCKED",
+  "USER_REVIEWED",
+] as const;
+
+export interface ProblemCompletionHttp5xx {
+  readonly problemId: string;
+  readonly state: ProblemCurrentState;
+  readonly conversationId: string | null;
+  readonly conversationTitle: string;
+  readonly lastHttpStatus: number | null;
+  readonly retryEligible: boolean;
+}
+
+export interface ProblemCompletionProjection {
+  readonly owner: "T020";
+  readonly unresolvedCount: number;
+  readonly retryWaitCount: number;
+  readonly unresolvedHttp5xxCount: number;
+  readonly http5xx: readonly ProblemCompletionHttp5xx[];
+  readonly errorBearing: boolean;
+  readonly blocksCleanComplete: boolean;
+}
+
+export function projectProblemCompletionAxis(
+  records: readonly ProblemRecord[],
+): ProblemCompletionProjection {
+  const seen = new Set<string>();
+  for (const record of records) {
+    if (seen.has(record.problemId)) {
+      throw new ProblemRegistryError(
+        "INVALID_INPUT",
+        "duplicate problemId in completion projection",
+      );
+    }
+    seen.add(record.problemId);
+  }
+
+  const http5xx = records
+    .filter((record) => record.category === "conversation-http-5xx")
+    .map((record) => Object.freeze({
+      problemId: record.problemId,
+      state: record.state,
+      conversationId: record.linkedConversationId,
+      conversationTitle: record.detail.context.conversationTitle,
+      lastHttpStatus: record.detail.lastHttpStatus,
+      retryEligible: record.retryEligible,
+    }))
+    .sort((left, right) => left.problemId.localeCompare(right.problemId));
+  const unresolved = records.filter((record) =>
+    (UNRESOLVED_PROBLEM_STATES as readonly string[]).includes(record.state),
+  );
+  const unresolvedHttp5xxCount = http5xx.filter((record) =>
+    record.state !== "RECOVERED",
+  ).length;
+
+  return Object.freeze({
+    owner: "T020" as const,
+    unresolvedCount: unresolved.length,
+    retryWaitCount: records.filter((record) =>
+      record.state === "RETRY_WAIT"
+    ).length,
+    unresolvedHttp5xxCount,
+    http5xx: Object.freeze(http5xx),
+    errorBearing: unresolvedHttp5xxCount > 0,
+    blocksCleanComplete: unresolved.length > 0,
+  });
+}

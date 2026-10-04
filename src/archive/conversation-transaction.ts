@@ -1271,3 +1271,86 @@ export async function recoverConversationTransaction(
     );
   }
 }
+
+const OPEN_TRANSACTION_STATES = [
+  "PREPARED",
+  "STAGED",
+  "VERIFIED",
+  "INDEX_STAGED",
+  "PROMOTING",
+] as const;
+
+export type TransactionCompletionState =
+  | ConversationTransactionState
+  | "NOT_APPLICABLE"
+  | "MISSING";
+
+export interface TransactionCompletionItem {
+  readonly objectId: string;
+  readonly state: TransactionCompletionState;
+}
+
+export interface TransactionCompletionProjection {
+  readonly owner: "T006";
+  readonly items: readonly TransactionCompletionItem[];
+  readonly committedCount: number;
+  readonly openCount: number;
+  readonly recoveryRequiredCount: number;
+  readonly abortedCount: number;
+  readonly missingCount: number;
+  readonly blocksCleanComplete: boolean;
+}
+
+export function projectTransactionCompletionAxis(
+  items: readonly TransactionCompletionItem[],
+  committedObjectIds: readonly string[],
+): TransactionCompletionProjection {
+  const byId = new Map<string, TransactionCompletionItem>();
+  for (const item of items) {
+    if (byId.has(item.objectId)) {
+      throw new ConversationTransactionError(
+        "INVALID_COMMIT_ID",
+        "duplicate transaction completion object",
+      );
+    }
+    byId.set(item.objectId, item);
+  }
+
+  const openStates = new Set<string>(OPEN_TRANSACTION_STATES);
+  let missingCount = 0;
+  for (const objectId of committedObjectIds) {
+    const item = byId.get(objectId);
+    if (item === undefined || item.state !== "COMMITTED") {
+      missingCount += 1;
+    }
+  }
+
+  const openCount = items.filter((item) =>
+    openStates.has(item.state)
+  ).length;
+  const recoveryRequiredCount = items.filter((item) =>
+    item.state === "RECOVERY_REQUIRED"
+  ).length;
+  const abortedCount = items.filter((item) =>
+    item.state === "ABORTED"
+  ).length;
+  const explicitMissing = items.filter((item) =>
+    item.state === "MISSING"
+  ).length;
+
+  return Object.freeze({
+    owner: "T006" as const,
+    items: Object.freeze(items.map((item) => Object.freeze({ ...item }))),
+    committedCount: items.filter((item) => item.state === "COMMITTED").length,
+    openCount,
+    recoveryRequiredCount,
+    abortedCount,
+    missingCount: explicitMissing + missingCount,
+    blocksCleanComplete:
+      openCount > 0 ||
+      recoveryRequiredCount > 0 ||
+      abortedCount > 0 ||
+      explicitMissing > 0 ||
+      missingCount > 0,
+  });
+}

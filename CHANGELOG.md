@@ -6,6 +6,12 @@ This project is not yet released.
 
 ## Unreleased
 
+### T030 multi-axis completion evaluator
+- Added one completion authority that keeps source/content, asset, output, verifier, logger, problem, transaction, and index states separate.
+- Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete.
+- Producer success is not verifier success. T038 is an input. T039 and T040 success is not claimed.
+- Did not add a dependency and did not start T037, T039, or T040.
+
 ### T038 independent core verifier
 - Added an independent core source/output verifier that reopens bytes and SHA-256 hashes.
 - Producer success does not count as verifier success.

@@ -415,6 +415,58 @@ export function forensicRunSummaryPath(
   return loggerDirectory(runId) + "/Run Summary.md";
 }
 
+export function executionReportPath(runId: string): string {
+  return loggerDirectory(runId) + "/execution-report.json";
+}
+
+export interface LoggerCompletionInput {
+  readonly health: ForensicLoggerHealth | null;
+  readonly state: ForensicRunLogState | null;
+  readonly reconciled: boolean | null;
+  readonly lossTotal: number | null;
+  readonly summaryPath: string | null;
+  readonly manifestPath: string | null;
+}
+
+export interface LoggerCompletionProjection {
+  readonly owner: "T028";
+  readonly health: ForensicLoggerHealth | "missing";
+  readonly runState: ForensicRunLogState | "missing";
+  readonly reconciled: boolean | null;
+  readonly lossTotal: number | null;
+  readonly summaryPath: string | null;
+  readonly manifestPath: string | null;
+  readonly failed: boolean;
+  readonly blocksCleanComplete: boolean;
+}
+
+export function projectLoggerCompletionAxis(
+  input: LoggerCompletionInput,
+): LoggerCompletionProjection {
+  const health = input.health ?? "missing";
+  const runState = input.state ?? "missing";
+  const failed = health === "FAILED" || runState === "FAILED";
+  const blocksCleanComplete = !(
+    health === "HEALTHY" &&
+    runState === "FINALIZED" &&
+    input.reconciled === true &&
+    input.lossTotal === 0 &&
+    input.summaryPath !== null &&
+    input.manifestPath !== null
+  );
+  return Object.freeze({
+    owner: "T028" as const,
+    health,
+    runState,
+    reconciled: input.reconciled,
+    lossTotal: input.lossTotal,
+    summaryPath: input.summaryPath,
+    manifestPath: input.manifestPath,
+    failed,
+    blocksCleanComplete,
+  });
+}
+
 export function forensicEventSegmentPath(
   runId: string,
   partNumber: number,

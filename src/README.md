@@ -17,6 +17,7 @@ Implemented module slices:
 - `ingest/pagination-progress.ts`: T019 page/cursor/byte/new-item progress tracker with explicit terminal proof and fail-closed repeated-cursor, chain-mismatch, non-progress, malformed, bound-exhaustion, uncertain-end and abort states
 - `index/problem-registry.ts`: T020 durable cross-run problem/HTTP-5xx registry over the existing SQLite `problems` table, with append-only occurrence/recovery history, source identity independent of optional foreign-key links, and hypothesis-only mobile recovery evidence
 - `application/archive-workflows.ts`: T021 four-mode orchestration over one canonical object engine, deterministic selection normalization, fixed T014/T018/T006 pipeline ownership, committed-result closure checks, per-object isolation, and T030-deferred final completion
+- `application/completion-evaluator.ts`: T030 multi-axis completion authority and durable execution report. It consumes T021 facts, T038 results, T020 problems, T028 logger health, T006 transaction state, and T011 index validation without letting any of them declare clean completion alone.
 - `application/manual-resume.ts`: T022 read-only resumable-run projection and explicit foreground-user, run-bound Resume authorization with no automatic/scheduled startup remote admission
 - `scheduler/request-scheduler.ts`: T023 single-slot central provider-read admission, branded execution context, cancellation-safe slot retention, T022 authorization validation, and queue/admission instrumentation
 - `scheduler/request-timing.ts`: T024 scheduler-native minimum spacing, injected bounded jitter, adaptive slowdown, request-phase timeout mapping, and deterministic clock/RNG policy
@@ -171,6 +172,17 @@ Recovery appends provenance and moves current state to RECOVERED without rewriti
 T021 exposes `runFullExport`, `runIncrementalSync`, `runCurrentThread`, and `runRecovery`, but they are only mode adapters. Every selected conversation is passed to one `CanonicalArchiveObjectEnginePort` with the same canonical archive authority, fixed pipeline, six required T006 artifact roles, independent verification requirement, T014 inventory identity, T018 comparison ownership, and T006 transaction ownership.
 
 Full Export and Incremental Sync select from reconciled T014 inventory and deduplicate by canonical conversation identity. Current Thread selects one inventory conversation and cannot reduce required outputs or verification. Recovery may start from filesystem-first state with a safe archive-relative path, but it receives no special acceptance authority. Conflicting duplicate Recovery context fails closed. A COMMITTED result is accepted by orchestration only when identity and canonical authority match and transaction/output/index/verification closure is complete. Per-object engine failures are recorded while later independent objects continue. T021 only reports orchestration facts; T030 remains the final completion authority. No provider network acquisition is introduced.
+
+
+## T030 completion-evaluator boundary
+
+T030 is the only component that can issue the final completion headline. T021 continues to report `finalCompletionClassified = false`. The evaluator reads caller-supplied observations and the existing problem, logger, transaction, and index projections. It does not promote transactions, mutate the Archive Index schema, or re-run T038.
+
+Source state and content state are both visible. Renderer success cannot upgrade a partial or unknown source. A passing T038 completeness flag cannot upgrade that source either. Asset state is separate, so content-complete plus a missing asset is not clean complete. Output presence is separate from fidelity: Markdown parser verification remains T039 and DOCX package verification remains T040, and neither success is claimed.
+
+Pending, acquiring, queued, processing, and retry-wait observations stay visible and map to a non-success terminal class. They cannot coexist with a clean-complete headline. Unresolved T020 problems, including persistent HTTP 500 records, remain in the report and block clean completion. Logger health `FAILED` blocks clean completion even when conversation outputs are present.
+
+The durable execution report is `_logs/<run-id>/execution-report.json`. It includes run identity, mode, scope, accounting, collisions, axis state, HTTP 500 visibility, and the forensic-log locator. No provider network acquisition is introduced.
 
 ## T057 local-processing worker boundary
 

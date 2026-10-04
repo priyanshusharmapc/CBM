@@ -313,3 +313,44 @@ export function assertArchiveIndexValid(
   }
   return result;
 }
+
+export interface IndexCompletionProjection {
+  readonly owner: "T011";
+  readonly present: boolean;
+  readonly valid: boolean;
+  readonly quickCheck: string | null;
+  readonly foreignKeyIssueCount: number | null;
+  readonly foreignKeysEnabled: boolean | null;
+  readonly schemaVersion: number | null;
+  readonly archiveStateCount: number | null;
+  readonly currentIndexSha256: string | null;
+  readonly blocksCleanComplete: boolean;
+}
+
+export function projectIndexCompletionAxis(
+  validation: ArchiveIndexValidation | null,
+  state: ArchiveIndexState | null,
+): IndexCompletionProjection {
+  const recomputed = validation !== null &&
+    state !== null &&
+    validation.quickCheck === "ok" &&
+    validation.foreignKeyIssueCount === 0 &&
+    validation.foreignKeysEnabled === true &&
+    validation.schemaVersion === ARCHIVE_INDEX_SCHEMA_VERSION &&
+    validation.archiveStateCount === 1 &&
+    validation.valid === true &&
+    state.schemaVersion === ARCHIVE_INDEX_SCHEMA_VERSION;
+
+  return Object.freeze({
+    owner: "T011" as const,
+    present: validation !== null && state !== null,
+    valid: recomputed,
+    quickCheck: validation?.quickCheck ?? null,
+    foreignKeyIssueCount: validation?.foreignKeyIssueCount ?? null,
+    foreignKeysEnabled: validation?.foreignKeysEnabled ?? null,
+    schemaVersion: validation?.schemaVersion ?? null,
+    archiveStateCount: validation?.archiveStateCount ?? null,
+    currentIndexSha256: state?.currentIndexSha256 ?? null,
+    blocksCleanComplete: !recomputed,
+  });
+}
