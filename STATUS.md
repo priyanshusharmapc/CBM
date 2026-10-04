@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T025 plus T027/T056/T057 complete; T026 active** |
+| Implement | **In progress, T001 through T027 plus T056/T057 complete; T028 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T026 live-acquisition compliance and personal-account boundary through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. The current release must remain implementation-blocked for live automated/programmatic acquisition.
+Persist the T026 merged checkpoint to Google Drive, then begin T028 forensic logging core and logger health. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 ## T056 evidence
 
@@ -517,9 +517,11 @@ Validate T026 live-acquisition compliance and personal-account boundary through 
 - final PR-head CI run `37175773986`, verify job `111357949885`, passed strict typecheck, 41 test files, 263 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification on the first CI head;
 - T025 is COMPLETE.
 
-## T026 active candidate
+## T026 evidence
 
-- branch: `impl/t026-live-acquisition-compliance`;
+- implementation branch: `impl/t026-live-acquisition-compliance`;
+- pull request: #53;
+- merged main: `8574b410ecf97dcffc2f2d061a95aec00dbfbf50`;
 - primary requirements: REQ-API-008, REQ-SEC-002, REQ-TEST-005;
 - current release status is `IMPLEMENTATION_BLOCKED` for live automated/programmatic acquisition;
 - no current compliance basis exists and no live-provider permission-minting path exists;
@@ -529,4 +531,6 @@ Validate T026 live-acquisition compliance and personal-account boundary through 
 - official-export/manual/recovery/synthetic/local processing paths remain usable without live acquisition;
 - T025 now solely owns Retry-After/global cooldown/retry budgets, repairing stale pre-T025 contract wording;
 - scaffold verification still rejects network primitives and now also verifies the fail-closed T026 compliance source literals;
-- CI validation is pending and T026 is not complete until a green PR head is merged.
+- preserved failed CI run `37176388039`, verify job `111359753819`, exposed a strict TypeScript cast defect in the bypass checker;
+- final repaired PR-head CI run `37176427376`, verify job `111359873954`, passed strict typecheck, 42 test files, 270 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T026 is COMPLETE.
