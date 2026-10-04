@@ -1,0 +1,1445 @@
+{
+  "schemaVersion": 1,
+  "task": "T055",
+  "authority": "evidence-snapshot-only",
+  "canonicalSources": {
+    "requirementRegistry": {
+      "documentId": "1K77RMFSPX4DFHLkWXGyMVvaPAUEb272xecio_tPAdu0",
+      "revisionId": "ANLCKQk8JKZUwlOkYNEKR6U4TFC1BmWDoy8jch3N1GEFOb_mi_zYxwVKij5T5wDpjqVtdiySoCr0We0cPZ98FMQ1lD69q2pvABHlFynz9Tg"
+    },
+    "taskGraph": {
+      "documentId": "1FKNdtRtV6eEcJV141JcVOBnLjvankvtHYwmCTBYaNUg",
+      "revisionId": "AHj4eMQxf1QgOcb-MWZfwGBabXiGhspQvl_d4afod8kKsxkUjgexRwZ7I8t5ocBii0JUBgBlz6DIi7gDRbN-mA-eRlZcRW_0cMEqX0rlQCY"
+    }
+  },
+  "requirementCount": 197,
+  "taskCount": 57,
+  "requirementPrimaryCoverageCount": 197,
+  "duplicatePrimaryCoverageCount": 0,
+  "uncoveredRequirementCount": 0,
+  "requirements": [
+    {
+      "id": "REQ-ARCH-001",
+      "primaryTask": "T001"
+    },
+    {
+      "id": "REQ-ARCH-002",
+      "primaryTask": "T001"
+    },
+    {
+      "id": "REQ-ARCH-003",
+      "primaryTask": "T001"
+    },
+    {
+      "id": "REQ-ARCH-004",
+      "primaryTask": "T003"
+    },
+    {
+      "id": "REQ-ARCH-005",
+      "primaryTask": "T003"
+    },
+    {
+      "id": "REQ-ARCH-006",
+      "primaryTask": "T003"
+    },
+    {
+      "id": "REQ-ARCH-007",
+      "primaryTask": "T018"
+    },
+    {
+      "id": "REQ-ARCH-008",
+      "primaryTask": "T018"
+    },
+    {
+      "id": "REQ-ARCH-009",
+      "primaryTask": "T006"
+    },
+    {
+      "id": "REQ-ARCH-010",
+      "primaryTask": "T038"
+    },
+    {
+      "id": "REQ-PROD-001",
+      "primaryTask": "T021"
+    },
+    {
+      "id": "REQ-PROD-002",
+      "primaryTask": "T021"
+    },
+    {
+      "id": "REQ-PROD-003",
+      "primaryTask": "T021"
+    },
+    {
+      "id": "REQ-PROD-004",
+      "primaryTask": "T021"
+    },
+    {
+      "id": "REQ-PROD-005",
+      "primaryTask": "T022"
+    },
+    {
+      "id": "REQ-DATA-001",
+      "primaryTask": "T014"
+    },
+    {
+      "id": "REQ-DATA-002",
+      "primaryTask": "T014"
+    },
+    {
+      "id": "REQ-DATA-003",
+      "primaryTask": "T014"
+    },
+    {
+      "id": "REQ-DATA-004",
+      "primaryTask": "T014"
+    },
+    {
+      "id": "REQ-DATA-005",
+      "primaryTask": "T014"
+    },
+    {
+      "id": "REQ-DATA-006",
+      "primaryTask": "T014"
+    },
+    {
+      "id": "REQ-OUT-001",
+      "primaryTask": "T031"
+    },
+    {
+      "id": "REQ-OUT-002",
+      "primaryTask": "T031"
+    },
+    {
+      "id": "REQ-OUT-003",
+      "primaryTask": "T032"
+    },
+    {
+      "id": "REQ-OUT-004",
+      "primaryTask": "T033"
+    },
+    {
+      "id": "REQ-OUT-005",
+      "primaryTask": "T031"
+    },
+    {
+      "id": "REQ-OUT-006",
+      "primaryTask": "T031"
+    },
+    {
+      "id": "REQ-OUT-007",
+      "primaryTask": "T034"
+    },
+    {
+      "id": "REQ-OUT-008",
+      "primaryTask": "T031"
+    },
+    {
+      "id": "REQ-VERIFY-001",
+      "primaryTask": "T038"
+    },
+    {
+      "id": "REQ-VERIFY-002",
+      "primaryTask": "T038"
+    },
+    {
+      "id": "REQ-VERIFY-003",
+      "primaryTask": "T038"
+    },
+    {
+      "id": "REQ-VERIFY-004",
+      "primaryTask": "T038"
+    },
+    {
+      "id": "REQ-VERIFY-005",
+      "primaryTask": "T038"
+    },
+    {
+      "id": "REQ-VERIFY-006",
+      "primaryTask": "T038"
+    },
+    {
+      "id": "REQ-VERIFY-007",
+      "primaryTask": "T038"
+    },
+    {
+      "id": "REQ-UI-001",
+      "primaryTask": "T042"
+    },
+    {
+      "id": "REQ-UI-002",
+      "primaryTask": "T042"
+    },
+    {
+      "id": "REQ-UI-003",
+      "primaryTask": "T043"
+    },
+    {
+      "id": "REQ-UI-004",
+      "primaryTask": "T043"
+    },
+    {
+      "id": "REQ-UI-005",
+      "primaryTask": "T044"
+    },
+    {
+      "id": "REQ-SET-001",
+      "primaryTask": "T027"
+    },
+    {
+      "id": "REQ-SET-002",
+      "primaryTask": "T027"
+    },
+    {
+      "id": "REQ-API-001",
+      "primaryTask": "T023"
+    },
+    {
+      "id": "REQ-API-002",
+      "primaryTask": "T023"
+    },
+    {
+      "id": "REQ-API-003",
+      "primaryTask": "T024"
+    },
+    {
+      "id": "REQ-API-004",
+      "primaryTask": "T025"
+    },
+    {
+      "id": "REQ-API-005",
+      "primaryTask": "T024"
+    },
+    {
+      "id": "REQ-API-006",
+      "primaryTask": "T025"
+    },
+    {
+      "id": "REQ-API-007",
+      "primaryTask": "T025"
+    },
+    {
+      "id": "REQ-API-008",
+      "primaryTask": "T026"
+    },
+    {
+      "id": "REQ-REC-001",
+      "primaryTask": "T020"
+    },
+    {
+      "id": "REQ-REC-002",
+      "primaryTask": "T020"
+    },
+    {
+      "id": "REQ-REC-003",
+      "primaryTask": "T020"
+    },
+    {
+      "id": "REQ-REC-004",
+      "primaryTask": "T020"
+    },
+    {
+      "id": "REQ-REC-005",
+      "primaryTask": "T017"
+    },
+    {
+      "id": "REQ-LOG-001",
+      "primaryTask": "T028"
+    },
+    {
+      "id": "REQ-LOG-002",
+      "primaryTask": "T028"
+    },
+    {
+      "id": "REQ-LOG-003",
+      "primaryTask": "T028"
+    },
+    {
+      "id": "REQ-LOG-004",
+      "primaryTask": "T028"
+    },
+    {
+      "id": "REQ-LOG-005",
+      "primaryTask": "T028"
+    },
+    {
+      "id": "REQ-LOG-006",
+      "primaryTask": "T028"
+    },
+    {
+      "id": "REQ-LOG-007",
+      "primaryTask": "T028"
+    },
+    {
+      "id": "REQ-SEC-001",
+      "primaryTask": "T029"
+    },
+    {
+      "id": "REQ-SEC-002",
+      "primaryTask": "T026"
+    },
+    {
+      "id": "REQ-SEC-003",
+      "primaryTask": "T029"
+    },
+    {
+      "id": "REQ-INT-001",
+      "primaryTask": "T002"
+    },
+    {
+      "id": "REQ-INT-002",
+      "primaryTask": "T013"
+    },
+    {
+      "id": "REQ-INT-003",
+      "primaryTask": "T003"
+    },
+    {
+      "id": "REQ-INT-004",
+      "primaryTask": "T003"
+    },
+    {
+      "id": "REQ-INT-005",
+      "primaryTask": "T004"
+    },
+    {
+      "id": "REQ-INT-006",
+      "primaryTask": "T002"
+    },
+    {
+      "id": "REQ-INT-007",
+      "primaryTask": "T052"
+    },
+    {
+      "id": "REQ-COMP-001",
+      "primaryTask": "T030"
+    },
+    {
+      "id": "REQ-COMP-002",
+      "primaryTask": "T030"
+    },
+    {
+      "id": "REQ-COMP-003",
+      "primaryTask": "T030"
+    },
+    {
+      "id": "REQ-COMP-004",
+      "primaryTask": "T030"
+    },
+    {
+      "id": "REQ-TEST-001",
+      "primaryTask": "T047"
+    },
+    {
+      "id": "REQ-TEST-002",
+      "primaryTask": "T048"
+    },
+    {
+      "id": "REQ-TEST-003",
+      "primaryTask": "T047"
+    },
+    {
+      "id": "REQ-TEST-004",
+      "primaryTask": "T046"
+    },
+    {
+      "id": "REQ-TEST-005",
+      "primaryTask": "T026"
+    },
+    {
+      "id": "REQ-TEST-006",
+      "primaryTask": "T047"
+    },
+    {
+      "id": "REQ-TEST-007",
+      "primaryTask": "T027"
+    },
+    {
+      "id": "REQ-TEST-008",
+      "primaryTask": "T013"
+    },
+    {
+      "id": "REQ-TEST-009",
+      "primaryTask": "T049"
+    },
+    {
+      "id": "REQ-RSCH-001",
+      "primaryTask": "T053"
+    },
+    {
+      "id": "REQ-RSCH-002",
+      "primaryTask": "T053"
+    },
+    {
+      "id": "REQ-RSCH-003",
+      "primaryTask": "T053"
+    },
+    {
+      "id": "REQ-RSCH-004",
+      "primaryTask": "T001"
+    },
+    {
+      "id": "REQ-INGEST-001",
+      "primaryTask": "T016"
+    },
+    {
+      "id": "REQ-INGEST-002",
+      "primaryTask": "T017"
+    },
+    {
+      "id": "REQ-INGEST-003",
+      "primaryTask": "T017"
+    },
+    {
+      "id": "REQ-INGEST-004",
+      "primaryTask": "T018"
+    },
+    {
+      "id": "REQ-INGEST-005",
+      "primaryTask": "T015"
+    },
+    {
+      "id": "REQ-INGEST-006",
+      "primaryTask": "T015"
+    },
+    {
+      "id": "REQ-DATA-007",
+      "primaryTask": "T015"
+    },
+    {
+      "id": "REQ-DATA-008",
+      "primaryTask": "T015"
+    },
+    {
+      "id": "REQ-DATA-009",
+      "primaryTask": "T015"
+    },
+    {
+      "id": "REQ-OUT-009",
+      "primaryTask": "T034"
+    },
+    {
+      "id": "REQ-OUT-010",
+      "primaryTask": "T032"
+    },
+    {
+      "id": "REQ-OUT-011",
+      "primaryTask": "T032"
+    },
+    {
+      "id": "REQ-OUT-012",
+      "primaryTask": "T039"
+    },
+    {
+      "id": "REQ-OUT-013",
+      "primaryTask": "T032"
+    },
+    {
+      "id": "REQ-OUT-014",
+      "primaryTask": "T033"
+    },
+    {
+      "id": "REQ-OUT-015",
+      "primaryTask": "T033"
+    },
+    {
+      "id": "REQ-OUT-016",
+      "primaryTask": "T036"
+    },
+    {
+      "id": "REQ-OUT-017",
+      "primaryTask": "T036"
+    },
+    {
+      "id": "REQ-INT-008",
+      "primaryTask": "T010"
+    },
+    {
+      "id": "REQ-INT-009",
+      "primaryTask": "T001"
+    },
+    {
+      "id": "REQ-INT-010",
+      "primaryTask": "T045"
+    },
+    {
+      "id": "REQ-UI-006",
+      "primaryTask": "T044"
+    },
+    {
+      "id": "REQ-UI-007",
+      "primaryTask": "T044"
+    },
+    {
+      "id": "REQ-UI-008",
+      "primaryTask": "T045"
+    },
+    {
+      "id": "REQ-UI-009",
+      "primaryTask": "T045"
+    },
+    {
+      "id": "REQ-VERIFY-008",
+      "primaryTask": "T038"
+    },
+    {
+      "id": "REQ-VERIFY-009",
+      "primaryTask": "T038"
+    },
+    {
+      "id": "REQ-VERIFY-010",
+      "primaryTask": "T039"
+    },
+    {
+      "id": "REQ-VERIFY-011",
+      "primaryTask": "T040"
+    },
+    {
+      "id": "REQ-VERIFY-012",
+      "primaryTask": "T041"
+    },
+    {
+      "id": "REQ-VERIFY-013",
+      "primaryTask": "T041"
+    },
+    {
+      "id": "REQ-API-009",
+      "primaryTask": "T022"
+    },
+    {
+      "id": "REQ-API-010",
+      "primaryTask": "T022"
+    },
+    {
+      "id": "REQ-COMP-005",
+      "primaryTask": "T030"
+    },
+    {
+      "id": "REQ-SEC-004",
+      "primaryTask": "T001"
+    },
+    {
+      "id": "REQ-SEC-005",
+      "primaryTask": "T029"
+    },
+    {
+      "id": "REQ-RSCH-005",
+      "primaryTask": "T001"
+    },
+    {
+      "id": "REQ-TEST-010",
+      "primaryTask": "T047"
+    },
+    {
+      "id": "REQ-TEST-011",
+      "primaryTask": "T049"
+    },
+    {
+      "id": "REQ-TEST-012",
+      "primaryTask": "T016"
+    },
+    {
+      "id": "REQ-TEST-013",
+      "primaryTask": "T045"
+    },
+    {
+      "id": "REQ-INGEST-007",
+      "primaryTask": "T019"
+    },
+    {
+      "id": "REQ-DATA-010",
+      "primaryTask": "T015"
+    },
+    {
+      "id": "REQ-INT-011",
+      "primaryTask": "T009"
+    },
+    {
+      "id": "REQ-INT-012",
+      "primaryTask": "T010"
+    },
+    {
+      "id": "REQ-COMP-006",
+      "primaryTask": "T030"
+    },
+    {
+      "id": "REQ-LOG-008",
+      "primaryTask": "T029"
+    },
+    {
+      "id": "REQ-VERIFY-014",
+      "primaryTask": "T040"
+    },
+    {
+      "id": "REQ-TEST-014",
+      "primaryTask": "T048"
+    },
+    {
+      "id": "REQ-OUT-018",
+      "primaryTask": "T034"
+    },
+    {
+      "id": "REQ-OUT-019",
+      "primaryTask": "T034"
+    },
+    {
+      "id": "REQ-OUT-020",
+      "primaryTask": "T034"
+    },
+    {
+      "id": "REQ-OUT-021",
+      "primaryTask": "T034"
+    },
+    {
+      "id": "REQ-OUT-022",
+      "primaryTask": "T034"
+    },
+    {
+      "id": "REQ-OUT-023",
+      "primaryTask": "T035"
+    },
+    {
+      "id": "REQ-OUT-024",
+      "primaryTask": "T035"
+    },
+    {
+      "id": "REQ-OUT-025",
+      "primaryTask": "T034"
+    },
+    {
+      "id": "REQ-ARCH-011",
+      "primaryTask": "T004"
+    },
+    {
+      "id": "REQ-ARCH-012",
+      "primaryTask": "T004"
+    },
+    {
+      "id": "REQ-ARCH-013",
+      "primaryTask": "T004"
+    },
+    {
+      "id": "REQ-ARCH-014",
+      "primaryTask": "T004"
+    },
+    {
+      "id": "REQ-ARCH-015",
+      "primaryTask": "T005"
+    },
+    {
+      "id": "REQ-ARCH-016",
+      "primaryTask": "T010"
+    },
+    {
+      "id": "REQ-ARCH-017",
+      "primaryTask": "T006"
+    },
+    {
+      "id": "REQ-IDX-001",
+      "primaryTask": "T011"
+    },
+    {
+      "id": "REQ-IDX-002",
+      "primaryTask": "T011"
+    },
+    {
+      "id": "REQ-IDX-003",
+      "primaryTask": "T011"
+    },
+    {
+      "id": "REQ-IDX-004",
+      "primaryTask": "T011"
+    },
+    {
+      "id": "REQ-IDX-005",
+      "primaryTask": "T011"
+    },
+    {
+      "id": "REQ-IDX-006",
+      "primaryTask": "T011"
+    },
+    {
+      "id": "REQ-IDX-007",
+      "primaryTask": "T011"
+    },
+    {
+      "id": "REQ-SEM-001",
+      "primaryTask": "T012"
+    },
+    {
+      "id": "REQ-SEM-002",
+      "primaryTask": "T012"
+    },
+    {
+      "id": "REQ-SEM-003",
+      "primaryTask": "T012"
+    },
+    {
+      "id": "REQ-SEM-004",
+      "primaryTask": "T012"
+    },
+    {
+      "id": "REQ-SEM-005",
+      "primaryTask": "T012"
+    },
+    {
+      "id": "REQ-SEM-006",
+      "primaryTask": "T012"
+    },
+    {
+      "id": "REQ-SEM-007",
+      "primaryTask": "T012"
+    },
+    {
+      "id": "REQ-HAR-001",
+      "primaryTask": "T002"
+    },
+    {
+      "id": "REQ-HAR-002",
+      "primaryTask": "T002"
+    },
+    {
+      "id": "REQ-HAR-003",
+      "primaryTask": "T013"
+    },
+    {
+      "id": "REQ-HAR-004",
+      "primaryTask": "T013"
+    },
+    {
+      "id": "REQ-HAR-005",
+      "primaryTask": "T002"
+    },
+    {
+      "id": "REQ-HAR-006",
+      "primaryTask": "T002"
+    },
+    {
+      "id": "REQ-INGEST-008",
+      "primaryTask": "T006"
+    },
+    {
+      "id": "REQ-INGEST-009",
+      "primaryTask": "T018"
+    },
+    {
+      "id": "REQ-INGEST-010",
+      "primaryTask": "T018"
+    },
+    {
+      "id": "REQ-DATA-011",
+      "primaryTask": "T007"
+    },
+    {
+      "id": "REQ-DATA-012",
+      "primaryTask": "T007"
+    },
+    {
+      "id": "REQ-COMP-007",
+      "primaryTask": "T006"
+    },
+    {
+      "id": "REQ-COMP-008",
+      "primaryTask": "T030"
+    },
+    {
+      "id": "REQ-UI-010",
+      "primaryTask": "T045"
+    },
+    {
+      "id": "REQ-UI-011",
+      "primaryTask": "T005"
+    },
+    {
+      "id": "REQ-UI-012",
+      "primaryTask": "T043"
+    },
+    {
+      "id": "REQ-UI-013",
+      "primaryTask": "T045"
+    },
+    {
+      "id": "REQ-TEST-015",
+      "primaryTask": "T050"
+    },
+    {
+      "id": "REQ-TEST-016",
+      "primaryTask": "T050"
+    },
+    {
+      "id": "REQ-TEST-017",
+      "primaryTask": "T051"
+    },
+    {
+      "id": "REQ-TEST-018",
+      "primaryTask": "T050"
+    },
+    {
+      "id": "REQ-TEST-019",
+      "primaryTask": "T048"
+    },
+    {
+      "id": "REQ-DATA-013",
+      "primaryTask": "T008"
+    },
+    {
+      "id": "REQ-OUT-026",
+      "primaryTask": "T037"
+    },
+    {
+      "id": "REQ-DATA-014",
+      "primaryTask": "T009"
+    },
+    {
+      "id": "REQ-TEST-020",
+      "primaryTask": "T008"
+    },
+    {
+      "id": "REQ-TEST-021",
+      "primaryTask": "T037"
+    },
+    {
+      "id": "REQ-TEST-022",
+      "primaryTask": "T009"
+    },
+    {
+      "id": "REQ-TEST-023",
+      "primaryTask": "T006"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T001",
+      "title": "Initialize production source scaffold and locked build baseline",
+      "primary": [
+        "REQ-ARCH-001",
+        "REQ-ARCH-002",
+        "REQ-ARCH-003",
+        "REQ-SEC-004",
+        "REQ-INT-009",
+        "REQ-RSCH-004",
+        "REQ-RSCH-005"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T002",
+      "title": "Materialize versioned self-describing Archive Contract",
+      "primary": [
+        "REQ-INT-001",
+        "REQ-INT-006",
+        "REQ-HAR-001",
+        "REQ-HAR-002",
+        "REQ-HAR-005",
+        "REQ-HAR-006"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T003",
+      "title": "Implement canonical identities and producer-neutral acceptance",
+      "primary": [
+        "REQ-ARCH-004",
+        "REQ-ARCH-005",
+        "REQ-ARCH-006",
+        "REQ-INT-003",
+        "REQ-INT-004"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T004",
+      "title": "Implement archive layout and generalized path planner",
+      "primary": [
+        "REQ-ARCH-011",
+        "REQ-ARCH-012",
+        "REQ-ARCH-013",
+        "REQ-ARCH-014",
+        "REQ-INT-005"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T005",
+      "title": "Implement true collision decision and Version N allocation",
+      "primary": [
+        "REQ-ARCH-015",
+        "REQ-UI-011"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T006",
+      "title": "Implement per-conversation transaction and promotion state machine",
+      "primary": [
+        "REQ-ARCH-009",
+        "REQ-ARCH-017",
+        "REQ-COMP-007",
+        "REQ-INGEST-008",
+        "REQ-TEST-023"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T007",
+      "title": "Implement revision, increment, repair, and rejection ledgers",
+      "primary": [
+        "REQ-DATA-011",
+        "REQ-DATA-012"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T008",
+      "title": "Implement three-accepted-Raw retention and delayed pruning",
+      "primary": [
+        "REQ-DATA-013",
+        "REQ-TEST-020"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T009",
+      "title": "Implement immutable attachment identity and physical byte store",
+      "primary": [
+        "REQ-DATA-014",
+        "REQ-INT-011",
+        "REQ-TEST-022"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T010",
+      "title": "Implement optional bounded-memory packaging and split volumes",
+      "primary": [
+        "REQ-ARCH-016",
+        "REQ-INT-008",
+        "REQ-INT-012"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T011",
+      "title": "Implement canonical SQLite Archive Index and rebuild path",
+      "primary": [
+        "REQ-IDX-001",
+        "REQ-IDX-002",
+        "REQ-IDX-003",
+        "REQ-IDX-004",
+        "REQ-IDX-005",
+        "REQ-IDX-006",
+        "REQ-IDX-007"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T012",
+      "title": "Implement revision-bound R0-R4 semantic work state",
+      "primary": [
+        "REQ-SEM-001",
+        "REQ-SEM-002",
+        "REQ-SEM-003",
+        "REQ-SEM-004",
+        "REQ-SEM-005",
+        "REQ-SEM-006",
+        "REQ-SEM-007"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T013",
+      "title": "Implement external-harness read/write interoperability",
+      "primary": [
+        "REQ-INT-002",
+        "REQ-HAR-003",
+        "REQ-HAR-004",
+        "REQ-TEST-008"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T014",
+      "title": "Implement supported archive scope and inventory model",
+      "primary": [
+        "REQ-DATA-001",
+        "REQ-DATA-002",
+        "REQ-DATA-003",
+        "REQ-DATA-004",
+        "REQ-DATA-005",
+        "REQ-DATA-006"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T015",
+      "title": "Implement typed normalized rich-content model",
+      "primary": [
+        "REQ-DATA-007",
+        "REQ-DATA-008",
+        "REQ-DATA-009",
+        "REQ-DATA-010",
+        "REQ-INGEST-005",
+        "REQ-INGEST-006"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T016",
+      "title": "Implement official OpenAI export ingestion",
+      "primary": [
+        "REQ-INGEST-001",
+        "REQ-TEST-012"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T017",
+      "title": "Implement source trust classification and manual/DOM recovery",
+      "primary": [
+        "REQ-INGEST-002",
+        "REQ-INGEST-003",
+        "REQ-REC-005"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T018",
+      "title": "Implement deterministic incremental comparison and anti-downgrade rules",
+      "primary": [
+        "REQ-ARCH-007",
+        "REQ-ARCH-008",
+        "REQ-INGEST-004",
+        "REQ-INGEST-009",
+        "REQ-INGEST-010"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T019",
+      "title": "Implement pagination progress and termination proofs",
+      "primary": [
+        "REQ-INGEST-007"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T020",
+      "title": "Implement durable HTTP-500 and problem registry",
+      "primary": [
+        "REQ-REC-001",
+        "REQ-REC-002",
+        "REQ-REC-003",
+        "REQ-REC-004"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T021",
+      "title": "Implement Full Export, Incremental Sync, Current Thread, and Recovery orchestration",
+      "primary": [
+        "REQ-PROD-001",
+        "REQ-PROD-002",
+        "REQ-PROD-003",
+        "REQ-PROD-004"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T022",
+      "title": "Implement manual Resume and prohibit scheduled/automatic remote restart",
+      "primary": [
+        "REQ-PROD-005",
+        "REQ-API-009",
+        "REQ-API-010"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T023",
+      "title": "Implement central request admission and conservative concurrency",
+      "primary": [
+        "REQ-API-001",
+        "REQ-API-002"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T024",
+      "title": "Implement jitter and phase-aware timeout controls",
+      "primary": [
+        "REQ-API-003",
+        "REQ-API-005"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T025",
+      "title": "Implement Retry-After, cooldown, retry budgets, and deferred 5xx work",
+      "primary": [
+        "REQ-API-004",
+        "REQ-API-006",
+        "REQ-API-007"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T026",
+      "title": "Enforce live-acquisition compliance and personal-account boundary",
+      "primary": [
+        "REQ-API-008",
+        "REQ-SEC-002",
+        "REQ-TEST-005"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T027",
+      "title": "Implement settings schema, persistence, migration, and runtime binding",
+      "primary": [
+        "REQ-SET-001",
+        "REQ-SET-002",
+        "REQ-TEST-007"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T028",
+      "title": "Implement forensic logging core and logger health",
+      "primary": [
+        "REQ-LOG-001",
+        "REQ-LOG-002",
+        "REQ-LOG-003",
+        "REQ-LOG-004",
+        "REQ-LOG-005",
+        "REQ-LOG-006",
+        "REQ-LOG-007"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T029",
+      "title": "Implement privacy redaction and sanitized troubleshooting/share diagnostics",
+      "primary": [
+        "REQ-LOG-008",
+        "REQ-SEC-001",
+        "REQ-SEC-003",
+        "REQ-SEC-005"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T030",
+      "title": "Implement multi-axis completion evaluator and durable execution report",
+      "primary": [
+        "REQ-COMP-001",
+        "REQ-COMP-002",
+        "REQ-COMP-003",
+        "REQ-COMP-004",
+        "REQ-COMP-005",
+        "REQ-COMP-006",
+        "REQ-COMP-008"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T031",
+      "title": "Implement raw/normalized output baseline, branch preservation, and artifact hashes",
+      "primary": [
+        "REQ-OUT-001",
+        "REQ-OUT-002",
+        "REQ-OUT-005",
+        "REQ-OUT-006",
+        "REQ-OUT-008"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T032",
+      "title": "Implement deterministic canonical Markdown renderer",
+      "primary": [
+        "REQ-OUT-003",
+        "REQ-OUT-010",
+        "REQ-OUT-011",
+        "REQ-OUT-013"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T033",
+      "title": "Implement direct structural DOCX renderer",
+      "primary": [
+        "REQ-OUT-004",
+        "REQ-OUT-014",
+        "REQ-OUT-015"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T034",
+      "title": "Implement shared human-readable active-path, numbering, Prompt Index, timestamps, and non-truncation semantics",
+      "primary": [
+        "REQ-OUT-007",
+        "REQ-OUT-009",
+        "REQ-OUT-018",
+        "REQ-OUT-019",
+        "REQ-OUT-020",
+        "REQ-OUT-021",
+        "REQ-OUT-022",
+        "REQ-OUT-025"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T035",
+      "title": "Implement Deep Research and Full Fidelity event serialization",
+      "primary": [
+        "REQ-OUT-023",
+        "REQ-OUT-024"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T036",
+      "title": "Implement optional Redacted Share Copy and Offline Reader generation",
+      "primary": [
+        "REQ-OUT-016",
+        "REQ-OUT-017"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T037",
+      "title": "Implement full downstream regeneration after accepted Raw change",
+      "primary": [
+        "REQ-OUT-026",
+        "REQ-TEST-021"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T038",
+      "title": "Implement independent core source/output verifier",
+      "primary": [
+        "REQ-ARCH-010",
+        "REQ-VERIFY-001",
+        "REQ-VERIFY-002",
+        "REQ-VERIFY-003",
+        "REQ-VERIFY-004",
+        "REQ-VERIFY-005",
+        "REQ-VERIFY-006",
+        "REQ-VERIFY-007",
+        "REQ-VERIFY-008",
+        "REQ-VERIFY-009"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T039",
+      "title": "Implement independent Markdown parser and fidelity verifier",
+      "primary": [
+        "REQ-OUT-012",
+        "REQ-VERIFY-010"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T040",
+      "title": "Implement independent DOCX package, semantic, and reader verifier",
+      "primary": [
+        "REQ-VERIFY-011",
+        "REQ-VERIFY-014"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T041",
+      "title": "Verify unsupported normalized types and optional derived outputs",
+      "primary": [
+        "REQ-VERIFY-012",
+        "REQ-VERIFY-013"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T042",
+      "title": "Implement compact launcher and foreground operational manager",
+      "primary": [
+        "REQ-UI-001",
+        "REQ-UI-002"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T043",
+      "title": "Implement live operational state and forensic-log projection",
+      "primary": [
+        "REQ-UI-003",
+        "REQ-UI-004",
+        "REQ-UI-012"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T044",
+      "title": "Implement scope selection, import, and source-completeness diagnostics UI",
+      "primary": [
+        "REQ-UI-005",
+        "REQ-UI-006",
+        "REQ-UI-007"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T045",
+      "title": "Implement reader/share/index/semantic visibility surfaces",
+      "primary": [
+        "REQ-UI-008",
+        "REQ-UI-009",
+        "REQ-UI-010",
+        "REQ-UI-013",
+        "REQ-INT-010",
+        "REQ-TEST-013"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T046",
+      "title": "Qualify accessibility and responsive viewport behavior",
+      "primary": [
+        "REQ-TEST-004"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T047",
+      "title": "Build Suite A model/property/fuzz/mutation/crash regression harness",
+      "primary": [
+        "REQ-TEST-001",
+        "REQ-TEST-003",
+        "REQ-TEST-006",
+        "REQ-TEST-010"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T048",
+      "title": "Build Suite B browser x userscript-manager qualification matrix",
+      "primary": [
+        "REQ-TEST-002",
+        "REQ-TEST-014",
+        "REQ-TEST-019"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T049",
+      "title": "Produce release evidence and cross-reader output qualification",
+      "primary": [
+        "REQ-TEST-009",
+        "REQ-TEST-011"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T050",
+      "title": "Run recursive visual output QA with adversarial large fixtures",
+      "primary": [
+        "REQ-TEST-015",
+        "REQ-TEST-016",
+        "REQ-TEST-018"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T051",
+      "title": "Create isolated representative corpus fixture intake",
+      "primary": [
+        "REQ-TEST-017"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T052",
+      "title": "Implement cross-tab/process lock, lease, and base-hash CAS",
+      "primary": [
+        "REQ-INT-007"
+      ],
+      "secondary": [
+        "REQ-ARCH-009",
+        "REQ-COMP-007"
+      ]
+    },
+    {
+      "id": "T053",
+      "title": "Operationalize governed research intake and provenance",
+      "primary": [
+        "REQ-RSCH-001",
+        "REQ-RSCH-002",
+        "REQ-RSCH-003"
+      ],
+      "secondary": []
+    },
+    {
+      "id": "T054",
+      "title": "Enforce dependency-change revalidation gate",
+      "primary": [],
+      "secondary": [
+        "REQ-INT-009",
+        "REQ-SEC-004",
+        "REQ-TEST-009"
+      ]
+    },
+    {
+      "id": "T055",
+      "title": "Run implementation convergence and requirement-closure gate",
+      "primary": [],
+      "secondary": [
+        "REQ-ARCH-003",
+        "REQ-COMP-003",
+        "REQ-TEST-009"
+      ]
+    },
+    {
+      "id": "T056",
+      "title": "Implement capability-gated local filesystem adapter and safe replace primitives",
+      "primary": [],
+      "secondary": [
+        "REQ-ARCH-002",
+        "REQ-ARCH-009",
+        "REQ-COMP-007",
+        "REQ-INT-007"
+      ]
+    },
+    {
+      "id": "T057",
+      "title": "Implement bounded off-main-thread processing worker layer",
+      "primary": [],
+      "secondary": [
+        "REQ-API-002",
+        "REQ-UI-002",
+        "REQ-TEST-004",
+        "REQ-RSCH-004"
+      ]
+    }
+  ],
+  "mandatoryConvergencePrerequisites": [
+    "T010",
+    "T013",
+    "T020",
+    "T030",
+    "T037",
+    "T041",
+    "T046",
+    "T048",
+    "T049",
+    "T050",
+    "T051",
+    "T052",
+    "T053",
+    "T054",
+    "T056",
+    "T057"
+  ],
+  "expectedAcceptedBeforeT055": 56,
+  "finalTask": "T055"
+}

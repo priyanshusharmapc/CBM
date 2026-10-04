@@ -15,7 +15,7 @@
     "test": "vitest run tests/unit tests/contract",
     "test:unit": "vitest run tests/unit",
     "verify:scaffold": "node scripts/verify-scaffold.mjs",
-    "ci": "npm run typecheck && npm test && npm run test:suite-a && npm run test:visual:t050 && npm run build && npm run test:browser:qualification && npm run test:suite-b:t048 && npm run test:cross-reader:t049 && npm run test:revalidation:t054 && npm run test:revalidation:release:t054 && npm run evidence:release:t049 && npm run verify:release:t049 && npm run verify:scaffold",
+    "ci": "npm run typecheck && npm test && npm run test:suite-a && npm run test:visual:t050 && npm run build && npm run test:browser:qualification && npm run test:suite-b:t048 && npm run test:cross-reader:t049 && npm run test:revalidation:t054 && npm run test:revalidation:release:t054 && npm run evidence:release:t049 && npm run verify:release:t049 && npm run verify:scaffold && npm run convergence:t055 && npm run verify:convergence:t055",
     "package:userscript": "npm run build",
     "test:contract": "vitest run tests/contract",
     "test:browser:t046": "playwright test tests/browser/t046-accessibility-responsive.spec.ts",
@@ -30,7 +30,9 @@
     "test:cross-reader:t049": "node scripts/t049-cross-reader.mjs",
     "test:revalidation:release:t054": "node scripts/qualification-revalidation.mjs --claim release --fresh-gate T046 --fresh-gate T047 --fresh-gate T048 --fresh-gate T050 --out test-results/revalidation/t054-release-status.json",
     "evidence:release:t049": "node scripts/t049-release-evidence.mjs",
-    "verify:release:t049": "vitest run tests/release/t049-release-evidence.test.ts"
+    "verify:release:t049": "vitest run tests/release/t049-release-evidence.test.ts",
+    "convergence:t055": "node scripts/t055-convergence.mjs",
+    "verify:convergence:t055": "vitest run tests/release/t055-convergence.test.ts"
   },
   "packageManager": "npm@11.19.0",
   "devDependencies": {

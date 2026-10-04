@@ -200,6 +200,7 @@ const testFiles = [
   ...(await listFiles("tests/suite-a")),
   ...(await listFiles("tests/visual")),
   ...(await listFiles("tests/browser")),
+  ...(await listFiles("tests/release")),
 ].filter((item) =>
   /\.(test|spec)\.ts$/.test(item),
 );
