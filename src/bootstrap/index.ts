@@ -3,6 +3,9 @@ import {
   IMPLEMENTATION_STAGE,
   LIVE_ACQUISITION_ENABLED,
 } from "../shared/constants.js";
+import {
+  installOperationalManager,
+} from "../ui/operational-manager.js";
 
 declare const __CHATGPT_BACKUP_MANAGER_VERSION__: string;
 
@@ -29,3 +32,28 @@ export function getScaffoldState(): Readonly<ScaffoldState> {
 }
 
 void getScaffoldState();
+
+function installBrowserUi(): void {
+  if (
+    typeof document === "undefined" ||
+    typeof window === "undefined"
+  ) {
+    return;
+  }
+
+  const mount = (): void => {
+    if (document.body !== null) {
+      installOperationalManager(document, window);
+    }
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", mount, {
+      once: true,
+    });
+  } else {
+    mount();
+  }
+}
+
+installBrowserUi();

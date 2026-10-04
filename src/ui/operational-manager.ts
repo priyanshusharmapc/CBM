@@ -1,0 +1,528 @@
+export const OPERATIONAL_MANAGER_UI_VERSION = "t042-1" as const;
+
+export const CHATGPT_LAUNCHER_CONTROL_SELECTORS = Object.freeze([
+  '[data-testid="sidebar-profile-section"]',
+  '[data-testid*="sidebar"][data-testid*="profile"]',
+  'nav button[aria-label*="profile" i]',
+  'nav button[aria-label*="account" i]',
+  'nav a[href*="/settings"]',
+] as const);
+
+export const CHATGPT_SIDEBAR_SELECTORS = Object.freeze([
+  '[data-testid="sidebar"]',
+  'nav[aria-label*="chat" i]',
+  'aside nav',
+  'aside',
+  'nav',
+] as const);
+
+export interface SemanticDomQueryPort {
+  querySelector(selector: string): Element | null;
+}
+
+export interface LauncherPlacement {
+  readonly kind:
+    | "before-control"
+    | "append-sidebar"
+    | "fixed-fallback";
+  readonly selector: string | null;
+  readonly target: Element | null;
+}
+
+export interface ViewportSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface RectLike {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface OperationalViewport {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly preservesSidebar: boolean;
+}
+
+export interface OperationalManagerController {
+  readonly version: typeof OPERATIONAL_MANAGER_UI_VERSION;
+  readonly host: HTMLElement;
+  readonly launcher: HTMLButtonElement;
+  readonly panel: HTMLElement;
+  readonly isOpen: () => boolean;
+  open(): void;
+  close(): void;
+  refreshPlacement(): void;
+  destroy(): void;
+}
+
+const HOST_ID = "chatgpt-backup-manager-ui";
+const MIN_VISIBLE_SIDEBAR_WIDTH = 36;
+const MAX_SIDEBAR_FRACTION = 0.6;
+const CONTROLLERS = new WeakMap<
+  HTMLElement,
+  OperationalManagerController
+>();
+
+function finiteNonNegative(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+export function resolveLauncherPlacement(
+  query: SemanticDomQueryPort,
+): LauncherPlacement {
+  for (const selector of CHATGPT_LAUNCHER_CONTROL_SELECTORS) {
+    const target = query.querySelector(selector);
+    if (target !== null) {
+      return Object.freeze({
+        kind: "before-control" as const,
+        selector,
+        target,
+      });
+    }
+  }
+
+  for (const selector of CHATGPT_SIDEBAR_SELECTORS) {
+    const target = query.querySelector(selector);
+    if (target !== null) {
+      return Object.freeze({
+        kind: "append-sidebar" as const,
+        selector,
+        target,
+      });
+    }
+  }
+
+  return Object.freeze({
+    kind: "fixed-fallback" as const,
+    selector: null,
+    target: null,
+  });
+}
+
+export function computeOperationalViewport(
+  viewport: ViewportSize,
+  sidebar: RectLike | null,
+): OperationalViewport {
+  const width = finiteNonNegative(viewport.width);
+  const height = finiteNonNegative(viewport.height);
+
+  if (
+    sidebar === null ||
+    width === 0 ||
+    height === 0
+  ) {
+    return Object.freeze({
+      left: 0,
+      top: 0,
+      width,
+      height,
+      preservesSidebar: false,
+    });
+  }
+
+  const sidebarWidth = finiteNonNegative(sidebar.width);
+  const sidebarRight = Math.min(
+    width,
+    Math.max(0, sidebar.right),
+  );
+  const visuallyAnchoredLeft =
+    sidebar.left <= 1 &&
+    sidebarRight > MIN_VISIBLE_SIDEBAR_WIDTH &&
+    sidebarWidth <= width * MAX_SIDEBAR_FRACTION;
+
+  if (!visuallyAnchoredLeft) {
+    return Object.freeze({
+      left: 0,
+      top: 0,
+      width,
+      height,
+      preservesSidebar: false,
+    });
+  }
+
+  return Object.freeze({
+    left: sidebarRight,
+    top: 0,
+    width: Math.max(0, width - sidebarRight),
+    height,
+    preservesSidebar: true,
+  });
+}
+
+function isVisibleSidebarRect(
+  rect: DOMRect,
+  viewportWidth: number,
+): boolean {
+  return (
+    rect.width >= MIN_VISIBLE_SIDEBAR_WIDTH &&
+    rect.height > 0 &&
+    rect.right > 0 &&
+    rect.left <= 1 &&
+    rect.width <= viewportWidth * MAX_SIDEBAR_FRACTION
+  );
+}
+
+function resolveVisibleSidebar(
+  documentValue: Document,
+  viewportWidth: number,
+): Element | null {
+  for (const selector of CHATGPT_SIDEBAR_SELECTORS) {
+    const element = documentValue.querySelector(selector);
+    if (element === null) {
+      continue;
+    }
+    const rect = element.getBoundingClientRect();
+    if (isVisibleSidebarRect(rect, viewportWidth)) {
+      return element;
+    }
+  }
+  return null;
+}
+
+function managerMarkup(): string {
+  return [
+    '<style>',
+    ':host { all: initial; }',
+    '* { box-sizing: border-box; }',
+    '.launcher {',
+    '  align-items: center;',
+    '  appearance: none;',
+    '  background: transparent;',
+    '  border: 0;',
+    '  border-radius: 8px;',
+    '  color: inherit;',
+    '  cursor: pointer;',
+    '  display: inline-flex;',
+    '  height: 32px;',
+    '  justify-content: center;',
+    '  margin: 4px 8px;',
+    '  padding: 0;',
+    '  width: 32px;',
+    '}',
+    '.launcher:hover, .launcher:focus-visible {',
+    '  background: color-mix(in srgb, currentColor 10%, transparent);',
+    '  outline: none;',
+    '}',
+    '.launcher:focus-visible {',
+    '  box-shadow: 0 0 0 2px currentColor;',
+    '}',
+    '.launcher svg { width: 18px; height: 18px; }',
+    '.launcher--fallback {',
+    '  background: Canvas;',
+    '  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);',
+    '  bottom: 16px;',
+    '  color: CanvasText;',
+    '  left: 16px;',
+    '  margin: 0;',
+    '  position: fixed;',
+    '  z-index: 2147483001;',
+    '}',
+    '.manager {',
+    '  background: Canvas;',
+    '  color: CanvasText;',
+    '  display: grid;',
+    '  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;',
+    '  grid-template-rows: auto minmax(0, 1fr);',
+    '  overflow: hidden;',
+    '  position: fixed;',
+    '  z-index: 2147483000;',
+    '}',
+    '.manager[hidden] { display: none; }',
+    '.header {',
+    '  align-items: center;',
+    '  border-bottom: 1px solid color-mix(in srgb, CanvasText 16%, transparent);',
+    '  display: flex;',
+    '  flex-wrap: wrap;',
+    '  gap: 10px;',
+    '  min-height: 58px;',
+    '  padding: 10px 14px;',
+    '}',
+    '.title { flex: 1 1 220px; min-width: 0; }',
+    '.title strong { display: block; font-size: 15px; line-height: 1.2; }',
+    '.title span { display: block; font-size: 12px; opacity: .72; margin-top: 3px; }',
+    '.controls { display: flex; flex: 0 0 auto; gap: 8px; flex-wrap: wrap; }',
+    '.control {',
+    '  appearance: none;',
+    '  background: Canvas;',
+    '  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);',
+    '  border-radius: 8px;',
+    '  color: CanvasText;',
+    '  cursor: pointer;',
+    '  min-height: 34px;',
+    '  padding: 6px 10px;',
+    '}',
+    '.body {',
+    '  display: grid;',
+    '  gap: 12px;',
+    '  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));',
+    '  min-height: 0;',
+    '  overflow: auto;',
+    '  padding: 14px;',
+    '}',
+    '.card {',
+    '  align-self: start;',
+    '  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);',
+    '  border-radius: 10px;',
+    '  min-width: 0;',
+    '  padding: 12px;',
+    '}',
+    '.card h2 { font-size: 13px; margin: 0 0 8px; }',
+    '.card p { font-size: 12px; line-height: 1.45; margin: 0; opacity: .78; }',
+    '.modes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }',
+    '.mode {',
+    '  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);',
+    '  border-radius: 999px;',
+    '  font-size: 11px;',
+    '  padding: 4px 8px;',
+    '}',
+    '@media (prefers-reduced-motion: reduce) {',
+    '  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }',
+    '}',
+    '</style>',
+    '<button class="launcher" type="button" aria-label="Open ChatGPT Backup Manager" aria-haspopup="dialog" aria-expanded="false" title="ChatGPT Backup Manager">',
+    '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">',
+    '<path fill="currentColor" d="M5 3h11a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 4h10V5H6v2Zm0 4h10V9H6v2Zm0 4h7v-2H6v2Zm0 4h10v-2H6v2Z"/>',
+    '</svg>',
+    '</button>',
+    '<section class="manager" role="dialog" aria-modal="false" aria-label="ChatGPT Backup Manager operational control panel" hidden>',
+    '<header class="header">',
+    '<div class="title">',
+    '<strong>ChatGPT Backup Manager</strong>',
+    '<span>Local-first control panel · live automated acquisition disabled</span>',
+    '</div>',
+    '<div class="controls">',
+    '<button class="control close" type="button">Close</button>',
+    '</div>',
+    '</header>',
+    '<main class="body">',
+    '<section class="card" aria-label="Workflow modes">',
+    '<h2>Workflow modes</h2>',
+    '<p>The shell exposes the four canonical T021 modes without creating a second archive authority.</p>',
+    '<div class="modes" aria-label="Available workflow modes">',
+    '<span class="mode">Full Export</span>',
+    '<span class="mode">Incremental Sync</span>',
+    '<span class="mode">Current Thread</span>',
+    '<span class="mode">Recovery</span>',
+    '</div>',
+    '</section>',
+    '<section class="card" aria-label="Operational state placeholder">',
+    '<h2>Operational state</h2>',
+    '<p>Detailed live state and forensic-log projection is owned by T043. This shell intentionally does not fabricate runtime state.</p>',
+    '</section>',
+    '<section class="card" aria-label="Selection placeholder">',
+    '<h2>Selection and import</h2>',
+    '<p>Scope selection and source-completeness diagnostics are owned by T044.</p>',
+    '</section>',
+    '<section class="card" aria-label="Archive visibility placeholder">',
+    '<h2>Archive visibility</h2>',
+    '<p>Reader, share-copy, index, semantic and durable-report surfaces are owned by T045.</p>',
+    '</section>',
+    '</main>',
+    '</section>',
+  ].join("");
+}
+
+function rectLike(rect: DOMRect): RectLike {
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+export function installOperationalManager(
+  documentValue: Document,
+  windowValue: Window,
+): OperationalManagerController {
+  const existing = documentValue.getElementById(HOST_ID);
+  if (existing instanceof HTMLElement) {
+    const controller = CONTROLLERS.get(existing);
+    if (controller !== undefined) {
+      return controller;
+    }
+    existing.remove();
+  }
+
+  const host = documentValue.createElement("div");
+  host.id = HOST_ID;
+  host.dataset.cbmVersion = OPERATIONAL_MANAGER_UI_VERSION;
+  host.style.display = "contents";
+
+  const shadow = host.attachShadow({ mode: "open" });
+  shadow.innerHTML = managerMarkup();
+
+  const queriedLauncher =
+    shadow.querySelector<HTMLButtonElement>(".launcher");
+  const queriedPanel =
+    shadow.querySelector<HTMLElement>(".manager");
+  const queriedCloseButton =
+    shadow.querySelector<HTMLButtonElement>(".close");
+  if (
+    queriedLauncher === null ||
+    queriedPanel === null ||
+    queriedCloseButton === null
+  ) {
+    throw new Error("T042 operational manager template is incomplete");
+  }
+  const launcher = queriedLauncher;
+  const panel = queriedPanel;
+  const closeButton = queriedCloseButton;
+
+  let placement: LauncherPlacement = Object.freeze({
+    kind: "fixed-fallback",
+    selector: null,
+    target: null,
+  });
+  let destroyed = false;
+  let open = false;
+
+  function updatePanelViewport(): void {
+    if (destroyed) {
+      return;
+    }
+    const sidebar = resolveVisibleSidebar(
+      documentValue,
+      windowValue.innerWidth,
+    );
+    const layout = computeOperationalViewport(
+      {
+        width: windowValue.innerWidth,
+        height: windowValue.innerHeight,
+      },
+      sidebar === null
+        ? null
+        : rectLike(sidebar.getBoundingClientRect()),
+    );
+    panel.style.left = `${String(layout.left)}px`;
+    panel.style.top = `${String(layout.top)}px`;
+    panel.style.width = `${String(layout.width)}px`;
+    panel.style.height = `${String(layout.height)}px`;
+    panel.dataset.preservesSidebar = String(layout.preservesSidebar);
+  }
+
+  function applyPlacement(): void {
+    if (destroyed) {
+      return;
+    }
+    const next = resolveLauncherPlacement(documentValue);
+    placement = next;
+
+    launcher.classList.toggle(
+      "launcher--fallback",
+      next.kind === "fixed-fallback",
+    );
+
+    if (next.kind === "before-control" && next.target !== null) {
+      const parent = next.target.parentElement;
+      if (parent !== null) {
+        parent.insertBefore(host, next.target);
+      } else {
+        documentValue.body.append(host);
+      }
+    } else if (
+      next.kind === "append-sidebar" &&
+      next.target !== null
+    ) {
+      next.target.append(host);
+    } else if (host.parentElement !== documentValue.body) {
+      documentValue.body.append(host);
+    }
+    host.dataset.cbmPlacement = placement.kind;
+    host.dataset.cbmAnchorSelector = placement.selector ?? "";
+    updatePanelViewport();
+  }
+
+  function openManager(): void {
+    if (destroyed || open) {
+      return;
+    }
+    open = true;
+    panel.hidden = false;
+    launcher.setAttribute("aria-expanded", "true");
+    updatePanelViewport();
+    closeButton.focus({ preventScroll: true });
+  }
+
+  function closeManager(): void {
+    if (destroyed || !open) {
+      return;
+    }
+    open = false;
+    panel.hidden = true;
+    launcher.setAttribute("aria-expanded", "false");
+    launcher.focus({ preventScroll: true });
+  }
+
+  launcher.addEventListener("click", openManager);
+  closeButton.addEventListener("click", closeManager);
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (open && event.key === "Escape") {
+      event.preventDefault();
+      closeManager();
+    }
+  };
+  const onResize = (): void => {
+    updatePanelViewport();
+  };
+
+  documentValue.addEventListener("keydown", onKeyDown);
+  windowValue.addEventListener("resize", onResize, { passive: true });
+
+  let mutationQueued = false;
+  const observer = new MutationObserver(() => {
+    if (destroyed || mutationQueued) {
+      return;
+    }
+    mutationQueued = true;
+    queueMicrotask(() => {
+      mutationQueued = false;
+      if (!destroyed) {
+        applyPlacement();
+      }
+    });
+  });
+  observer.observe(documentValue.documentElement, {
+    childList: true,
+    subtree: true,
+  });
+
+  const controller: OperationalManagerController = Object.freeze({
+    version: OPERATIONAL_MANAGER_UI_VERSION,
+    host,
+    launcher,
+    panel,
+    isOpen: () => open,
+    open: openManager,
+    close: closeManager,
+    refreshPlacement: applyPlacement,
+    destroy(): void {
+      if (destroyed) {
+        return;
+      }
+      destroyed = true;
+      observer.disconnect();
+      documentValue.removeEventListener("keydown", onKeyDown);
+      windowValue.removeEventListener("resize", onResize);
+      launcher.removeEventListener("click", openManager);
+      closeButton.removeEventListener("click", closeManager);
+      CONTROLLERS.delete(host);
+      host.remove();
+    },
+  });
+
+  CONTROLLERS.set(host, controller);
+  applyPlacement();
+  return controller;
+}
