@@ -36,3 +36,8 @@ This report contains the exact current fingerprint, changed-component list, requ
 The unit suite mutates dependency version, lock integrity and runtime-asset hash independently. Each change invalidates old evidence. Supplying only some required gates remains stale; supplying the complete applicable set returns the claim to FRESH.
 
 The gate is local-only and performs no network access.
+
+
+## Post-convergence policy hardening
+
+PR #121 closes two evidence-freshness gaps. The qualification fingerprint now includes a deterministic `policyDigest` over the policy schema/ID, support gates, release gates, critical dependency set, and critical asset set. Therefore policy-semantic changes invalidate prior evidence even if `policyId` is unchanged. The critical-asset set is also expanded to include transaction/promotion, mutation coordination, filesystem replacement, scheduler/retry, settings persistence/runtime, forensic logging, privacy redaction, operational/selection UI, and local-worker authority modules. Changes to these modules now require fresh qualification evidence under the existing T054 rules.

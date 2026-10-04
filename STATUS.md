@@ -1057,3 +1057,15 @@ Post-checkpoint hardening PR #103 merged at `16b382738585e7a3b536bbe6bd2baeb8599
 - supported browser/userscript-manager pair: Chromium + Violentmonkey 2.49.0 only;
 - Google Docs cross-reader compatibility: NOT EXECUTED / NOT CLAIMED;
 - stable requirement changes: 0.
+
+
+## Post-convergence hardening
+
+- hardening PR: #121;
+- source merge: `e62514ea30999413e4c5c91d3720ad381f6df9e1`;
+- exact-main push CI `37244257283`: SUCCESS;
+- eight confirmed defects/hardening gaps repaired across writer coordination, import UI error containment, settings migration durability, T054 evidence freshness, search focus, and date-state validation;
+- additional scheduler and local-worker disposal probes passed without production changes;
+- final PR head CI `37244094459` passed 67 unit/contract files / 404 tests, 13/13 Suite A, 3/3 semantic visual, 17/17 Chromium rendered cases, real-manager Suite B, LibreOffice cross-reader, T054 support + release FRESH, T049 release verification, scaffold/no-network, and T055 convergence;
+- task state remains 57/57; stable requirement state remains 197/197;
+- see `docs/POST_CONVERGENCE_HARDENING_AUDIT.md` for preserved failed runs and defect details.

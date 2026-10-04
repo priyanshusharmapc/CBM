@@ -112,3 +112,8 @@ T049 adds exact-source release evidence, dependency/license inventory, a release
 
 
 T055 makes the final convergence gate executable: 197 unique requirements, 57 tasks, 197/197 exactly-one primary owners, all mandatory prerequisites, no recorded P0/P1 blocker, exact candidate release evidence, release-fresh dependency state, explicit support/limitation matrix, compliance boundaries, dependency evidence, and final report hash. Failed CI `37237900468` is retained; it exposed the missing release-test inventory and was repaired without weakening the gate.
+
+
+## Post-convergence adversarial hardening
+
+PR #121 extends the regression baseline with failure injection for archive writer leases, settings persistence/migration, import UI error containment, selection search/date interactions, request-scheduler disposal, local-worker disposal, and T054 policy/critical-asset drift. The corrected PR head CI `37244094459` passed 67 unit/contract files / 404 tests, Suite A 13/13, semantic visual 3/3, rendered Chromium 17/17, real-manager Suite B, LibreOffice cross-reader, T054 support+release FRESH, T049 release verification, scaffold/no-network, and T055 convergence. Failed runs remain part of the evidence trail. See `POST_CONVERGENCE_HARDENING_AUDIT.md`.

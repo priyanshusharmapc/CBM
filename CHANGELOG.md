@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-05 Post-convergence hardening
+
+- Ran an adversarial post-T055 unit/integration/browser/release hardening campaign.
+- Fixed same-owner cross-run lease overlap and serialized heartbeat/release ordering.
+- Contained import-assessment failures in the UI and suppressed stale async results.
+- Made settings migration durable-before-visible.
+- Expanded T054 to fingerprint policy semantics plus archive-critical runtime authority modules.
+- Preserved search keyboard focus across rerenders and contained invalid date-range candidates without corrupting state.
+- Added scheduler and local-worker disposal lifecycle regressions.
+- Preserved failed CI runs 37242910038, 37243205458, 37243593411, 37243774893, and 37243885450.
+- Corrected PR head CI 37244094459 passed the complete release/convergence chain.
+- Product baseline remains 57/57 tasks and 197/197 requirements; public release remains separately governed.
+
+
 ## 2026-10-04 T055 final convergence
 
 - Added an executable final convergence fixpoint over the canonical 197-requirement / 57-task graph, with 197/197 exactly-one primary owners and pinned Drive governance revisions.
