@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 37/57 tasks are accepted-complete. T033, T038, T040, and T030 are merged but REOPENED by the 2026-10-04 integrity audit. T037 and T041-T055 are not accepted-complete.** |
+| Implement | **In progress. 41/57 tasks are accepted-complete. The T033/T038/T040/T030 integrity repairs are merged and revalidated. T037 and T041-T055 are not yet complete.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -40,7 +40,7 @@ Checklist closure:
 
 This GitHub repository is now designated as the **canonical implementation repository**.
 
-Live implementation reached the T040 checkpoint at `d900fe5d615d3fd346761ebe9489a14a24a240c5`. The 2026-10-04 integrity audit verified the Grok T031-T040 CI history, then reopened T033, T038, T040, and T030 for demonstrated correctness defects. See `docs/T040_RECONCILIATION_AUDIT.md`.
+The 2026-10-04 post-T040 integrity audit reopened T033, T038, T040, and T030. All four have now been repaired in PRs #80-#83 and revalidated. The combined repaired implementation checkpoint before this documentation reconciliation is `120aa2c47f360f24cb9af273f08de893888d21bf`. See `docs/T040_RECONCILIATION_AUDIT.md`.
 
 T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added the self-describing Archive System contract generator. T003 added canonical identities. T004 added archive path planning. T005 added safe collision resolution. T056 added the capability-gated filesystem adapter and verified safe-replace/recovery evidence. T011 added the canonical SQLite Archive Index and rebuild path. T006 added guarded per-conversation transaction promotion and recovery. T007 adds distinct sync/revision/increment/repair/rejection accounting plus reconstructable accepted and rejected candidate evidence. The current bundle remains free of provider acquisition and network behavior.
 
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Repair the reopened correctness chain in dependency order: T033 Unicode/concurrency safety -> T038 independent Unicode/fidelity verification -> T040 complete ordinary-prose DOCX fidelity -> T030 mandatory T039/T040 completion gating. Then rerun the full regression baseline before restoring those tasks to accepted-complete. T052 and T053 remain independently dependency-ready. Live automated/programmatic acquisition remains disabled.
+Begin T037 full downstream regeneration from accepted Raw. T041, T042, T047, T052, and T053 are also dependency-ready after the repaired verifier/completion chain. Continue dependency-ordered implementation toward T055. Live automated/programmatic acquisition remains disabled.
 
 
 
@@ -133,7 +133,7 @@ Repair the reopened correctness chain in dependency order: T033 Unicode/concurre
 - a supplied failure blocks clean completion;
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37200198995`, verify job `111430184682`, passed strict typecheck, 56 test files, 350 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
-- T040 was merged, but is **REOPENED** by the 2026-10-04 integrity audit; see `docs/T040_RECONCILIATION_AUDIT.md`;
+- T040 repair COMPLETE: PR #82, merged `709b9f2234d9272026be5fa7938de38c92724520`, CI `37205056543` success; ordinary assistant prose now receives independent Mammoth and docx-preview coverage;
 - T037 is now unblocked because T038, T039, and T040 are complete, but it was not started;
 - T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
@@ -178,7 +178,7 @@ Repair the reopened correctness chain in dependency order: T033 Unicode/concurre
 - merged main: `a8a9fcdd38378927bf6d4201033832f6afa75751`;
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37198227361`, verify job `111424391925`, passed strict typecheck, 54 test files, 335 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
-- T030 was merged, but is **REOPENED** by the 2026-10-04 integrity audit; see `docs/T040_RECONCILIATION_AUDIT.md`;
+- T030 repair COMPLETE: PR #83, merged `120aa2c47f360f24cb9af273f08de893888d21bf`, corrected CI `37205309726` success; missing/incomplete T039 or T040 evidence now blocks clean-complete as incomplete verification;
 - T030 did not implement T039 or T040;
 - T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
@@ -202,7 +202,7 @@ Repair the reopened correctness chain in dependency order: T033 Unicode/concurre
 - merged main: `ccab4cfc953738f5b51abc8bd37032a35e72b873`;
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37197453320`, verify job `111422142100`, passed strict typecheck, 53 test files, 328 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
-- T038 was merged, but is **REOPENED** by the 2026-10-04 integrity audit; see `docs/T040_RECONCILIATION_AUDIT.md`;
+- T038 repair COMPLETE: PR #81, merged `045dc4c3566953ddf50181ff292d9e2ca409176d`, CI `37204943159` success; supplementary-Unicode corruption is independently detected;
 - T038 did not implement T039 or T040;
 - T038 did not implement T030;
 - T037 and T041 are not complete;
@@ -286,7 +286,7 @@ Repair the reopened correctness chain in dependency order: T033 Unicode/concurre
 - merged main: `c7f58120d07ba6ce2a7baaed10ac257df1b20859`;
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37194410312`, verify job `111413166319`, passed strict typecheck, 49 test files, 309 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
-- T033 was merged, but is **REOPENED** by the 2026-10-04 integrity audit; see `docs/T040_RECONCILIATION_AUDIT.md`;
+- T033 repair COMPLETE: PR #80, merged `ee4353c339093a8cb20361e3888ee5d3a6c4dab8`, corrected CI `37204847039` success; valid supplementary Unicode is preserved and deterministic global shims no longer span an async await;
 - T033 did not complete T034, T038, or T040;
 - live automated/programmatic acquisition remains disabled.
 

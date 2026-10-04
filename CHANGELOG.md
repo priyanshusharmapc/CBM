@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-04 integrity repair closure
+
+- T033 repair PR #80 preserves valid supplementary Unicode and bounds deterministic Date/Math.random mutation to synchronous DOCX construction. Corrected CI `37204847039` passed; merge `ee4353c339093a8cb20361e3888ee5d3a6c4dab8`.
+- T038 repair PR #81 independently detects supplementary-Unicode DOCX corruption even when producer hashes are refreshed. CI `37204943159` passed; merge `045dc4c3566953ddf50181ff292d9e2ca409176d`.
+- T040 repair PR #82 verifies ordinary message prose through independent Mammoth and docx-preview paths. CI `37205056543` passed; merge `709b9f2234d9272026be5fa7938de38c92724520`.
+- T030 repair PR #83 makes missing/incomplete T039/T040 evidence block clean-complete as incomplete verification. Corrected CI `37205309726` passed 56 test files / 353 tests; merge `120aa2c47f360f24cb9af273f08de893888d21bf`.
+- Restored accepted-complete state to 41/57. Stable requirements changed: 0. Live automated/programmatic acquisition remains disabled.
+
+
 ## 2026-10-04 integrity reconciliation
 
 - Independently verified the recorded T031-T040 GitHub Actions success runs and exact PR heads.

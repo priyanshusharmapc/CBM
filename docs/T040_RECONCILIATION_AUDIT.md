@@ -112,3 +112,14 @@ The preferred correctness path is T033 repair -> T038 repair -> T040 repair -> T
 ## Completion rule
 
 Do not restore T033, T038, T040, or T030 to accepted-complete merely because the original PR CI was green. Each repair must add regression fixtures for the demonstrated failure mode and pass the full existing baseline.
+
+## Repair closure - 2026-10-04
+
+All five confirmed audit findings are repaired and regression-covered.
+
+- **A-001 / A-004, T033:** PR #80. Valid XML 1.0 supplementary Unicode is preserved through U+10FFFF, surrogate code points remain excluded, and deterministic Date/Math.random shims are restored before asynchronous ZIP settlement. Initial CI run `37204774859` failed because an audit-added test fixture accidentally changed display-math source; that failed run remains preserved. Corrected CI `37204847039` passed. Merge: `ee4353c339093a8cb20361e3888ee5d3a6c4dab8`.
+- **A-002, T038:** PR #81. Independent DOCX expected-text handling now uses XML 1.0-valid scalar ranges. A mutation test corrupts supplementary Unicode while refreshing producer hashes and T038 rejects it. CI `37204943159` passed. Merge: `045dc4c3566953ddf50181ff292d9e2ca409176d`.
+- **A-003, T040:** PR #82. Independent Mammoth and docx-preview paths now verify ordinary message prose, including assistant text and supplementary Unicode. The new corruption fixture fails both semantic and reader-content checks. CI `37205056543` passed. Merge: `709b9f2234d9272026be5fa7938de38c92724520`.
+- **A-005, T030:** PR #83. Missing or partial T039/T040 evidence is now an explicit incomplete verification state that blocks clean-complete without being mislabeled as a missing output. Initial CI `37205187414` exposed two stale test expectations and remains preserved. Corrected CI `37205309726` passed 56 test files and 353 tests plus typecheck/build/scaffold verification. Merge: `120aa2c47f360f24cb9af273f08de893888d21bf`.
+
+Accepted-complete state is restored to **41/57**. Stable requirements changed: **0**. T037 and T041-T055 remain unimplemented. Immediate dependency-ready work is T037, T041, T042, T047, T052, and T053. LibreOffice and Google Docs DOCX import/view qualification remain unexecuted and must not be claimed.

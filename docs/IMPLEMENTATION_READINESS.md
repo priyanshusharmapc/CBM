@@ -4,7 +4,7 @@
 
 **IMPLEMENTATION IN PROGRESS**
 
-The complete pre-implementation lifecycle passed. Implementation subsequently reached the T040 checkpoint. A 2026-10-04 integrity audit verified the recorded T031-T040 CI history but reopened T033, T038, T040, and T030 for correctness repair.
+The complete pre-implementation lifecycle passed. A 2026-10-04 post-T040 integrity audit reopened T033, T038, T040, and T030; all four repairs are now merged and revalidated through PRs #80-#83.
 
 ## Completed prerequisites
 
@@ -58,15 +58,15 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 37/57 tasks accepted-complete.
-- T033, T038, T040, and T030 are merged but reopened.
+- 41/57 tasks accepted-complete.
+- T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
 - T037 and T041-T055 are not accepted-complete.
 - Main implementation checkpoint under audit: `d900fe5d615d3fd346761ebe9489a14a24a240c5`.
 - Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
 
 ## Next implementation step
 
-Repair T033 -> T038 -> T040 -> T030 with regression fixtures for each demonstrated defect, then rerun the full regression baseline. T052 and T053 remain dependency-ready independent work.
+Primary next: T037 downstream regeneration. T041, T042, T047, T052, and T053 are also dependency-ready. Continue dependency-ordered implementation toward T055.
 
 ## Separate capability gate
 

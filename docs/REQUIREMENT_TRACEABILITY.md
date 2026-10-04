@@ -963,3 +963,8 @@ Validation evidence: GitHub PR #77, implementation head `a24a1415a619c44fc1ec807
 ## 2026-10-04 post-T040 reconciliation audit
 
 The live T031-T040 GitHub CI history was independently verified. Four merged tasks are reopened because their current implementations do not yet satisfy the frozen requirement semantics under adversarial cases: T033, T038, T040, and T030. See `docs/T040_RECONCILIATION_AUDIT.md` for exact code findings and repair criteria. Stable requirements changed: 0. Until the repair chain passes full regression, evidence recorded below for those tasks remains historical merge/CI evidence rather than current Done-condition closure.
+
+
+## 2026-10-04 integrity repair closure
+
+The post-T040 audit reopenings are closed after targeted repair and full CI. T033 repair PR #80 merged at `ee4353c339093a8cb20361e3888ee5d3a6c4dab8` after corrected CI `37204847039`; T038 repair PR #81 merged at `045dc4c3566953ddf50181ff292d9e2ca409176d` after CI `37204943159`; T040 repair PR #82 merged at `709b9f2234d9272026be5fa7938de38c92724520` after CI `37205056543`; T030 repair PR #83 merged at `120aa2c47f360f24cb9af273f08de893888d21bf` after corrected CI `37205309726`. The final repair baseline passed 56 test files and 353 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. T033/T038/T040/T030 are restored to accepted-complete. Stable requirement definitions changed: 0. Historical failed repair runs remain part of the evidence record.

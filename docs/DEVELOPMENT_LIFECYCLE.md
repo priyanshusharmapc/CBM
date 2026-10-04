@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress; 37/57 accepted-complete; T033, T038, T040, and T030 merged but reopened by the 2026-10-04 integrity audit
+- Implement: in progress; 41/57 accepted-complete; T033, T038, T040, and T030 integrity repairs merged and revalidated
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. Implementation reached the T040 checkpoint on main at `d900fe5d615d3fd346761ebe9489a14a24a240c5`. The 2026-10-04 code-integrity audit reopened T033, T038, T040, and T030 for demonstrated correctness defects. Repair those tasks before treating T037/T041/T042/T047 as dependency-ready. T052 and T053 remain independently ready. See `T040_RECONCILIATION_AUDIT.md`.
+Tasks and Analyze have passed. The 2026-10-04 code-integrity audit reopened T033, T038, T040, and T030; PRs #80-#83 repaired and revalidated all four. The combined repaired implementation checkpoint is `120aa2c47f360f24cb9af273f08de893888d21bf`. T037, T041, T042, T047, T052, and T053 are dependency-ready. See `T040_RECONCILIATION_AUDIT.md`.

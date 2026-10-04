@@ -45,11 +45,11 @@ This roadmap describes lifecycle progression, not delivery dates.
 
 Audited current state after the T040 checkpoint:
 
-- 37/57 tasks accepted-complete.
-- T033, T038, T040, and T030 are merged but REOPENED by the 2026-10-04 integrity audit.
+- 41/57 tasks accepted-complete.
+- T033, T038, T040, and T030 were reopened by the 2026-10-04 integrity audit and are now repaired, merged, and revalidated through PRs #80-#83.
 - T037 and T041-T055 are not accepted-complete.
 - T052 and T053 remain dependency-ready independent work.
-- Primary correctness sequence: repair T033 -> T038 -> T040 -> T030, rerun full regression/CI, then resume the dependent task graph.
+- Primary next implementation: T037 downstream regeneration. T041, T042, T047, T052, and T053 are also dependency-ready; continue the dependency graph toward T055.
 - Stable requirement baseline remains 197 unique REQ-* definitions with 0 changes.
 - Live automated/programmatic ChatGPT acquisition remains disabled.
 - Detailed audit: `docs/T040_RECONCILIATION_AUDIT.md`.
