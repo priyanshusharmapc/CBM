@@ -1,0 +1,412 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  LocalProcessingCancelledError,
+  LocalProcessingPool,
+  LocalProcessingWorkerFailureError,
+  type LocalProcessingWorkerTransport,
+} from "../../src/workers/local-processing-pool.js";
+import {
+  LOCAL_PROCESSING_DEFAULT_CONCURRENCY,
+  LOCAL_PROCESSING_MAX_CONCURRENCY,
+  LOCAL_PROCESSING_PROTOCOL_VERSION,
+  type LocalProcessingWorkerRequest,
+  type LocalProcessingWorkerResponse,
+} from "../../src/workers/local-processing-protocol.js";
+
+class FakeWorker implements LocalProcessingWorkerTransport {
+  readonly requests: LocalProcessingWorkerRequest[] = [];
+  readonly transfers: Transferable[][] = [];
+  terminated = false;
+
+  readonly #message = new Set<
+    (event: MessageEvent<LocalProcessingWorkerResponse>) => void
+  >();
+  readonly #error = new Set<
+    (event: ErrorEvent) => void
+  >();
+  readonly #messageError = new Set<
+    (event: MessageEvent<unknown>) => void
+  >();
+
+  postMessage(
+    message: LocalProcessingWorkerRequest,
+    transfer: readonly Transferable[] = [],
+  ): void {
+    if (this.terminated) {
+      throw new Error("worker terminated");
+    }
+    this.requests.push(message);
+    this.transfers.push([...transfer]);
+  }
+
+  addEventListener(
+    type: "message" | "error" | "messageerror",
+    listener:
+      | ((
+          event: MessageEvent<LocalProcessingWorkerResponse>,
+        ) => void)
+      | ((event: ErrorEvent) => void)
+      | ((event: MessageEvent<unknown>) => void),
+  ): void {
+    if (type === "message") {
+      this.#message.add(
+        listener as (
+          event: MessageEvent<LocalProcessingWorkerResponse>,
+        ) => void,
+      );
+    } else if (type === "error") {
+      this.#error.add(
+        listener as (event: ErrorEvent) => void,
+      );
+    } else {
+      this.#messageError.add(
+        listener as (event: MessageEvent<unknown>) => void,
+      );
+    }
+  }
+
+  removeEventListener(
+    type: "message" | "error" | "messageerror",
+    listener:
+      | ((
+          event: MessageEvent<LocalProcessingWorkerResponse>,
+        ) => void)
+      | ((event: ErrorEvent) => void)
+      | ((event: MessageEvent<unknown>) => void),
+  ): void {
+    if (type === "message") {
+      this.#message.delete(
+        listener as (
+          event: MessageEvent<LocalProcessingWorkerResponse>,
+        ) => void,
+      );
+    } else if (type === "error") {
+      this.#error.delete(
+        listener as (event: ErrorEvent) => void,
+      );
+    } else {
+      this.#messageError.delete(
+        listener as (event: MessageEvent<unknown>) => void,
+      );
+    }
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+
+  emitMessage(response: LocalProcessingWorkerResponse): void {
+    for (const listener of this.#message) {
+      listener({ data: response } as MessageEvent<LocalProcessingWorkerResponse>);
+    }
+  }
+
+  emitError(message: string): void {
+    for (const listener of this.#error) {
+      listener({ message } as ErrorEvent);
+    }
+  }
+
+  emitMessageError(): void {
+    for (const listener of this.#messageError) {
+      listener({ data: null } as MessageEvent<unknown>);
+    }
+  }
+}
+
+function success(
+  request: LocalProcessingWorkerRequest,
+  sha = "a".repeat(64),
+): LocalProcessingWorkerResponse {
+  return {
+    protocolVersion: LOCAL_PROCESSING_PROTOCOL_VERSION,
+    id: request.id,
+    ok: true,
+    type: "run",
+    result: {
+      operation: "sha256",
+      sha256: sha,
+      byteLength:
+        request.task.operation === "sha256"
+          ? request.task.bytes.byteLength
+          : 0,
+    },
+  };
+}
+
+function hashTask(value: number) {
+  return {
+    operation: "sha256" as const,
+    workClass: "hashing" as const,
+    bytes: new Uint8Array([value]),
+  };
+}
+
+describe("T057 bounded local processing pool", () => {
+  it("defaults to 2 workers and rejects concurrency above the Plan cap of 4", () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+    );
+
+    expect(pool.concurrency).toBe(
+      LOCAL_PROCESSING_DEFAULT_CONCURRENCY,
+    );
+    expect(workers).toHaveLength(2);
+    expect(pool.snapshot()).toMatchObject({
+      configuredConcurrency: 2,
+      maxConcurrency:
+        LOCAL_PROCESSING_MAX_CONCURRENCY,
+      disposed: false,
+    });
+
+    expect(
+      () =>
+        new LocalProcessingPool(
+          () => new FakeWorker(),
+          { concurrency: 5 },
+        ),
+    ).toThrow(RangeError);
+
+    pool.dispose();
+  });
+
+  it("never dispatches more jobs than configured concurrency", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      { concurrency: 2 },
+    );
+
+    const handles = Array.from(
+      { length: 5 },
+      (_, index) => pool.submit(hashTask(index)),
+    );
+
+    expect(
+      workers.reduce(
+        (count, worker) =>
+          count + worker.requests.length,
+        0,
+      ),
+    ).toBe(2);
+    expect(pool.snapshot()).toMatchObject({
+      queued: 3,
+      running: 2,
+    });
+
+    const first = workers.find(
+      (worker) => worker.requests.length === 1,
+    );
+    if (first === undefined) {
+      throw new Error("first dispatched worker missing");
+    }
+    first.emitMessage(success(first.requests[0]!));
+    await handles[0]!.result.catch(() => undefined);
+    await Promise.resolve();
+
+    expect(
+      workers.reduce(
+        (count, worker) =>
+          count + worker.requests.length,
+        0,
+      ),
+    ).toBe(3);
+    expect(pool.snapshot().running).toBe(2);
+
+    for (const worker of workers) {
+      for (
+        let index = 0;
+        index < worker.requests.length;
+        index += 1
+      ) {
+        const request = worker.requests[index]!;
+        if (
+          handles.some(
+            (handle) =>
+              handle.id === request.id &&
+              handle.snapshot().state === "RUNNING",
+          )
+        ) {
+          worker.emitMessage(success(request));
+        }
+      }
+    }
+    await Promise.allSettled(
+      handles.map((handle) => handle.result),
+    );
+    pool.dispose();
+  });
+
+  it("cancels queued work without dispatching it", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      { concurrency: 1 },
+    );
+
+    const running = pool.submit(hashTask(1));
+    const queued = pool.submit(hashTask(2));
+    queued.cancel("user cancelled queued work");
+
+    expect(queued.snapshot()).toMatchObject({
+      state: "CANCELLED",
+      errorName: "LocalProcessingCancelledError",
+      errorMessage: "user cancelled queued work",
+    });
+    await expect(queued.result).rejects.toBeInstanceOf(
+      LocalProcessingCancelledError,
+    );
+    expect(workers[0]?.requests).toHaveLength(1);
+
+    workers[0]!.emitMessage(
+      success(workers[0]!.requests[0]!),
+    );
+    await running.result;
+    pool.dispose();
+  });
+
+  it("terminates a running worker on cancellation and replaces it before later work", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      { concurrency: 1 },
+    );
+
+    const first = pool.submit(hashTask(1));
+    expect(workers).toHaveLength(1);
+    first.cancel("stop CPU-heavy task");
+
+    await expect(first.result).rejects.toBeInstanceOf(
+      LocalProcessingCancelledError,
+    );
+    expect(workers[0]?.terminated).toBe(true);
+    expect(workers).toHaveLength(2);
+
+    const second = pool.submit(hashTask(2));
+    expect(workers[1]?.requests).toHaveLength(1);
+    workers[1]!.emitMessage(
+      success(workers[1]!.requests[0]!),
+    );
+    await expect(second.result).resolves.toMatchObject({
+      operation: "sha256",
+      byteLength: 1,
+    });
+
+    pool.dispose();
+  });
+
+  it("propagates worker failure into task state and continues on a replacement worker", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      { concurrency: 1 },
+    );
+
+    const failed = pool.submit(hashTask(1));
+    workers[0]!.emitError("worker crashed");
+
+    await expect(failed.result).rejects.toBeInstanceOf(
+      LocalProcessingWorkerFailureError,
+    );
+    expect(failed.snapshot()).toMatchObject({
+      state: "FAILED",
+      errorMessage: "worker crashed",
+    });
+    expect(workers[0]?.terminated).toBe(true);
+    expect(workers).toHaveLength(2);
+
+    const next = pool.submit(hashTask(2));
+    workers[1]!.emitMessage(
+      success(workers[1]!.requests[0]!),
+    );
+    await expect(next.result).resolves.toMatchObject({
+      operation: "sha256",
+    });
+    pool.dispose();
+  });
+
+  it("supports AbortSignal cancellation with the same canonical CANCELLED state", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      { concurrency: 1 },
+    );
+    const controller = new AbortController();
+
+    const handle = pool.submit(hashTask(1), {
+      signal: controller.signal,
+    });
+    controller.abort("navigation changed");
+
+    await expect(handle.result).rejects.toMatchObject({
+      name: "LocalProcessingCancelledError",
+      message: "navigation changed",
+    });
+    expect(handle.snapshot().state).toBe("CANCELLED");
+    expect(workers[0]?.terminated).toBe(true);
+
+    pool.dispose();
+  });
+
+  it("uses transferable copies for byte work so caller-owned bytes remain intact", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      { concurrency: 1 },
+    );
+    const source = new Uint8Array([1, 2, 3]);
+
+    const handle = pool.submit({
+      operation: "sha256",
+      workClass: "asset-processing",
+      bytes: source,
+    });
+    const disposedResult = handle.result.catch(
+      (error: unknown) => error,
+    );
+
+    expect(Array.from(source)).toEqual([1, 2, 3]);
+    expect(workers[0]?.transfers[0]).toHaveLength(1);
+    expect(
+      (workers[0]?.requests[0]?.task.operation === "sha256"
+        ? workers[0].requests[0].task.bytes.byteLength
+        : -1),
+    ).toBe(3);
+
+    pool.dispose();
+    await expect(disposedResult).resolves.toBeInstanceOf(
+      LocalProcessingCancelledError,
+    );
+    expect(handle.snapshot().state).toBe("CANCELLED");
+  });
+});

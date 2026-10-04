@@ -10,6 +10,7 @@ const requiredPaths = [
   "tests/unit/scaffold.test.ts",
   "dist/chatgpt-backup-manager.user.js",
   "dist/sqlite-index-worker.js",
+  "dist/local-processing-worker.js",
   "dist/sqlite3.wasm",
 ];
 
@@ -90,4 +91,21 @@ const sqliteWorker = await readFile(
 );
 if (!sqliteWorker.includes("archive-index")) {
   throw new Error("SQLite worker bundle does not contain the Archive Index protocol");
+}
+
+const localProcessingWorker = await readFile(
+  new URL("../dist/local-processing-worker.js", import.meta.url),
+  "utf8",
+);
+if (!localProcessingWorker.includes("normalize-conversation")) {
+  throw new Error(
+    "Local processing worker bundle does not contain the T057 protocol",
+  );
+}
+for (const pattern of forbiddenNetworkPrimitives) {
+  if (pattern.test(localProcessingWorker)) {
+    throw new Error(
+      `T057 local processing worker contains forbidden network primitive: ${pattern}`,
+    );
+  }
 }

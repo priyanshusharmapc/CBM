@@ -49,6 +49,21 @@ await build({
   logLevel: "info",
 });
 
+await build({
+  entryPoints: ["src/workers/local-processing-worker-entry.ts"],
+  outfile: "dist/local-processing-worker.js",
+  bundle: true,
+  platform: "browser",
+  format: "esm",
+  target: ["es2022"],
+  charset: "utf8",
+  legalComments: "none",
+  sourcemap: false,
+  minify: false,
+  treeShaking: true,
+  logLevel: "info",
+});
+
 const sqliteWasmUrl = import.meta.resolve(
   "@sqlite.org/sqlite-wasm/sqlite3.wasm",
 );

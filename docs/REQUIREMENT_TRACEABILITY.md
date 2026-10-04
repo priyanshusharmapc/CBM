@@ -409,3 +409,33 @@ Primary stable requirements:
 - REQ-PROD-004
 
 Validation evidence: GitHub PR #39, merged main `cdfcf2518b6f3a0faf1815c580425062b1372066`. Final PR-head CI run `37162949849`, verify job `111319993382`, passed strict typecheck, 34 test files, 208 tests, deterministic build, and scaffold/no-network verification on the first CI head. Full Export, Incremental Sync, Current Thread, and filesystem-first Recovery resolve into one canonical object engine with identical archive authority, output roles, T018 comparison ownership, T006 transaction closure, index semantics, independent verification, and reporting shape. Canonical identity deduplicates overlapping scan scopes; Current Thread is not reduced quality; Recovery cannot bypass ordinary acceptance; one object failure does not undo prior independent commits; false COMMITTED/foreign-authority results fail closed; final completion remains T030-owned.
+
+### T057
+
+Implementation paths:
+
+- `src/workers/local-processing-protocol.ts`
+- `src/workers/local-processing-session.ts`
+- `src/workers/local-processing-pool.ts`
+- `src/workers/local-processing-worker-entry.ts`
+- `src/workers/index.ts`
+- `esbuild.config.mjs`
+- `scripts/verify-scaffold.mjs`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/local-processing-session.test.ts`
+- `tests/unit/local-processing-pool.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0023-bounded-local-processing-workers.md`
+
+Primary stable requirements: none. T057 is a cross-cutting Plan task.
+
+Secondary stable requirement traceability:
+
+- REQ-API-002
+- REQ-UI-002
+- REQ-TEST-004
+- REQ-RSCH-004
+
+Validation target: default concurrency is 2 and supported configuration fails closed outside 1 through 4; dispatch never exceeds the bound; local work is physically separated from the foreground bundle and dedicated SQLite worker; queued/running cancellation and Worker failure become canonical task state; a cancelled/failed Worker is replaced before independent later work; byte transfer does not detach caller-owned input; SHA-256/T015 normalization execute through the worker protocol; workers cannot perform provider acquisition, transaction/index mutation, verifier authority or accepted-archive authority; the generated contract and no-network scaffold gate expose/prove the same boundary. PR/CI identifiers are recorded after the final head is green.

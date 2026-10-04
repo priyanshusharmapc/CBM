@@ -1,0 +1,134 @@
+import type {
+  NormalizedConversation,
+  ProviderExposedConversationInput,
+} from "../domain/normalized-content.js";
+
+export const LOCAL_PROCESSING_PROTOCOL_VERSION = 1 as const;
+
+export const LOCAL_PROCESSING_DEFAULT_CONCURRENCY = 2 as const;
+export const LOCAL_PROCESSING_MAX_CONCURRENCY = 4 as const;
+
+export const LOCAL_PROCESSING_WORK_CLASSES = Object.freeze([
+  "normalization",
+  "hashing",
+  "rendering",
+  "asset-processing",
+  "other-local",
+] as const);
+
+export type LocalProcessingWorkClass =
+  (typeof LOCAL_PROCESSING_WORK_CLASSES)[number];
+
+export const LOCAL_PROCESSING_BOUNDARY = Object.freeze({
+  offMainThreadRequired: true,
+  providerRequestAllowed: false,
+  remoteAcquisitionAllowed: false,
+  sqliteWorkerShared: false,
+  sqliteMutationAllowed: false,
+  transactionCommitAllowed: false,
+  indexMutationAllowed: false,
+  verificationAuthorityAllowed: false,
+  acceptedArchiveAuthorityAllowed: false,
+  resultMustReturnToCanonicalCaller: true,
+} as const);
+
+export interface LocalSha256Task {
+  readonly operation: "sha256";
+  readonly workClass: "hashing" | "asset-processing";
+  readonly bytes: Uint8Array;
+}
+
+export interface LocalNormalizeConversationTask {
+  readonly operation: "normalize-conversation";
+  readonly workClass: "normalization";
+  readonly conversation: ProviderExposedConversationInput;
+}
+
+export type LocalProcessingTask =
+  | LocalSha256Task
+  | LocalNormalizeConversationTask;
+
+export interface LocalSha256WireTask {
+  readonly operation: "sha256";
+  readonly workClass: "hashing" | "asset-processing";
+  readonly bytes: ArrayBuffer;
+}
+
+export interface LocalNormalizeConversationWireTask {
+  readonly operation: "normalize-conversation";
+  readonly workClass: "normalization";
+  readonly conversation: ProviderExposedConversationInput;
+}
+
+export type LocalProcessingWireTask =
+  | LocalSha256WireTask
+  | LocalNormalizeConversationWireTask;
+
+export interface LocalSha256Result {
+  readonly operation: "sha256";
+  readonly sha256: string;
+  readonly byteLength: number;
+}
+
+export interface LocalNormalizeConversationResult {
+  readonly operation: "normalize-conversation";
+  readonly conversation: NormalizedConversation;
+}
+
+export type LocalProcessingResult =
+  | LocalSha256Result
+  | LocalNormalizeConversationResult;
+
+export interface LocalProcessingWorkerRunRequest {
+  readonly protocolVersion:
+    typeof LOCAL_PROCESSING_PROTOCOL_VERSION;
+  readonly id: string;
+  readonly type: "run";
+  readonly task: LocalProcessingWireTask;
+}
+
+export type LocalProcessingWorkerRequest =
+  LocalProcessingWorkerRunRequest;
+
+export interface LocalProcessingWorkerError {
+  readonly name: string;
+  readonly message: string;
+  readonly code?: string;
+}
+
+export interface LocalProcessingWorkerSuccess {
+  readonly protocolVersion:
+    typeof LOCAL_PROCESSING_PROTOCOL_VERSION;
+  readonly id: string;
+  readonly ok: true;
+  readonly type: "run";
+  readonly result: LocalProcessingResult;
+}
+
+export interface LocalProcessingWorkerFailure {
+  readonly protocolVersion:
+    typeof LOCAL_PROCESSING_PROTOCOL_VERSION;
+  readonly id: string;
+  readonly ok: false;
+  readonly type: "run";
+  readonly error: LocalProcessingWorkerError;
+}
+
+export type LocalProcessingWorkerResponse =
+  | LocalProcessingWorkerSuccess
+  | LocalProcessingWorkerFailure;
+
+export function assertLocalProcessingConcurrency(
+  value: number,
+): number {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > LOCAL_PROCESSING_MAX_CONCURRENCY
+  ) {
+    throw new RangeError(
+      `local processing concurrency must be an integer from 1 to ${LOCAL_PROCESSING_MAX_CONCURRENCY}`,
+    );
+  }
+  return value;
+}

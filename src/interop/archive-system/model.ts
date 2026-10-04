@@ -271,6 +271,30 @@ export interface ArchiveContractMachineView {
     readonly finalCompletionAuthority: "T030";
     readonly workflowCanDeclareFinalCompletion: false;
   };
+  readonly localProcessingWorkers: {
+    readonly implementationTask: "T057";
+    readonly defaultConcurrency: 2;
+    readonly maximumConcurrency: 4;
+    readonly configurableWithinBounds: true;
+    readonly workClasses: readonly [
+      "normalization",
+      "hashing",
+      "rendering",
+      "asset-processing",
+      "other-local",
+    ];
+    readonly sqliteUsesDedicatedWorker: true;
+    readonly providerRequestsAllowed: false;
+    readonly remoteAcquisitionAllowed: false;
+    readonly transactionCommitAllowed: false;
+    readonly indexMutationAllowed: false;
+    readonly verificationAuthorityAllowed: false;
+    readonly acceptedArchiveAuthorityAllowed: false;
+    readonly cancellationPropagatesToTaskState: true;
+    readonly workerFailurePropagatesToTaskState: true;
+    readonly cancelledRunningWorkerIsTerminatedAndReplaced: true;
+    readonly resultsReturnToCanonicalCaller: true;
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;

@@ -83,6 +83,18 @@ Each conversation remains an independent commit unit. A failed object does not r
 
 T021 reports per-object outcomes and reconciled counts, but it does not declare the product's final completion headline. T030 remains the authority for multi-axis terminal completion classification, so a finished orchestration loop cannot by itself claim Verified complete.
 
+## Local processing workers
+
+T057 provides a separate bounded local-processing Worker lane for CPU-heavy deterministic work that can safely leave the foreground manager. The Plan default is exactly 2 local processing workers. User/configuration may select 1 through 4; values outside that range fail closed until measurement and requalification authorize a different bound.
+
+The local-processing lane is distinct from the dedicated SQLite worker. SQLite/index mutation never runs inside this pool. Provider-facing requests and remote acquisition also never run inside this pool; the scheduler remains their owner.
+
+The worker layer currently exposes local SHA-256 and T015 conversation normalization, and its work-class contract reserves normalization, hashing, rendering, asset processing, and other safe local processing for compatible handlers as their owning tasks land. A worker result is evidence returned to the canonical caller, not accepted archive authority.
+
+Local worker tasks expose QUEUED, RUNNING, SUCCEEDED, FAILED, and CANCELLED state. Queued cancellation never dispatches work. Cancelling a running CPU task terminates that Worker and replaces it before later work. Worker errors propagate as FAILED task state and the pool replaces the failed Worker so independent queued work can continue.
+
+The pool cannot commit T006 transactions, mutate T011 SQLite/index state, establish verifier authority, or bypass canonical acceptance boundaries. Local worker bundles are separately built and scaffold-verified to contain no provider/network primitives.
+
 ## Normalized rich-content model
 
 \`Normalized Conversation.json\` is the canonical deterministic rich-content projection of accepted provider-exposed source data. It does not replace Raw evidence.

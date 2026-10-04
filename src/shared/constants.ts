@@ -1,5 +1,5 @@
 export const APP_NAME = "ChatGPT Backup Manager" as const;
-export const IMPLEMENTATION_STAGE = "T021-workflow-orchestration" as const;
+export const IMPLEMENTATION_STAGE = "T057-local-processing-workers" as const;
 
 /**
  * Live automated/programmatic ChatGPT acquisition is a separate compliance

@@ -1080,6 +1080,100 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T057 bounded local-processing worker rules", () => {
+    expect(ARCHIVE_CONTRACT.localProcessingWorkers).toEqual({
+      implementationTask: "T057",
+      defaultConcurrency: 2,
+      maximumConcurrency: 4,
+      configurableWithinBounds: true,
+      workClasses: [
+        "normalization",
+        "hashing",
+        "rendering",
+        "asset-processing",
+        "other-local",
+      ],
+      sqliteUsesDedicatedWorker: true,
+      providerRequestsAllowed: false,
+      remoteAcquisitionAllowed: false,
+      transactionCommitAllowed: false,
+      indexMutationAllowed: false,
+      verificationAuthorityAllowed: false,
+      acceptedArchiveAuthorityAllowed: false,
+      cancellationPropagatesToTaskState: true,
+      workerFailurePropagatesToTaskState: true,
+      cancelledRunningWorkerIsTerminatedAndReplaced: true,
+      resultsReturnToCanonicalCaller: true,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "The Plan default is exactly 2 local processing workers",
+    );
+    expect(human?.content).toContain(
+      "User/configuration may select 1 through 4",
+    );
+    expect(human?.content).toContain(
+      "The local-processing lane is distinct from the dedicated SQLite worker",
+    );
+    expect(human?.content).toContain(
+      "Provider-facing requests and remote acquisition also never run inside this pool",
+    );
+    expect(human?.content).toContain(
+      "Cancelling a running CPU task terminates that Worker and replaces it",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      localProcessingWorkers?:
+        typeof ARCHIVE_CONTRACT.localProcessingWorkers;
+    };
+    expect(parsed.localProcessingWorkers).toEqual(
+      ARCHIVE_CONTRACT.localProcessingWorkers,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      localProcessingWorkers?: {
+        implementationTask?: string;
+        defaultConcurrency?: number;
+        maximumConcurrency?: number;
+        sqliteUsesDedicatedWorker?: boolean;
+        providerRequestsAllowed?: boolean;
+        canonicalMutationAuthority?: boolean;
+      };
+    };
+    expect(schemaCatalog.localProcessingWorkers).toEqual({
+      implementationTask: "T057",
+      defaultConcurrency: 2,
+      maximumConcurrency: 4,
+      workClasses: [
+        "normalization",
+        "hashing",
+        "rendering",
+        "asset-processing",
+        "other-local",
+      ],
+      sqliteUsesDedicatedWorker: true,
+      providerRequestsAllowed: false,
+      remoteAcquisitionAllowed: false,
+      canonicalMutationAuthority: false,
+    });
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",
