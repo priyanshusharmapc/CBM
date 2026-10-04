@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "task": "T048",
+  "candidateUserscript": "dist/chatgpt-backup-manager.user.js",
+  "claimedCombinations": [
+    "chromium+violentmonkey"
+  ],
+  "managerArtifacts": {
+    "violentmonkey": {
+      "name": "Violentmonkey",
+      "version": "2.49.0",
+      "license": "MIT",
+      "source": "https://github.com/violentmonkey/violentmonkey/releases/tag/v2.49.0",
+      "artifact": "Violentmonkey-mv3-v2.49.0.zip",
+      "downloadUrl": "https://github.com/violentmonkey/violentmonkey/releases/download/v2.49.0/Violentmonkey-mv3-v2.49.0.zip",
+      "sha256": "3fa676c803a9698453ed23dfe496d4bc29a4bec52f6a95e55c43c2955921f8ee"
+    }
+  },
+  "matrix": [
+    {
+      "id": "chromium+violentmonkey",
+      "browser": "Chromium",
+      "manager": "Violentmonkey",
+      "claimed": true,
+      "requiredRuntimeEvidence": true
+    },
+    {
+      "id": "chromium+tampermonkey",
+      "browser": "Chromium",
+      "manager": "Tampermonkey",
+      "claimed": false,
+      "requiredRuntimeEvidence": false,
+      "declaredDisposition": "not-supported",
+      "reason": "Not claimed in this release; proprietary manager package is not provisioned by the deterministic qualification lane."
+    },
+    {
+      "id": "edge+violentmonkey",
+      "browser": "Microsoft Edge",
+      "manager": "Violentmonkey",
+      "claimed": false,
+      "requiredRuntimeEvidence": false,
+      "declaredDisposition": "not-supported",
+      "reason": "Not claimed in this release; branded Edge lifecycle is not qualified by the current isolated runner."
+    },
+    {
+      "id": "edge+tampermonkey",
+      "browser": "Microsoft Edge",
+      "manager": "Tampermonkey",
+      "claimed": false,
+      "requiredRuntimeEvidence": false,
+      "declaredDisposition": "not-supported",
+      "reason": "Not claimed in this release; branded Edge plus proprietary manager lifecycle is not qualified."
+    },
+    {
+      "id": "firefox+violentmonkey",
+      "browser": "Firefox",
+      "manager": "Violentmonkey",
+      "claimed": false,
+      "requiredRuntimeEvidence": false,
+      "declaredDisposition": "not-supported",
+      "reason": "Not claimed in this release; the deterministic Playwright lane does not load real Firefox extensions."
+    },
+    {
+      "id": "firefox+tampermonkey",
+      "browser": "Firefox",
+      "manager": "Tampermonkey",
+      "claimed": false,
+      "requiredRuntimeEvidence": false,
+      "declaredDisposition": "not-supported",
+      "reason": "Not claimed in this release; real Firefox plus proprietary manager lifecycle is not qualified."
+    }
+  ]
+}
