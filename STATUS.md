@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T023 plus T056/T057 complete; T027 active** |
+| Implement | **In progress, T001 through T023 plus T027/T056/T057 complete; T024 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T027 settings schema, persistence, migration, reset, visible-control/current-value model, and runtime binding through the full PR/CI gate. Merge only a green head, then persist GitHub and Drive checkpoint state. Keep T024 spacing/jitter and T026 cooldown policy deferred to their owning tasks; live automated/programmatic acquisition remains disabled unless its separate compliance gate is satisfied.
+Persist the T027 merged checkpoint to Google Drive, then begin T024 request spacing, jitter, and phase-aware timeout/cancellation policy. Keep T026 cooldown/429 policy deferred to its owning task; live automated/programmatic acquisition remains disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -462,9 +462,11 @@ Validate T027 settings schema, persistence, migration, reset, visible-control/cu
 - final repaired PR-head CI run `37165212364`, verify job `111326607793`, passed strict typecheck, 38 test files, 238 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T023 is COMPLETE.
 
-## T027 active candidate
+## T027 evidence
 
-- branch: `impl/t027-settings`;
+- implementation branch: `impl/t027-settings`;
+- pull request: #47;
+- merged main: `5a0ac50573bcd06526db67b0e1d0451a96e15256`;
 - primary requirements: REQ-SET-001, REQ-SET-002, REQ-TEST-007;
 - one schema defines every exposed setting exactly once with type/default/constraints/control/current value/persistence/reload/runtime consumer/migration/reset metadata;
 - browser-local persistence stores only non-default mutable overrides under schema version 1; legacy v0 flat values migrate forward and dead keys are dropped;
@@ -474,4 +476,8 @@ Validate T027 settings schema, persistence, migration, reset, visible-control/cu
 - semantic control descriptors make current effective values testable now; T042 later renders the same descriptors into the foreground manager rather than inventing a second settings model;
 - the deterministic test iterates every mutable setting through control change -> persistence -> reload -> restored control -> runtime consumer -> reset -> reload default;
 - live automated/programmatic acquisition remains disabled;
-- CI validation is pending and T027 is not complete until a green PR head is merged.
+- preserved failed CI run `37166142149`, verify job `111329307431`, exposed an unescaped generated-human-contract settings key;
+- preserved failed CI run `37166184117`, verify job `111329427605`, exposed strict TypeScript multi-select fixture narrowing;
+- preserved failed CI run `37166224783`, verify job `111329549799`, exposed option-order drift between schema defaults and effective multi-select values;
+- final repaired PR-head CI run `37166265674`, verify job `111329671787`, passed strict typecheck, 39 test files, 249 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T027 is COMPLETE.
