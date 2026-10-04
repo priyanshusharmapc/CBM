@@ -1,0 +1,1318 @@
+import type {
+  ReconciledArchiveInventory,
+  SupportedArchiveScanScope,
+} from "../domain/archive-inventory.js";
+import {
+  createOfficialExportFileMapSource,
+  createOfficialExportZipSource,
+  ingestOfficialOpenAiExport,
+  type OfficialExportIngestionResult,
+} from "../ingest/official-export.js";
+import {
+  assessOfficialExportIngestion,
+  type SourceTrustAssessment,
+} from "../ingest/source-trust.js";
+import type {
+  OperationalManagerController,
+} from "./operational-manager.js";
+
+export const SELECTION_IMPORT_UI_VERSION = "t044-1" as const;
+
+export type SelectionLocationScope =
+  | "general"
+  | "projects";
+
+export type SelectionStatusFilter =
+  | "active"
+  | "starred"
+  | "archived";
+
+export interface ConversationSelectionMetadata {
+  readonly conversationId: string;
+  readonly observedAt: string | null;
+}
+
+export interface ConversationSelectionGroup {
+  readonly groupId: string;
+  readonly label: string;
+  readonly conversationIds: readonly string[];
+}
+
+export interface SelectionUiState {
+  readonly locationScopes:
+    readonly SelectionLocationScope[];
+  readonly statuses:
+    readonly SelectionStatusFilter[];
+  readonly projectIds: readonly string[];
+  readonly selectedConversationIds:
+    readonly string[];
+  readonly selectedProjectSourceIds:
+    readonly string[];
+  readonly selectedAttachmentIds:
+    readonly string[];
+  readonly selectedGroupIds: readonly string[];
+  readonly search: string;
+  readonly dateFrom: string | null;
+  readonly dateTo: string | null;
+  readonly showProjectSources: boolean;
+  readonly showAttachments: boolean;
+}
+
+export interface SelectionConversationRow {
+  readonly conversationId: string;
+  readonly title: string;
+  readonly projectIds: readonly string[];
+  readonly scopes: readonly SupportedArchiveScanScope[];
+  readonly active: boolean;
+  readonly starred: boolean;
+  readonly archived: boolean;
+  readonly observedAt: string | null;
+  readonly selected: boolean;
+}
+
+export interface SelectionProjectRow {
+  readonly projectId: string;
+  readonly label: string;
+  readonly selected: boolean;
+}
+
+export interface SelectionSourceRow {
+  readonly sourceId: string;
+  readonly projectIds: readonly string[];
+  readonly label: string;
+  readonly mimeTypes: readonly string[];
+  readonly selected: boolean;
+}
+
+export interface SelectionAttachmentRow {
+  readonly attachmentId: string;
+  readonly conversationIds: readonly string[];
+  readonly label: string;
+  readonly mimeTypes: readonly string[];
+  readonly selected: boolean;
+}
+
+export interface SelectionUiProjection {
+  readonly schemaVersion: 1;
+  readonly version: typeof SELECTION_IMPORT_UI_VERSION;
+  readonly conversations:
+    readonly SelectionConversationRow[];
+  readonly projects: readonly SelectionProjectRow[];
+  readonly groups:
+    readonly ConversationSelectionGroup[];
+  readonly projectSources:
+    readonly SelectionSourceRow[];
+  readonly attachments:
+    readonly SelectionAttachmentRow[];
+  readonly selectedConversationIds:
+    readonly string[];
+  readonly selectedProjectSourceIds:
+    readonly string[];
+  readonly selectedAttachmentIds:
+    readonly string[];
+  readonly dateMetadataUnavailableCount: number;
+  readonly visibleConversationCount: number;
+  readonly totalConversationCount: number;
+}
+
+export interface ImportAssessmentProjection {
+  readonly sourceKind: string;
+  readonly sourceRef: string;
+  readonly candidateCount: number;
+  readonly assetCount: number;
+  readonly trustClass:
+    SourceTrustAssessment["trustClass"];
+  readonly completenessState:
+    SourceTrustAssessment["completenessState"];
+  readonly authorityClass:
+    SourceTrustAssessment["authorityClass"];
+  readonly eligibleForOrdinaryAcceptance: boolean;
+  readonly verifiedCompleteClaimAllowed: boolean;
+  readonly diagnostics: readonly {
+    readonly code: string;
+    readonly severity: string;
+    readonly detail: string;
+  }[];
+}
+
+export interface SelectionImportUiController {
+  readonly version: typeof SELECTION_IMPORT_UI_VERSION;
+  getState(): SelectionUiState;
+  getProjection(): SelectionUiProjection;
+  getLastImportAssessment():
+    ImportAssessmentProjection | null;
+  setState(next: SelectionUiState): void;
+  refresh(): void;
+  destroy(): void;
+}
+
+export class SelectionImportUiError extends Error {
+  readonly code:
+    | "UNKNOWN_SELECTION_ID"
+    | "INVALID_DATE_RANGE"
+    | "INVALID_GROUP"
+    | "IMPORT_FILE_REQUIRED"
+    | "UNSUPPORTED_IMPORT_FILE";
+
+  constructor(
+    code: SelectionImportUiError["code"],
+    message: string,
+  ) {
+    super(message);
+    this.name = "SelectionImportUiError";
+    this.code = code;
+  }
+}
+
+function stableStrings(
+  values: readonly string[],
+): readonly string[] {
+  return Object.freeze(
+    Array.from(new Set(values)).sort((left, right) =>
+      left.localeCompare(right),
+    ),
+  );
+}
+
+function normalizedSearch(value: string): string {
+  return value.trim().toLocaleLowerCase();
+}
+
+function dateKey(value: string | null): string | null {
+  if (value === null) {
+    return null;
+  }
+  const match = /^\d{4}-\d{2}-\d{2}/.exec(value);
+  return match?.[0] ?? null;
+}
+
+function validateDateRange(
+  from: string | null,
+  to: string | null,
+): void {
+  if (
+    from !== null &&
+    !/^\d{4}-\d{2}-\d{2}$/.test(from)
+  ) {
+    throw new SelectionImportUiError(
+      "INVALID_DATE_RANGE",
+      "dateFrom must use YYYY-MM-DD",
+    );
+  }
+  if (
+    to !== null &&
+    !/^\d{4}-\d{2}-\d{2}$/.test(to)
+  ) {
+    throw new SelectionImportUiError(
+      "INVALID_DATE_RANGE",
+      "dateTo must use YYYY-MM-DD",
+    );
+  }
+  if (
+    from !== null &&
+    to !== null &&
+    from > to
+  ) {
+    throw new SelectionImportUiError(
+      "INVALID_DATE_RANGE",
+      "dateFrom cannot be after dateTo",
+    );
+  }
+}
+
+function assertSubset(
+  selected: readonly string[],
+  known: ReadonlySet<string>,
+  label: string,
+): void {
+  for (const id of selected) {
+    if (!known.has(id)) {
+      throw new SelectionImportUiError(
+        "UNKNOWN_SELECTION_ID",
+        `${label} contains unknown canonical identity: ${id}`,
+      );
+    }
+  }
+}
+
+function groupMap(
+  groups: readonly ConversationSelectionGroup[],
+  knownConversations: ReadonlySet<string>,
+): Map<string, ConversationSelectionGroup> {
+  const result = new Map<string, ConversationSelectionGroup>();
+  for (const group of groups) {
+    if (
+      group.groupId.trim().length === 0 ||
+      group.label.trim().length === 0 ||
+      result.has(group.groupId)
+    ) {
+      throw new SelectionImportUiError(
+        "INVALID_GROUP",
+        "selection groups require unique non-empty IDs and labels",
+      );
+    }
+    for (const id of group.conversationIds) {
+      if (!knownConversations.has(id)) {
+        throw new SelectionImportUiError(
+          "INVALID_GROUP",
+          `group ${group.groupId} references unknown conversation ${id}`,
+        );
+      }
+    }
+    result.set(group.groupId, Object.freeze({
+      groupId: group.groupId,
+      label: group.label,
+      conversationIds: stableStrings(
+        group.conversationIds,
+      ),
+    }));
+  }
+  return result;
+}
+
+function effectiveSelectedConversations(
+  state: SelectionUiState,
+  groups: ReadonlyMap<string, ConversationSelectionGroup>,
+): readonly string[] {
+  const selected = new Set(
+    state.selectedConversationIds,
+  );
+  for (const groupId of state.selectedGroupIds) {
+    const group = groups.get(groupId);
+    if (group === undefined) {
+      throw new SelectionImportUiError(
+        "INVALID_GROUP",
+        `selected group does not exist: ${groupId}`,
+      );
+    }
+    for (const id of group.conversationIds) {
+      selected.add(id);
+    }
+  }
+  return stableStrings([...selected]);
+}
+
+function statusMatches(
+  record: ReconciledArchiveInventory["conversations"][number],
+  statuses: readonly SelectionStatusFilter[],
+): boolean {
+  if (statuses.length === 0) {
+    return true;
+  }
+  return statuses.some((status) => {
+    switch (status) {
+      case "active":
+        return record.observedState.active;
+      case "starred":
+        return record.observedState.starred;
+      case "archived":
+        return record.observedState.archived;
+    }
+  });
+}
+
+function scopeMatches(
+  record: ReconciledArchiveInventory["conversations"][number],
+  scopes: readonly SelectionLocationScope[],
+): boolean {
+  if (scopes.length === 0) {
+    return true;
+  }
+  return scopes.some((scope) =>
+    record.scopes.includes(scope),
+  );
+}
+
+function projectMatches(
+  record: ReconciledArchiveInventory["conversations"][number],
+  projectIds: readonly string[],
+): boolean {
+  if (projectIds.length === 0) {
+    return true;
+  }
+  return record.projectIds.some((id) =>
+    projectIds.includes(String(id)),
+  );
+}
+
+function searchMatches(
+  record: ReconciledArchiveInventory["conversations"][number],
+  search: string,
+): boolean {
+  if (search.length === 0) {
+    return true;
+  }
+  return [
+    String(record.identity.id),
+    ...record.displayTitles,
+    ...record.projectIds.map(String),
+  ].some((value) =>
+    value.toLocaleLowerCase().includes(search),
+  );
+}
+
+function dateMatches(
+  observedAt: string | null,
+  from: string | null,
+  to: string | null,
+): boolean {
+  if (from === null && to === null) {
+    return true;
+  }
+  const key = dateKey(observedAt);
+  if (key === null) {
+    return false;
+  }
+  return (
+    (from === null || key >= from) &&
+    (to === null || key <= to)
+  );
+}
+
+function firstLabel(
+  values: readonly string[],
+  fallback: string,
+): string {
+  return values.find((value) => value.trim().length > 0) ??
+    fallback;
+}
+
+export function defaultSelectionUiState():
+  SelectionUiState {
+  return Object.freeze({
+    locationScopes: Object.freeze([]),
+    statuses: Object.freeze([]),
+    projectIds: Object.freeze([]),
+    selectedConversationIds: Object.freeze([]),
+    selectedProjectSourceIds: Object.freeze([]),
+    selectedAttachmentIds: Object.freeze([]),
+    selectedGroupIds: Object.freeze([]),
+    search: "",
+    dateFrom: null,
+    dateTo: null,
+    showProjectSources: true,
+    showAttachments: true,
+  });
+}
+
+export function projectSelectionUi(input: {
+  readonly inventory: ReconciledArchiveInventory;
+  readonly metadata?:
+    readonly ConversationSelectionMetadata[];
+  readonly groups?:
+    readonly ConversationSelectionGroup[];
+  readonly state: SelectionUiState;
+}): SelectionUiProjection {
+  validateDateRange(
+    input.state.dateFrom,
+    input.state.dateTo,
+  );
+
+  const conversationIds = new Set(
+    input.inventory.conversations.map((record) =>
+      String(record.identity.id),
+    ),
+  );
+  const projectIds = new Set(
+    input.inventory.projects.map((record) =>
+      String(record.identity.id),
+    ),
+  );
+  const sourceIds = new Set(
+    input.inventory.projectSources.map((record) =>
+      String(record.identity.id),
+    ),
+  );
+  const attachmentIds = new Set(
+    input.inventory.conversationAttachments.map((record) =>
+      record.identity.assetId,
+    ),
+  );
+
+  assertSubset(
+    input.state.selectedConversationIds,
+    conversationIds,
+    "selectedConversationIds",
+  );
+  assertSubset(
+    input.state.projectIds,
+    projectIds,
+    "projectIds",
+  );
+  assertSubset(
+    input.state.selectedProjectSourceIds,
+    sourceIds,
+    "selectedProjectSourceIds",
+  );
+  assertSubset(
+    input.state.selectedAttachmentIds,
+    attachmentIds,
+    "selectedAttachmentIds",
+  );
+
+  const groups = groupMap(
+    input.groups ?? [],
+    conversationIds,
+  );
+  for (const groupId of input.state.selectedGroupIds) {
+    if (!groups.has(groupId)) {
+      throw new SelectionImportUiError(
+        "INVALID_GROUP",
+        `selected group does not exist: ${groupId}`,
+      );
+    }
+  }
+
+  const metadata = new Map(
+    (input.metadata ?? []).map((record) => [
+      record.conversationId,
+      record.observedAt,
+    ]),
+  );
+  const selectedConversations =
+    effectiveSelectedConversations(
+      input.state,
+      groups,
+    );
+  const selectedSet = new Set(selectedConversations);
+  const search = normalizedSearch(input.state.search);
+
+  let unavailableDateCount = 0;
+  const conversations: SelectionConversationRow[] = [];
+  for (const record of input.inventory.conversations) {
+    const id = String(record.identity.id);
+    const observedAt = metadata.get(id) ?? null;
+    if (
+      !scopeMatches(
+        record,
+        input.state.locationScopes,
+      ) ||
+      !statusMatches(
+        record,
+        input.state.statuses,
+      ) ||
+      !projectMatches(
+        record,
+        input.state.projectIds,
+      ) ||
+      !searchMatches(record, search)
+    ) {
+      continue;
+    }
+
+    if (
+      (input.state.dateFrom !== null ||
+        input.state.dateTo !== null) &&
+      dateKey(observedAt) === null
+    ) {
+      unavailableDateCount += 1;
+      continue;
+    }
+
+    if (
+      !dateMatches(
+        observedAt,
+        input.state.dateFrom,
+        input.state.dateTo,
+      )
+    ) {
+      continue;
+    }
+
+    conversations.push(Object.freeze({
+      conversationId: id,
+      title: firstLabel(
+        record.displayTitles,
+        id,
+      ),
+      projectIds: Object.freeze(
+        record.projectIds.map(String),
+      ),
+      scopes: Object.freeze([...record.scopes]),
+      active: record.observedState.active,
+      starred: record.observedState.starred,
+      archived: record.observedState.archived,
+      observedAt,
+      selected: selectedSet.has(id),
+    }));
+  }
+  conversations.sort((left, right) =>
+    left.title.localeCompare(right.title) ||
+    left.conversationId.localeCompare(
+      right.conversationId,
+    ),
+  );
+
+  const projects = input.inventory.projects
+    .map((record) =>
+      Object.freeze({
+        projectId: String(record.identity.id),
+        label: firstLabel(
+          record.displayNames,
+          String(record.identity.id),
+        ),
+        selected: input.state.projectIds.includes(
+          String(record.identity.id),
+        ),
+      }),
+    )
+    .sort((left, right) =>
+      left.label.localeCompare(right.label) ||
+      left.projectId.localeCompare(right.projectId),
+    );
+
+  const selectedProjects = new Set(
+    input.state.projectIds,
+  );
+  const projectSources = input.state.showProjectSources
+    ? input.inventory.projectSources
+        .filter((record) =>
+          selectedProjects.size === 0 ||
+          record.projectIds.some((id) =>
+            selectedProjects.has(String(id)),
+          ),
+        )
+        .map((record) =>
+          Object.freeze({
+            sourceId: String(record.identity.id),
+            projectIds: Object.freeze(
+              record.projectIds.map(String),
+            ),
+            label: firstLabel(
+              record.displayNames,
+              String(record.identity.id),
+            ),
+            mimeTypes: Object.freeze([
+              ...record.mimeTypes,
+            ]),
+            selected:
+              input.state.selectedProjectSourceIds.includes(
+                String(record.identity.id),
+              ),
+          }),
+        )
+        .sort((left, right) =>
+          left.label.localeCompare(right.label) ||
+          left.sourceId.localeCompare(right.sourceId),
+        )
+    : [];
+
+  const visibleConversationIds = new Set(
+    conversations.map((row) => row.conversationId),
+  );
+  const attachments = input.state.showAttachments
+    ? input.inventory.conversationAttachments
+        .filter((record) =>
+          record.conversationIds.some((id) =>
+            visibleConversationIds.has(String(id)),
+          ),
+        )
+        .map((record) =>
+          Object.freeze({
+            attachmentId: record.identity.assetId,
+            conversationIds: Object.freeze(
+              record.conversationIds.map(String),
+            ),
+            label: firstLabel(
+              record.displayNames,
+              record.identity.assetId,
+            ),
+            mimeTypes: Object.freeze([
+              ...record.mimeTypes,
+            ]),
+            selected:
+              input.state.selectedAttachmentIds.includes(
+                record.identity.assetId,
+              ),
+          }),
+        )
+        .sort((left, right) =>
+          left.label.localeCompare(right.label) ||
+          left.attachmentId.localeCompare(
+            right.attachmentId,
+          ),
+        )
+    : [];
+
+  return Object.freeze({
+    schemaVersion: 1 as const,
+    version: SELECTION_IMPORT_UI_VERSION,
+    conversations: Object.freeze(conversations),
+    projects: Object.freeze(projects),
+    groups: Object.freeze([...groups.values()]),
+    projectSources: Object.freeze(projectSources),
+    attachments: Object.freeze(attachments),
+    selectedConversationIds:
+      Object.freeze(selectedConversations),
+    selectedProjectSourceIds: stableStrings(
+      input.state.selectedProjectSourceIds,
+    ),
+    selectedAttachmentIds: stableStrings(
+      input.state.selectedAttachmentIds,
+    ),
+    dateMetadataUnavailableCount:
+      unavailableDateCount,
+    visibleConversationCount: conversations.length,
+    totalConversationCount:
+      input.inventory.conversations.length,
+  });
+}
+
+function importProjection(
+  result: OfficialExportIngestionResult,
+  assessment: SourceTrustAssessment,
+): ImportAssessmentProjection {
+  return Object.freeze({
+    sourceKind: result.sourceKind,
+    sourceRef: result.sourceRef,
+    candidateCount: result.candidates.length,
+    assetCount: result.assetCatalog.length,
+    trustClass: assessment.trustClass,
+    completenessState:
+      assessment.completenessState,
+    authorityClass: assessment.authorityClass,
+    eligibleForOrdinaryAcceptance:
+      assessment.eligibleForOrdinaryAcceptance,
+    verifiedCompleteClaimAllowed:
+      assessment.verifiedCompleteClaimAllowed,
+    diagnostics: Object.freeze(
+      assessment.diagnostics.map((item) =>
+        Object.freeze({
+          code: item.code,
+          severity: item.severity,
+          detail: item.detail,
+        }),
+      ),
+    ),
+  });
+}
+
+async function ingestSource(
+  source:
+    | ReturnType<
+        typeof createOfficialExportFileMapSource
+      >
+    | Awaited<
+        ReturnType<
+          typeof createOfficialExportZipSource
+        >
+      >,
+): Promise<ImportAssessmentProjection> {
+  try {
+    const result =
+      await ingestOfficialOpenAiExport(source);
+    const assessment =
+      assessOfficialExportIngestion(result);
+    return importProjection(result, assessment);
+  } finally {
+    await source.close();
+  }
+}
+
+export async function assessOfficialExportFileForUi(
+  file: File,
+): Promise<ImportAssessmentProjection> {
+  const lower = file.name.toLocaleLowerCase();
+  if (lower.endsWith(".zip")) {
+    return ingestSource(
+      await createOfficialExportZipSource(
+        file,
+        file.name,
+      ),
+    );
+  }
+  if (lower.endsWith(".json")) {
+    const text = await file.text();
+    return ingestSource(
+      createOfficialExportFileMapSource(
+        { "conversations.json": text },
+        {
+          kind: "conversations-json",
+          sourceRef: file.name,
+        },
+      ),
+    );
+  }
+  throw new SelectionImportUiError(
+    "UNSUPPORTED_IMPORT_FILE",
+    "official export UI accepts .zip or .json",
+  );
+}
+
+export async function assessPastedConversationsJsonForUi(
+  text: string,
+  sourceRef = "manual-conversations.json",
+): Promise<ImportAssessmentProjection> {
+  return ingestSource(
+    createOfficialExportFileMapSource(
+      { "conversations.json": text },
+      {
+        kind: "conversations-json",
+        sourceRef,
+      },
+    ),
+  );
+}
+
+function toggle(
+  values: readonly string[],
+  value: string,
+  checked: boolean,
+): readonly string[] {
+  const next = new Set(values);
+  if (checked) {
+    next.add(value);
+  } else {
+    next.delete(value);
+  }
+  return stableStrings([...next]);
+}
+
+function inputLabel(
+  documentValue: Document,
+  labelText: string,
+  input: HTMLInputElement,
+): HTMLLabelElement {
+  const label = documentValue.createElement("label");
+  label.className = "selection-option";
+  const span = documentValue.createElement("span");
+  span.textContent = labelText;
+  label.append(input, span);
+  return label;
+}
+
+function diagnosticText(
+  assessment: ImportAssessmentProjection,
+): string {
+  const base = [
+    `${assessment.sourceKind}: ${assessment.sourceRef}`,
+    `trust ${assessment.trustClass}`,
+    `completeness ${assessment.completenessState}`,
+    `authority ${assessment.authorityClass}`,
+    `candidates ${String(assessment.candidateCount)}`,
+    `assets ${String(assessment.assetCount)}`,
+    `eligible ${String(assessment.eligibleForOrdinaryAcceptance)}`,
+  ];
+  return base.join(" · ");
+}
+
+export function mountSelectionImportUi(input: {
+  readonly manager: OperationalManagerController;
+  readonly inventory: ReconciledArchiveInventory;
+  readonly metadata?:
+    readonly ConversationSelectionMetadata[];
+  readonly groups?:
+    readonly ConversationSelectionGroup[];
+  readonly initialState?: SelectionUiState;
+}): SelectionImportUiController {
+  const shadow = input.manager.host.shadowRoot;
+  if (shadow === null) {
+    throw new Error(
+      "T044 requires the T042 manager ShadowRoot",
+    );
+  }
+  const section = shadow.querySelector<HTMLElement>(
+    '[data-cbm-section="selection-import"]',
+  );
+  if (section === null) {
+    throw new Error(
+      "T044 selection/import slot is missing",
+    );
+  }
+  const selectedSection = section;
+  const documentValue =
+    input.manager.host.ownerDocument;
+  let state =
+    input.initialState ??
+    defaultSelectionUiState();
+  let lastImport:
+    ImportAssessmentProjection | null = null;
+  let destroyed = false;
+
+  function projection(): SelectionUiProjection {
+    return projectSelectionUi({
+      inventory: input.inventory,
+      ...(input.metadata === undefined
+        ? {}
+        : { metadata: input.metadata }),
+      ...(input.groups === undefined
+        ? {}
+        : { groups: input.groups }),
+      state,
+    });
+  }
+
+  function replaceState(
+    patch: Partial<SelectionUiState>,
+  ): void {
+    state = Object.freeze({
+      ...state,
+      ...patch,
+    });
+    render();
+  }
+
+  function render(): void {
+    if (destroyed) {
+      return;
+    }
+    const view = projection();
+    selectedSection.replaceChildren();
+
+    const heading =
+      documentValue.createElement("h2");
+    heading.textContent = "Selection and import";
+    selectedSection.append(heading);
+
+    const summary =
+      documentValue.createElement("p");
+    summary.className = "projection-note";
+    summary.textContent =
+      `${String(view.visibleConversationCount)}/${String(view.totalConversationCount)} conversations visible · ${String(view.selectedConversationIds.length)} selected`;
+    selectedSection.append(summary);
+
+    const filters =
+      documentValue.createElement("fieldset");
+    filters.className = "selection-grid";
+    const legend =
+      documentValue.createElement("legend");
+    legend.textContent = "Scope and filters";
+    filters.append(legend);
+
+    for (const scope of [
+      "general",
+      "projects",
+    ] as const) {
+      const box =
+        documentValue.createElement("input");
+      box.type = "checkbox";
+      box.checked =
+        state.locationScopes.includes(scope);
+      box.addEventListener("change", () => {
+        replaceState({
+          locationScopes: toggle(
+            state.locationScopes,
+            scope,
+            box.checked,
+          ) as readonly SelectionLocationScope[],
+        });
+      });
+      filters.append(
+        inputLabel(
+          documentValue,
+          scope === "general"
+            ? "General"
+            : "Projects",
+          box,
+        ),
+      );
+    }
+
+    for (const status of [
+      "active",
+      "starred",
+      "archived",
+    ] as const) {
+      const box =
+        documentValue.createElement("input");
+      box.type = "checkbox";
+      box.checked = state.statuses.includes(status);
+      box.addEventListener("change", () => {
+        replaceState({
+          statuses: toggle(
+            state.statuses,
+            status,
+            box.checked,
+          ) as readonly SelectionStatusFilter[],
+        });
+      });
+      filters.append(
+        inputLabel(documentValue, status, box),
+      );
+    }
+
+    const search =
+      documentValue.createElement("input");
+    search.type = "search";
+    search.value = state.search;
+    search.placeholder =
+      "Search title, ID, or project";
+    search.setAttribute(
+      "aria-label",
+      "Search conversations",
+    );
+    search.addEventListener("input", () => {
+      replaceState({ search: search.value });
+    });
+    filters.append(search);
+
+    for (const [kind, labelText] of [
+      ["dateFrom", "From date"],
+      ["dateTo", "To date"],
+    ] as const) {
+      const date =
+        documentValue.createElement("input");
+      date.type = "date";
+      date.value = state[kind] ?? "";
+      date.setAttribute("aria-label", labelText);
+      date.addEventListener("change", () => {
+        replaceState({
+          [kind]:
+            date.value.trim().length === 0
+              ? null
+              : date.value,
+        });
+      });
+      filters.append(date);
+    }
+
+    selectedSection.append(filters);
+
+    const projectHeading =
+      documentValue.createElement("h3");
+    projectHeading.textContent = "Projects";
+    selectedSection.append(projectHeading);
+    const projectList =
+      documentValue.createElement("div");
+    projectList.className = "selection-grid";
+    for (const project of view.projects) {
+      const box =
+        documentValue.createElement("input");
+      box.type = "checkbox";
+      box.checked = project.selected;
+      box.dataset.projectId =
+        project.projectId;
+      box.addEventListener("change", () => {
+        replaceState({
+          projectIds: toggle(
+            state.projectIds,
+            project.projectId,
+            box.checked,
+          ),
+        });
+      });
+      projectList.append(
+        inputLabel(
+          documentValue,
+          project.label,
+          box,
+        ),
+      );
+    }
+    selectedSection.append(projectList);
+
+    if (view.groups.length > 0) {
+      const groupHeading =
+        documentValue.createElement("h3");
+      groupHeading.textContent = "Groups";
+      selectedSection.append(groupHeading);
+      const groupList =
+        documentValue.createElement("div");
+      groupList.className = "selection-grid";
+      for (const group of view.groups) {
+        const box =
+          documentValue.createElement("input");
+        box.type = "checkbox";
+        box.checked =
+          state.selectedGroupIds.includes(
+            group.groupId,
+          );
+        box.addEventListener("change", () => {
+          replaceState({
+            selectedGroupIds: toggle(
+              state.selectedGroupIds,
+              group.groupId,
+              box.checked,
+            ),
+          });
+        });
+        groupList.append(
+          inputLabel(
+            documentValue,
+            `${group.label} (${String(group.conversationIds.length)})`,
+            box,
+          ),
+        );
+      }
+      selectedSection.append(groupList);
+    }
+
+    const conversationHeading =
+      documentValue.createElement("h3");
+    conversationHeading.textContent =
+      "Conversations";
+    selectedSection.append(conversationHeading);
+    const conversationList =
+      documentValue.createElement("div");
+    conversationList.className =
+      "selection-list";
+    for (const row of view.conversations) {
+      const box =
+        documentValue.createElement("input");
+      box.type = "checkbox";
+      box.checked = row.selected;
+      box.dataset.conversationId =
+        row.conversationId;
+      box.addEventListener("change", () => {
+        replaceState({
+          selectedConversationIds: toggle(
+            state.selectedConversationIds,
+            row.conversationId,
+            box.checked,
+          ),
+        });
+      });
+      const details = [
+        row.title,
+        row.active ? "active" : null,
+        row.starred ? "starred" : null,
+        row.archived ? "archived" : null,
+        row.observedAt ?? "date unavailable",
+      ]
+        .filter(
+          (value): value is string =>
+            value !== null,
+        )
+        .join(" · ");
+      conversationList.append(
+        inputLabel(documentValue, details, box),
+      );
+    }
+    selectedSection.append(conversationList);
+
+    const visibility =
+      documentValue.createElement("div");
+    visibility.className = "selection-grid";
+    for (const [
+      key,
+      labelText,
+      checked,
+    ] of [
+      [
+        "showProjectSources",
+        "Show Project Sources",
+        state.showProjectSources,
+      ],
+      [
+        "showAttachments",
+        "Show attachments",
+        state.showAttachments,
+      ],
+    ] as const) {
+      const box =
+        documentValue.createElement("input");
+      box.type = "checkbox";
+      box.checked = checked;
+      box.addEventListener("change", () => {
+        replaceState({ [key]: box.checked });
+      });
+      visibility.append(
+        inputLabel(documentValue, labelText, box),
+      );
+    }
+    selectedSection.append(visibility);
+
+    if (state.showProjectSources) {
+      const sourceHeading =
+        documentValue.createElement("h3");
+      sourceHeading.textContent =
+        "Project Sources";
+      selectedSection.append(sourceHeading);
+      const sourceList =
+        documentValue.createElement("div");
+      sourceList.className = "selection-list";
+      for (const row of view.projectSources) {
+        const box =
+          documentValue.createElement("input");
+        box.type = "checkbox";
+        box.checked = row.selected;
+        box.dataset.sourceId = row.sourceId;
+        box.addEventListener("change", () => {
+          replaceState({
+            selectedProjectSourceIds: toggle(
+              state.selectedProjectSourceIds,
+              row.sourceId,
+              box.checked,
+            ),
+          });
+        });
+        sourceList.append(
+          inputLabel(
+            documentValue,
+            `${row.label} · ${row.mimeTypes.join(", ") || "type unavailable"}`,
+            box,
+          ),
+        );
+      }
+      selectedSection.append(sourceList);
+    }
+
+    if (state.showAttachments) {
+      const attachmentHeading =
+        documentValue.createElement("h3");
+      attachmentHeading.textContent =
+        "Attachments";
+      selectedSection.append(attachmentHeading);
+      const attachmentList =
+        documentValue.createElement("div");
+      attachmentList.className =
+        "selection-list";
+      for (const row of view.attachments) {
+        const box =
+          documentValue.createElement("input");
+        box.type = "checkbox";
+        box.checked = row.selected;
+        box.dataset.attachmentId =
+          row.attachmentId;
+        box.addEventListener("change", () => {
+          replaceState({
+            selectedAttachmentIds: toggle(
+              state.selectedAttachmentIds,
+              row.attachmentId,
+              box.checked,
+            ),
+          });
+        });
+        attachmentList.append(
+          inputLabel(
+            documentValue,
+            `${row.label} · ${row.mimeTypes.join(", ") || "type unavailable"}`,
+            box,
+          ),
+        );
+      }
+      selectedSection.append(attachmentList);
+    }
+
+    if (view.dateMetadataUnavailableCount > 0) {
+      const warning =
+        documentValue.createElement("p");
+      warning.className = "selection-warning";
+      warning.textContent =
+        `${String(view.dateMetadataUnavailableCount)} conversation(s) lack date metadata; date filters exclude them.`;
+      selectedSection.append(warning);
+    }
+
+    const importHeading =
+      documentValue.createElement("h3");
+    importHeading.textContent =
+      "Official export / manual import";
+    selectedSection.append(importHeading);
+
+    const file =
+      documentValue.createElement("input");
+    file.type = "file";
+    file.accept =
+      ".zip,.json,application/zip,application/json";
+    file.setAttribute(
+      "aria-label",
+      "Choose official ChatGPT export ZIP or conversations JSON",
+    );
+
+    const assessFile =
+      documentValue.createElement("button");
+    assessFile.type = "button";
+    assessFile.className = "control";
+    assessFile.textContent =
+      "Assess selected export";
+    assessFile.addEventListener(
+      "click",
+      async () => {
+        const selected = file.files?.[0];
+        if (selected === undefined) {
+          throw new SelectionImportUiError(
+            "IMPORT_FILE_REQUIRED",
+            "choose a ZIP or JSON export before assessment",
+          );
+        }
+        lastImport =
+          await assessOfficialExportFileForUi(
+            selected,
+          );
+        render();
+      },
+    );
+
+    const manual =
+      documentValue.createElement("textarea");
+    manual.rows = 5;
+    manual.placeholder =
+      "Paste conversations.json content for manual local import";
+    manual.setAttribute(
+      "aria-label",
+      "Pasted conversations JSON",
+    );
+
+    const assessManual =
+      documentValue.createElement("button");
+    assessManual.type = "button";
+    assessManual.className = "control";
+    assessManual.textContent =
+      "Assess pasted conversations JSON";
+    assessManual.addEventListener(
+      "click",
+      async () => {
+        lastImport =
+          await assessPastedConversationsJsonForUi(
+            manual.value,
+          );
+        render();
+      },
+    );
+
+    selectedSection.append(
+      file,
+      assessFile,
+      manual,
+      assessManual,
+    );
+
+    const diagnostic =
+      documentValue.createElement("div");
+    diagnostic.className =
+      "source-diagnostics";
+    diagnostic.setAttribute(
+      "aria-live",
+      "polite",
+    );
+    if (lastImport === null) {
+      diagnostic.textContent =
+        "No import source has been assessed. Source trust and completeness are intentionally unclaimed.";
+    } else {
+      const title =
+        documentValue.createElement("strong");
+      title.textContent =
+        diagnosticText(lastImport);
+      diagnostic.append(title);
+      for (const item of lastImport.diagnostics) {
+        const line =
+          documentValue.createElement("p");
+        line.textContent =
+          `${item.severity}: ${item.code} · ${item.detail}`;
+        diagnostic.append(line);
+      }
+    }
+    selectedSection.append(diagnostic);
+  }
+
+  const controller: SelectionImportUiController =
+    Object.freeze({
+      version: SELECTION_IMPORT_UI_VERSION,
+      getState: () => state,
+      getProjection: projection,
+      getLastImportAssessment: () =>
+        lastImport,
+      setState(next: SelectionUiState): void {
+        state = next;
+        render();
+      },
+      refresh: render,
+      destroy(): void {
+        destroyed = true;
+        selectedSection.replaceChildren();
+      },
+    });
+
+  render();
+  return controller;
+}

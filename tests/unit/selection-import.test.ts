@@ -1,0 +1,297 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  reconcileArchiveInventory,
+  type ArchiveInventoryObservation,
+} from "../../src/domain/archive-inventory.js";
+import {
+  conversationIdentity,
+  projectIdentity,
+  projectSourceIdentity,
+} from "../../src/domain/identity.js";
+import {
+  attachmentLogicalIdentity,
+} from "../../src/domain/attachment-identity.js";
+import {
+  assessPastedConversationsJsonForUi,
+  defaultSelectionUiState,
+  projectSelectionUi,
+  type SelectionUiState,
+} from "../../src/ui/selection-import.js";
+
+async function inventoryFixture() {
+  const project = projectIdentity("project-alpha");
+  const general = conversationIdentity("conv-general");
+  const projectConversation =
+    conversationIdentity("conv-project");
+  const archived = conversationIdentity("conv-archived");
+  const source = projectSourceIdentity("source-alpha");
+  const attachment = await attachmentLogicalIdentity({
+    providerId: "asset-alpha",
+  });
+
+  const observations: ArchiveInventoryObservation[] = [
+    {
+      kind: "project",
+      identity: project,
+      displayName: "Alpha Project",
+      metadata: {},
+    },
+    {
+      kind: "conversation",
+      identity: general,
+      displayTitle: "General notes",
+      scope: "general",
+    },
+    {
+      kind: "conversation",
+      identity: general,
+      displayTitle: "General notes",
+      scope: "starred",
+    },
+    {
+      kind: "conversation",
+      identity: projectConversation,
+      displayTitle: "Project plan",
+      scope: "projects",
+      projectIdentity: project,
+    },
+    {
+      kind: "conversation",
+      identity: archived,
+      displayTitle: "Archived general",
+      scope: "general",
+    },
+    {
+      kind: "conversation",
+      identity: archived,
+      displayTitle: "Archived general",
+      scope: "archived",
+    },
+    {
+      kind: "project-source",
+      identity: source,
+      projectIdentity: project,
+      displayName: "Requirements.pdf",
+      mimeType: "application/pdf",
+    },
+    {
+      kind: "conversation-attachment",
+      identity: attachment,
+      conversationIdentity: general,
+      displayName: "plot.png",
+      mimeType: "image/png",
+    },
+  ];
+
+  return {
+    project,
+    general,
+    projectConversation,
+    archived,
+    source,
+    attachment,
+    inventory: reconcileArchiveInventory(observations),
+  };
+}
+
+function exportConversation() {
+  return {
+    id: "export-conv",
+    conversation_id: "export-conv",
+    title: "Imported",
+    create_time: 1_700_000_000,
+    update_time: 1_700_000_010,
+    current_node: "assistant",
+    mapping: {
+      root: {
+        id: "root",
+        message: null,
+        parent: null,
+        children: ["user"],
+      },
+      user: {
+        id: "user",
+        parent: "root",
+        children: ["assistant"],
+        message: {
+          id: "msg-user",
+          author: { role: "user", metadata: {} },
+          create_time: 1_700_000_000,
+          content: {
+            content_type: "text",
+            parts: ["Hello"],
+          },
+        },
+      },
+      assistant: {
+        id: "assistant",
+        parent: "user",
+        children: [],
+        message: {
+          id: "msg-assistant",
+          author: { role: "assistant", metadata: {} },
+          create_time: 1_700_000_010,
+          content: {
+            content_type: "text",
+            parts: ["Hi"],
+          },
+        },
+      },
+    },
+  };
+}
+
+describe("T044 selection/import diagnostics UI model", () => {
+  it("filters canonical inventory by scope/status/project/search/date and expands groups", async () => {
+    const fixture = await inventoryFixture();
+    const state: SelectionUiState = {
+      ...defaultSelectionUiState(),
+      locationScopes: ["general"],
+      statuses: ["active"],
+      selectedConversationIds: [
+        String(fixture.general.id),
+      ],
+      selectedGroupIds: ["recent"],
+      search: "general",
+      dateFrom: "2026-10-01",
+      dateTo: "2026-10-31",
+    };
+
+    const projection = projectSelectionUi({
+      inventory: fixture.inventory,
+      metadata: [
+        {
+          conversationId: String(fixture.general.id),
+          observedAt: "2026-10-04T12:00:00.000Z",
+        },
+        {
+          conversationId: String(fixture.archived.id),
+          observedAt: null,
+        },
+      ],
+      groups: [
+        {
+          groupId: "recent",
+          label: "Recent work",
+          conversationIds: [
+            String(fixture.projectConversation.id),
+          ],
+        },
+      ],
+      state,
+    });
+
+    expect(projection.conversations.map((row) => row.conversationId))
+      .toEqual([String(fixture.general.id)]);
+    expect(projection.selectedConversationIds).toEqual([
+      String(fixture.general.id),
+      String(fixture.projectConversation.id),
+    ]);
+    expect(projection.dateMetadataUnavailableCount).toBe(1);
+    expect(projection.projectSources).toHaveLength(1);
+    expect(projection.attachments).toHaveLength(1);
+    expect(projection.attachments[0]?.attachmentId).toBe(
+      fixture.attachment.assetId,
+    );
+  });
+
+  it("scopes Project Sources by selected Project and validates unknown selection IDs", async () => {
+    const fixture = await inventoryFixture();
+    const state: SelectionUiState = {
+      ...defaultSelectionUiState(),
+      projectIds: [String(fixture.project.id)],
+      selectedProjectSourceIds: [
+        String(fixture.source.id),
+      ],
+      selectedAttachmentIds: [
+        fixture.attachment.assetId,
+      ],
+    };
+    const projection = projectSelectionUi({
+      inventory: fixture.inventory,
+      state,
+    });
+
+    expect(projection.projectSources).toEqual([
+      expect.objectContaining({
+        sourceId: String(fixture.source.id),
+        selected: true,
+      }),
+    ]);
+    expect(projection.selectedAttachmentIds).toEqual([
+      fixture.attachment.assetId,
+    ]);
+
+    expect(() =>
+      projectSelectionUi({
+        inventory: fixture.inventory,
+        state: {
+          ...state,
+          selectedConversationIds: ["not-canonical"],
+        },
+      }),
+    ).toThrow(/unknown canonical identity/);
+  });
+
+  it("feeds pasted official-export JSON into T016/T017 and exposes trust/completeness without acceptance inflation", async () => {
+    const result = await assessPastedConversationsJsonForUi(
+      JSON.stringify([exportConversation()]),
+      "fixture-conversations.json",
+    );
+
+    expect(result).toMatchObject({
+      sourceKind: "conversations-json",
+      sourceRef: "fixture-conversations.json",
+      candidateCount: 1,
+      assetCount: 0,
+      trustClass: "structured-complete",
+      completenessState: "COMPLETE",
+      authorityClass: "structured-source",
+      eligibleForOrdinaryAcceptance: false,
+      verifiedCompleteClaimAllowed: false,
+    });
+  });
+
+  it("surfaces a PARTIAL source classification when unsupported material affects completeness", async () => {
+    const conversation = exportConversation();
+    const assistant = conversation.mapping.assistant.message;
+    (assistant as unknown as { content: unknown }).content = {
+      content_type: "multimodal_text",
+      parts: [
+        {
+          content_type: "future_provider_part",
+          opaque: { preserved: true },
+        },
+      ],
+    };
+
+    const result = await assessPastedConversationsJsonForUi(
+      JSON.stringify([conversation]),
+    );
+
+    expect(result.trustClass).toBe("structured-partial");
+    expect(result.completenessState).toBe("PARTIAL");
+    expect(result.eligibleForOrdinaryAcceptance).toBe(false);
+    expect(
+      result.diagnostics.some(
+        (item) =>
+          item.code === "UNSUPPORTED_MATERIAL_PRESERVED",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects invalid date ranges instead of silently widening the selection", async () => {
+    const fixture = await inventoryFixture();
+    expect(() =>
+      projectSelectionUi({
+        inventory: fixture.inventory,
+        state: {
+          ...defaultSelectionUiState(),
+          dateFrom: "2026-10-31",
+          dateTo: "2026-10-01",
+        },
+      }),
+    ).toThrow(/dateFrom cannot be after dateTo/);
+  });
+});
