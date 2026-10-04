@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T022 plus T056/T057 complete; T023 next** |
+| Implement | **In progress, T001 through T022 plus T056/T057 complete; T023 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T022 merged checkpoint to Google Drive, then begin T023 central request admission and conservative concurrency. Keep scheduled/automatic remote restart excluded and live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T023 central request admission and conservative acquisition concurrency through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep T024 spacing/jitter and T026 cooldown policy deferred to their owning tasks; live automated/programmatic acquisition remains disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -442,3 +442,18 @@ Persist the T022 merged checkpoint to Google Drive, then begin T023 central requ
 - preserved failed CI run `37164329117`, verify job `111324046352`, exposed unescaped Markdown literals in the generated human contract template;
 - final repaired PR-head CI run `37164375635`, verify job `111324179659`, passed strict typecheck, 37 test files, 232 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T022 is COMPLETE.
+
+## T023 active candidate
+
+- branch: `impl/t023-request-scheduler`;
+- primary requirements: REQ-API-001 and REQ-API-002;
+- every qualified provider-facing inventory/detail/page/file/source read is admitted through one central scheduler;
+- Plan provider concurrency is exactly one active provider-facing executor;
+- runtime-branded admission context and ordered event/admission instrumentation make scheduler ownership observable;
+- forged permissions/admission contexts and unsupported request kinds fail closed;
+- T022 manual Resume authorization is validated independently for resumed-run requests;
+- cancellation of a running remote request aborts its signal but retains the sole provider slot until the underlying executor actually settles, preventing hidden overlap if AbortSignal is ignored;
+- T057 local processing remains a separate lane and may complete while one remote request runs and another waits;
+- T024 still owns request spacing/jitter/timeouts and T026 still owns 429/global cooldown/retry timing;
+- current permission fixtures remain synthetic-only and live automated/programmatic acquisition stays disabled;
+- CI validation is pending and T023 is not complete until a green PR head is merged.

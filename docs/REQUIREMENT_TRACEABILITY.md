@@ -460,3 +460,23 @@ Primary stable requirements:
 - REQ-API-010
 
 Validation evidence: GitHub PR #43, merged main `91e14ed0b68859b1073bdbed2fd15f6700dd1440`. Failed CI run `37164329117` / verify job `111324046352` was preserved and repaired after exposing unescaped Markdown literals in the generated human contract template. Final PR-head CI run `37164375635`, verify job `111324179659`, passed strict typecheck, 37 test files, 232 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Startup/reload detects open T021 run state read-only from SQLite with prior run ID/mode/settings/scope/local item state/archive health intact and no remote admission; ended/foreign-mode runs do not become T022 resumable runs; portable SQLite reload reconstructs the same lineage without browser cache; startup/reload/automatic/scheduled/background origins cannot authorize remote work; explicit foreground-user Resume creates a branded authorization bound to the same run; forged objects, run mismatch and invalid archive health fail closed.
+
+### T023
+
+Implementation paths:
+
+- `src/scheduler/request-scheduler.ts`
+- `src/scheduler/index.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/request-scheduler.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0025-central-request-scheduler.md`
+
+Primary stable requirements:
+
+- REQ-API-001
+- REQ-API-002
+
+Validation target: all qualified remote reads execute only under runtime-branded central scheduler admission; synthetic concurrency fixtures never exceed one active provider executor; cancellation cannot release the provider slot before the cancelled executor actually settles; admission/queue/terminal instrumentation covers every test request; T022 manual authorization remains independently required when supplied; T057 local work completes while remote work waits; live acquisition remains disabled; T024/T026 policy remains deferred. PR/CI identifiers are recorded after the final head is green.

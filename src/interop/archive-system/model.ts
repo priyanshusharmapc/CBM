@@ -312,6 +312,21 @@ export interface ArchiveContractMachineView {
       "EXPLICIT_FOREGROUND_USER_ACTION";
     readonly remoteRequestSchedulerOwner: "T023";
   };
+  readonly requestScheduler: {
+    readonly implementationTask: "T023";
+    readonly providerConcurrency: 1;
+    readonly allPermittedRemoteReadsRequireCentralAdmission: true;
+    readonly admissionContextRuntimeBranded: true;
+    readonly queueAndAdmissionInstrumentationRequired: true;
+    readonly runningCancellationHoldsSlotUntilExecutorSettles: true;
+    readonly localProcessingLaneOwner: "T057";
+    readonly localProcessingMayContinueWhileRemoteWaits: true;
+    readonly localProcessingCountsAgainstRemoteConcurrency: false;
+    readonly manualResumeAuthorizationOwner: "T022";
+    readonly spacingAndJitterOwner: "T024";
+    readonly cooldownAnd429Owner: "T026";
+    readonly liveAcquisitionEnabled: false;
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;

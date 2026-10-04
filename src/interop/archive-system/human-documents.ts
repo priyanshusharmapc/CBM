@@ -107,6 +107,20 @@ Scheduled automatic remote acquisition is outside the baseline. Automatic remote
 
 The authorization is only the user-action gate for later request admission. T023 remains the owner of the central remote Request Scheduler. T022 itself introduces no provider/network adapter and cannot bypass the live-acquisition compliance gate.
 
+## Central remote Request Scheduler
+
+T023 is the single admission point for every permitted provider-facing inventory, conversation-detail/page, attachment-file, Project Source file, or other provider-read request. The Plan concurrency bound is exactly one active provider-facing request at a time.
+
+Every executing remote adapter must receive and validate the runtime-branded central scheduler admission context. A queued task has no provider authority before admission. Scheduler snapshots/events expose queued, running, terminal state, admission order, and the maximum observed running count so qualification can prove that provider acquisition did not bypass central admission.
+
+Cancellation is conservative. If a running provider executor is asked to cancel, the scheduler aborts its signal but keeps the sole provider slot occupied until that executor actually settles. An adapter that ignores AbortSignal therefore cannot create hidden overlap with the next request.
+
+T057 local deterministic processing is a physically/logically separate lane. Local hashing/normalization/rendering-compatible work does not consume the remote provider slot and may continue while remote work waits in the scheduler queue.
+
+T022 manual Resume authorization remains an independent user-intent prerequisite where a resumable run is involved; possessing scheduler access cannot manufacture that authorization. T024 owns minimum spacing, jitter, and phase-aware timeout/cancellation policy. T026 owns 429/global cooldown and retry timing. T023 does not pre-implement either policy.
+
+The current live automated/programmatic acquisition compliance gate remains disabled. T023 is qualified only with synthetic remote permissions and does not create a live-provider permission by itself.
+
 ## Normalized rich-content model
 
 \`Normalized Conversation.json\` is the canonical deterministic rich-content projection of accepted provider-exposed source data. It does not replace Raw evidence.

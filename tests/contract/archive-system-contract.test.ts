@@ -1254,6 +1254,89 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T023 central request admission and separate local-processing lane", () => {
+    expect(ARCHIVE_CONTRACT.requestScheduler).toEqual({
+      implementationTask: "T023",
+      providerConcurrency: 1,
+      allPermittedRemoteReadsRequireCentralAdmission: true,
+      admissionContextRuntimeBranded: true,
+      queueAndAdmissionInstrumentationRequired: true,
+      runningCancellationHoldsSlotUntilExecutorSettles: true,
+      localProcessingLaneOwner: "T057",
+      localProcessingMayContinueWhileRemoteWaits: true,
+      localProcessingCountsAgainstRemoteConcurrency: false,
+      manualResumeAuthorizationOwner: "T022",
+      spacingAndJitterOwner: "T024",
+      cooldownAnd429Owner: "T026",
+      liveAcquisitionEnabled: false,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "single admission point for every permitted provider-facing",
+    );
+    expect(human?.content).toContain(
+      "keeps the sole provider slot occupied until that executor actually settles",
+    );
+    expect(human?.content).toContain(
+      "Local hashing/normalization/rendering-compatible work does not consume the remote provider slot",
+    );
+    expect(human?.content).toContain(
+      "T024 owns minimum spacing, jitter, and phase-aware timeout/cancellation policy",
+    );
+    expect(human?.content).toContain(
+      "T026 owns 429/global cooldown and retry timing",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      requestScheduler?: typeof ARCHIVE_CONTRACT.requestScheduler;
+    };
+    expect(parsed.requestScheduler).toEqual(
+      ARCHIVE_CONTRACT.requestScheduler,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      requestScheduler?: {
+        implementationTask?: string;
+        providerConcurrency?: number;
+        allPermittedRemoteReadsRequireCentralAdmission?: boolean;
+        runningCancellationHoldsSlotUntilExecutorSettles?: boolean;
+        localProcessingLaneOwner?: string;
+        localProcessingCountsAgainstRemoteConcurrency?: boolean;
+        spacingAndJitterOwner?: string;
+        cooldownAnd429Owner?: string;
+        liveAcquisitionEnabled?: boolean;
+      };
+    };
+    expect(schemaCatalog.requestScheduler).toEqual({
+      implementationTask: "T023",
+      providerConcurrency: 1,
+      allPermittedRemoteReadsRequireCentralAdmission: true,
+      queueAndAdmissionInstrumentationRequired: true,
+      runningCancellationHoldsSlotUntilExecutorSettles: true,
+      localProcessingLaneOwner: "T057",
+      localProcessingCountsAgainstRemoteConcurrency: false,
+      spacingAndJitterOwner: "T024",
+      cooldownAnd429Owner: "T026",
+      liveAcquisitionEnabled: false,
+    });
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",
