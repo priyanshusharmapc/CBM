@@ -1,0 +1,452 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { build } from "esbuild";
+import { expect, test } from "@playwright/test";
+
+const VIEWPORTS = Object.freeze([
+  { width: 1920, height: 1080 },
+  { width: 1600, height: 900 },
+  { width: 1440, height: 900 },
+  { width: 1366, height: 768 },
+  { width: 1280, height: 720 },
+  { width: 1024, height: 768 },
+] as const);
+
+let tempDirectory = "";
+let harnessPath = "";
+
+test.beforeAll(async () => {
+  tempDirectory = await mkdtemp(
+    path.join(tmpdir(), "cbm-t046-"),
+  );
+  harnessPath = path.join(
+    tempDirectory,
+    "qualification-harness.js",
+  );
+  await build({
+    entryPoints: [
+      "tests/browser/fixtures/t046-harness.ts",
+    ],
+    outfile: harnessPath,
+    bundle: true,
+    platform: "browser",
+    format: "iife",
+    target: ["es2022"],
+    charset: "utf8",
+    legalComments: "none",
+    sourcemap: false,
+    minify: false,
+    treeShaking: true,
+    logLevel: "silent",
+  });
+});
+
+test.afterAll(async () => {
+  if (tempDirectory.length > 0) {
+    await rm(tempDirectory, {
+      recursive: true,
+      force: true,
+    });
+  }
+});
+
+function hostHtml(): string {
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>T046 synthetic ChatGPT surface</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; }
+  body {
+    background: Canvas;
+    color: CanvasText;
+    font-family: system-ui, sans-serif;
+    overflow: hidden;
+  }
+  [data-testid="sidebar"] {
+    background: color-mix(in srgb, CanvasText 5%, Canvas);
+    border-right: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+    bottom: 0;
+    left: 0;
+    position: fixed;
+    top: 0;
+    width: 260px;
+  }
+  .sidebar-title { padding: 16px; }
+  .profile-wrap {
+    bottom: 12px;
+    left: 8px;
+    position: absolute;
+    right: 8px;
+  }
+  [data-testid="sidebar-profile-section"] {
+    background: Canvas;
+    border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+    border-radius: 8px;
+    color: CanvasText;
+    min-height: 38px;
+    width: 100%;
+  }
+  #host-content {
+    margin-left: 260px;
+    min-height: 100vh;
+    padding: 24px;
+  }
+</style>
+</head>
+<body>
+<aside data-testid="sidebar" aria-label="Chat history">
+  <div class="sidebar-title">Synthetic ChatGPT navigation</div>
+  <div class="profile-wrap">
+    <button data-testid="sidebar-profile-section" type="button">Account</button>
+  </div>
+</aside>
+<main id="host-content">
+  <h1>Synthetic local qualification target</h1>
+  <p>No personal ChatGPT account is used.</p>
+</main>
+</body>
+</html>`;
+}
+
+async function waitForHarness(page: import("@playwright/test").Page): Promise<void> {
+  await page.waitForFunction(() =>
+    (window as Window & {
+      __cbmQualificationReady?: boolean;
+    }).__cbmQualificationReady === true,
+  );
+}
+
+async function contrastRatio(
+  page: import("@playwright/test").Page,
+): Promise<number> {
+  return page.evaluate(() => {
+    const host = document.getElementById(
+      "chatgpt-backup-manager-ui",
+    );
+    const panel = host?.shadowRoot?.querySelector(
+      ".manager",
+    );
+    if (!(panel instanceof HTMLElement)) {
+      throw new Error("manager missing");
+    }
+    const style = getComputedStyle(panel);
+
+    function rgb(value: string): readonly number[] {
+      const match = value.match(
+        /rgba?\((\d+(?:\.\d+)?)[, ]+\s*(\d+(?:\.\d+)?)[, ]+\s*(\d+(?:\.\d+)?)/,
+      );
+      if (match === null) {
+        throw new Error(
+          "unsupported computed color " + value,
+        );
+      }
+      return [
+        Number(match[1]),
+        Number(match[2]),
+        Number(match[3]),
+      ];
+    }
+
+    function luminance(parts: readonly number[]): number {
+      const channel = (value: number): number => {
+        const normalized = value / 255;
+        return normalized <= 0.03928
+          ? normalized / 12.92
+          : ((normalized + 0.055) / 1.055) ** 2.4;
+      };
+      return (
+        0.2126 * channel(parts[0] ?? 0) +
+        0.7152 * channel(parts[1] ?? 0) +
+        0.0722 * channel(parts[2] ?? 0)
+      );
+    }
+
+    const foreground = luminance(rgb(style.color));
+    const background = luminance(
+      rgb(style.backgroundColor),
+    );
+    const light = Math.max(foreground, background);
+    const dark = Math.min(foreground, background);
+    return (light + 0.05) / (dark + 0.05);
+  });
+}
+
+for (const viewport of VIEWPORTS) {
+  test(
+    `T046 rendered accessibility/responsive qualification ${viewport.width}x${viewport.height}`,
+    async ({ page }, testInfo) => {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({
+        reducedMotion: "reduce",
+        colorScheme: "light",
+      });
+      await page.setContent(hostHtml());
+
+      await page.evaluate(() => {
+        (
+          window as Window & {
+            __accountClicks?: number;
+          }
+        ).__accountClicks = 0;
+        document
+          .querySelector(
+            '[data-testid="sidebar-profile-section"]',
+          )
+          ?.addEventListener("click", () => {
+            const target = window as Window & {
+              __accountClicks?: number;
+            };
+            target.__accountClicks =
+              (target.__accountClicks ?? 0) + 1;
+          });
+      });
+
+      const harness = await readFile(
+        harnessPath,
+        "utf8",
+      );
+      await page.addScriptTag({ content: harness });
+      await waitForHarness(page);
+
+      const placementStable = await page.evaluate(async () => {
+        const host = document.getElementById(
+          "chatgpt-backup-manager-ui",
+        );
+        const target = document.querySelector(
+          '[data-testid="sidebar-profile-section"]',
+        );
+        if (host === null || target === null) {
+          return false;
+        }
+        let childMutations = 0;
+        const observer = new MutationObserver((records) => {
+          childMutations += records.filter(
+            (record) => record.type === "childList",
+          ).length;
+        });
+        observer.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+        });
+        await new Promise<void>((resolve) =>
+          setTimeout(resolve, 50),
+        );
+        observer.disconnect();
+        return (
+          host.nextSibling === target &&
+          host.parentElement === target.parentElement &&
+          childMutations === 0
+        );
+      });
+      expect(placementStable).toBe(true);
+
+      const launcher = page.getByRole("button", {
+        name: "Open ChatGPT Backup Manager",
+      });
+      await expect(launcher).toBeVisible();
+      await expect(launcher).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+
+      let launcherFocused = false;
+      for (
+        let index = 0;
+        index < 4 && !launcherFocused;
+        index += 1
+      ) {
+        await page.keyboard.press("Tab");
+        launcherFocused = await page.evaluate(() => {
+          const host = document.getElementById(
+            "chatgpt-backup-manager-ui",
+          );
+          return (
+            host?.shadowRoot?.activeElement?.classList.contains(
+              "launcher",
+            ) === true
+          );
+        });
+      }
+      expect(launcherFocused).toBe(true);
+
+      const focusBoxShadow = await launcher.evaluate(
+        (element) =>
+          getComputedStyle(element).boxShadow,
+      );
+      expect(focusBoxShadow).not.toBe("none");
+
+      await page.keyboard.press("Enter");
+
+      const dialog = page.getByRole("dialog", {
+        name: "ChatGPT Backup Manager",
+      });
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveAttribute(
+        "aria-modal",
+        "false",
+      );
+
+      const close = page.getByRole("button", {
+        name: "Close",
+      });
+      await expect(close).toBeFocused();
+
+      const sidebar =
+        page.getByTestId("sidebar");
+      const sidebarBox = await sidebar.boundingBox();
+      const panelBox = await dialog.boundingBox();
+      expect(sidebarBox).not.toBeNull();
+      expect(panelBox).not.toBeNull();
+      if (sidebarBox === null || panelBox === null) {
+        throw new Error("rendered geometry missing");
+      }
+
+      expect(Math.round(sidebarBox.width)).toBe(260);
+      expect(Math.round(panelBox.x)).toBe(260);
+      expect(Math.round(panelBox.width)).toBe(
+        viewport.width - 260,
+      );
+      expect(Math.round(panelBox.height)).toBe(
+        viewport.height,
+      );
+      expect(panelBox.x).toBeGreaterThanOrEqual(
+        sidebarBox.x + sidebarBox.width,
+      );
+
+      const overflow = await dialog.evaluate(
+        (element) => ({
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+        }),
+      );
+      expect(overflow.scrollWidth).toBeLessThanOrEqual(
+        overflow.clientWidth,
+      );
+
+      const interactive = dialog.locator(
+        "button, input, textarea",
+      );
+      const count = await interactive.count();
+      expect(count).toBeGreaterThan(5);
+      for (let index = 0; index < count; index += 1) {
+        const control = interactive.nth(index);
+        if (!(await control.isVisible())) {
+          continue;
+        }
+        await control.scrollIntoViewIfNeeded();
+        const box = await control.boundingBox();
+        expect(box).not.toBeNull();
+        if (box === null) {
+          continue;
+        }
+        expect(
+          box.x,
+          `interactive ${String(index)} left edge`,
+        ).toBeGreaterThanOrEqual(panelBox.x - 1);
+        expect(
+          box.x + box.width,
+          `interactive ${String(index)} right edge`,
+        ).toBeLessThanOrEqual(
+          panelBox.x + panelBox.width + 1,
+        );
+      }
+
+      await expect(
+        page.locator(
+          '#chatgpt-backup-manager-ui [data-cbm-section="operational-state"]',
+        ),
+      ).toHaveAttribute("aria-live", "polite");
+      await expect(
+        page.locator(
+          '#chatgpt-backup-manager-ui [data-cbm-section="live-log"]',
+        ),
+      ).toHaveAttribute("aria-live", "polite");
+
+      const statusText = await page
+        .locator(
+          "#chatgpt-backup-manager-ui .state-item",
+        )
+        .allTextContents();
+      expect(statusText.length).toBeGreaterThan(10);
+      expect(
+        statusText.every(
+          (value) => value.trim().length > 0,
+        ),
+      ).toBe(true);
+
+      const reducedMotion = await close.evaluate(
+        (element) => {
+          const style = getComputedStyle(element);
+          return {
+            transitionDuration:
+              style.transitionDuration,
+            animationDuration: style.animationDuration,
+          };
+        },
+      );
+      expect(reducedMotion.transitionDuration).toBe("0s");
+      expect(reducedMotion.animationDuration).toBe("0s");
+
+      expect(await contrastRatio(page)).toBeGreaterThanOrEqual(
+        4.5,
+      );
+
+      const account =
+        page.getByTestId("sidebar-profile-section");
+      await account.click();
+      await expect(dialog).toBeVisible();
+      expect(
+        await page.evaluate(
+          () =>
+            (
+              window as Window & {
+                __accountClicks?: number;
+              }
+            ).__accountClicks,
+        ),
+      ).toBe(1);
+
+      await close.focus();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await expect(launcher).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
+      expect(
+        await page.evaluate(() => {
+          const host = document.getElementById(
+            "chatgpt-backup-manager-ui",
+          );
+          return (
+            host?.shadowRoot?.activeElement?.classList.contains(
+              "launcher",
+            ) === true
+          );
+        }),
+      ).toBe(true);
+
+      await launcher.click();
+      await expect(dialog).toBeVisible();
+
+      const screenshot = testInfo.outputPath(
+        `t046-${String(viewport.width)}x${String(viewport.height)}.png`,
+      );
+      await page.screenshot({
+        path: screenshot,
+        fullPage: false,
+      });
+      await testInfo.attach(
+        `T046 ${String(viewport.width)}x${String(viewport.height)}`,
+        {
+          path: screenshot,
+          contentType: "image/png",
+        },
+      );
+    },
+  );
+}

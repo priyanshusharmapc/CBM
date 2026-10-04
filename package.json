@@ -12,12 +12,13 @@
     "clean": "node scripts/clean.mjs",
     "typecheck": "tsc --noEmit",
     "build": "node esbuild.config.mjs",
-    "test": "vitest run",
+    "test": "vitest run tests/unit tests/contract",
     "test:unit": "vitest run tests/unit",
     "verify:scaffold": "node scripts/verify-scaffold.mjs",
-    "ci": "npm run typecheck && npm test && npm run build && npm run verify:scaffold",
+    "ci": "npm run typecheck && npm test && npm run build && npm run test:browser:t046 && npm run verify:scaffold",
     "package:userscript": "npm run build",
-    "test:contract": "vitest run tests/contract"
+    "test:contract": "vitest run tests/contract",
+    "test:browser:t046": "playwright test tests/browser/t046-accessibility-responsive.spec.ts"
   },
   "packageManager": "npm@11.19.0",
   "devDependencies": {

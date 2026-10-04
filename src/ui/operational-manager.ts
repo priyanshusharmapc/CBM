@@ -214,6 +214,10 @@ function managerMarkup(): string {
     '.launcher:focus-visible {',
     '  box-shadow: 0 0 0 2px currentColor;',
     '}',
+    '.manager :focus-visible {',
+    '  outline: 2px solid CanvasText;',
+    '  outline-offset: 2px;',
+    '}',
     '.launcher svg { width: 18px; height: 18px; }',
     '.launcher--fallback {',
     '  background: Canvas;',
@@ -317,11 +321,11 @@ function managerMarkup(): string {
     '<path fill="currentColor" d="M5 3h11a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 4h10V5H6v2Zm0 4h10V9H6v2Zm0 4h7v-2H6v2Zm0 4h10v-2H6v2Z"/>',
     '</svg>',
     '</button>',
-    '<section class="manager" role="dialog" aria-modal="false" aria-label="ChatGPT Backup Manager operational control panel" hidden>',
+    '<section class="manager" role="dialog" aria-modal="false" aria-labelledby="cbm-manager-title" aria-describedby="cbm-manager-description" hidden>',
     '<header class="header">',
     '<div class="title">',
-    '<strong>ChatGPT Backup Manager</strong>',
-    '<span>Local-first control panel · live automated acquisition disabled</span>',
+    '<strong id="cbm-manager-title">ChatGPT Backup Manager</strong>',
+    '<span id="cbm-manager-description">Local-first control panel · live automated acquisition disabled</span>',
     '</div>',
     '<div class="controls">',
     '<button class="control close" type="button">Close</button>',
@@ -338,11 +342,11 @@ function managerMarkup(): string {
     '<span class="mode">Recovery</span>',
     '</div>',
     '</section>',
-    '<section class="card" data-cbm-section="operational-state" aria-label="Operational state">',
+    '<section class="card" data-cbm-section="operational-state" aria-label="Operational state" aria-live="polite" aria-atomic="false">',
     '<h2>Operational state</h2>',
     '<p>No canonical runtime projection is attached. T043 never substitutes a generic working state.</p>',
     '</section>',
-    '<section class="card" data-cbm-section="live-log" aria-label="Live forensic log">',
+    '<section class="card" data-cbm-section="live-log" aria-label="Live forensic log" aria-live="polite" aria-atomic="false">',
     '<h2>Live forensic log</h2>',
     '<p>No durable forensic events are currently attached.</p>',
     '</section>',
@@ -455,15 +459,25 @@ export function installOperationalManager(
     if (next.kind === "before-control" && next.target !== null) {
       const parent = next.target.parentElement;
       if (parent !== null) {
-        parent.insertBefore(host, next.target);
-      } else {
+        if (
+          host.parentElement !== parent ||
+          host.nextSibling !== next.target
+        ) {
+          parent.insertBefore(host, next.target);
+        }
+      } else if (host.parentElement !== documentValue.body) {
         documentValue.body.append(host);
       }
     } else if (
       next.kind === "append-sidebar" &&
       next.target !== null
     ) {
-      next.target.append(host);
+      if (
+        host.parentElement !== next.target ||
+        next.target.lastElementChild !== host
+      ) {
+        next.target.append(host);
+      }
     } else if (host.parentElement !== documentValue.body) {
       documentValue.body.append(host);
     }

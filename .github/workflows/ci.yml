@@ -30,5 +30,18 @@ jobs:
       - name: Install pinned dependencies
         run: npm ci
 
-      - name: Typecheck, test, build and verify scaffold
+      - name: Install Chromium for rendered qualification
+        run: npx playwright install --with-deps chromium
+
+      - name: Typecheck, test, build, rendered qualification and scaffold
         run: npm run ci
+
+      - name: Upload rendered qualification evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rendered-ui-qualification
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: ignore
