@@ -11,6 +11,9 @@ import {
 import {
   StreamingSha256,
 } from "../security/sha256.js";
+import {
+  createForensicPrivacyTransform,
+} from "../security/privacy-redaction.js";
 
 export const FORENSIC_LOG_SCHEMA_VERSION = 1 as const;
 export const FORENSIC_LOG_MANIFEST_VERSION = 1 as const;
@@ -2236,12 +2239,25 @@ export async function openForensicLogger(
 
   await persistManifest(filesystem, manifest);
 
+  const privacyTransform =
+    createForensicPrivacyTransform();
+  const callerTransform =
+    input.payloadTransform ?? null;
+  const mandatoryPrivacyTransform: ForensicEventPayloadTransform =
+    (payload, context) => {
+      const transformed =
+        callerTransform === null
+          ? payload
+          : callerTransform(payload, context);
+      return privacyTransform(transformed, context);
+    };
+
   const logger = new ForensicLogger(
     filesystem,
     manifest,
     attempt,
     clock,
-    input.payloadTransform,
+    mandatoryPrivacyTransform,
   );
 
   await logger.record({

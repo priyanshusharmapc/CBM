@@ -173,6 +173,18 @@ The T011 run row binds \`summary_relpath\` and \`forensic_manifest_relpath\` to 
 
 T028 exposes a payload transformation hook so T029 can apply privacy/redaction policy before persistence. T028 itself does not define redaction rules; T029 owns that policy boundary.
 
+## Privacy redaction and sanitized diagnostics
+
+T029 applies privacy policy before forensic event payloads are persisted. Authorization headers, bearer/API/session/JWT secrets, cookies, signed URL credentials including AWS X-Amz credential material, and equivalent credential-shaped values are redacted. Routine diagnostic body fields are replaced by structural summaries containing byte size and SHA-256 rather than duplicating private conversation or provider-response content.
+
+The default Compatibility/Troubleshooting Bundle is content-free. It may contain product/contract/schema versions, coarse browser and userscript-manager information, boolean capability observations, sanitized endpoint shapes, status/error classes, pagination/verification/logger diagnostics, safe aggregate counts, and keyed pseudonymous correlation tokens. It excludes conversation bodies, titles, filenames, raw account/workspace/conversation/project identifiers, profile email, tokens, cookies, signed URL credentials, raw private response bodies, full filesystem paths, and the full high-entropy user-agent string.
+
+Endpoint diagnostics retain method, safe/public host classification, static path shape, query parameter names, and status/error classes. Dynamic/private path segments and unknown hostnames are reduced to shape or pseudonymous correlation. Query parameter values are never included in the troubleshooting bundle.
+
+Share-copy redaction is derived output only. A redacted share copy records source and derived hashes, remains review-required, is never automatically share-authorized, and cannot modify canonical archive artifacts. Redaction does not substitute for user review.
+
+T029 does not create a second privacy authority in SQLite, does not rewrite canonical Raw or derived archive artifacts, and does not enable live provider acquisition.
+
 ## Settings integrity and runtime binding
 
 T027 defines one versioned settings authority for every setting exposed to the operator. Every exposed setting has a typed schema, default, constraints, visible control/current-value descriptor, persistence rule, reload restoration rule, actual runtime consumer, migration behavior, and reset-to-default behavior.

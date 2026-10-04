@@ -1662,6 +1662,97 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T029 privacy redaction and content-free diagnostic rules", () => {
+    expect(ARCHIVE_CONTRACT.privacyDiagnostics).toEqual({
+      implementationTask: "T029",
+      redactionVersion: 1,
+      forensicPayloadTransformRequired: true,
+      secretClasses: [
+        "authorization",
+        "bearer-api-token",
+        "cookie-session",
+        "jwt-session-secret",
+        "signed-url-credential",
+        "aws-x-amz-credential",
+        "equivalent-credential",
+      ],
+      bodyDuplicationPolicy:
+        "summarize-with-size-and-sha256",
+      troubleshootingBundleVersion: 1,
+      contentFreeByDefault: true,
+      pseudonymousCorrelationRequired: true,
+      bundleExcludes: [
+        "conversation-bodies",
+        "titles",
+        "filenames",
+        "raw-account-workspace-conversation-project-identifiers",
+        "profile-email",
+        "tokens-cookies-signed-url-credentials",
+        "raw-private-response-bodies",
+        "full-paths",
+        "full-high-entropy-user-agent",
+      ],
+      fullUserAgentAllowed: false,
+      shareCopyDerivedOnly: true,
+      shareCopyHumanReviewRequired: true,
+      shareCopyCanonicalMutationAllowed: false,
+      canonicalArtifactsMutatedByDiagnostics: false,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "The default Compatibility/Troubleshooting Bundle is content-free",
+    );
+    expect(human?.content).toContain(
+      "Routine diagnostic body fields are replaced by structural summaries",
+    );
+    expect(human?.content).toContain(
+      "Share-copy redaction is derived output only",
+    );
+    expect(human?.content).toContain(
+      "Redaction does not substitute for user review",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      privacyDiagnostics?: typeof ARCHIVE_CONTRACT.privacyDiagnostics;
+    };
+    expect(parsed.privacyDiagnostics).toEqual(
+      ARCHIVE_CONTRACT.privacyDiagnostics,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      privacyDiagnostics?: {
+        implementationTask?: string;
+        contentFreeByDefault?: boolean;
+        pseudonymousCorrelationRequired?: boolean;
+        fullUserAgentAllowed?: boolean;
+        shareCopyCanonicalMutationAllowed?: boolean;
+      };
+    };
+    expect(schemaCatalog.privacyDiagnostics).toMatchObject({
+      implementationTask: "T029",
+      contentFreeByDefault: true,
+      pseudonymousCorrelationRequired: true,
+      fullUserAgentAllowed: false,
+      shareCopyCanonicalMutationAllowed: false,
+    });
+  });
+
   it("publishes T027 settings integrity, persistence, and runtime-binding rules", () => {
     expect(ARCHIVE_CONTRACT.settings).toEqual({
       implementationTask: "T027",

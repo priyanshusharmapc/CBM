@@ -590,3 +590,29 @@ Primary stable requirements:
 - REQ-LOG-007
 
 Validation evidence: GitHub PR #55, merged main `8453bc963294b0d64bbd31ef032f61b33ad7d294`. Failed CI runs `37189502341` / verify job `111398552666`, `37189544511` / verify job `111398676200`, and `37189585651` / verify job `111398800197` were preserved and repaired. Final PR-head CI run `37189661730`, verify job `111399024064`, passed strict typecheck, 44 test files, 284 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. The archive-visible forensic logger keeps a concise human summary in front of ordered structured event evidence; capture sequence survives asynchronous persistence and explicit sequence gaps; occurrence/capture/persistence times remain distinct; pre-init, truncation, persistence, index and flush loss are counted and disclosed; logger health degrades/fails on evidence loss; retries/resumes append immutable attempt lineage; bounded event segments carry size/hash/range/continuity evidence; restart reconciliation repairs stale durable index state from segments; finalization is quiescent and reconciles assigned sequence, durable/indexed counts and integrity continuity; T011 binds only summary/manifest paths; T029 owns payload redaction policy.
+
+### T029
+
+Implementation paths:
+
+- `src/security/privacy-redaction.ts`
+- `src/security/index.ts`
+- `src/logging/troubleshooting-bundle.ts`
+- `src/logging/forensic-logger.ts`
+- `src/logging/index.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/privacy-redaction.test.ts`
+- `tests/unit/troubleshooting-bundle.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0030-privacy-redaction-diagnostics.md`
+
+Primary stable requirements:
+
+- REQ-LOG-008
+- REQ-SEC-001
+- REQ-SEC-003
+- REQ-SEC-005
+
+Validation target: the mandatory final T028 payload transform removes secret/signed-URL credential values before persistence and summarizes routine bodies by byte size/SHA-256; synthetic private diagnostics prove the default Compatibility/Troubleshooting Bundle excludes bodies, titles, filenames, raw account/workspace/conversation/project IDs, profile email, credentials, raw private response bodies, full paths and full user-agent text while retaining coarse versions/environment/endpoint/status/logger/count diagnostics plus keyed pseudonymous correlation; pseudonym keys never leave the generator; share copies are derived/review-required/non-canonical and leave source/canonical artifacts unchanged. PR/CI identifiers are recorded after the final head is green.

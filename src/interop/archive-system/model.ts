@@ -563,6 +563,41 @@ export interface ArchiveContractMachineView {
     readonly t029PayloadTransformHookAvailable: true;
     readonly redactionPolicyOwner: "T029";
   };
+  readonly privacyDiagnostics: {
+    readonly implementationTask: "T029";
+    readonly redactionVersion: 1;
+    readonly forensicPayloadTransformRequired: true;
+    readonly secretClasses: readonly [
+      "authorization",
+      "bearer-api-token",
+      "cookie-session",
+      "jwt-session-secret",
+      "signed-url-credential",
+      "aws-x-amz-credential",
+      "equivalent-credential",
+    ];
+    readonly bodyDuplicationPolicy:
+      "summarize-with-size-and-sha256";
+    readonly troubleshootingBundleVersion: 1;
+    readonly contentFreeByDefault: true;
+    readonly pseudonymousCorrelationRequired: true;
+    readonly bundleExcludes: readonly [
+      "conversation-bodies",
+      "titles",
+      "filenames",
+      "raw-account-workspace-conversation-project-identifiers",
+      "profile-email",
+      "tokens-cookies-signed-url-credentials",
+      "raw-private-response-bodies",
+      "full-paths",
+      "full-high-entropy-user-agent",
+    ];
+    readonly fullUserAgentAllowed: false;
+    readonly shareCopyDerivedOnly: true;
+    readonly shareCopyHumanReviewRequired: true;
+    readonly shareCopyCanonicalMutationAllowed: false;
+    readonly canonicalArtifactsMutatedByDiagnostics: false;
+  };
   readonly liveAcquisition: {
     readonly implementationTask: "T026";
     readonly enabled: false;

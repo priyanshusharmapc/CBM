@@ -35,6 +35,8 @@ Implemented module slices:
 - `interop/external-harness.ts`: T013 archive-root bootstrap/version validation for producer-neutral external harnesses
 - `logging/forensic-logger.ts`: T028 archive-visible ordered NDJSON event logging, summary/manifest projection, loss accounting, logger health, immutable attempt lineage, segment continuity and quiescent reconciliation
 - `logging/run-log-index.ts`: T028 binding of canonical forensic summary/manifest paths onto the existing T011 run row
+- `security/privacy-redaction.ts`: T029 mandatory forensic payload scrubbing, signed-URL/secret removal, body summarization, keyed pseudonymization and derived review-required share-copy redaction
+- `logging/troubleshooting-bundle.ts`: T029 content-free Compatibility/Troubleshooting Bundle with coarse environment, sanitized endpoint shapes, safe metrics/counts, strict diagnostic payload sanitization and pseudonymous correlation
 
 Planned module boundaries:
 
@@ -209,4 +211,12 @@ Sequence is assigned before asynchronous persistence, so a lost event becomes an
 
 Retry/resume appends attempt lineage and never rewrites earlier attempts. Restart/open reconciles durable segments against stale manifest/index evidence. Finalization stops new capture, waits for already-captured events, rescans segments, reconciles assigned sequence versus durable/indexed counts and explicit loss gaps, verifies integrity continuity, writes summary/manifest and independently verifies the complete log.
 
-T028 uses the existing T011 run row only for canonical summary/manifest relative paths and does not create a second substantive SQLite event authority. A payload-transform hook exists for T029, but T028 contains no privacy/redaction policy itself and performs no provider acquisition.
+T028 uses the existing T011 run row only for canonical summary/manifest relative paths and does not create a second substantive SQLite event authority. T028 originally exposed a payload-transform hook without defining privacy policy; T029 now composes its mandatory privacy scrub as the final transform immediately before persistence, after any caller-supplied transform. T028/T029 perform no provider acquisition.
+
+## T029 privacy-diagnostics boundary
+
+T029 makes privacy scrubbing mandatory on the canonical forensic persistence path. Secret-shaped fields and signed URL credentials are redacted, while routine body fields become size/SHA-256 summaries rather than second copies of conversation/provider content. Any caller payload transform runs first, then T029 privacy runs last so custom instrumentation cannot bypass the scrub.
+
+The default Compatibility/Troubleshooting Bundle is content-free: it exposes versions, contract/schema IDs, coarse browser/userscript-manager data, boolean capabilities, sanitized endpoint shapes, status/error/pagination/verification/logger metrics, safe aggregate counts and keyed pseudonyms. Raw identifiers, bodies, titles, filenames, profile email, credential values, raw private response bodies, full paths and full user-agent strings are not included. Arbitrary diagnostic payloads use the strict sanitizer before inclusion. Pseudonym keys stay local and are never serialized.
+
+Share-copy redaction is derived and review-required. It returns source/derived hashes and redaction findings with automatic sharing and canonical mutation explicitly disabled. T029 never rewrites canonical Raw/Normalized/rendered/assets/revision/index state and does not authorize disclosure merely because redaction ran.

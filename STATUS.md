@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T028 plus T056/T057 complete; T029 next** |
+| Implement | **In progress, T001 through T028 plus T056/T057 complete; T029 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T028 merged checkpoint to Google Drive, then begin T029 privacy redaction and sanitized troubleshooting/share diagnostics. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Validate T029 privacy redaction and sanitized troubleshooting/share diagnostics through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 ## T056 evidence
 
@@ -557,3 +557,18 @@ Persist the T028 merged checkpoint to Google Drive, then begin T029 privacy reda
 - preserved failed CI run `37189585651`, verify job `111398800197`, exposed a fault-injection fixture whose 300-byte ceiling also truncated the automatic attempt-start evidence;
 - final repaired PR-head CI run `37189661730`, verify job `111399024064`, passed strict typecheck, 44 test files, 284 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T028 is COMPLETE.
+
+## T029 active candidate
+
+- branch: `impl/t029-privacy-diagnostics`;
+- primary requirements: REQ-LOG-008, REQ-SEC-001, REQ-SEC-003, REQ-SEC-005;
+- the canonical T028 logger now always runs the T029 privacy transform last before persistence, even when callers supply an additional payload transform;
+- Authorization/bearer/API/session/JWT/cookie secrets and signed-URL credential values, including AWS X-Amz credential material, are redacted;
+- routine request/response/conversation body fields are replaced with byte-size/SHA-256 structural summaries rather than duplicated;
+- the Compatibility/Troubleshooting Bundle is content-free by default and emits only version/contract/schema IDs, coarse environment, sanitized endpoint shapes, status/error metrics, logger diagnostics, safe counts and keyed pseudonymous correlation;
+- strict bundle sanitization omits titles, filenames, raw account/workspace/conversation/project IDs, profile email, full paths and full user-agent strings and removes private body/credential values;
+- endpoint diagnostics emit query parameter names but never query values and pseudonymize unknown hosts/dynamic segments;
+- share copies are derived output with source/derived hashes, mandatory human review, no automatic-share authority and no canonical mutation authority;
+- synthetic secret/private-content fixtures and persisted-log tests are included; no real private content or credentials are used;
+- no provider acquisition, network authority, canonical artifact rewrite or second privacy database is introduced;
+- CI validation is pending and T029 is not complete until a green PR head is merged.
