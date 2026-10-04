@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T032 plus T056/T057 complete on this branch; T030 blocked on T038; T033 and T038 not started** |
+| Implement | **In progress, T001 through T032 plus T056/T057 complete; T030 blocked on T038; T033 and T038 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Do not start T033, T038, T039, T030, T034, T052, or T053 from this branch. T032 is the canonical Markdown serializer only. DOCX slots remain deferred JSON. T030 remains dependency-blocked on T038. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T032 merged checkpoint to Google Drive. T033 and T038 are not started and are not complete. T030 remains dependency-blocked on T038. DOCX slots remain JSON under Deferred Outputs/ and are not Conversation.docx or the Full Fidelity DOCX transcript. No T039 independent Markdown verifier and no T034 Prompt Index are included. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 
 ## T032 evidence
@@ -122,6 +122,16 @@ Do not start T033, T038, T039, T030, T034, T052, or T053 from this branch. T032 
 - no HTML artifact, no Prompt Index, no message/exchange numbers, and no fabricated timestamps;
 - optional YAML frontmatter, TOC, and reference citations are not the archive files;
 - the baseline can prepare and stage a T006 transaction and does not mark it verified;
+- no DOCX renderer is included;
+- no T039 independent Markdown verifier is included;
+- no T034 Prompt Index, message/exchange numbering, active path, or timestamp presentation is included;
+- pull request: #61;
+- implementation head: `427646f63f78972c2e4b06fb394c33d4d61c12ac`;
+- merged main: `09515e352f89b7cba61a8a0b3e4ef7b1676114e9`;
+- no failed CI runs were produced for this implementation head;
+- PR-head CI run `37193653902`, verify job `111410897543`, passed strict typecheck, 48 test files, 306 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T032 is COMPLETE;
+- T033 and T038 are not complete;
 - live automated/programmatic acquisition remains disabled.
 
 ## T031 evidence
