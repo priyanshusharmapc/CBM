@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T021 and T056 complete; T057 active** |
+| Implement | **In progress, T001 through T021 plus T056/T057 complete; T022 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T057 bounded off-main-thread local processing through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. T022 remains blocked until T057 completes. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T057 merged checkpoint to Google Drive, then begin T022 manual Resume. Keep scheduled/automatic remote restart excluded and live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -404,9 +404,11 @@ Validate T057 bounded off-main-thread local processing through the full PR/CI ga
 - T021 is COMPLETE;
 - T057 is next because T022 has dependencies T021 + T057.
 
-## T057 active candidate
+## T057 evidence
 
 - implementation branch: `impl/t057-local-processing-workers`;
+- pull request: #41;
+- merged main: `c99107ca797173f0fd02556dafb346538cae2d32`;
 - no primary stable requirements; secondary traceability: REQ-API-002, REQ-UI-002, REQ-TEST-004, REQ-RSCH-004;
 - Plan default local-processing concurrency is 2 and supported configurable range is 1 through 4;
 - local processing uses a separate Worker pool from the dedicated SQLite worker;
@@ -417,4 +419,7 @@ Validate T057 bounded off-main-thread local processing through the full PR/CI ga
 - worker failure replaces the failed Worker and permits independent queued work to continue;
 - local worker results cannot commit T006 transactions, mutate T011 index state, establish verifier authority, or establish accepted archive authority;
 - the worker is built as `dist/local-processing-worker.js` and scaffold verification rejects network primitives inside it;
-- CI validation is pending and T057 is not complete until a green PR head is merged.
+- preserved failed CI run `37163686133`, verify job `111322167364`, exposed a strict TypeScript mutability defect in the FakeWorker transfer-history fixture;
+- preserved failed CI run `37163724235`, verify job `111322277679`, passed all 36 test files / 221 tests but exposed an unobserved disposal-cancellation Promise rejection in the fixture;
+- final repaired PR-head CI run `37163779884`, verify job `111322434024`, passed strict typecheck, 36 test files, 221 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T057 is COMPLETE.
