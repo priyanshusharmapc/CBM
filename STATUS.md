@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T021 plus T056/T057 complete; T022 active** |
+| Implement | **In progress, T001 through T022 plus T056/T057 complete; T023 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T022 manual Resume through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep scheduled/automatic remote restart excluded and live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T022 merged checkpoint to Google Drive, then begin T023 central request admission and conservative concurrency. Keep scheduled/automatic remote restart excluded and live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -424,9 +424,11 @@ Validate T022 manual Resume through the full PR/CI gate, merge only a green head
 - final repaired PR-head CI run `37163779884`, verify job `111322434024`, passed strict typecheck, 36 test files, 221 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T057 is COMPLETE.
 
-## T022 active candidate
+## T022 evidence
 
 - implementation branch: `impl/t022-manual-resume`;
+- pull request: #43;
+- merged main: `91e14ed0b68859b1073bdbed2fd15f6700dd1440`;
 - primary requirements: REQ-PROD-005, REQ-API-009, REQ-API-010;
 - resumable T021 workflow state is reconstructed read-only from canonical SQLite `runs`/`run_items` plus related transaction/verification/problem evidence;
 - startup/reload projections are always `BLOCKED_UNTIL_EXPLICIT_USER_ACTION` and have no provider/network callback;
@@ -437,4 +439,6 @@ Validate T022 manual Resume through the full PR/CI gate, merge only a green head
 - a module-private runtime brand prevents a forged plain object from passing the manual-authorization assertion;
 - invalid archive health and run-ID mismatch fail closed;
 - T023 remains remote Request Scheduler owner, and T022 introduces no provider/network adapter;
-- CI validation is pending and T022 is not complete until a green PR head is merged.
+- preserved failed CI run `37164329117`, verify job `111324046352`, exposed unescaped Markdown literals in the generated human contract template;
+- final repaired PR-head CI run `37164375635`, verify job `111324179659`, passed strict typecheck, 37 test files, 232 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T022 is COMPLETE.
