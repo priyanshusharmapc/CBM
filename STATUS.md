@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T028 plus T056/T057 complete; T029 active** |
+| Implement | **In progress, T001 through T029 plus T056/T057 complete; T030 blocked on T038; T031 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T029 privacy redaction and sanitized troubleshooting/share diagnostics through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T029 merged checkpoint to Google Drive, then begin T031 raw/normalized output baseline, branch preservation, and artifact hashes. T030 remains dependency-blocked on T038. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 ## T056 evidence
 
@@ -558,7 +558,7 @@ Validate T029 privacy redaction and sanitized troubleshooting/share diagnostics 
 - final repaired PR-head CI run `37189661730`, verify job `111399024064`, passed strict typecheck, 44 test files, 284 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T028 is COMPLETE.
 
-## T029 active candidate
+## T029 evidence
 
 - branch: `impl/t029-privacy-diagnostics`;
 - primary requirements: REQ-LOG-008, REQ-SEC-001, REQ-SEC-003, REQ-SEC-005;
@@ -571,4 +571,9 @@ Validate T029 privacy redaction and sanitized troubleshooting/share diagnostics 
 - share copies are derived output with source/derived hashes, mandatory human review, no automatic-share authority and no canonical mutation authority;
 - synthetic secret/private-content fixtures and persisted-log tests are included; no real private content or credentials are used;
 - no provider acquisition, network authority, canonical artifact rewrite or second privacy database is introduced;
-- CI validation is pending and T029 is not complete until a green PR head is merged.
+- pull request: #57;
+- merged main: `3b2a64ae9ea3430da3e267ff653fe3e801e59f29`;
+- preserved failed CI run `37190572488`, verify job `111401685432`, exposed ContentSummary JSON typing and stale logger-fixture API usage;
+- preserved failed CI run `37190629714`, verify job `111401856003`, exposed a signed-URL assignment-regex overmatch plus deterministic query-name fixture ordering;
+- final repaired PR-head CI run `37190689650`, verify job `111402045723`, passed strict typecheck, 46 test files, 296 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T029 is COMPLETE.
