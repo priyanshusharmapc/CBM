@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-04 T050 recursive visual output QA
+
+- Added recursive semantic-plus-rendered qualification for adversarial Standard/Full Fidelity Markdown and DOCX plus both sanitized representative fixtures.
+- Added large Prompt Index, long content, same-role, timestamp, code, execution, list, table, math, citation, Deep Research, asset, tool, artifact, unknown/provider-exposed and Unicode stress coverage.
+- Preserved failed CI runs `37223788966`, `37224836072`, `37225125868`, and `37225500726`; these exposed a real math-inside-table Markdown defect, a multiline DOCX auxiliary-verifier normalization defect, and two qualification-harness contract issues.
+- Corrected CI `37225630563` passed 66 unit/contract files / 393 tests, 13 Suite A tests, 3 semantic visual tests, and 14 Chromium rendered cases; merge `ae648149242d52a8e24645285095a54e727a1f8a`.
+- Accepted-complete state advances to 54/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T051 representative corpus
 
 - Added isolated sanitized representative fixtures from the read-only Google Drive LLM Conversations corpus with one-to-one provider provenance.

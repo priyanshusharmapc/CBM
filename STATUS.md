@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 53/57 tasks are accepted-complete. T051 representative corpus intake is merged and validated; T048-T050 and T055 remain.** |
+| Implement | **In progress. 54/57 tasks are accepted-complete. T050 recursive visual output QA is merged and validated; T048, T049, and T055 remain.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Complete T050 recursive visual output QA. Then run T048 Suite B, T049 release/cross-reader qualification, and final T055 convergence. Live automated/programmatic acquisition remains disabled.
+Complete T048 Suite B browser x userscript-manager qualification on the exact T050-qualified candidate, then T049 release/cross-reader evidence and final T055 convergence. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -989,4 +989,20 @@ Post-checkpoint hardening PR #103 merged at `16b382738585e7a3b536bbe6bd2baeb8599
 - production merge: `59407f5a05755eabcdf9b054050030b0619ab933`;
 - source corpus: read-only Google Drive `LLM Conversations` root `1KXuaYG3pJsRPPPuePW5b7xWdNzARMOJ8`;
 - copied fixtures are isolated/sanitized derivatives with Drive IDs/timestamps recorded; sourceMutationPerformed=false;
+- stable requirement changes: 0; live automated/programmatic acquisition remains disabled.
+
+## T050 evidence
+
+- task: T050 recursive visual output QA with adversarial large fixtures;
+- primary requirements: REQ-TEST-015, REQ-TEST-016, REQ-TEST-018;
+- implementation PR: #113;
+- preserved failed CI runs: `37223788966`, `37224836072`, `37225125868`, and `37225500726`;
+- corrected head: `b8a8b5deed93ccada57e7073881675c7c3b090b7`;
+- corrected CI run: `37225630563`, SUCCESS;
+- validation baseline: 66 unit/contract files / 393 tests, 13/13 Suite A tests, 3/3 semantic visual tests, and 14/14 Chromium rendered qualifications;
+- T054 support evidence remained FRESH and scaffold/no-network verification passed;
+- production merge: `ae648149242d52a8e24645285095a54e727a1f8a`;
+- visual qualification covers very large Prompt Indexes, long prompts/responses, same-role continuations, timestamps, code, execution output, lists, tables, math, citations, Deep Research, assets, tool activity, artifacts, provider-exposed summaries, unknown future content, non-message objects, Unicode, and both representative T051 fixtures;
+- recursive QA exposed and repaired a Markdown table/math structural defect and a DOCX multiline auxiliary-verifier normalization defect before acceptance;
+- both semantic completeness and rendered readability are mandatory; beautiful-but-truncated and complete-but-unreadable cases remain explicit failures;
 - stable requirement changes: 0; live automated/programmatic acquisition remains disabled.

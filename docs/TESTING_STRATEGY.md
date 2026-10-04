@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This document describes both the implemented regression baseline and the remaining qualification system. T047 corrected CI `37215901569` passed 64 existing test files / 382 tests, 13/13 Suite A deterministic model/property/fuzz/mutation/crash/scale tests, and 8/8 Chromium qualification cases. The deterministic scale report qualified the 10,000-conversation tier. T054 dependency revalidation and T051 representative corpus intake are now implemented and green. Suite B, recursive visual output QA, cross-reader qualification, and final release convergence remain.
+This document describes both the implemented regression baseline and the remaining qualification system. T050 corrected CI `37225630563` passed 66 unit/contract files / 393 tests, 13 Suite A tests, 3 semantic visual tests, and 14 Chromium rendered qualifications while retaining T054 FRESH evidence. Suite B, release/cross-reader qualification, and final convergence remain.
 
 ## Test principles
 
@@ -34,6 +34,8 @@ T047 makes the historical MASTER defect set permanent through a 17-entry machine
 T054 fingerprints archive-critical dependency versions, lock integrity, runtime constraints, build/runtime assets and qualification inputs. Support claims require fresh T046/T047 after drift; release claims require fresh T046/T047/T048/T050. Corrected CI `37222536862` produced FRESH support evidence with fingerprint `fde6899a550d6eb8d9dfedc211322e13c09551d88b4b1270c448fdf49352d86f`.
 
 T051 adds isolated, sanitized representative fixtures from the read-only Google Drive LLM Conversations corpus. Provenance records source IDs/timestamps and the validator rejects private paths, emails, credentials/tokens, session/thread identifiers, network/executable material, undeclared files and role/count drift. PR #111 CI `37222980086` passed 66 files / 390 tests, 13 Suite A tests, 8 browser cases, and retained T054 FRESH status.
+
+T050 recursively qualifies Standard/Full Fidelity Markdown and DOCX plus both T051 representative fixtures on two independent axes: T039/T040 semantic completeness and Chromium/docx-preview readability. Its adversarial fixture includes large Prompt Indexes, long prompts/responses, same-role sequences, timestamps, code, execution output, lists, tables, math, citations, Deep Research, assets, tool activity, artifacts, unknown/provider-exposed content and Unicode. Failed runs exposed and repaired math-inside-GFM-table rendering and multiline DOCX auxiliary verification before final acceptance.
 
 ## Planned layers
 

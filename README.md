@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **Revalidated 2026-10-04: 53/57 tasks are accepted-complete. T051 representative corpus intake is merged and green; T048-T050 and T055 remain.** Live acquisition remains hard-disabled.
+> **Revalidated 2026-10-04: 54/57 tasks are accepted-complete. T050 recursive visual output QA is merged and green; T048, T049, and T055 remain.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -98,14 +98,13 @@ Completed Tasks and Analyze:
 - T040: COMPLETE after integrity repair PR #82, merge `709b9f2234d9272026be5fa7938de38c92724520`, CI `37205056543` success. Independent semantic and docx-preview paths now verify ordinary message prose including assistant text.
 - T037: COMPLETE and validated through PR #85, corrected CI `37207584897`, merged main `dbf34eb5239750532ed4a266637597c93f771a4c`.
 - T041: COMPLETE and validated through PR #87, corrected CI `37208156601`, merged main `681f55a032bb4d89c4ab83992e4ce14cb73bfd03`.
-- Not started: T042-T055.
 - T052 and T053 are accepted-complete. T052 additionally includes canonical lease-protocol hardening from PR #103.
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
 ## Current repository state
 
-This repository reached the T040 implementation checkpoint, completed the T033/T038/T040/T030 integrity repair chain, and has continued through T045 reader/share/index/semantic visibility. The current accepted-complete count is 47/57.
+This repository reached the T040 implementation checkpoint, completed the T033/T038/T040/T030 integrity repair chain, and has continued through T050 recursive visual qualification. The current accepted-complete count is 54/57.
 
 Present now:
 
@@ -218,7 +217,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-Current audited state: 53/57 tasks accepted-complete. T047 Suite A, T051 representative corpus, and T054 dependency revalidation are complete and validated. T050 is the remaining upstream visual-output qualification; T048/T049/T055 remain downstream. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Current audited state: 54/57 tasks accepted-complete. T047 Suite A, T050 recursive visual QA, T051 representative corpus, T052/T053 governance/concurrency, and T054 dependency revalidation are complete and validated. T048 is the primary next task, followed by T049 and T055. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 
