@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T027 plus T056/T057 complete; T028 active** |
+| Implement | **In progress, T001 through T028 plus T056/T057 complete; T029 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Validate T028 forensic logging core and logger health through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T028 merged checkpoint to Google Drive, then begin T029 privacy redaction and sanitized troubleshooting/share diagnostics. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 ## T056 evidence
 
@@ -535,7 +535,7 @@ Validate T028 forensic logging core and logger health through the full PR/CI gat
 - final repaired PR-head CI run `37176427376`, verify job `111359873954`, passed strict typecheck, 42 test files, 270 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T026 is COMPLETE.
 
-## T028 active candidate
+## T028 evidence
 
 - branch: `impl/t028-forensic-logging`;
 - primary requirements: REQ-LOG-001 through REQ-LOG-007;
@@ -550,4 +550,10 @@ Validate T028 forensic logging core and logger health through the full PR/CI gat
 - existing T011 runs bind only the canonical summary/manifest paths; detailed events remain archive-visible NDJSON rather than a second SQLite log authority;
 - a payload transformation hook exists for T029; T028 does not pre-implement privacy/redaction policy;
 - fault-injection coverage includes pre-init loss, truncation, segment persistence failure, manifest/index failure, restart reconciliation, resume lineage, rotation, final flush failure, and post-final rejection;
-- CI validation is pending and T028 is not complete until a green PR head is merged.
+- pull request: #55;
+- merged main: `8453bc963294b0d64bbd31ef032f61b33ad7d294`;
+- preserved failed CI run `37189502341`, verify job `111398552666`, exposed unescaped generated-contract literals;
+- preserved failed CI run `37189544511`, verify job `111398676200`, exposed strict TypeScript object-map narrowing;
+- preserved failed CI run `37189585651`, verify job `111398800197`, exposed a fault-injection fixture whose 300-byte ceiling also truncated the automatic attempt-start evidence;
+- final repaired PR-head CI run `37189661730`, verify job `111399024064`, passed strict typecheck, 44 test files, 284 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T028 is COMPLETE.
