@@ -117,9 +117,9 @@ Cancellation is conservative. If a running provider executor is asked to cancel,
 
 T057 local deterministic processing is a physically/logically separate lane. Local hashing/normalization/rendering-compatible work does not consume the remote provider slot and may continue while remote work waits in the scheduler queue.
 
-T022 manual Resume authorization remains an independent user-intent prerequisite where a resumable run is involved; possessing scheduler access cannot manufacture that authorization. T024 owns minimum spacing, jitter, and phase-aware timeout/cancellation policy. T026 owns 429/global cooldown and retry timing. T023 does not pre-implement either policy.
+T022 manual Resume authorization remains an independent user-intent prerequisite where a resumable run is involved; possessing scheduler access cannot manufacture that authorization. T024 owns minimum spacing, jitter, and phase-aware timeout/cancellation policy. T025 owns Retry-After interpretation, 429/global cooldown, bounded retry budgets, and deferred retryable-5xx timing. T026 owns only the separate live-acquisition compliance boundary.
 
-The current live automated/programmatic acquisition compliance gate remains disabled. T023 is qualified only with synthetic remote permissions and does not create a live-provider permission by itself.
+The current release live automated/programmatic acquisition status is IMPLEMENTATION_BLOCKED. T023 is qualified only with synthetic remote permissions and does not expose a live-provider permission.
 
 ## Request pacing, jitter, adaptive slowdown, and phase timeouts
 
@@ -129,7 +129,7 @@ The Plan default ordinary provider start-to-start spacing is 2000 ms plus a unif
 
 Tests inject the clock, timer port, and RNG so the exact start schedule is reproducible. Production uses the same policy with the system clock/timers and a normal RNG.
 
-Adaptive slowdown is conservative and separate from Retry-After/global cooldown. A failed request, a timed-out request, or a successful request consuming at least 80 percent of its phase timeout increments one slowdown level, capped at four. Each level adds one configured minimum-spacing unit. A fast success decays one level. Manual cancellation does not increase slowdown. T024 does not interpret HTTP 429, Retry-After, or retry budgets; those remain deferred to the T025/T026 retry/cooldown boundary.
+Adaptive slowdown is conservative and separate from Retry-After/global cooldown. A failed request, a timed-out request, or a successful request consuming at least 80 percent of its phase timeout increments one slowdown level, capped at four. Each level adds one configured minimum-spacing unit. A fast success decays one level. Manual cancellation does not increase slowdown. T024 does not interpret HTTP 429, Retry-After, or retry budgets; T025 owns that completed retry/cooldown policy.
 
 Request phases are finite and settings-bound. Inventory and generic provider reads use the inventory timeout, conversation detail/page reads use the conversation timeout, and attachment/Project Source file reads use the file timeout. Plan defaults are 90 seconds, 180 seconds, and 300 seconds respectively. T027 is the only settings authority for these values and for spacing/jitter.
 
@@ -137,7 +137,21 @@ Timeout is terminal to the caller immediately: the request result rejects with e
 
 Scheduler snapshots and events expose pacing waits, selected jitter, adaptive slowdown, phase timeout, timeout requests, caller terminal state, and physical running occupancy. This permits deterministic proof that configured bounds are respected and every caller-facing request has a finite lifecycle.
 
-The current live automated/programmatic acquisition compliance gate remains disabled. T024 qualification uses only synthetic scheduler permissions and fake clocks.
+The current release live automated/programmatic acquisition status is IMPLEMENTATION_BLOCKED. T024 qualification uses only synthetic scheduler permissions and fake clocks.
+
+## Live-acquisition compliance boundary
+
+T026 enforces REQ-API-008, REQ-SEC-002, and REQ-TEST-005. The current release does not implement or mint live-provider acquisition permission. This remains true even though T023, T024, and T025 define scheduler, timing, cooldown, and retry behavior that can be qualified with synthetic requests.
+
+A future live mechanism is not eligible for implementation merely because it is technically possible. Before implementation could be reconsidered, an explicit compliance basis must identify the exact agreement/authorization evidence, the chosen service surface, and the exact automated acquisition mechanism; it must state that the mechanism is explicitly permitted, be independently reviewable/auditable, and match the service surface actually used. The current release contains no such basis and therefore remains IMPLEMENTATION_BLOCKED.
+
+No qualification or future basis may rely on authentication bypass, CAPTCHA bypass, rate-limit bypass, anti-abuse bypass, or other protective-measure bypass. A basis declaring any such behavior fails closed.
+
+Personal ChatGPT accounts are excluded from development qualification. Synthetic fixtures and non-personal test environments can exercise scheduler/compliance logic, but they do not create live-provider authority.
+
+Official OpenAI export ingestion, manual/recovery input, synthetic scheduler qualification, and local deterministic processing do not require live acquisition and remain available while the gate is blocked.
+
+T026 does not claim that ChatGPT Web, the OpenAI API, or any other service surface currently permits this product's live automated acquisition mechanism. A future permitted basis must be explicit and separately reviewed before any implementation task may add a live adapter or permission-minting path.
 
 ## Settings integrity and runtime binding
 
@@ -151,7 +165,7 @@ The control surface exposes the current effective runtime value, not only the la
 
 Controls that would contradict fixed product safety invariants are visible but read-only. Provider request concurrency remains exactly one because T023 owns that invariant. Raw JSON, Normalized JSON, Markdown, DOCX, SHA-256 integrity, required forensic logging, path-profile authority, and rejected-candidate preservation are likewise not exposed as misleading mutable switches in the current baseline.
 
-Mutable acquisition policy includes scan scopes, minimum spacing, jitter maximum, bounded retry counts/late rounds, and finite phase timeout values. T024 and T025 consume the scheduler/retry policy settings when those tasks land. Local processing concurrency is bound to the T057 supported range of one through four workers. Selection behavior, post-run verification, logging projection, density, log-pane sizing, auto-scroll, and reduced-motion values have explicit runtime-policy consumers rather than UI-only storage.
+Mutable acquisition policy includes scan scopes, minimum spacing, jitter maximum, bounded retry counts/late rounds, and finite phase timeout values. T024 and T025 consume those scheduler/retry policy settings. These settings cannot override the T026 live-acquisition compliance gate. Local processing concurrency is bound to the T057 supported range of one through four workers. Selection behavior, post-run verification, logging projection, density, log-pane sizing, auto-scroll, and reduced-motion values have explicit runtime-policy consumers rather than UI-only storage.
 
 T027 exposes semantic control descriptors so the required control/current-value contract is testable before the foreground manager exists. T042 owns rendering those same descriptors into the final visible manager. T027 does not create a competing UI implementation.
 

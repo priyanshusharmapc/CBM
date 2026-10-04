@@ -35,6 +35,9 @@ import {
 import {
   SETTINGS_STORAGE_KEY,
 } from "../../settings/settings-store.js";
+import {
+  CURRENT_LIVE_ACQUISITION_RELEASE_GATE,
+} from "../../compliance/live-acquisition.js";
 
 export const REQUIRED_ARCHIVE_SYSTEM_PATHS = [
   "Archive System/START HERE.md",
@@ -339,7 +342,7 @@ export const ARCHIVE_CONTRACT = {
     localProcessingCountsAgainstRemoteConcurrency: false,
     manualResumeAuthorizationOwner: "T022",
     spacingAndJitterOwner: "T024",
-    cooldownAnd429Owner: "T026",
+    cooldownAnd429Owner: "T025",
     liveAcquisitionEnabled: false,
   },
   requestTiming: {
@@ -363,8 +366,8 @@ export const ARCHIVE_CONTRACT = {
     adaptiveSlowdownUnit: "minimum-start-spacing",
     settingsOwner: "T027",
     schedulerOwner: "T023",
-    retryAndCooldownDeferred: true,
-    retryAndCooldownOwners: ["T025", "T026"],
+    retryAndCooldownDeferred: false,
+    retryAndCooldownOwners: ["T025"],
     liveAcquisitionEnabled: false,
   },
   settings: {
@@ -525,8 +528,37 @@ export const ARCHIVE_CONTRACT = {
     writerCoordinationRequired: true,
   },
   liveAcquisition: {
+    implementationTask: "T026",
     enabled: false,
+    releaseStatus:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE.releaseStatus,
     complianceGated: true,
+    permissionMintingAvailable:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .permissionMintingAvailable,
+    currentReleaseBasisPresent: false,
+    futureEnablementRequiresExplicitPermittedBasis:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .futureEnablementRequiresExplicitPermittedBasis,
+    basisMustBindChosenServiceSurface:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .basisMustBindChosenServiceSurface,
+    basisMustBeAuditable:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .basisMustBeAuditable,
+    personalChatGPTAccountQualificationAllowed:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .personalChatGPTAccountQualificationAllowed,
+    officialExportManualSyntheticPathsRequireLiveAcquisition:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .officialExportManualSyntheticPathsRequireLiveAcquisition,
+    authenticationBypassAllowed: false,
+    captchaBypassAllowed: false,
+    rateLimitBypassAllowed: false,
+    antiAbuseBypassAllowed: false,
+    protectiveMeasureBypassAllowed:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .protectiveMeasureBypassAllowed,
   },
   requiredRootPaths: [
     "General/",
@@ -756,7 +788,7 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     localProcessingLaneOwner: "T057",
     localProcessingCountsAgainstRemoteConcurrency: false,
     spacingAndJitterOwner: "T024",
-    cooldownAnd429Owner: "T026",
+    cooldownAnd429Owner: "T025",
     liveAcquisitionEnabled: false,
   },
   requestTiming: {
@@ -775,7 +807,17 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     adaptiveSlowdownRequired: true,
     settingsOwner: "T027",
     schedulerOwner: "T023",
-    retryAndCooldownDeferred: true,
+    retryAndCooldownDeferred: false,
+  },
+  liveAcquisition: {
+    implementationTask: "T026",
+    releaseStatus: "IMPLEMENTATION_BLOCKED",
+    enabled: false,
+    permissionMintingAvailable: false,
+    currentReleaseBasisPresent: false,
+    personalChatGPTAccountQualificationAllowed: false,
+    protectiveMeasureBypassAllowed: false,
+    futureEnablementRequiresExplicitPermittedBasis: true,
   },
   settings: {
     implementationTask: "T027",
@@ -1457,7 +1499,7 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         },
         manualResumeAuthorizationOwner: { const: "T022" },
         spacingAndJitterOwner: { const: "T024" },
-        cooldownAnd429Owner: { const: "T026" },
+        cooldownAnd429Owner: { const: "T025" },
         liveAcquisitionEnabled: { const: false },
       },
       additionalProperties: false,
@@ -1516,7 +1558,7 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         schedulerOwner: { const: "T023" },
         retryAndCooldownDeferred: { const: true },
         retryAndCooldownOwners: {
-          const: ["T025", "T026"],
+          const: ["T025"],
         },
         liveAcquisitionEnabled: { const: false },
       },
@@ -1734,7 +1776,52 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         "writerCoordinationRequired",
       ],
     },
-    liveAcquisition: { type: "object" },
+    liveAcquisition: {
+      type: "object",
+      required: [
+        "implementationTask",
+        "enabled",
+        "releaseStatus",
+        "complianceGated",
+        "permissionMintingAvailable",
+        "currentReleaseBasisPresent",
+        "futureEnablementRequiresExplicitPermittedBasis",
+        "basisMustBindChosenServiceSurface",
+        "basisMustBeAuditable",
+        "personalChatGPTAccountQualificationAllowed",
+        "officialExportManualSyntheticPathsRequireLiveAcquisition",
+        "authenticationBypassAllowed",
+        "captchaBypassAllowed",
+        "rateLimitBypassAllowed",
+        "antiAbuseBypassAllowed",
+        "protectiveMeasureBypassAllowed",
+      ],
+      properties: {
+        implementationTask: { const: "T026" },
+        enabled: { const: false },
+        releaseStatus: { const: "IMPLEMENTATION_BLOCKED" },
+        complianceGated: { const: true },
+        permissionMintingAvailable: { const: false },
+        currentReleaseBasisPresent: { const: false },
+        futureEnablementRequiresExplicitPermittedBasis: {
+          const: true,
+        },
+        basisMustBindChosenServiceSurface: { const: true },
+        basisMustBeAuditable: { const: true },
+        personalChatGPTAccountQualificationAllowed: {
+          const: false,
+        },
+        officialExportManualSyntheticPathsRequireLiveAcquisition: {
+          const: false,
+        },
+        authenticationBypassAllowed: { const: false },
+        captchaBypassAllowed: { const: false },
+        rateLimitBypassAllowed: { const: false },
+        antiAbuseBypassAllowed: { const: false },
+        protectiveMeasureBypassAllowed: { const: false },
+      },
+      additionalProperties: false,
+    },
     requiredRootPaths: { type: "array", items: { type: "string" } },
     requiredArchiveSystemPaths: { type: "array", items: { type: "string" } },
   },

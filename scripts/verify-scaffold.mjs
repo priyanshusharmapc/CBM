@@ -7,6 +7,7 @@ const requiredPaths = [
   "esbuild.config.mjs",
   "src/bootstrap/index.ts",
   "src/shared/constants.ts",
+  "src/compliance/live-acquisition.ts",
   "tests/unit/scaffold.test.ts",
   "dist/chatgpt-backup-manager.user.js",
   "dist/sqlite-index-worker.js",
@@ -45,6 +46,24 @@ const sourceConstants = await readFile(
 );
 if (!sourceConstants.includes("LIVE_ACQUISITION_ENABLED = false")) {
   throw new Error("Live acquisition safety constant is not explicitly disabled");
+}
+
+const complianceSource = await readFile(
+  new URL("../src/compliance/live-acquisition.ts", import.meta.url),
+  "utf8",
+);
+for (const requiredLiteral of [
+  'LIVE_ACQUISITION_RELEASE_STATUS =\n  "IMPLEMENTATION_BLOCKED"',
+  "implementationEnabled: false",
+  "permissionMintingAvailable: false",
+  "personalChatGPTAccountQualificationAllowed: false",
+  "protectiveMeasureBypassAllowed: false",
+]) {
+  if (!complianceSource.includes(requiredLiteral)) {
+    throw new Error(
+      `T026 compliance source is missing required fail-closed literal: ${requiredLiteral}`,
+    );
+  }
 }
 
 const bundle = await readFile(

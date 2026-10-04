@@ -324,7 +324,7 @@ export interface ArchiveContractMachineView {
     readonly localProcessingCountsAgainstRemoteConcurrency: false;
     readonly manualResumeAuthorizationOwner: "T022";
     readonly spacingAndJitterOwner: "T024";
-    readonly cooldownAnd429Owner: "T026";
+    readonly cooldownAnd429Owner: "T025";
     readonly liveAcquisitionEnabled: false;
   };
   readonly requestTiming: {
@@ -350,10 +350,9 @@ export interface ArchiveContractMachineView {
       "minimum-start-spacing";
     readonly settingsOwner: "T027";
     readonly schedulerOwner: "T023";
-    readonly retryAndCooldownDeferred: true;
+    readonly retryAndCooldownDeferred: false;
     readonly retryAndCooldownOwners: readonly [
       "T025",
-      "T026",
     ];
     readonly liveAcquisitionEnabled: false;
   };
@@ -528,8 +527,22 @@ export interface ArchiveContractMachineView {
     readonly writerCoordinationRequired: true;
   };
   readonly liveAcquisition: {
+    readonly implementationTask: "T026";
     readonly enabled: false;
+    readonly releaseStatus: "IMPLEMENTATION_BLOCKED";
     readonly complianceGated: true;
+    readonly permissionMintingAvailable: false;
+    readonly currentReleaseBasisPresent: false;
+    readonly futureEnablementRequiresExplicitPermittedBasis: true;
+    readonly basisMustBindChosenServiceSurface: true;
+    readonly basisMustBeAuditable: true;
+    readonly personalChatGPTAccountQualificationAllowed: false;
+    readonly officialExportManualSyntheticPathsRequireLiveAcquisition: false;
+    readonly authenticationBypassAllowed: false;
+    readonly captchaBypassAllowed: false;
+    readonly rateLimitBypassAllowed: false;
+    readonly antiAbuseBypassAllowed: false;
+    readonly protectiveMeasureBypassAllowed: false;
   };
   readonly requiredRootPaths: readonly string[];
   readonly requiredArchiveSystemPaths: readonly string[];

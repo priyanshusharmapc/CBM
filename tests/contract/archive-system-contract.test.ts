@@ -136,8 +136,23 @@ describe("T002 self-describing Archive System", () => {
       ARCHIVE_CONTRACT.safeWrite.acceptedBaseHashCompareAndSwapRequired,
     ).toBe(true);
     expect(ARCHIVE_CONTRACT.liveAcquisition).toEqual({
+      implementationTask: "T026",
       enabled: false,
+      releaseStatus: "IMPLEMENTATION_BLOCKED",
       complianceGated: true,
+      permissionMintingAvailable: false,
+      currentReleaseBasisPresent: false,
+      futureEnablementRequiresExplicitPermittedBasis: true,
+      basisMustBindChosenServiceSurface: true,
+      basisMustBeAuditable: true,
+      personalChatGPTAccountQualificationAllowed: false,
+      officialExportManualSyntheticPathsRequireLiveAcquisition:
+        false,
+      authenticationBypassAllowed: false,
+      captchaBypassAllowed: false,
+      rateLimitBypassAllowed: false,
+      antiAbuseBypassAllowed: false,
+      protectiveMeasureBypassAllowed: false,
     });
   });
 
@@ -1275,7 +1290,7 @@ describe("T002 self-describing Archive System", () => {
       localProcessingCountsAgainstRemoteConcurrency: false,
       manualResumeAuthorizationOwner: "T022",
       spacingAndJitterOwner: "T024",
-      cooldownAnd429Owner: "T026",
+      cooldownAnd429Owner: "T025",
       liveAcquisitionEnabled: false,
     });
 
@@ -1306,7 +1321,7 @@ describe("T002 self-describing Archive System", () => {
       "T024 owns minimum spacing, jitter, and phase-aware timeout/cancellation policy",
     );
     expect(human?.content).toContain(
-      "T026 owns 429/global cooldown and retry timing",
+      "T025 owns Retry-After interpretation, 429/global cooldown",
     );
 
     const parsed = JSON.parse(machine?.content ?? "{}") as {
@@ -1340,7 +1355,7 @@ describe("T002 self-describing Archive System", () => {
       localProcessingLaneOwner: "T057",
       localProcessingCountsAgainstRemoteConcurrency: false,
       spacingAndJitterOwner: "T024",
-      cooldownAnd429Owner: "T026",
+      cooldownAnd429Owner: "T025",
       liveAcquisitionEnabled: false,
     });
   });
@@ -1367,8 +1382,8 @@ describe("T002 self-describing Archive System", () => {
       adaptiveSlowdownUnit: "minimum-start-spacing",
       settingsOwner: "T027",
       schedulerOwner: "T023",
-      retryAndCooldownDeferred: true,
-      retryAndCooldownOwners: ["T025", "T026"],
+      retryAndCooldownDeferred: false,
+      retryAndCooldownOwners: ["T025"],
       liveAcquisitionEnabled: false,
     });
 
@@ -1429,9 +1444,100 @@ describe("T002 self-describing Archive System", () => {
       jitterDefaultMaxMs: 1000,
       finitePhaseTimeoutRequired: true,
       adaptiveSlowdownRequired: true,
-      retryAndCooldownDeferred: true,
+      retryAndCooldownDeferred: false,
       settingsOwner: "T027",
       schedulerOwner: "T023",
+    });
+  });
+
+  it("publishes T026 fail-closed live-acquisition compliance and personal-account boundary", () => {
+    expect(ARCHIVE_CONTRACT.liveAcquisition).toMatchObject({
+      implementationTask: "T026",
+      enabled: false,
+      releaseStatus: "IMPLEMENTATION_BLOCKED",
+      complianceGated: true,
+      permissionMintingAvailable: false,
+      currentReleaseBasisPresent: false,
+      futureEnablementRequiresExplicitPermittedBasis: true,
+      basisMustBindChosenServiceSurface: true,
+      basisMustBeAuditable: true,
+      personalChatGPTAccountQualificationAllowed: false,
+      officialExportManualSyntheticPathsRequireLiveAcquisition:
+        false,
+      authenticationBypassAllowed: false,
+      captchaBypassAllowed: false,
+      rateLimitBypassAllowed: false,
+      antiAbuseBypassAllowed: false,
+      protectiveMeasureBypassAllowed: false,
+    });
+
+    expect(
+      ARCHIVE_CONTRACT.requestScheduler.cooldownAnd429Owner,
+    ).toBe("T025");
+    expect(
+      ARCHIVE_CONTRACT.requestTiming.retryAndCooldownOwners,
+    ).toEqual(["T025"]);
+    expect(
+      ARCHIVE_CONTRACT.requestTiming.retryAndCooldownDeferred,
+    ).toBe(false);
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "current release does not implement or mint live-provider acquisition permission",
+    );
+    expect(human?.content).toContain(
+      "Personal ChatGPT accounts are excluded from development qualification",
+    );
+    expect(human?.content).toContain(
+      "authentication bypass, CAPTCHA bypass, rate-limit bypass, anti-abuse bypass",
+    );
+    expect(human?.content).toContain(
+      "does not claim that ChatGPT Web, the OpenAI API, or any other service surface currently permits",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      liveAcquisition?: typeof ARCHIVE_CONTRACT.liveAcquisition;
+    };
+    expect(parsed.liveAcquisition).toEqual(
+      ARCHIVE_CONTRACT.liveAcquisition,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      liveAcquisition?: {
+        implementationTask?: string;
+        releaseStatus?: string;
+        enabled?: boolean;
+        permissionMintingAvailable?: boolean;
+        currentReleaseBasisPresent?: boolean;
+        personalChatGPTAccountQualificationAllowed?: boolean;
+        protectiveMeasureBypassAllowed?: boolean;
+        futureEnablementRequiresExplicitPermittedBasis?: boolean;
+      };
+    };
+    expect(schemaCatalog.liveAcquisition).toEqual({
+      implementationTask: "T026",
+      releaseStatus: "IMPLEMENTATION_BLOCKED",
+      enabled: false,
+      permissionMintingAvailable: false,
+      currentReleaseBasisPresent: false,
+      personalChatGPTAccountQualificationAllowed: false,
+      protectiveMeasureBypassAllowed: false,
+      futureEnablementRequiresExplicitPermittedBasis: true,
     });
   });
 

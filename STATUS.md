@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T025 plus T027/T056/T057 complete; T026 next** |
+| Implement | **In progress, T001 through T025 plus T027/T056/T057 complete; T026 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T025 merged checkpoint to Google Drive, then begin T026 live-acquisition compliance and personal-account boundary. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T026 live-acquisition compliance and personal-account boundary through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. The current release must remain implementation-blocked for live automated/programmatic acquisition.
 
 ## T056 evidence
 
@@ -456,7 +456,7 @@ Persist the T025 merged checkpoint to Google Drive, then begin T026 live-acquisi
 - T022 manual Resume authorization is validated independently for resumed-run requests;
 - cancellation of a running remote request aborts its signal but retains the sole provider slot until the underlying executor actually settles, preventing hidden overlap if AbortSignal is ignored;
 - T057 local processing remains a separate lane and may complete while one remote request runs and another waits;
-- T024 still owns request spacing/jitter/timeouts and T026 still owns 429/global cooldown/retry timing;
+- T024 owns request spacing/jitter/timeouts, T025 owns Retry-After/global cooldown/retry timing, and T026 owns the separate live-acquisition compliance boundary;
 - current permission fixtures remain synthetic-only and live automated/programmatic acquisition stays disabled;
 - preserved failed CI run `37165176384`, verify job `111326503811`, exposed a strict TypeScript observation-fixture narrowing defect;
 - final repaired PR-head CI run `37165212364`, verify job `111326607793`, passed strict typecheck, 38 test files, 238 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
@@ -494,7 +494,7 @@ Persist the T025 merged checkpoint to Google Drive, then begin T026 live-acquisi
 - timeout rejects the caller and aborts its signal immediately while retaining T023 physical provider occupancy until the underlying executor settles;
 - bounded adaptive slowdown increments on failure, timeout, or near-timeout success, caps at four minimum-spacing units, decays on fast success, and ignores manual cancellation;
 - scheduler snapshots/events expose pacing wait, jitter, slowdown contribution, phase timeout, timeout request, caller terminal state, and physical running occupancy;
-- T025/T026 remain owners of Retry-After/global cooldown/retry budgets and are not pre-implemented by T024;
+- T025 owns Retry-After/global cooldown/retry budgets; T026 owns the separate live-acquisition compliance boundary;
 - T023 regression tests use an explicit zero-delay synthetic policy so they remain focused on admission/concurrency semantics;
 - live automated/programmatic acquisition remains disabled;
 - preserved failed CI run `37166997376`, verify job `111331877731`, exposed insufficient microtask flushing in the timeout-ignoring executor qualification fixture;
@@ -516,3 +516,17 @@ Persist the T025 merged checkpoint to Google Drive, then begin T026 live-acquisi
 - no provider network request is introduced and live acquisition stays disabled;
 - final PR-head CI run `37175773986`, verify job `111357949885`, passed strict typecheck, 41 test files, 263 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification on the first CI head;
 - T025 is COMPLETE.
+
+## T026 active candidate
+
+- branch: `impl/t026-live-acquisition-compliance`;
+- primary requirements: REQ-API-008, REQ-SEC-002, REQ-TEST-005;
+- current release status is `IMPLEMENTATION_BLOCKED` for live automated/programmatic acquisition;
+- no current compliance basis exists and no live-provider permission-minting path exists;
+- future reconsideration requires an explicit agreement/authorization evidence reference, exact service surface, exact permitted mechanism, explicit automated-acquisition permission, reviewer, review timestamp, and auditability;
+- personal ChatGPT accounts are excluded from development qualification;
+- authentication, CAPTCHA, rate-limit, anti-abuse, and other protective-measure bypass are forbidden;
+- official-export/manual/recovery/synthetic/local processing paths remain usable without live acquisition;
+- T025 now solely owns Retry-After/global cooldown/retry budgets, repairing stale pre-T025 contract wording;
+- scaffold verification still rejects network primitives and now also verifies the fail-closed T026 compliance source literals;
+- CI validation is pending and T026 is not complete until a green PR head is merged.

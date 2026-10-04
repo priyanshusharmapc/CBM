@@ -479,7 +479,7 @@ Primary stable requirements:
 - REQ-API-001
 - REQ-API-002
 
-Validation evidence: GitHub PR #45, merged main `07368a6b5c62518c3d312dc873a3e118d3aab935`. Failed CI run `37165176384` / verify job `111326503811` was preserved and repaired after strict TypeScript caught the cancellation-signal observation fixture. Final PR-head CI run `37165212364`, verify job `111326607793`, passed strict typecheck, 38 test files, 238 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Qualified remote reads execute only under runtime-branded central scheduler admission; synthetic concurrency fixtures never exceed one active provider executor; cancellation cannot release the provider slot before the cancelled executor actually settles; admission/queue/terminal instrumentation covers every test request; T022 manual authorization remains independently required when supplied; T057 local work completes while remote work waits; live acquisition remains disabled; T024/T026 policy remains deferred.
+Validation evidence: GitHub PR #45, merged main `07368a6b5c62518c3d312dc873a3e118d3aab935`. Failed CI run `37165176384` / verify job `111326503811` was preserved and repaired after strict TypeScript caught the cancellation-signal observation fixture. Final PR-head CI run `37165212364`, verify job `111326607793`, passed strict typecheck, 38 test files, 238 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Qualified remote reads execute only under runtime-branded central scheduler admission; synthetic concurrency fixtures never exceed one active provider executor; cancellation cannot release the provider slot before the cancelled executor actually settles; admission/queue/terminal instrumentation covers every test request; T022 manual authorization remains independently required when supplied; T057 local work completes while remote work waits; live acquisition remains disabled; T024 timing and T025 retry/cooldown policy are complete while T026 owns the separate compliance boundary.
 
 ### T027
 
@@ -540,3 +540,25 @@ Primary stable requirements:
 - REQ-API-007
 
 Validation evidence: GitHub PR #51, merged main `e10c63bd2bdda50322de795f6eb6e07c25594ee2`. Final PR-head CI run `37175773986`, verify job `111357949885`, passed strict typecheck, 41 test files, 263 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification on the first CI head. Retry-After seconds/HTTP-date forms and fallback are deterministic; HTTP 429 establishes one global cooldown; immediate retry budgets and deferred 5xx late rounds are bounded; persistent 5xx cannot loop indefinitely; unrelated eligible work continues after one object's immediate budget is exhausted; non-retryable failures are not retried; attempt/unresolved evidence remains explicit; live acquisition remains disabled.
+
+### T026
+
+Implementation paths:
+
+- `src/compliance/live-acquisition.ts`
+- `src/compliance/index.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `scripts/verify-scaffold.mjs`
+- `tests/unit/live-acquisition-compliance.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0028-live-acquisition-compliance-boundary.md`
+
+Primary stable requirements:
+
+- REQ-API-008
+- REQ-SEC-002
+- REQ-TEST-005
+
+Validation target: the current release is hard-blocked for live automated/programmatic acquisition with no permission-minting path; synthetic scheduler permission remains usable for qualification; future eligibility requires an explicit auditable agreement/authorization basis bound to the exact service surface and mechanism; personal ChatGPT accounts fail qualification; any authentication/CAPTCHA/rate-limit/anti-abuse/protective-measure bypass declaration fails closed; official-export/manual/synthetic/local paths operate without live acquisition; scaffold/no-network verification remains enforced. PR/CI identifiers are recorded after the final head is green.
