@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T036, T038, and T030 plus T056/T057 complete; T039 Markdown fidelity verification is implemented and not merged; T040 is the next verifier task and was not started; T037 not started** |
+| Implement | **In progress, T001 through T036, T038, T030, and T039 plus T056/T057 complete; T040 is the next verifier task and was not started; T037 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Open the T039 pull request and do not merge it. T040 was not started. Do not start T040 or T037 from this branch. T037 and T041 are not complete. Axes stay separate. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. Output presence does not claim T039 Markdown fidelity or T040 DOCX package verification. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T039 merged checkpoint to Google Drive. T040 is now the next verifier task and was not started. Do not start T040 or T037 from this checkpoint. T037 and T041 are not complete. Axes stay separate. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. Output presence does not claim T040 DOCX package verification. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 
 
@@ -118,17 +118,20 @@ Open the T039 pull request and do not merge it. T040 was not started. Do not sta
 
 - implementation branch: `impl/t039-markdown-fidelity-verifier`;
 - pull request: #75;
-- implementation head: `ab681fa9fce3f448e9131ce454b20075eae7dc0a`;
+- implementation head: `0aa0964e1278718422cb84960912abe5b125a245`;
+- merged main: `3ef24fda02ff6599ac493f9a0b5eddfda00b56bc`;
 - primary requirements: REQ-OUT-012 and REQ-VERIFY-010;
 - dependencies: T032 and T038;
-- parser: unified 11.0.5, remark-parse 11.0.0, remark-gfm 4.0.1, all previously pinned, MIT, no new dependency;
-- verifier does not import `src/render` or call `renderCanonicalMarkdown`;
+- independent remark parse with unified 11.0.5, remark-parse 11.0.0, and remark-gfm 4.0.1, all previously pinned, MIT, no new dependency;
+- the verifier does not import the Markdown producer, `src/render`, or call `renderCanonicalMarkdown`;
 - parsed structure is compared with normalized evidence;
 - T030 can record a supplied T039 result and still does not parse Markdown or claim T040;
 - missing T039 evidence does not claim Markdown fidelity;
-- T040 and T037 were not started;
-- local `npm run ci` passed strict typecheck, 55 test files, 342 tests, deterministic builds, and scaffold verification;
-- this pull request is not merged;
+- no failed CI runs were produced for this implementation head;
+- PR-head CI run `37199086831`, verify job `111426909955`, passed strict typecheck, 55 test files, 342 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T039 is COMPLETE;
+- T040 is the next verifier task and was not started;
+- T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
 
 ## T030 evidence
@@ -152,7 +155,7 @@ Open the T039 pull request and do not merge it. T040 was not started. Do not sta
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37198227361`, verify job `111424391925`, passed strict typecheck, 54 test files, 335 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T030 is COMPLETE;
-- T039 and T040 are the next verifier tasks and were not started;
+- T030 did not implement T039 or T040;
 - T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
 
@@ -176,7 +179,7 @@ Open the T039 pull request and do not merge it. T040 was not started. Do not sta
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37197453320`, verify job `111422142100`, passed strict typecheck, 53 test files, 328 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T038 is COMPLETE;
-- T039 and T040 are not started and are not complete;
+- T038 did not implement T039 or T040;
 - T038 did not implement T030;
 - T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
