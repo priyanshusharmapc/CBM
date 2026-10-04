@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T029 plus T056/T057 complete; T031 raw/normalized baseline implemented on this branch; T030 blocked on T038** |
+| Implement | **In progress, T001 through T031 plus T056/T057 complete; T030 blocked on T038; T032, T033, and T038 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Do not start T032, T033, T030, T038, T052, or T053 from this branch. T031 is the raw/normalized baseline only. T030 remains dependency-blocked on T038. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T031 merged checkpoint to Google Drive. T032, T033, and T038 are not started and are not complete. T030 remains dependency-blocked on T038. Deferred output slots are not Conversation.md, Conversation.docx, or either Full Fidelity transcript. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 
 ## T031 evidence
@@ -123,6 +123,13 @@ Do not start T032, T033, T030, T038, T052, or T053 from this branch. T031 is the
 - Markdown/DOCX roles are explicit non-transcript JSON placeholders under `Deferred Outputs/`, owned by T032 and T033;
 - `_record.json` records SHA-256 metadata without claiming T038 verification;
 - the baseline can prepare and stage a T006 transaction and does not mark it verified;
+- no Markdown or DOCX renderer is included;
+- deferred output slots are `Deferred Outputs/*.json` and are not `Conversation.md`, `Conversation.docx`, or either Full Fidelity transcript;
+- pull request: #59;
+- merged main: `936e3b93056dd1f59579f91862e8ff4d73179bc2`;
+- no failed CI runs were produced for this implementation head;
+- PR-head CI run `37192725504`, verify job `111408138588`, passed strict typecheck, 47 test files, 301 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T031 is COMPLETE;
 - live automated/programmatic acquisition remains disabled.
 
 ## T056 evidence

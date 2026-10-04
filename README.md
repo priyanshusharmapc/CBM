@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T029 plus T056 and T057 are complete and validated. T031 raw/normalized output baseline is implemented on this branch and is not merged. T030 remains dependency-blocked on T038. T032, T033, and T038 are not started.** Live acquisition remains hard-disabled.
+> **T001 through T031 plus T056 and T057 are complete and validated. T030 remains dependency-blocked on T038. T032, T033, and T038 are not started. Deferred output slots are JSON under Deferred Outputs/ and are not Conversation.md or Conversation.docx.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -87,9 +87,9 @@ Completed Tasks and Analyze:
 - T028: COMPLETE and validated through GitHub Actions, PR #55, merged main `8453bc963294b0d64bbd31ef032f61b33ad7d294`
 - T029: COMPLETE and validated through GitHub Actions, PR #57, merged main `3b2a64ae9ea3430da3e267ff653fe3e801e59f29`
 - T030: dependency-blocked until T038 completes
-- T031: raw/normalized output baseline implemented on `impl/t031-raw-normalized-baseline`; not merged
-- Not started here: T032 Markdown, T033 DOCX, T038 independent verifier
-- Also dependency-ready and not started here: T052 and T053
+- T031: COMPLETE and validated through GitHub Actions, PR #59, merged main `936e3b93056dd1f59579f91862e8ff4d73179bc2`
+- Not started: T032 Markdown, T033 DOCX, T038 independent verifier
+- Also dependency-ready and not started: T052 and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
@@ -144,6 +144,7 @@ Present now:
 - T026 hard-blocks live automated/programmatic acquisition in the current release, requires a future service-surface-specific auditable permitted basis before implementation could be reconsidered, forbids protective-measure bypass, and excludes personal ChatGPT accounts from qualification.
 - T028 implements archive-visible forensic NDJSON, a concise Run Summary front, immutable run-attempt history, explicit loss accounting/logger health, 64 MiB segment rotation with SHA/range continuity, quiescent final reconciliation, and the T029 payload-transform hook.
 - T029 enforces mandatory final privacy scrubbing before forensic persistence, summarizes routine bodies by size/SHA-256, builds a content-free Compatibility/Troubleshooting Bundle with keyed pseudonyms/coarse environment and endpoint shapes, and keeps share-copy redaction derived, review-required, and non-canonical.
+- T031 writes source-faithful Raw JSON and deterministic Normalized JSON with complete branch/tree evidence and SHA-256 record metadata, emits no HTML, and keeps deferred renderer slots as non-transcript JSON under Deferred Outputs/ rather than Conversation.md, Conversation.docx, or either Full Fidelity transcript.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -206,7 +207,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T029 plus T056 and T057 are complete. T031 adds the raw/normalized baseline on this branch. T030 remains blocked on T038. Do not treat deferred renderer placeholders as Markdown or DOCX. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T031 plus T056 and T057 are complete. T030 remains blocked on T038. T032, T033, and T038 are not started. Deferred renderer placeholders are not Conversation.md, Conversation.docx, or either Full Fidelity transcript. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 
