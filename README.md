@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T036, T038, T030, T039, and T040 plus T056 and T057 are complete and validated. T037 is unblocked because T038, T039, and T040 are complete, and was not started. T041 is not complete. The DOCX package verifier uses zip.js, mammoth, and docx-preview, does not import the structural DOCX producer, and does not claim LibreOffice or Google Docs execution. The Markdown fidelity verifier uses an independent remark parse and does not import the Markdown producer. The core verifier does not import render modules, recomputes SHA-256, and ignores producer verificationStatus. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. The share copy and offline reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. There is no completeness upgrade and no live acquisition. No HTML, no fabricated timestamps, and no private chain-of-thought.** Live acquisition remains hard-disabled.
+> **Audited 2026-10-04: 37/57 tasks are accepted-complete. T033, T038, T040, and T030 are merged but REOPENED for demonstrated correctness defects. T037 and T041-T055 are not accepted-complete. See `docs/T040_RECONCILIATION_AUDIT.md`.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -86,16 +86,16 @@ Completed Tasks and Analyze:
 - T026: COMPLETE and validated through GitHub Actions, PR #53, merged main `8574b410ecf97dcffc2f2d061a95aec00dbfbf50`
 - T028: COMPLETE and validated through GitHub Actions, PR #55, merged main `8453bc963294b0d64bbd31ef032f61b33ad7d294`
 - T029: COMPLETE and validated through GitHub Actions, PR #57, merged main `3b2a64ae9ea3430da3e267ff653fe3e801e59f29`
-- T030: COMPLETE and validated through GitHub Actions, PR #73, merged main `a8a9fcdd38378927bf6d4201033832f6afa75751`. Axes stay separate. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. T030 does not claim T039 or T040 success.
-- T038: COMPLETE and validated through GitHub Actions, PR #71, merged main `ccab4cfc953738f5b51abc8bd37032a35e72b873`
+- T030: MERGED through PR #73, then REOPENED because clean-complete currently permits absent/incomplete mandatory T039/T040 evidence.
+- T038: MERGED through PR #71, then REOPENED because its DOCX text expectation repeats T033's faulty supplementary-Unicode assumption.
 - T031: COMPLETE and validated through GitHub Actions, PR #59, merged main `936e3b93056dd1f59579f91862e8ff4d73179bc2`
 - T032: COMPLETE and validated through GitHub Actions, PR #61, merged main `09515e352f89b7cba61a8a0b3e4ef7b1676114e9`
-- T033: COMPLETE and validated through GitHub Actions, PR #63, merged main `c7f58120d07ba6ce2a7baaed10ac257df1b20859`
+- T033: MERGED through PR #63, then REOPENED by the 2026-10-04 integrity audit for supplementary-Unicode corruption and async global Date/Math.random mutation.
 - T034: COMPLETE and validated through GitHub Actions, PR #65, merged main `bef1736a9e7a571be6e4c2f23200f7fd4b1464e5`
 - T035: COMPLETE and validated through GitHub Actions, PR #67, merged main `b2065580a0019190704ad14e9a3c74085cfa02d3`
 - T036: COMPLETE and validated through GitHub Actions, PR #69, merged main `2a0ba756047463f6bfbc7f01c043d25c4a9fdbe4`
 - T039: COMPLETE and validated through GitHub Actions, PR #75, merged main `3ef24fda02ff6599ac493f9a0b5eddfda00b56bc`. Independent remark parse with pinned unified 11.0.5, remark-parse 11.0.0, and remark-gfm 4.0.1. Does not import the Markdown producer. T039 does not claim T040 success.
-- T040: COMPLETE and validated through GitHub Actions, PR #77, merged main `b6b1c46f9490170a44023b10695b3ab3a5b5a1d9`. Independent OOXML inspection with pinned @zip.js/zip.js 2.23.0, semantic text and tables with mammoth 1.13.0, and rendered text with docx-preview 0.4.1. Does not import the structural DOCX producer. LibreOffice and Google Docs were not executed and are not claimed.
+- T040: MERGED through PR #77, then REOPENED because ordinary assistant prose is not comprehensively compared against independent DOCX semantic readback.
 - Not started: T037 regeneration (unblocked because T038, T039, and T040 are complete; not started), T041 optional-output verification
 - Also dependency-ready and not started: T052 and T053
 
@@ -103,7 +103,7 @@ See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
 ## Current repository state
 
-This repository now contains the **engineering foundation plus validated T001 through T013 and T056**.
+This repository reached the T040 implementation checkpoint. After the 2026-10-04 integrity audit, 37/57 tasks remain accepted-complete and T033/T038/T040/T030 are reopened pending repair and revalidation.
 
 Present now:
 
@@ -216,7 +216,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T036, T038, T030, T039, and T040 plus T056 and T057 are complete. T037 is unblocked because T038, T039, and T040 are complete, and was not started. T041 is not complete. The core verifier does not import render modules, recomputes SHA-256, and ignores producer verificationStatus. The Markdown fidelity verifier uses an independent remark parse and does not import the Markdown producer. The DOCX package verifier uses zip.js, mammoth, and docx-preview, does not import the structural DOCX producer, and does not claim LibreOffice or Google Docs execution. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. The share copy and reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. No completeness upgrade and no live acquisition are included. No HTML, no fabricated timestamps, and no private chain-of-thought are included. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Current audited state: 37/57 tasks accepted-complete. T033, T038, T040, and T030 are merged but reopened pending correctness repairs described in `docs/T040_RECONCILIATION_AUDIT.md`. T037 and T041-T055 remain not accepted-complete. T052 and T053 are independently dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

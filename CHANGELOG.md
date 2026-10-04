@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-04 integrity reconciliation
+
+- Independently verified the recorded T031-T040 GitHub Actions success runs and exact PR heads.
+- Reopened T033 because valid supplementary Unicode is replaced with U+FFFD and deterministic DOCX packing patches global Date/Math.random across an async boundary.
+- Reopened T038 because its DOCX expected-text path repeats the same supplementary-Unicode assumption and can therefore agree with producer corruption.
+- Reopened T040 because ordinary assistant prose is not comprehensively compared against independent semantic readback.
+- Reopened T030 because absent/incomplete T039/T040 evidence can still yield clean-complete despite mandatory independent conversion-verification requirements.
+- Reconciled accepted state to 37/57 tasks. T037 and T041-T055 remain unaccepted. T052 and T053 remain independently dependency-ready.
+- Stable requirements changed: 0. Live automated/programmatic acquisition remains disabled.
+
+
 All notable repository-level changes will be recorded here.
 
 This project is not yet released.

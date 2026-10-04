@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T036, T038, T030, T039, and T040 plus T056/T057 complete; T037 is unblocked because T038, T039, and T040 are complete and was not started; T041 not started** |
+| Implement | **In progress. 37/57 tasks are accepted-complete. T033, T038, T040, and T030 are merged but REOPENED by the 2026-10-04 integrity audit. T037 and T041-T055 are not accepted-complete.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -40,7 +40,7 @@ Checklist closure:
 
 This GitHub repository is now designated as the **canonical implementation repository**.
 
-Current repo state includes validated T001 through T013 plus T056. T013 production implementation merged through PR #22 at main `229f766900c5e1a5b979e2c3603c6622b0054ad9`; T014 is next.
+Live implementation reached the T040 checkpoint at `d900fe5d615d3fd346761ebe9489a14a24a240c5`. The 2026-10-04 integrity audit verified the Grok T031-T040 CI history, then reopened T033, T038, T040, and T030 for demonstrated correctness defects. See `docs/T040_RECONCILIATION_AUDIT.md`.
 
 T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added the self-describing Archive System contract generator. T003 added canonical identities. T004 added archive path planning. T005 added safe collision resolution. T056 added the capability-gated filesystem adapter and verified safe-replace/recovery evidence. T011 added the canonical SQLite Archive Index and rebuild path. T006 added guarded per-conversation transaction promotion and recovery. T007 adds distinct sync/revision/increment/repair/rejection accounting plus reconstructable accepted and rejected candidate evidence. The current bundle remains free of provider acquisition and network behavior.
 
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T040 merged checkpoint to Google Drive. T037 is now unblocked because T038, T039, and T040 are complete, but it was not started. Do not start T037 or T041 from this checkpoint. T037 and T041 are not complete. Axes stay separate. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. Output presence does not claim T040 DOCX package verification unless a T040 result is supplied. LibreOffice and Google Docs were not executed and are not claimed. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Repair the reopened correctness chain in dependency order: T033 Unicode/concurrency safety -> T038 independent Unicode/fidelity verification -> T040 complete ordinary-prose DOCX fidelity -> T030 mandatory T039/T040 completion gating. Then rerun the full regression baseline before restoring those tasks to accepted-complete. T052 and T053 remain independently dependency-ready. Live automated/programmatic acquisition remains disabled.
 
 
 
@@ -133,7 +133,7 @@ Persist the T040 merged checkpoint to Google Drive. T037 is now unblocked becaus
 - a supplied failure blocks clean completion;
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37200198995`, verify job `111430184682`, passed strict typecheck, 56 test files, 350 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
-- T040 is COMPLETE;
+- T040 was merged, but is **REOPENED** by the 2026-10-04 integrity audit; see `docs/T040_RECONCILIATION_AUDIT.md`;
 - T037 is now unblocked because T038, T039, and T040 are complete, but it was not started;
 - T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
@@ -178,7 +178,7 @@ Persist the T040 merged checkpoint to Google Drive. T037 is now unblocked becaus
 - merged main: `a8a9fcdd38378927bf6d4201033832f6afa75751`;
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37198227361`, verify job `111424391925`, passed strict typecheck, 54 test files, 335 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
-- T030 is COMPLETE;
+- T030 was merged, but is **REOPENED** by the 2026-10-04 integrity audit; see `docs/T040_RECONCILIATION_AUDIT.md`;
 - T030 did not implement T039 or T040;
 - T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
@@ -202,7 +202,7 @@ Persist the T040 merged checkpoint to Google Drive. T037 is now unblocked becaus
 - merged main: `ccab4cfc953738f5b51abc8bd37032a35e72b873`;
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37197453320`, verify job `111422142100`, passed strict typecheck, 53 test files, 328 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
-- T038 is COMPLETE;
+- T038 was merged, but is **REOPENED** by the 2026-10-04 integrity audit; see `docs/T040_RECONCILIATION_AUDIT.md`;
 - T038 did not implement T039 or T040;
 - T038 did not implement T030;
 - T037 and T041 are not complete;
@@ -286,7 +286,7 @@ Persist the T040 merged checkpoint to Google Drive. T037 is now unblocked becaus
 - merged main: `c7f58120d07ba6ce2a7baaed10ac257df1b20859`;
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37194410312`, verify job `111413166319`, passed strict typecheck, 49 test files, 309 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
-- T033 is COMPLETE;
+- T033 was merged, but is **REOPENED** by the 2026-10-04 integrity audit; see `docs/T040_RECONCILIATION_AUDIT.md`;
 - T033 did not complete T034, T038, or T040;
 - live automated/programmatic acquisition remains disabled.
 

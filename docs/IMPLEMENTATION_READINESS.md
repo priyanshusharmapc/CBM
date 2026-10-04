@@ -4,7 +4,7 @@
 
 **IMPLEMENTATION IN PROGRESS**
 
-The complete pre-implementation lifecycle passed. T001 initialized the source/build/test baseline, T002 validated the self-describing Archive System contract, and T003 validated canonical identity semantics.
+The complete pre-implementation lifecycle passed. Implementation subsequently reached the T040 checkpoint. A 2026-10-04 integrity audit verified the recorded T031-T040 CI history but reopened T033, T038, T040, and T030 for correctness repair.
 
 ## Completed prerequisites
 
@@ -56,9 +56,17 @@ Complete and CI-validated:
 - matching machine Archive Contract identity rules;
 - no path planner, filesystem, SQLite, candidate promotion, network, or provider acquisition behavior.
 
+## Current audited implementation state
+
+- 37/57 tasks accepted-complete.
+- T033, T038, T040, and T030 are merged but reopened.
+- T037 and T041-T055 are not accepted-complete.
+- Main implementation checkpoint under audit: `d900fe5d615d3fd346761ebe9489a14a24a240c5`.
+- Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
+
 ## Next implementation step
 
-Primary next: T004. T027, T028, T053, and T056 are also dependency-ready.
+Repair T033 -> T038 -> T040 -> T030 with regression fixtures for each demonstrated defect, then rerun the full regression baseline. T052 and T053 remain dependency-ready independent work.
 
 ## Separate capability gate
 

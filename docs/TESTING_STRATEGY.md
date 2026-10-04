@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This describes the planned testing system. No implementation tests exist yet.
+This document describes both the implemented regression baseline and the remaining qualification system. At the audited T040 implementation head, CI passed 56 test files and 350 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Suite A/B, large-scale qualification, recursive visual QA, and final release convergence remain future task-owned work.
 
 ## Test principles
 
@@ -77,4 +77,4 @@ The completed Plan defines a future command interface including:
 - `npm run verify:archive-fixtures`
 - parameterized `npm run test:suite-b`
 
-These commands are planned contracts, not currently executable.
+Some commands are already executable in the repository baseline; later Suite A/B, property/crash, visual, scale, and release-qualification commands remain task-owned until their corresponding implementation tasks land. The 2026-10-04 integrity audit also identified regression gaps for supplementary Unicode, concurrent DOCX rendering/global-state leakage, complete assistant-prose DOCX fidelity, and mandatory T039/T040 completion gating.
