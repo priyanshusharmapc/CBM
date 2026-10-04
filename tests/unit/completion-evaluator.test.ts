@@ -170,6 +170,32 @@ function baseInput(
         producerVerificationStatus: "verified",
       },
     ],
+    markdownFidelityEvidence: [
+      {
+        objectId: "conv-1",
+        evidence: {
+          verifier: "T039",
+          independentOfProducer: true,
+          disposition: "pass",
+          failCount: 0,
+          warnCount: 0,
+          cleanFidelityAllowed: true,
+        },
+      },
+    ],
+    docxPackageEvidence: [
+      {
+        objectId: "conv-1",
+        evidence: {
+          verifier: "T040",
+          independentOfProducer: true,
+          disposition: "pass",
+          failCount: 0,
+          warnCount: 0,
+          cleanFidelityAllowed: true,
+        },
+      },
+    ],
     transactions: [
       { objectId: "conv-1", state: "COMMITTED" },
     ],
@@ -211,17 +237,17 @@ function baseInput(
 }
 
 describe("T030 completion evaluator", () => {
-  it("keeps axes separate and does not claim T039 or T040 success", () => {
+  it("keeps axes separate and requires T039 and T040 success for clean completion", () => {
     const report = evaluateCompletion(baseInput());
 
     expect(report.authority).toBe("T030");
     expect(report.cleanComplete).toBe(true);
     expect(report.headline).toBe("clean-complete");
     expect(report.producerSuccessIsVerifierSuccess).toBe(false);
-    expect(report.markdownFidelityVerified).toBe(false);
-    expect(report.docxPackageVerified).toBe(false);
-    expect(report.markdownParserVerifierImplemented).toBe(false);
-    expect(report.docxPackageVerifierImplemented).toBe(false);
+    expect(report.markdownFidelityVerified).toBe(true);
+    expect(report.docxPackageVerified).toBe(true);
+    expect(report.markdownParserVerifierImplemented).toBe(true);
+    expect(report.docxPackageVerifierImplemented).toBe(true);
     expect(report.workflowCanDeclareFinalCompletion).toBe(false);
     expect(report.axes.sourceContent).toEqual({
       sourceState: "complete",
@@ -232,18 +258,18 @@ describe("T030 completion evaluator", () => {
     expect(report.axes.asset.state).toBe("not-applicable");
     expect(report.axes.output).toMatchObject({
       presence: "present",
-      markdownFidelity: "not-implemented",
-      docxPackageVerification: "not-implemented",
-      claimsMarkdownFidelity: false,
-      claimsDocxPackageVerification: false,
+      markdownFidelity: "pass",
+      docxPackageVerification: "pass",
+      claimsMarkdownFidelity: true,
+      claimsDocxPackageVerification: true,
       blocksCleanComplete: false,
     });
     expect(report.axes.verifier).toMatchObject({
       coreOwner: "T038",
       markdownParserOwner: "T039",
       docxPackageOwner: "T040",
-      successClaimedForMarkdownParser: false,
-      successClaimedForDocxPackage: false,
+      successClaimedForMarkdownParser: true,
+      successClaimedForDocxPackage: true,
       producerSuccessIgnored: true,
       blocksCleanComplete: false,
     });
@@ -437,8 +463,8 @@ describe("T030 completion evaluator", () => {
     expect(report.producerSuccessIsVerifierSuccess).toBe(false);
     expect(report.axes.verifier.producerSuccessIgnored).toBe(true);
     expect(report.axes.verifier.blocksCleanComplete).toBe(true);
-    expect(report.axes.output.claimsMarkdownFidelity).toBe(false);
-    expect(report.axes.output.claimsDocxPackageVerification).toBe(false);
+    expect(report.axes.output.claimsMarkdownFidelity).toBe(true);
+    expect(report.axes.output.claimsDocxPackageVerification).toBe(true);
     expect(report.blockingReasons).toContain("producer-success-not-verifier");
     expect(report.blockingReasons).toContain("verifier-not-run");
   });
@@ -465,11 +491,11 @@ describe("T030 completion evaluator", () => {
     expect(persisted.report.persisted).toBe(true);
     expect(readBack).toEqual(persisted.report);
     expect(readBack.cleanComplete).toBe(true);
-    expect(readBack.markdownFidelityVerified).toBe(false);
+    expect(readBack.markdownFidelityVerified).toBe(true);
     expect(persisted.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it("records supplied T039 evidence without parsing markdown or claiming T040", async () => {
+  it("blocks clean completion when T039 passes but T040 evidence is missing", async () => {
     const passed = evaluateCompletion(baseInput({
       markdownFidelityEvidence: [
         {
@@ -484,21 +510,24 @@ describe("T030 completion evaluator", () => {
           },
         },
       ],
+      docxPackageEvidence: [],
     }));
-    expect(passed.cleanComplete).toBe(true);
+    expect(passed.cleanComplete).toBe(false);
     expect(passed.authority).toBe("T030");
     expect(passed.markdownFidelityVerified).toBe(true);
     expect(passed.markdownParserVerifierImplemented).toBe(true);
     expect(passed.docxPackageVerified).toBe(false);
-    expect(passed.docxPackageVerifierImplemented).toBe(false);
+    expect(passed.docxPackageVerifierImplemented).toBe(true);
     expect(passed.axes.output.markdownFidelity).toBe("pass");
     expect(passed.axes.output.claimsMarkdownFidelity).toBe(true);
     expect(passed.axes.output.claimsDocxPackageVerification).toBe(false);
-    expect(passed.axes.output.docxPackageVerification).toBe("not-implemented");
+    expect(passed.axes.output.docxPackageVerification).toBe("incomplete");
     expect(passed.axes.verifier.markdownParserImplemented).toBe(true);
     expect(passed.axes.verifier.successClaimedForMarkdownParser).toBe(true);
-    expect(passed.axes.verifier.docxPackageImplemented).toBe(false);
+    expect(passed.axes.verifier.docxPackageImplemented).toBe(true);
     expect(passed.axes.verifier.successClaimedForDocxPackage).toBe(false);
+    expect(passed.blockingReasons).toContain("docx-package-incomplete");
+    expect(passed.headline).toBe("partial");
     const memory = new MemoryFileSystemAccess();
     const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
     const persisted = await persistExecutionReport(filesystem, passed);
@@ -519,6 +548,7 @@ describe("T030 completion evaluator", () => {
           },
         },
       ],
+      docxPackageEvidence: [],
     }));
     expect(failed.cleanComplete).toBe(false);
     expect(failed.markdownFidelityVerified).toBe(false);
@@ -529,8 +559,9 @@ describe("T030 completion evaluator", () => {
     expect(failed.blockingReasons).toContain("markdown-fidelity-failed");
   });
 
-  it("records supplied T040 evidence without parsing DOCX or claiming producer success", () => {
+  it("blocks clean completion when T040 passes but T039 evidence is missing", () => {
     const passed = evaluateCompletion(baseInput({
+      markdownFidelityEvidence: [],
       docxPackageEvidence: [
         {
           objectId: "conv-1",
@@ -545,20 +576,22 @@ describe("T030 completion evaluator", () => {
         },
       ],
     }));
-    expect(passed.cleanComplete).toBe(true);
+    expect(passed.cleanComplete).toBe(false);
     expect(passed.authority).toBe("T030");
     expect(passed.docxPackageVerified).toBe(true);
     expect(passed.docxPackageVerifierImplemented).toBe(true);
     expect(passed.markdownFidelityVerified).toBe(false);
-    expect(passed.markdownParserVerifierImplemented).toBe(false);
+    expect(passed.markdownParserVerifierImplemented).toBe(true);
     expect(passed.axes.output.docxPackageVerification).toBe("pass");
     expect(passed.axes.output.claimsDocxPackageVerification).toBe(true);
     expect(passed.axes.output.claimsMarkdownFidelity).toBe(false);
-    expect(passed.axes.output.markdownFidelity).toBe("not-implemented");
+    expect(passed.axes.output.markdownFidelity).toBe("incomplete");
     expect(passed.axes.verifier.docxPackageImplemented).toBe(true);
     expect(passed.axes.verifier.successClaimedForDocxPackage).toBe(true);
-    expect(passed.axes.verifier.markdownParserImplemented).toBe(false);
+    expect(passed.axes.verifier.markdownParserImplemented).toBe(true);
     expect(passed.axes.verifier.successClaimedForMarkdownParser).toBe(false);
+    expect(passed.blockingReasons).toContain("markdown-fidelity-incomplete");
+    expect(passed.headline).toBe("partial");
 
     const failed = evaluateCompletion(baseInput({
       docxPackageEvidence: [
@@ -582,12 +615,23 @@ describe("T030 completion evaluator", () => {
     expect(failed.axes.output.claimsDocxPackageVerification).toBe(false);
     expect(failed.blockingReasons).toContain("docx-package-failed");
 
-    const absent = evaluateCompletion(baseInput({}));
+    const absent = evaluateCompletion(baseInput({
+      markdownFidelityEvidence: [],
+      docxPackageEvidence: [],
+    }));
+    expect(absent.markdownFidelityVerified).toBe(false);
     expect(absent.docxPackageVerified).toBe(false);
-    expect(absent.docxPackageVerifierImplemented).toBe(false);
-    expect(absent.axes.output.docxPackageVerification).toBe("not-implemented");
+    expect(absent.markdownParserVerifierImplemented).toBe(true);
+    expect(absent.docxPackageVerifierImplemented).toBe(true);
+    expect(absent.axes.output.markdownFidelity).toBe("incomplete");
+    expect(absent.axes.output.docxPackageVerification).toBe("incomplete");
+    expect(absent.axes.output.claimsMarkdownFidelity).toBe(false);
     expect(absent.axes.output.claimsDocxPackageVerification).toBe(false);
-    expect(absent.cleanComplete).toBe(true);
+    expect(absent.cleanComplete).toBe(false);
+    expect(absent.headline).toBe("partial");
+    expect(absent.blockingReasons).toContain("markdown-fidelity-incomplete");
+    expect(absent.blockingReasons).toContain("docx-package-incomplete");
+    expect(absent.blockingReasons).not.toContain("missing-output");
   });
 });
 

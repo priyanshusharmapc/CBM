@@ -637,23 +637,26 @@ interface MarkdownFidelityProjection {
   readonly state: "not-implemented" | "pass" | "warn" | "fail" | "incomplete";
   readonly claimsSuccess: boolean;
   readonly blocks: boolean;
-  readonly reason: "markdown-fidelity-failed" | "markdown-fidelity-warn" | null;
+  readonly reason:
+    | "markdown-fidelity-failed"
+    | "markdown-fidelity-warn"
+    | "markdown-fidelity-incomplete"
+    | null;
 }
 
 function projectMarkdownFidelity(
   conversationIds: readonly string[],
   evidence: readonly MarkdownFidelityObservation[] | undefined,
 ): MarkdownFidelityProjection {
-  const absent: MarkdownFidelityProjection = {
-    verified: false,
-    implemented: false,
-    state: "not-implemented",
-    claimsSuccess: false,
-    blocks: false,
-    reason: null,
-  };
   if (evidence === undefined || evidence.length === 0) {
-    return absent;
+    return {
+      verified: false,
+      implemented: true,
+      state: "incomplete",
+      claimsSuccess: false,
+      blocks: true,
+      reason: "markdown-fidelity-incomplete",
+    };
   }
   const byId = new Map<string, MarkdownFidelityEvidence>();
   for (const item of evidence) {
@@ -737,8 +740,8 @@ function projectMarkdownFidelity(
     implemented: true,
     state: "incomplete",
     claimsSuccess: false,
-    blocks: false,
-    reason: null,
+    blocks: true,
+    reason: "markdown-fidelity-incomplete",
   };
 }
 
@@ -748,23 +751,26 @@ interface DocxPackageProjection {
   readonly state: "not-implemented" | "pass" | "warn" | "fail" | "incomplete";
   readonly claimsSuccess: boolean;
   readonly blocks: boolean;
-  readonly reason: "docx-package-failed" | "docx-package-warn" | null;
+  readonly reason:
+    | "docx-package-failed"
+    | "docx-package-warn"
+    | "docx-package-incomplete"
+    | null;
 }
 
 function projectDocxPackage(
   conversationIds: readonly string[],
   evidence: readonly DocxPackageObservation[] | undefined,
 ): DocxPackageProjection {
-  const absent: DocxPackageProjection = {
-    verified: false,
-    implemented: false,
-    state: "not-implemented",
-    claimsSuccess: false,
-    blocks: false,
-    reason: null,
-  };
   if (evidence === undefined || evidence.length === 0) {
-    return absent;
+    return {
+      verified: false,
+      implemented: true,
+      state: "incomplete",
+      claimsSuccess: false,
+      blocks: true,
+      reason: "docx-package-incomplete",
+    };
   }
   const byId = new Map<string, DocxPackageEvidence>();
   for (const item of evidence) {
@@ -848,8 +854,8 @@ function projectDocxPackage(
     implemented: true,
     state: "incomplete",
     claimsSuccess: false,
-    blocks: false,
-    reason: null,
+    blocks: true,
+    reason: "docx-package-incomplete",
   };
 }
 
@@ -1467,7 +1473,7 @@ export function evaluateCompletion(
     }
   }
 
-  if (outputBlocks || outputPresence === "missing") {
+  if (outputPresence === "missing") {
     pushReason(reasons, "missing-output");
   }
   if (verifierBlocks) {
