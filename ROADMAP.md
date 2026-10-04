@@ -45,11 +45,11 @@ This roadmap describes lifecycle progression, not delivery dates.
 
 Audited current state after the T040 checkpoint:
 
-- 51/57 tasks accepted-complete.
+- 52/57 tasks accepted-complete.
 - T033, T038, T040, and T030 were reopened by the 2026-10-04 integrity audit and are now repaired, merged, and revalidated through PRs #80-#83.
-- T037, T041-T047, T052, and T053 are accepted-complete. T047 closed through PR #106 / CI `37215901569` / merge `75a21843dc2cfa3891184b6445d0d67d31dd28d3`. T048-T051 and T054-T055 remain.
+- T037, T041-T047, T052-T054 are accepted-complete. T054 closed through PR #108 / corrected CI `37222536862` / merge `adfa1ce348b4de500a2a8128b44be45c563f61eb`. T048-T051 and T055 remain.
 - T052 and T053 are accepted-complete.
-- Primary next implementation: T050/T051/T054, followed by T048/T049 and final T055 convergence.
+- Primary next implementation: T051 representative corpus and T050 recursive visual QA, followed by T048/T049 and final T055 convergence.
 - Stable requirement baseline remains 197 unique REQ-* definitions with 0 changes.
 - Live automated/programmatic ChatGPT acquisition remains disabled.
 - Detailed audit: `docs/T040_RECONCILIATION_AUDIT.md`.

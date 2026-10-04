@@ -1097,3 +1097,17 @@ PR #103 / CI `37214509126` / merge `16b382738585e7a3b536bbe6bd2baeb85999089f` al
 Primary requirements: REQ-TEST-001, REQ-TEST-003, REQ-TEST-006, REQ-TEST-010.
 
 Implementation/qualification paths include `tests/suite-a/`, `tests/browser/t047-suite-a-spa.spec.ts`, `docs/SUITE_A_QUALIFICATION.md`, and the mandatory Suite A/browser CI scripts. PR #106 initial CI runs `37215659678` and `37215769830` failed on harness/test-oracle defects and are preserved. Corrected head `a800b22ac6bd0b25074c04e9e25b05f4c4328d8c` passed CI `37215901569`: 64 existing files / 382 tests, 13/13 Suite A tests, 8/8 Chromium cases, permanent coverage for all 17 MASTER defect classes, and deterministic qualification through the 10,000-conversation tier. Production merge `75a21843dc2cfa3891184b6445d0d67d31dd28d3`. Stable requirements changed: 0.
+
+
+### T054 closure
+
+Secondary requirements: REQ-INT-009, REQ-SEC-004, REQ-TEST-009.
+
+Implementation paths:
+- `qualification/revalidation-policy.json`;
+- `scripts/qualification-revalidation-core.mjs` and declaration;
+- `scripts/qualification-revalidation.mjs`;
+- `tests/unit/dependency-revalidation.test.ts`;
+- `docs/DEPENDENCY_REVALIDATION.md`.
+
+Validation evidence: PR #108. Failed CI runs `37222178942`, `37222306032`, and `37222426817` are preserved. Corrected head `896126b7f03584fe514aacf004f25e7c8cc02fc4`; corrected CI `37222536862` passed 65 existing test files / 387 tests, 13 Suite A tests, 8 browser cases, T054 support revalidation, and scaffold/no-network. Support fingerprint `fde6899a550d6eb8d9dfedc211322e13c09551d88b4b1270c448fdf49352d86f`. Production merge `adfa1ce348b4de500a2a8128b44be45c563f61eb`. Stable requirements changed: 0.

@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 51/57 tasks are accepted-complete. T047 Suite A is merged and validated; T048-T051 and T054-T055 remain.** |
+| Implement | **In progress. 52/57 tasks are accepted-complete. T054 dependency-change revalidation is merged and validated; T048-T051 and T055 remain.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Execute newly unblocked T050 recursive visual output QA, T051 representative corpus intake, and T054 dependency-change revalidation. Then run T048 Suite B, T049 release/cross-reader qualification, and final T055 convergence. Live automated/programmatic acquisition remains disabled.
+Complete T051 representative corpus intake and T050 recursive visual output QA. Then run T048 Suite B, T049 release/cross-reader qualification, and final T055 convergence. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -964,3 +964,17 @@ Post-checkpoint hardening PR #103 merged at `16b382738585e7a3b536bbe6bd2baeb8599
 - synthetic/local only; no personal ChatGPT account and no live automated/programmatic acquisition;
 - production merge: `75a21843dc2cfa3891184b6445d0d67d31dd28d3`;
 - stable requirement changes: 0.
+
+## T054 evidence
+
+- task: T054 dependency-change revalidation gate;
+- secondary requirements: REQ-INT-009, REQ-SEC-004, REQ-TEST-009;
+- implementation PR: #108;
+- failed CI runs `37222178942`, `37222306032`, and `37222426817` are preserved as evidence of type-boundary and stale-policy-path defects;
+- corrected head: `896126b7f03584fe514aacf004f25e7c8cc02fc4`;
+- corrected CI run: `37222536862`, SUCCESS;
+- validation baseline: 65 existing test files / 387 tests, 13/13 Suite A tests, 8/8 Chromium qualification cases, fresh T054 support evidence, and scaffold/no-network verification;
+- current support fingerprint: `fde6899a550d6eb8d9dfedc211322e13c09551d88b4b1270c448fdf49352d86f`;
+- production merge: `adfa1ce348b4de500a2a8128b44be45c563f61eb`;
+- critical dependency version/integrity/runtime/asset drift now marks prior evidence stale until the applicable qualification set reruns;
+- stable requirement changes: 0; live automated/programmatic acquisition remains disabled.

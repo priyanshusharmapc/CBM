@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-04 T054 dependency revalidation
+
+- Added deterministic qualification fingerprints over runtime constraints, exact lockfile dependency version/integrity identity, and critical build/runtime assets.
+- Added support-vs-release freshness gates; evidence becomes STALE after critical drift until applicable qualification reruns.
+- PR #108 corrected CI `37222536862` passed 65 files / 387 tests, 13 Suite A tests, 8 browser cases and produced FRESH support fingerprint `fde6899a550d6eb8d9dfedc211322e13c09551d88b4b1270c448fdf49352d86f`; merge `adfa1ce348b4de500a2a8128b44be45c563f61eb`. Three earlier failed runs remain evidence.
+- Accepted-complete state advances to 52/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T047 Suite A qualification
 
 - Added deterministic synthetic ChatGPT API/fault catalogue and fault-injected ArchiveFileSystem harness.

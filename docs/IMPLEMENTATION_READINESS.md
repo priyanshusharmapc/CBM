@@ -58,15 +58,15 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 51/57 tasks accepted-complete.
+- 52/57 tasks accepted-complete.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
-- T037 and T041-T047 plus T052-T053 are accepted-complete. T047 closed through PR #106 / CI `37215901569`; T048-T051 and T054-T055 remain.
+- T037 and T041-T047 plus T052-T054 are accepted-complete. T054 closed through PR #108 / corrected CI `37222536862`; T048-T051 and T055 remain.
 - Current implementation checkpoint before this documentation merge: `0967cdfe8bf513ef42f85703630d672b49c2c06a`.
 - Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
 
 ## Next implementation step
 
-Primary next: T050 recursive visual QA, T051 representative corpus intake, and T054 dependency-change revalidation; then T048/T049/T055.
+Primary next: T051 representative corpus intake and T050 recursive visual QA; then T048/T049/T055.
 
 ## Separate capability gate
 
