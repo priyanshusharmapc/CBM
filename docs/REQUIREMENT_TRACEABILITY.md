@@ -646,3 +646,38 @@ Dependencies:
 
 Validation evidence: GitHub PR #59, merged main `936e3b93056dd1f59579f91862e8ff4d73179bc2`. No failed CI runs were produced for this implementation head. PR-head CI run `37192725504`, verify job `111408138588`, passed strict typecheck, 47 test files, 301 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Raw and normalized artifacts reopen; hashes are stable and detect same-size corruption; branch/tree evidence includes off-path and messageless nodes; the baseline emits no HTML and no canonical Markdown/DOCX transcript. Deferred output slots are JSON under `Deferred Outputs/` and are not `Conversation.md`, `Conversation.docx`, or either Full Fidelity transcript. T006 prepare/stage accepts the artifact set without a T038 verification claim. T032, T033, and T038 are not implemented.
 
+### T032
+
+Implementation paths:
+
+- `src/render/canonical-markdown.ts`
+- `src/render/raw-normalized-baseline.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/canonical-markdown.test.ts`
+- `tests/unit/raw-normalized-baseline.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0032-canonical-markdown.md`
+
+Primary stable requirements:
+
+- REQ-OUT-003
+- REQ-OUT-010
+- REQ-OUT-011
+- REQ-OUT-013
+
+Dependencies:
+
+- T015 normalized content model
+- T031 raw/normalized output baseline
+
+Not claimed by this task:
+
+- REQ-OUT-004 and REQ-OUT-014 and REQ-OUT-015 remain T033
+- REQ-OUT-012 and REQ-VERIFY-010 remain T039
+- REQ-OUT-007, REQ-OUT-009, REQ-OUT-018, REQ-OUT-019, REQ-OUT-020, REQ-OUT-021, REQ-OUT-022, and REQ-OUT-025 remain T034
+- REQ-OUT-023 and REQ-OUT-024 remain T035
+
+Validation evidence: local `npm run ci` on branch `impl/t032-canonical-markdown` before pull request open: typecheck passed, 48 test files, 306 tests passed, userscript/SQLite/local-processing builds passed, and scaffold/no-network verification passed. Remote GitHub Actions remains the merge gate. The serializer is byte-deterministic. Code fences grow past contained backtick runs without changing code bytes. Tables, math source, links, and unresolved citations keep source semantics and do not invent destinations. Optional YAML frontmatter, TOC, and reference-citation presentation do not remove canonical source content and are not the archive files. Markdown roles are `Conversation.md` and `Conversation - Full Fidelity.md`. DOCX roles remain JSON placeholders. No HTML artifact is emitted. T006 prepare/stage accepts the set and does not claim T038 verification.
+

@@ -616,11 +616,16 @@ export interface ArchiveContractMachineView {
     readonly deferredPlaceholderDirectory: "Deferred Outputs";
     readonly deferredPlaceholderMediaType: "application/json";
     readonly deferredPlaceholdersAreTranscripts: false;
+    readonly markdownTranscriptsEmitted: true;
+    readonly docxTranscriptsEmitted: false;
     readonly canonicalTranscriptFilenamesEmitted: false;
+    readonly standardMarkdownFilename: "Conversation.md";
+    readonly fullFidelityMarkdownFilename: "Conversation - Full Fidelity.md";
+    readonly markdownMediaType: "text/markdown";
+    readonly markdownSerializer: "project-owned";
+    readonly markdownSerializerVersion: "t032-1";
     readonly deferredRoles: readonly [
-      "standard-markdown",
       "standard-docx",
-      "full-fidelity-markdown",
       "full-fidelity-docx",
     ];
     readonly markdownOwner: "T032";

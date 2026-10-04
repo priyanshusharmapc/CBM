@@ -1887,13 +1887,16 @@ describe("T031 raw/normalized baseline contract", () => {
       deferredPlaceholderDirectory: "Deferred Outputs",
       deferredPlaceholderMediaType: "application/json",
       deferredPlaceholdersAreTranscripts: false,
+      markdownTranscriptsEmitted: true,
+      docxTranscriptsEmitted: false,
       canonicalTranscriptFilenamesEmitted: false,
-      deferredRoles: [
-        "standard-markdown",
-        "standard-docx",
-        "full-fidelity-markdown",
-        "full-fidelity-docx",
-      ],
+      standardMarkdownFilename: "Conversation.md",
+      fullFidelityMarkdownFilename:
+        "Conversation - Full Fidelity.md",
+      markdownMediaType: "text/markdown",
+      markdownSerializer: "project-owned",
+      markdownSerializerVersion: "t032-1",
+      deferredRoles: ["standard-docx", "full-fidelity-docx"],
       markdownOwner: "T032",
       docxOwner: "T033",
       independentVerifierOwner: "T038",
@@ -1909,7 +1912,10 @@ describe("T031 raw/normalized baseline contract", () => {
         artifact.path === "Archive System/archive-contract.json",
     );
     expect(human?.content).toContain(
-      "without emitting HTML and without pretending Markdown or DOCX transcripts already exist",
+      "T032 replaces the Markdown slots with canonical Conversation.md and Conversation - Full Fidelity.md",
+    );
+    expect(human?.content).toContain(
+      "No HTML artifact is emitted",
     );
     const parsed = JSON.parse(machine?.content ?? "{}") as {
       outputBaseline?: typeof ARCHIVE_CONTRACT.outputBaseline;

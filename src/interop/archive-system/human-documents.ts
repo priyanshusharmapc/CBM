@@ -221,7 +221,7 @@ Source extras remain JSON-compatible raw evidence alongside typed normalized fie
 
 ## Raw and normalized output baseline
 
-T031 writes the required raw/normalized baseline for an accepted conversation without emitting HTML and without pretending Markdown or DOCX transcripts already exist.
+T031 writes the required raw/normalized baseline for an accepted conversation without emitting HTML. T032 replaces the Markdown slots with canonical Conversation.md and Conversation - Full Fidelity.md. DOCX transcripts are still not emitted.
 
 \`Raw Conversation.json\` is the highest stored conversation evidence. When the producer supplies the original UTF-8 bytes, those bytes are stored and hashed unchanged. Their SHA-256 is the original byte hash. A separate canonical object hash is recorded and is not labeled as the original byte stream. When only a parsed object is available, the archive stores canonical JSON and leaves the original byte hash unavailable.
 
@@ -229,7 +229,7 @@ T031 writes the required raw/normalized baseline for an accepted conversation wi
 
 \`_record.json\` records conversation identity, raw and normalized paths, SHA-256 hashes, byte lengths, branch/tree evidence, message and active-path counts, and the attachment inventory known to the normalized model. Same-size corruption changes the SHA-256. The record does not claim independent verification; that remains T038.
 
-T006 still requires raw, normalized, standard Markdown, standard DOCX, Full Fidelity Markdown, and Full Fidelity DOCX roles before a conversation transaction can be prepared. T031 satisfies the four renderer roles only with explicit \`Deferred Outputs/*.json\` placeholders. Those placeholders are \`application/json\`, set \`htmlEmitted\` and \`transcriptEmitted\` to false, and name T032 or T033 as the owner. They are not \`Conversation.md\`, \`Conversation.docx\`, or either Full Fidelity transcript, and they are not HTML. Output qualification still requires the real transcripts from T032 and T033.
+T006 still requires raw, normalized, standard Markdown, standard DOCX, Full Fidelity Markdown, and Full Fidelity DOCX roles before a conversation transaction can be prepared. T032 now satisfies the two Markdown roles with canonical \`Conversation.md\` and \`Conversation - Full Fidelity.md\` files. They are \`text/markdown\`, set \`transcriptEmitted\` to true and \`htmlEmitted\` to false, and are produced by the project-owned serializer. T033 still satisfies the two DOCX roles only with explicit \`Deferred Outputs/*.json\` placeholders. Those placeholders are \`application/json\`, set \`htmlEmitted\` and \`transcriptEmitted\` to false, and are not \`Conversation.docx\` or \`Conversation - Full Fidelity.docx\`. No HTML artifact is emitted. Output qualification still requires DOCX from T033 and independent verification from T038. \`canonicalTranscriptFilenamesEmitted\` stays false until every current canonical transcript filename, including DOCX, exists.
 
 ## Official OpenAI export ingestion
 

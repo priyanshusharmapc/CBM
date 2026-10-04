@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T031 plus T056/T057 complete; T030 blocked on T038; T032, T033, and T038 not started** |
+| Implement | **In progress, T001 through T032 plus T056/T057 complete on this branch; T030 blocked on T038; T033 and T038 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,8 +108,21 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T031 merged checkpoint to Google Drive. T032, T033, and T038 are not started and are not complete. T030 remains dependency-blocked on T038. Deferred output slots are not Conversation.md, Conversation.docx, or either Full Fidelity transcript. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Do not start T033, T038, T039, T030, T034, T052, or T053 from this branch. T032 is the canonical Markdown serializer only. DOCX slots remain deferred JSON. T030 remains dependency-blocked on T038. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
+
+## T032 evidence
+
+- implementation branch: `impl/t032-canonical-markdown`;
+- primary requirements: REQ-OUT-003, REQ-OUT-010, REQ-OUT-011, REQ-OUT-013;
+- dependencies: T015 normalized model and T031 raw/normalized baseline;
+- project-owned serializer; no new dependency; remark/unified remain unused until T039;
+- `Conversation.md` and `Conversation - Full Fidelity.md` replace the Markdown deferred slots;
+- DOCX remains `Deferred Outputs/*.json` owned by T033;
+- no HTML artifact, no Prompt Index, no message/exchange numbers, and no fabricated timestamps;
+- optional YAML frontmatter, TOC, and reference citations are not the archive files;
+- the baseline can prepare and stage a T006 transaction and does not mark it verified;
+- live automated/programmatic acquisition remains disabled.
 
 ## T031 evidence
 

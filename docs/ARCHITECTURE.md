@@ -119,7 +119,7 @@ T031 writes `Raw Conversation.json`, `Normalized Conversation.json`, and `_recor
 
 Raw JSON remains the highest stored conversation evidence and keeps the provider mapping/tree. Normalized JSON is the deterministic T015 projection plus complete branch/tree evidence in `sourceExtras.branchTree`. No branch annex is required.
 
-The baseline emits no HTML file. Standard and Full Fidelity Markdown/DOCX are not produced here. Until T032 and T033, the T006 transaction roles for those outputs are explicit JSON placeholders under `Deferred Outputs/` and are not transcripts.
+The baseline emits no HTML file. T032 writes `Conversation.md` and `Conversation - Full Fidelity.md` with the project-owned serializer. DOCX remains a non-transcript JSON placeholder under `Deferred Outputs/` until T033. Neither profile adds a Prompt Index, message numbers, or fabricated timestamps; those stay with T034.
 
 SHA-256 covers the accepted baseline artifacts. Independent verification remains a separate later step.
 

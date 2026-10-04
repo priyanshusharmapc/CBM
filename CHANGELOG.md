@@ -6,6 +6,13 @@ This project is not yet released.
 
 ## Unreleased
 
+### T032 canonical Markdown
+- Added a project-owned deterministic CommonMark/GFM serializer.
+- Replaced the standard and full-fidelity Markdown deferred slots with `Conversation.md` and `Conversation - Full Fidelity.md`.
+- Left DOCX as non-transcript `Deferred Outputs/*.json` placeholders.
+- Emitted no HTML artifact and added no Markdown dependency. Remark/unified stay unused until independent verification.
+- Did not implement DOCX, Prompt Index, message numbering, active-path selection, or the independent Markdown verifier.
+
 ### T031 raw/normalized output baseline
 - Added source-faithful Raw JSON, deterministic T015 Normalized JSON, full branch/tree evidence, and `_record.json` SHA-256 metadata.
 - Preserved original raw bytes when supplied and kept that hash distinct from the canonical object hash.

@@ -267,11 +267,28 @@ describe("T031 raw/normalized output baseline", () => {
         sha256: SHA_A,
       }),
     ]);
-    expect(record.deferredRoles).toHaveLength(4);
+    expect(record.deferredRoles).toHaveLength(2);
     expect(
       record.deferredRoles.every(
         (role) =>
           role.transcriptEmitted === false &&
+          role.htmlEmitted === false,
+      ),
+    ).toBe(true);
+    const markdownTranscripts = (
+      JSON.parse(textOf(artifact(first, "other").bytes)) as {
+        markdownTranscripts: {
+          transcriptEmitted: boolean;
+          htmlEmitted: boolean;
+          path: string;
+        }[];
+      }
+    ).markdownTranscripts;
+    expect(markdownTranscripts).toHaveLength(2);
+    expect(
+      markdownTranscripts.every(
+        (role) =>
+          role.transcriptEmitted === true &&
           role.htmlEmitted === false,
       ),
     ).toBe(true);
@@ -291,10 +308,32 @@ describe("T031 raw/normalized output baseline", () => {
       });
     }
 
+    const standard = textOf(artifact(first, "standard-markdown").bytes);
+    const fullFidelity = textOf(
+      artifact(first, "full-fidelity-markdown").bytes,
+    );
+    expect(artifact(first, "standard-markdown").relativePath).toBe(
+      "Conversation.md",
+    );
+    expect(
+      artifact(first, "full-fidelity-markdown").relativePath,
+    ).toBe("Conversation - Full Fidelity.md");
+    expect(artifact(first, "standard-markdown").mediaType).toBe(
+      "text/markdown",
+    );
+    expect(standard).toContain("root");
+    expect(standard).toContain("main");
+    expect(standard).toContain("leaf \\<html\\> mention");
+    expect(standard).toContain("notes.txt");
+    expect(standard).not.toMatch(/(^|[^\\])<html>/);
+    expect(fullFidelity).toContain("Markdown profile: full-fidelity");
+    expect(standard).toContain("Markdown profile: standard");
+    expect(first.markdownTranscriptsEmitted).toBe(true);
+    expect(first.docxTranscriptsEmitted).toBe(false);
+
     expect(
       first.artifacts.some((item) =>
         item.relativePath.endsWith(".html") ||
-        item.relativePath.endsWith("Conversation.md") ||
         item.relativePath.endsWith(".docx"),
       ),
     ).toBe(false);
@@ -427,8 +466,18 @@ describe("T031 raw/normalized output baseline", () => {
     ]);
     expect(
       prepared.artifacts.some((item) =>
-        item.targetPath.endsWith("Conversation.md") ||
-        item.targetPath.endsWith(".html"),
+        item.targetPath.endsWith("Conversation.md"),
+      ),
+    ).toBe(true);
+    expect(
+      prepared.artifacts.some((item) =>
+        item.targetPath.endsWith("Conversation - Full Fidelity.md"),
+      ),
+    ).toBe(true);
+    expect(
+      prepared.artifacts.some((item) =>
+        item.targetPath.endsWith(".html") ||
+        item.targetPath.endsWith(".docx"),
       ),
     ).toBe(false);
 

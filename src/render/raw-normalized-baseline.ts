@@ -12,6 +12,11 @@ import {
   type NormalizedJsonValue,
 } from "../domain/normalized-content.js";
 import { serializeCanonicalJson } from "../ingest/canonical-candidate.js";
+import {
+  CANONICAL_MARKDOWN_VERSION,
+  renderCanonicalMarkdown,
+  type CanonicalMarkdownProfile,
+} from "./canonical-markdown.js";
 import { sha256Bytes } from "../shared/sha256.js";
 
 export const RAW_NORMALIZED_BASELINE_VERSION = 1 as const;
@@ -23,34 +28,34 @@ export const CONVERSATION_RECORD_FILENAME = "_record.json" as const;
 export const DEFERRED_OUTPUTS_DIRECTORY =
   "Deferred Outputs" as const;
 
-export const DEFERRED_RENDERER_PLACEHOLDERS = [
+export const MARKDOWN_TRANSCRIPT_OUTPUTS = [
   {
     role: "standard-markdown",
-    owningTask: "T032",
-    filename: "standard-markdown.json",
+    profile: "standard",
+    filename: "Conversation.md",
   },
+  {
+    role: "full-fidelity-markdown",
+    profile: "full-fidelity",
+    filename: "Conversation - Full Fidelity.md",
+  },
+] as const satisfies readonly {
+  readonly role: "standard-markdown" | "full-fidelity-markdown";
+  readonly profile: CanonicalMarkdownProfile;
+  readonly filename: string;
+}[];
+
+export const DEFERRED_RENDERER_PLACEHOLDERS = [
   {
     role: "standard-docx",
     owningTask: "T033",
     filename: "standard-docx.json",
   },
   {
-    role: "full-fidelity-markdown",
-    owningTask: "T032",
-    filename: "full-fidelity-markdown.json",
-  },
-  {
     role: "full-fidelity-docx",
     owningTask: "T033",
     filename: "full-fidelity-docx.json",
   },
-] as const;
-
-const CANONICAL_TRANSCRIPT_FILENAMES = [
-  "Conversation.md",
-  "Conversation.docx",
-  "Conversation - Full Fidelity.md",
-  "Conversation - Full Fidelity.docx",
 ] as const;
 
 const BASELINE_EXTRA_KEYS = [
@@ -82,14 +87,15 @@ export interface BaselineArtifact {
   readonly kind:
     | "raw"
     | "normalized"
+    | "markdown-transcript"
     | "deferred-renderer-placeholder"
     | "record";
   readonly role: TransactionArtifactRole;
   readonly relativePath: string;
-  readonly mediaType: "application/json";
+  readonly mediaType: "application/json" | "text/markdown";
   readonly bytes: Uint8Array;
   readonly sha256: string;
-  readonly transcriptEmitted: false;
+  readonly transcriptEmitted: boolean;
   readonly htmlEmitted: false;
 }
 
@@ -103,6 +109,8 @@ export interface RawNormalizedBaseline {
   readonly activePathNodeIds: readonly string[];
   readonly htmlArtifactEmitted: false;
   readonly branchAnnexEmitted: false;
+  readonly markdownTranscriptsEmitted: true;
+  readonly docxTranscriptsEmitted: false;
   readonly canonicalTranscriptsEmitted: false;
   readonly verificationStatus: "not-independently-verified";
   readonly independentVerifierOwner: "T038";
@@ -204,18 +212,36 @@ function canonicalJsonArtifact(input: {
   });
 }
 
-function assertNoTranscriptPath(relativePath: string): void {
+
+function markdownTranscriptArtifact(input: {
+  readonly role: "standard-markdown" | "full-fidelity-markdown";
+  readonly relativePath: string;
+  readonly text: string;
+}): BaselineArtifact {
+  const text = input.text.endsWith("\n") ? input.text : `${input.text}\n`;
+  const bytes = utf8(text);
+  return Object.freeze({
+    kind: "markdown-transcript",
+    role: input.role,
+    relativePath: input.relativePath,
+    mediaType: "text/markdown",
+    bytes,
+    sha256: sha256Bytes(bytes),
+    transcriptEmitted: true,
+    htmlEmitted: false,
+  });
+}
+
+function assertNoHtmlOrDocxPath(relativePath: string): void {
   const filename = relativePath.split("/").at(-1) ?? relativePath;
   if (
     filename.endsWith(".html") ||
     filename.endsWith(".htm") ||
-    CANONICAL_TRANSCRIPT_FILENAMES.includes(
-      filename as (typeof CANONICAL_TRANSCRIPT_FILENAMES)[number],
-    )
+    filename.endsWith(".docx")
   ) {
     throw new RawNormalizedBaselineError(
       "HTML_ARTIFACT_FORBIDDEN",
-      "T031 baseline cannot emit HTML or canonical Markdown/DOCX transcripts",
+      "T032 markdown integration cannot emit HTML or DOCX transcripts",
     );
   }
 }
@@ -598,7 +624,7 @@ function parseRawSource(source: RawBaselineSource): {
 
 function placeholderValue(input: {
   readonly role: (typeof DEFERRED_RENDERER_PLACEHOLDERS)[number]["role"];
-  readonly owningTask: "T032" | "T033";
+  readonly owningTask: "T033";
   readonly conversationId: string;
 }): NormalizedJsonObject {
   return {
@@ -612,7 +638,7 @@ function placeholderValue(input: {
     htmlEmitted: false,
     transcriptEmitted: false,
     reason:
-      "T031 raw/normalized baseline does not emit HTML and does not implement Markdown or DOCX.",
+      "T033 direct structural DOCX is not implemented. This JSON placeholder is not a transcript and not HTML.",
   };
 }
 
@@ -636,6 +662,8 @@ export function buildRawNormalizedBaseline(
       task: "T031",
       htmlArtifactEmitted: false,
       branchAnnexEmitted: false,
+      markdownTranscriptsEmitted: true,
+      docxTranscriptsEmitted: false,
       canonicalTranscriptsEmitted: false,
       verificationStatus: "not-independently-verified",
     },
@@ -686,6 +714,22 @@ export function buildRawNormalizedBaseline(
     text: normalizedText,
   });
 
+  const title = nonEmptyString(parsed.rawObject.title);
+  const markdownArtifacts = MARKDOWN_TRANSCRIPT_OUTPUTS.map((output) =>
+    markdownTranscriptArtifact({
+      role: output.role,
+      relativePath: output.filename,
+      text: renderCanonicalMarkdown({
+        conversation: normalized,
+        profile: output.profile,
+        title,
+      }),
+    }),
+  );
+  const markdownByRole = new Map(
+    markdownArtifacts.map((artifact) => [artifact.role, artifact]),
+  );
+
   const placeholders = DEFERRED_RENDERER_PLACEHOLDERS.map((placeholder) =>
     canonicalJsonArtifact({
       kind: "deferred-renderer-placeholder",
@@ -697,6 +741,9 @@ export function buildRawNormalizedBaseline(
         conversationId,
       }),
     }),
+  );
+  const placeholderByRole = new Map(
+    placeholders.map((artifact) => [artifact.role, artifact]),
   );
 
   const activePathMessageCount = tree.activePathNodeIds.filter(
@@ -740,9 +787,29 @@ export function buildRawNormalizedBaseline(
         annexRequired: false,
       },
       htmlArtifact: null,
-      deferredRoles: placeholders.map((artifact, index) => {
-        const placeholder = DEFERRED_RENDERER_PLACEHOLDERS[index];
-        if (placeholder === undefined) {
+      markdownTranscripts: MARKDOWN_TRANSCRIPT_OUTPUTS.map((output) => {
+        const artifact = markdownByRole.get(output.role);
+        if (artifact === undefined) {
+          throw new RawNormalizedBaselineError(
+            "INCOMPLETE_BRANCH_TREE",
+            "markdown transcript inventory is incomplete",
+          );
+        }
+        return {
+          role: output.role,
+          profile: output.profile,
+          path: artifact.relativePath,
+          sha256: artifact.sha256,
+          byteLength: artifact.bytes.byteLength,
+          mediaType: "text/markdown",
+          transcriptEmitted: true,
+          htmlEmitted: false,
+          serializerVersion: CANONICAL_MARKDOWN_VERSION,
+        };
+      }),
+      deferredRoles: DEFERRED_RENDERER_PLACEHOLDERS.map((placeholder) => {
+        const artifact = placeholderByRole.get(placeholder.role);
+        if (artifact === undefined) {
           throw new RawNormalizedBaselineError(
             "INCOMPLETE_BRANCH_TREE",
             "deferred renderer placeholder inventory is incomplete",
@@ -762,7 +829,7 @@ export function buildRawNormalizedBaseline(
       }),
       rendererVersions: {
         baseline: "t031-1",
-        markdown: null,
+        markdown: CANONICAL_MARKDOWN_VERSION,
         docx: null,
       },
       verificationStatus: "not-independently-verified",
@@ -770,23 +837,57 @@ export function buildRawNormalizedBaseline(
     },
   });
 
+  const standardMarkdown = markdownByRole.get("standard-markdown");
+  const fullFidelityMarkdown = markdownByRole.get("full-fidelity-markdown");
+  const standardDocx = placeholderByRole.get("standard-docx");
+  const fullFidelityDocx = placeholderByRole.get("full-fidelity-docx");
+  if (
+    standardMarkdown === undefined ||
+    fullFidelityMarkdown === undefined ||
+    standardDocx === undefined ||
+    fullFidelityDocx === undefined
+  ) {
+    throw new RawNormalizedBaselineError(
+      "INCOMPLETE_BRANCH_TREE",
+      "renderer artifact inventory is incomplete",
+    );
+  }
+
   const artifacts = Object.freeze([
     rawArtifact,
     normalizedArtifact,
-    ...placeholders,
+    standardMarkdown,
+    standardDocx,
+    fullFidelityMarkdown,
+    fullFidelityDocx,
     record,
   ]);
 
   for (const artifact of artifacts) {
-    assertNoTranscriptPath(artifact.relativePath);
-    if (
+    assertNoHtmlOrDocxPath(artifact.relativePath);
+    if (artifact.htmlEmitted !== false) {
+      throw new RawNormalizedBaselineError(
+        "HTML_ARTIFACT_FORBIDDEN",
+        "HTML artifacts are forbidden",
+      );
+    }
+    if (artifact.kind === "markdown-transcript") {
+      if (
+        artifact.mediaType !== "text/markdown" ||
+        artifact.transcriptEmitted !== true
+      ) {
+        throw new RawNormalizedBaselineError(
+          "HTML_ARTIFACT_FORBIDDEN",
+          "markdown transcripts must be text/markdown",
+        );
+      }
+    } else if (
       artifact.mediaType !== "application/json" ||
-      artifact.htmlEmitted !== false ||
       artifact.transcriptEmitted !== false
     ) {
       throw new RawNormalizedBaselineError(
         "HTML_ARTIFACT_FORBIDDEN",
-        "T031 baseline artifacts must be non-HTML JSON",
+        "non-markdown baseline artifacts must remain non-transcript JSON",
       );
     }
   }
@@ -809,6 +910,8 @@ export function buildRawNormalizedBaseline(
     activePathNodeIds: tree.activePathNodeIds,
     htmlArtifactEmitted: false,
     branchAnnexEmitted: false,
+    markdownTranscriptsEmitted: true,
+    docxTranscriptsEmitted: false,
     canonicalTranscriptsEmitted: false,
     verificationStatus: "not-independently-verified",
     independentVerifierOwner: "T038",

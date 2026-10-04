@@ -49,8 +49,8 @@ The baseline can prepare and stage a T006 transaction. It does not mark that tra
 
 ## Validation
 
-Unit tests prove raw and normalized readback, stable hashes, same-size corruption detection, original-byte versus canonical-object hash separation, complete branch evidence, absence of HTML and canonical transcript filenames, and T006 prepare/stage integration without a verification claim.
+Unit tests prove raw and normalized readback, stable hashes, same-size corruption detection, original-byte versus canonical-object hash separation, complete branch evidence, absence of HTML, and T006 prepare/stage integration without a verification claim.
 
 ## Supersedes / superseded by
 
-None.
+ADR-0032 supersedes the Markdown placeholder portion only. DOCX placeholders remain as decided here.

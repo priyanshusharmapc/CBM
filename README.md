@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T031 plus T056 and T057 are complete and validated. T030 remains dependency-blocked on T038. T032, T033, and T038 are not started. Deferred output slots are JSON under Deferred Outputs/ and are not Conversation.md or Conversation.docx.** Live acquisition remains hard-disabled.
+> **T001 through T031 plus T056 and T057 are complete and validated. T032 canonical Markdown is implemented on this branch and is not merged. T030 remains dependency-blocked on T038. T033 and T038 are not started. DOCX slots remain JSON under Deferred Outputs/.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -88,7 +88,7 @@ Completed Tasks and Analyze:
 - T029: COMPLETE and validated through GitHub Actions, PR #57, merged main `3b2a64ae9ea3430da3e267ff653fe3e801e59f29`
 - T030: dependency-blocked until T038 completes
 - T031: COMPLETE and validated through GitHub Actions, PR #59, merged main `936e3b93056dd1f59579f91862e8ff4d73179bc2`
-- Not started: T032 Markdown, T033 DOCX, T038 independent verifier
+- T032: implemented on this branch; not merged. Not started: T033 DOCX, T038 independent verifier, T039 independent Markdown verifier
 - Also dependency-ready and not started: T052 and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
@@ -144,7 +144,8 @@ Present now:
 - T026 hard-blocks live automated/programmatic acquisition in the current release, requires a future service-surface-specific auditable permitted basis before implementation could be reconsidered, forbids protective-measure bypass, and excludes personal ChatGPT accounts from qualification.
 - T028 implements archive-visible forensic NDJSON, a concise Run Summary front, immutable run-attempt history, explicit loss accounting/logger health, 64 MiB segment rotation with SHA/range continuity, quiescent final reconciliation, and the T029 payload-transform hook.
 - T029 enforces mandatory final privacy scrubbing before forensic persistence, summarizes routine bodies by size/SHA-256, builds a content-free Compatibility/Troubleshooting Bundle with keyed pseudonyms/coarse environment and endpoint shapes, and keeps share-copy redaction derived, review-required, and non-canonical.
-- T031 writes source-faithful Raw JSON and deterministic Normalized JSON with complete branch/tree evidence and SHA-256 record metadata, emits no HTML, and keeps deferred renderer slots as non-transcript JSON under Deferred Outputs/ rather than Conversation.md, Conversation.docx, or either Full Fidelity transcript.
+- T031 writes source-faithful Raw JSON and deterministic Normalized JSON with complete branch/tree evidence and SHA-256 record metadata, and emits no HTML.
+- T032 writes deterministic `Conversation.md` and `Conversation - Full Fidelity.md` with a project-owned serializer. DOCX stays a non-transcript JSON placeholder. No HTML, Prompt Index, numbering, or fabricated timestamps are emitted.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -207,7 +208,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T031 plus T056 and T057 are complete. T030 remains blocked on T038. T032, T033, and T038 are not started. Deferred renderer placeholders are not Conversation.md, Conversation.docx, or either Full Fidelity transcript. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T031 plus T056 and T057 are complete. T032 canonical Markdown is implemented on this branch and is not merged. T030 remains blocked on T038. T033 and T038 are not started. DOCX placeholders are not Conversation.docx or the Full Fidelity DOCX transcript. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 
