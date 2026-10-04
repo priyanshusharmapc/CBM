@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T032 plus T056/T057 complete; T033 structural DOCX implemented on this branch and not merged; T030 blocked on T038; T038 not started** |
+| Implement | **In progress, T001 through T033 plus T056/T057 complete; T030 blocked on T038; T034, T038, and T040 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Do not merge T033 from this branch until review. T033 structural DOCX is implemented here and is not merged. T038 and T040 are not started. T034 Prompt Index, numbering, and active-path behavior are not included. T030 remains dependency-blocked on T038. No HTML artifact and no HTML-to-DOCX conversion are included. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T033 merged checkpoint to Google Drive. T034, T038, and T040 are not started and are not complete. T030 remains dependency-blocked on T038. Conversation.docx and Conversation - Full Fidelity.docx are direct structural OOXML via docx@9.8.1, not HTML. No T040 independent DOCX verifier and no T034 Prompt Index are included. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 
 ## T033 evidence
@@ -122,9 +122,14 @@ Do not merge T033 from this branch until review. T033 structural DOCX is impleme
 - no T040 independent DOCX verifier and no Mammoth or docx-preview check;
 - no T034 Prompt Index, message/exchange numbering, active path, or fabricated timestamps;
 - the baseline records both Markdown and DOCX artifacts and does not mark the transaction verified;
-- local `npm run ci`: strict typecheck, 49 test files, 309 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
-- T033 on this branch is not merged;
-- T038 is not complete;
+- direct structural OOXML via docx@9.8.1, not HTML and not an HTML conversion;
+- pull request: #63;
+- implementation head: `f61efa28b9ed1a64f922408dc713895711300aaf`;
+- merged main: `c7f58120d07ba6ce2a7baaed10ac257df1b20859`;
+- no failed CI runs were produced for this implementation head;
+- PR-head CI run `37194410312`, verify job `111413166319`, passed strict typecheck, 49 test files, 309 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T033 is COMPLETE;
+- T034, T038, and T040 are not complete;
 - live automated/programmatic acquisition remains disabled.
 
 ## T032 evidence
@@ -147,7 +152,7 @@ Do not merge T033 from this branch until review. T033 structural DOCX is impleme
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37193653902`, verify job `111410897543`, passed strict typecheck, 48 test files, 306 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T032 is COMPLETE;
-- T033 and T038 are not complete;
+- T032 did not complete T033 or T038;
 - live automated/programmatic acquisition remains disabled.
 
 ## T031 evidence
