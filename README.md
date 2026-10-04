@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T024 plus T027, T056, and T057 are complete and validated. T025 Retry-After, cooldown, and retry policy is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T025 plus T027, T056, and T057 are complete and validated. T026 live-acquisition compliance boundary is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -82,7 +82,8 @@ Completed Tasks and Analyze:
 - T023: COMPLETE and validated through GitHub Actions, PR #45, merged main `07368a6b5c62518c3d312dc873a3e118d3aab935`
 - T027: COMPLETE and validated through GitHub Actions, PR #47, merged main `5a0ac50573bcd06526db67b0e1d0451a96e15256`
 - T024: COMPLETE and validated through GitHub Actions, PR #49, merged main `cfa56c8ebe6450243243311bfd6e7bf1186f82bf`
-- Primary next task: T025 Retry-After, cooldown, and retry policy
+- T025: COMPLETE and validated through GitHub Actions, PR #51, merged main `e10c63bd2bdda50322de795f6eb6e07c25594ee2`
+- Primary next task: T026 live-acquisition compliance boundary
 - Also dependency-ready: T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
@@ -196,7 +197,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T024 plus T027, T056 and T057 are complete. Continue with T025 Retry-After, cooldown, and retry policy as the next dependency-valid task. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T025 plus T027, T056 and T057 are complete. Continue with T026 live-acquisition compliance boundary as the next dependency-valid task. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

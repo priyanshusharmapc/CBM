@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T024 plus T027/T056/T057 complete; T025 next** |
+| Implement | **In progress, T001 through T025 plus T027/T056/T057 complete; T026 next** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T024 merged checkpoint to Google Drive, then begin T025 Retry-After, global cooldown, and bounded retry-budget policy. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Persist the T025 merged checkpoint to Google Drive, then begin T026 live-acquisition compliance and personal-account boundary. Keep live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -500,3 +500,19 @@ Persist the T024 merged checkpoint to Google Drive, then begin T025 Retry-After,
 - preserved failed CI run `37166997376`, verify job `111331877731`, exposed insufficient microtask flushing in the timeout-ignoring executor qualification fixture;
 - final repaired PR-head CI run `37167043504`, verify job `111332015218`, passed strict typecheck, 40 test files, 258 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T024 is COMPLETE.
+
+## T025 evidence
+
+- implementation branch: `impl/t025-retry-cooldown`;
+- pull request: #51;
+- merged main: `e10c63bd2bdda50322de795f6eb6e07c25594ee2`;
+- primary requirements: REQ-API-004, REQ-API-006, REQ-API-007;
+- Retry-After seconds and HTTP-date forms are parsed with conservative fallback;
+- HTTP 429 establishes one global cooldown before unrelated provider work may continue;
+- immediate retry attempts are bounded and cannot loop forever;
+- exhausted retryable 5xx work moves into bounded late rounds while unrelated eligible work continues;
+- non-retryable failures are never retried;
+- attempt/retry/deferred/unresolved evidence remains explicit;
+- no provider network request is introduced and live acquisition stays disabled;
+- final PR-head CI run `37175773986`, verify job `111357949885`, passed strict typecheck, 41 test files, 263 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification on the first CI head;
+- T025 is COMPLETE.

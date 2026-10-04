@@ -525,3 +525,18 @@ Primary stable requirements:
 - REQ-API-005
 
 Validation evidence: GitHub PR #49, merged main `cfa56c8ebe6450243243311bfd6e7bf1186f82bf`. Failed CI run `37166997376` / verify job `111331877731` was preserved and repaired after the timeout-ignoring-executor fixture under-flushed nested Promise settlement. Final PR-head CI run `37167043504`, verify job `111332015218`, passed strict typecheck, 40 test files, 258 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Injected RNG reproduces exact 0..configured jitter; observed start-to-start gaps obey configured minimum+jitter+adaptive slowdown; T027 settings produce the active timing policy; every remote request kind maps to a finite inventory/conversation/file timeout; timeout terminalizes the caller and aborts the signal while physical provider occupancy remains until executor settlement; adaptive slowdown is bounded and does not absorb Retry-After/cooldown/retry-budget behavior.
+
+### T025
+
+Implementation paths:
+
+- `src/scheduler/retry-policy.ts`
+- `tests/unit/retry-policy.test.ts`
+
+Primary stable requirements:
+
+- REQ-API-004
+- REQ-API-006
+- REQ-API-007
+
+Validation evidence: GitHub PR #51, merged main `e10c63bd2bdda50322de795f6eb6e07c25594ee2`. Final PR-head CI run `37175773986`, verify job `111357949885`, passed strict typecheck, 41 test files, 263 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification on the first CI head. Retry-After seconds/HTTP-date forms and fallback are deterministic; HTTP 429 establishes one global cooldown; immediate retry budgets and deferred 5xx late rounds are bounded; persistent 5xx cannot loop indefinitely; unrelated eligible work continues after one object's immediate budget is exhausted; non-retryable failures are not retried; attempt/unresolved evidence remains explicit; live acquisition remains disabled.
