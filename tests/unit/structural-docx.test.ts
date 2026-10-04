@@ -29,7 +29,7 @@ function conversation() {
         content: [
           {
             type: "text",
-            text: "Price $5 and math $x^2$ plus $$E=mc^2$$\n\n| Col A | Col B |\n| ---: | :--- |\n| a\\|b | 1 |\n\n# Section heading\n- alpha item\n- beta item\n1. first item\n2. second item",
+            text: "User emoji 😀 and supplementary 𐀀 survive. Price $5 and math $x^2$ plus $$E=mc^2$$\n\n| Col A | Col B |\n| ---: | :--- |\n| a\\|b | 1 |\n\n# Section heading\n- alpha item\n- beta item\n1. first item\n2. second item",
           },
         ],
       },
@@ -37,6 +37,10 @@ function conversation() {
         messageId: "m-assistant",
         sourceRole: "assistant",
         content: [
+          {
+            type: "text",
+            text: "Assistant emoji 🚀 and supplementary 𐀀 survive exactly.",
+          },
           {
             type: "code",
             language: "python",
@@ -172,6 +176,10 @@ describe("T033 structural DOCX renderer", () => {
     expect(document).toContain("$x^2$");
     expect(document).toContain("$$E=mc^2$$");
     expect(document).toContain("Price $5");
+    expect(document).toContain("User emoji 😀 and supplementary 𐀀 survive.");
+    expect(document).toContain("Assistant emoji 🚀 and supplementary 𐀀 survive exactly.");
+    expect(document).not.toContain("User emoji �");
+    expect(document).not.toContain("Assistant emoji �");
     expect(document).toContain("Col A");
     expect(document).toContain("w:tbl");
     expect(document).toContain("# Section heading");
@@ -211,6 +219,29 @@ describe("T033 structural DOCX renderer", () => {
     expect(document).toContain("w:bookmarkStart");
     expect(document).toContain('w:anchor="message1"');
     expect(document).not.toContain("1970-");
+  });
+
+  it("restores Date and Math.random before asynchronous packing settles", async () => {
+    const originalDate = globalThis.Date;
+    const originalRandom = Math.random;
+    const input = {
+      conversation: conversation(),
+      profile: "standard" as const,
+      title: "Concurrent DOCX fixture",
+    };
+
+    const firstPending = renderStructuralDocx(input);
+    expect(globalThis.Date).toBe(originalDate);
+    expect(Math.random).toBe(originalRandom);
+
+    const secondPending = renderStructuralDocx(input);
+    expect(globalThis.Date).toBe(originalDate);
+    expect(Math.random).toBe(originalRandom);
+
+    const [first, second] = await Promise.all([firstPending, secondPending]);
+    expect(Array.from(first)).toEqual(Array.from(second));
+    expect(globalThis.Date).toBe(originalDate);
+    expect(Math.random).toBe(originalRandom);
   });
 
   it("keeps auxiliary and non-message content in Full Fidelity only", async () => {

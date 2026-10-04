@@ -117,7 +117,7 @@ interface NumberingState {
 export async function renderStructuralDocx(
   input: StructuralDocxInput,
 ): Promise<Uint8Array> {
-  return withDeterministicDocumentClock(async () => {
+  const bufferPromise = withDeterministicDocumentGlobals(() => {
     const numbering = createNumberingState();
     const children: Block[] = [];
     children.push(
@@ -249,9 +249,10 @@ export async function renderStructuralDocx(
         },
       ],
     });
-    const buffer = await Packer.toBuffer(document);
-    return new Uint8Array(buffer);
+    return Packer.toBuffer(document);
   });
+  const buffer = await bufferPromise;
+  return new Uint8Array(buffer);
 }
 
 function renderPromptIndex(
@@ -1262,7 +1263,9 @@ function xmlSafe(text: string): string {
       code === 0x9 ||
       code === 0xa ||
       code === 0xd ||
-      (code >= 0x20 && code <= 0xfffd)
+      (code >= 0x20 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd) ||
+      (code >= 0x10000 && code <= 0x10ffff)
     ) {
       safe += character;
     } else {
@@ -1272,9 +1275,9 @@ function xmlSafe(text: string): string {
   return safe;
 }
 
-async function withDeterministicDocumentClock<T>(
-  produce: () => Promise<T>,
-): Promise<T> {
+function withDeterministicDocumentGlobals<T>(
+  produce: () => T,
+): T {
   const originalDate = Date;
   const originalRandom = Math.random;
   let seed = RANDOM_SEED;
@@ -1302,7 +1305,7 @@ async function withDeterministicDocumentClock<T>(
   scope.Date = FixedDate as unknown as DateConstructor;
   Math.random = patchedRandom;
   try {
-    return await produce();
+    return produce();
   } finally {
     scope.Date = originalDate;
     Math.random = originalRandom;
