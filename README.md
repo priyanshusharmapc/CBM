@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **Revalidated 2026-10-04: 47/57 tasks are accepted-complete. T045 reader/share/index/semantic visibility is merged and green; T046-T055 remain to be implemented.** Live acquisition remains hard-disabled.
+> **Revalidated 2026-10-04: 48/57 tasks are accepted-complete. T052 archive mutation coordination is merged and green; T046-T051 and T053-T055 remain.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -218,7 +218,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-Current audited state: 47/57 tasks accepted-complete. T045 is complete and validated. T046-T055 remain not complete. T046 is the primary next task; T047, T052, and T053 remain independently dependency-ready. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Current audited state: 48/57 tasks accepted-complete. T052 is complete and validated. T046 is the primary UI qualification task; T047 and T053 remain independently executable. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 
@@ -285,3 +285,5 @@ The connected GitHub tool does not currently expose repository metadata editing.
 > **Private local-first ChatGPT backup/archive manager with deterministic revision safety, verified exports, SQLite indexing, and AI/harness interoperability.**
 
 The canonical metadata recommendation is also recorded in [.github/REPOSITORY_METADATA.md](.github/REPOSITORY_METADATA.md).
+
+- T052: COMPLETE and validated through PR #99, CI `37213082579`, merged main `c650d7684f9031733a88ad643904fcda3cea7105`.

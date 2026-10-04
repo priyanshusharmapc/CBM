@@ -45,11 +45,11 @@ This roadmap describes lifecycle progression, not delivery dates.
 
 Audited current state after the T040 checkpoint:
 
-- 47/57 tasks accepted-complete.
+- 48/57 tasks accepted-complete.
 - T033, T038, T040, and T030 were reopened by the 2026-10-04 integrity audit and are now repaired, merged, and revalidated through PRs #80-#83.
 - T037, T041, T042, T043, T044, and T045 are accepted-complete. T045 closed through PR #95 / CI `37211725775` / merge `0967cdfe8bf513ef42f85703630d672b49c2c06a`. T046-T055 are not accepted-complete.
 - T052 and T053 remain dependency-ready independent work.
-- Primary next implementation: T046 accessibility/responsive qualification. T047, T052, and T053 remain independently dependency-ready.
+- Primary next implementation: T046 accessibility/responsive qualification, followed by T047 Suite A. T053 remains independently executable; T052 is complete.
 - Stable requirement baseline remains 197 unique REQ-* definitions with 0 changes.
 - Live automated/programmatic ChatGPT acquisition remains disabled.
 - Detailed audit: `docs/T040_RECONCILIATION_AUDIT.md`.
@@ -59,3 +59,5 @@ Run deterministic, integration, crash/recovery, Suite A, Suite B, output-fidelit
 
 ### Release
 Produce a private internal release first. Public/open-source decisions, if ever desired, are separate governance decisions.
+
+- T052 is COMPLETE through PR #99 / CI `37213082579` / merge `c650d7684f9031733a88ad643904fcda3cea7105`.

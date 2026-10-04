@@ -58,7 +58,7 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 47/57 tasks accepted-complete.
+- 48/57 tasks accepted-complete.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
 - T037 and T041-T045 are accepted-complete; T045 closed through PR #95 / CI `37211725775`. T046-T055 are not accepted-complete.
 - Current implementation checkpoint before this documentation merge: `0967cdfe8bf513ef42f85703630d672b49c2c06a`.
@@ -66,7 +66,7 @@ Complete and CI-validated:
 
 ## Next implementation step
 
-Primary next: T046 accessibility/responsive qualification. T047, T052, and T053 remain independently dependency-ready.
+Primary next: T046 accessibility/responsive qualification, then T047 Suite A. T053 remains independently executable. T052 is accepted-complete through PR #99 / CI `37213082579`.
 
 ## Separate capability gate
 

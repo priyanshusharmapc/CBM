@@ -1044,3 +1044,15 @@ Implementation paths:
 - `tests/unit/archive-visibility.test.ts`.
 
 Validation evidence: PR #95. Head `695835b204bcb54c7ac8f4dd468ab21c39fccd8f`; CI `37211725775` passed 62 test files / 373 tests plus strict typecheck/build/scaffold. Production merge `0967cdfe8bf513ef42f85703630d672b49c2c06a`. Reader/share outputs remain visibly derived/non-authoritative; revision/index health and semantic status are read from SQLite; durable T030 report status/path remains visible. Stable requirements changed: 0.
+
+
+### T052 closure
+
+Primary requirement: REQ-INT-007. Secondary requirements: REQ-ARCH-009 and REQ-COMP-007.
+
+Implementation paths:
+- `src/archive/mutation-coordinator.ts`;
+- `src/archive/index.ts`;
+- `tests/unit/mutation-coordinator.test.ts`.
+
+Validation evidence: PR #99. CI `37213082579` passed 63 test files / 376 tests plus strict typecheck/build/scaffold. Production merge `c650d7684f9031733a88ad643904fcda3cea7105`. Web Locks serialize same-origin tabs/processes, an archive-visible lease blocks foreign live writers and records release/takeover state, and accepted revision/Raw/Index CAS rejects queued stale producers before their action executes. Lease theft is detected before the T006 guard can authorize promotion. Stable requirements changed: 0.

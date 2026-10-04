@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-04 T052 mutation coordination
+
+- Added Web Locks-backed same-origin archive mutation exclusion plus archive-visible lease evidence.
+- Added accepted revision/Raw/Index base CAS at lease entry and lease-aware T006 transaction guards.
+- Added live-lease blocking, expired takeover, lease-loss detection, and queued stale-writer regression tests.
+- PR #99 CI `37213082579` passed 63 test files / 376 tests; merge `c650d7684f9031733a88ad643904fcda3cea7105`.
+- Accepted-complete state advances to 48/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T045 archive visibility
 
 - Added Standard/Full Fidelity/Raw-authority explanation plus Offline Reader, Redacted Share Copy, Archive Index, revision counters, semantic work and durable T030 report visibility surfaces.

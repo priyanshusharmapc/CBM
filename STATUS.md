@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 47/57 tasks are accepted-complete. T045 reader/share/index/semantic visibility is merged and validated; T046-T055 are not yet complete.** |
+| Implement | **In progress. 48/57 tasks are accepted-complete. T052 mutation coordination is merged and validated; T046-T051 and T053-T055 are not yet complete.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Begin T046 accessibility and responsive qualification for the completed T042-T045 UI chain. T047, T052, and T053 remain independently dependency-ready. Continue dependency-ordered implementation toward T055. Live automated/programmatic acquisition remains disabled.
+Complete T046 rendered accessibility/responsive qualification, then T047 Suite A. T053 remains independently in progress/ready. T052 is closed. Continue the dependency graph toward T055. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -897,4 +897,17 @@ Begin T046 accessibility and responsive qualification for the completed T042-T04
 - revision/check/increment/repair/rejected-candidate state and Archive Index health are read from SQLite/T011;
 - semantic current/pending/claimed/lagging/blocked/failed/missing/stale state and lag increments are read from T012;
 - durable T030 run-report status/path and forensic-log locators are visible;
+- stable requirement changes: 0; live automated/programmatic acquisition remains disabled.
+
+## T052 evidence
+
+- task: T052 cross-tab/process lock, lease, and base-hash CAS;
+- primary requirement: REQ-INT-007; secondary: REQ-ARCH-009, REQ-COMP-007;
+- implementation PR: #99;
+- CI run `37213082579`, success;
+- validation baseline: 63 test files / 376 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- production merge: `c650d7684f9031733a88ad643904fcda3cea7105`;
+- browser coordination uses Web Locks for same-origin tabs/processes and persists an archive-visible lease at `_coordination/archive-mutation-lease.json`;
+- live foreign leases block mutation, expired leases permit explicit takeover, lease loss fails closed, and accepted revision/Raw/Index base changes reject stale contenders before mutation work executes;
+- T006 preparation/promotion remains the transactional authority and receives writerCoordinationValidated only while the lease is held;
 - stable requirement changes: 0; live automated/programmatic acquisition remains disabled.
