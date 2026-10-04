@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T033 plus T056/T057 complete; T030 blocked on T038; T034, T038, and T040 not started** |
+| Implement | **In progress, T001 through T034 plus T056/T057 complete; T030 blocked on T038; T035, T038, and T040 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,8 +108,29 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T033 merged checkpoint to Google Drive. T034, T038, and T040 are not started and are not complete. T030 remains dependency-blocked on T038. Conversation.docx and Conversation - Full Fidelity.docx are direct structural OOXML via docx@9.8.1, not HTML. No T040 independent DOCX verifier and no T034 Prompt Index are included. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T034 merged checkpoint to Google Drive. T035, T038, and T040 are not started and are not complete. T030 remains dependency-blocked on T038. Markdown and DOCX share one active-path projection. The Prompt Index is complete and is not truncated. Source timestamps are written only when present and are never fabricated. No T040 independent DOCX verifier is included. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
+
+## T034 evidence
+
+- implementation branch: `impl/t034-human-readable-path`;
+- primary requirements: REQ-OUT-007, REQ-OUT-009, REQ-OUT-018, REQ-OUT-019, REQ-OUT-020, REQ-OUT-021, REQ-OUT-022, REQ-OUT-025;
+- dependencies: T032 canonical Markdown and T033 structural DOCX;
+- one shared active-path projection for Markdown and DOCX;
+- sequential message numbers and deterministic exchange numbers;
+- full verbatim Prompt Index with no truncation;
+- source timestamps only when present; absent timestamps are not fabricated;
+- off-path messages remain in Normalized JSON;
+- no new dependency and no lockfile change;
+- pull request: #65;
+- implementation head: `8c744d511d3b6c7dfd3a52c335beb02155c0e641`;
+- merged main: `bef1736a9e7a571be6e4c2f23200f7fd4b1464e5`;
+- no failed CI runs were produced for this implementation head;
+- PR-head CI run `37195222238`, verify job `111415573641`, passed strict typecheck, 50 test files, 312 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T034 is COMPLETE;
+- T035, T038, and T040 are not complete;
+- T030 remains dependency-blocked on T038;
+- live automated/programmatic acquisition remains disabled.
 
 ## T033 evidence
 
@@ -129,7 +150,7 @@ Persist the T033 merged checkpoint to Google Drive. T034, T038, and T040 are not
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37194410312`, verify job `111413166319`, passed strict typecheck, 49 test files, 309 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T033 is COMPLETE;
-- T034, T038, and T040 are not complete;
+- T033 did not complete T034, T038, or T040;
 - live automated/programmatic acquisition remains disabled.
 
 ## T032 evidence
