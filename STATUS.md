@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 49/57 tasks are accepted-complete. T046 rendered accessibility/responsive qualification is merged and validated; T047-T051 and T053-T055 are not yet accepted-complete.** |
+| Implement | **In progress. 50/57 tasks are accepted-complete. T053 governed research intake is merged and validated; T047-T051 and T054-T055 are not yet complete.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Begin T047 Suite A model/property/fuzz/mutation/crash qualification. T053 production is merged but still requires its governance checkpoint; T052 hardening PR #103 is under validation. Continue the dependency graph toward T055. Live automated/programmatic acquisition remains disabled.
+Begin T047 Suite A model/property/fuzz/mutation/crash qualification. T052 canonical lease hardening is merged and validated. Continue through T050/T051/T054, then T048/T049 and final T055 convergence. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -926,3 +926,23 @@ Begin T047 Suite A model/property/fuzz/mutation/crash qualification. T053 produc
 - production merge: `20a8cef090c644a2c741a4de24f8ba3f2fe625ae`;
 - stable requirement changes: 0;
 - no personal ChatGPT account and no live automated/programmatic acquisition were used.
+
+## T053 evidence
+
+- task: T053 governed research intake and provenance;
+- primary requirements: REQ-RSCH-001, REQ-RSCH-002, REQ-RSCH-003;
+- implementation PR: #100;
+- implementation head: `8bb515833a29b3144bee38d456ea1c298f269b74`;
+- CI run `37213568641`: SUCCESS;
+- validation baseline: 64 test files / 380 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- production merge: `5c9e09204bff93bc8985a1640c43c30195385b95`;
+- canonical research records include source class, URL, version/commit, license, evidence, relevance, disposition, reason, and specification impact;
+- record IDs are immutable and conflicting rewrites fail;
+- stable-requirement impact requires explicit promoted disposition, decision metadata, and exact requirement IDs;
+- Navigator material remains concept evidence unless separately promoted;
+- GPL/AGPL candidates remain concept/rejection evidence unless explicit reuse authorization records scope, approver, and timestamp;
+- stable requirement changes: 0.
+
+### T052 canonical lease hardening
+
+Post-checkpoint hardening PR #103 merged at `16b382738585e7a3b536bbe6bd2baeb85999089f` after CI `37214509126`. The canonical shared lease path is `Archive System/locks/archive-write.lock.json`; lease duration is 120 seconds and renewal cadence is 30 seconds. The durable lease now carries a cryptographic nonce, owner kind/id, run-or-commit identity, acquired/renewed/expiry timestamps, expected accepted base, stale-takeover provenance, and readback ownership validation. T006 optimistic accepted revision/Raw/Index CAS remains the final protection because cross-producer filesystem lock creation is not assumed perfectly atomic.

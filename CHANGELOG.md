@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-04 T053 governed research intake
+
+- Added immutable, validated research-intake records with source/version/license/evidence/relevance/disposition/reason/spec-impact provenance.
+- Added deterministic registry validation and explicit stable-requirement promotion gates.
+- GPL/AGPL code remains concept/rejection evidence without explicit reuse authorization.
+- PR #100 CI `37213568641` passed 64 test files / 380 tests; merge `5c9e09204bff93bc8985a1640c43c30195385b95`.
+- Accepted-complete state advances to 50/57. Stable requirements changed: 0.
+
+## 2026-10-04 T052 canonical lease hardening
+
+- Aligned the cross-producer lease with the frozen Plan: canonical shared path, 120-second duration, 30-second renewal, random nonce, owner kind/id, run-or-commit identity, stale-takeover provenance, acquisition readback, and accepted-base CAS.
+- PR #103 CI `37214509126` passed; merge `16b382738585e7a3b536bbe6bd2baeb85999089f`.
+- Accepted task count unchanged because this hardens already-accepted T052.
+
+
 ## 2026-10-04 T046 rendered accessibility
 
 - Added real Chromium qualification for the complete T042-T045 manager chain on a synthetic/local ChatGPT-compatible surface.

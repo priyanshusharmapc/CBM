@@ -1070,3 +1070,23 @@ Implementation/qualification paths:
 - CI workflow rendered-evidence retention.
 
 Validation evidence: PR #98, corrected head `fec483935e15ce3424fd0bd976e6283ab60068b5`, CI `37213936403`. The run passed 64 unit/contract test files / 380 tests and 6/6 Chromium rendered qualifications at every required viewport. Screenshots and Playwright reports were retained as CI artifacts. Production merge `20a8cef090c644a2c741a4de24f8ba3f2fe625ae`. No personal ChatGPT account was used. Stable requirements changed: 0.
+
+
+### T053 closure
+
+Primary requirements: REQ-RSCH-001, REQ-RSCH-002, REQ-RSCH-003.
+
+Implementation paths:
+- `scripts/research-intake-core.mjs`;
+- `scripts/record-research.mjs`;
+- `scripts/validate-research-intake.mjs`;
+- `research/intake/registry.json`;
+- `docs/RESEARCH_INTAKE.md`;
+- `tests/unit/research-intake.test.ts`.
+
+Validation evidence: PR #100, head `8bb515833a29b3144bee38d456ea1c298f269b74`, CI `37213568641` passed 64 test files / 380 tests plus strict typecheck/build/scaffold, production merge `5c9e09204bff93bc8985a1640c43c30195385b95`. Stable requirements changed: 0.
+
+
+### T052 canonical lease hardening
+
+PR #103 / CI `37214509126` / merge `16b382738585e7a3b536bbe6bd2baeb85999089f` aligns the archive-visible cross-producer lease to the frozen Plan: canonical `Archive System/locks/archive-write.lock.json` path, 120-second lease, 30-second renewal, cryptographic nonce, owner kind/id, run-or-commit identity, expected accepted base, durable stale-takeover provenance, acquisition readback, and T006 accepted revision/Raw/Index CAS before promotion. No stable requirement change.

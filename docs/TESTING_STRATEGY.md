@@ -27,6 +27,8 @@ T052 adds concurrent-writer regression coverage: serialized contenders, stale-ba
 
 T046 adds rendered Chromium qualification at 1920x1080, 1600x900, 1440x900, 1366x768, 1280x720, and 1024x768, with retained screenshots, keyboard/focus assertions, sidebar preservation, overflow containment, reduced-motion checks, live-region semantics, and contrast checks.
 
+T053 adds governance tests for immutable research records, provenance/license completeness, conflicting rewrite rejection, GPL/AGPL reuse authorization, and explicit stable-requirement promotion gates. T052 hardening additionally pins the canonical shared lease path, 120-second duration, 30-second renewal cadence, durable owner/run/nonce identity, stale-takeover provenance, and pre-promotion accepted-base CAS.
+
 ## Planned layers
 
 ### Unit
