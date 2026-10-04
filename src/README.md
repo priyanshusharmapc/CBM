@@ -33,6 +33,7 @@ Implemented module slices:
 - `render/offline-reader.ts`: T036 read-only offline reader over accepted artifacts, local DOMPurify and KaTeX, and a disposable search cache
 - `render/canonical-markdown.ts`: T032 project-owned deterministic CommonMark/GFM serializer for standard and full-fidelity Markdown
 - `render/structural-docx.ts`: T033 direct structural OOXML renderer using dolanmiu/docx 9.8.1
+- `verify/core-source-output-verifier.ts`: T038 independent core source/output verifier. Reopens bytes and hashes. Does not import producer renderers, remark, or DOCX package parsers.
 - `render/raw-normalized-baseline.ts`: T031 raw/normalized baseline plus T032 Markdown and T033 DOCX slot replacement
 - `archive/path-planner.ts`: T004 pure identity-aware archive hierarchy, sanitization, attachment naming, descendant-budget planning, and pending-collision detection
 - `archive/collision-resolver.ts`: T005 pure true-collision classification, ten-second decision-window state, safe Version N allocation, and persistence-ready result summaries
@@ -222,7 +223,7 @@ T028 uses the existing T011 run row only for canonical summary/manifest relative
 
 ## T031 raw/normalized baseline boundary
 
-T031 turns an accepted raw conversation object, or its original UTF-8 bytes, into Raw JSON, T015 Normalized JSON, branch/tree evidence, and SHA-256 record metadata. It does not acquire provider data or emit HTML. T032 fills the Markdown roles and T033 fills the DOCX roles at this same boundary. DOCX bytes are not produced from Markdown. T038 still owns independent verification. T040 is not started.
+T031 turns an accepted raw conversation object, or its original UTF-8 bytes, into Raw JSON, T015 Normalized JSON, branch/tree evidence, and SHA-256 record metadata. It does not acquire provider data or emit HTML. T032 fills the Markdown roles and T033 fills the DOCX roles at this same boundary. DOCX bytes are not produced from Markdown. T038 verifies those bytes independently and still does not implement T040.
 
 ## T032 canonical markdown boundary
 
@@ -231,6 +232,11 @@ T032 serializes the normalized model into `Conversation.md` and `Conversation - 
 ## T033 structural DOCX boundary
 
 T033 builds `Conversation.docx` and `Conversation - Full Fidelity.docx` from the normalized model with dolanmiu/docx 9.8.1 (MIT). It does not call the Markdown serializer, does not emit HTML, and does not convert HTML into OOXML. Standard output keeps conversational blocks and records when auxiliary blocks were preserved only in Full Fidelity. Full Fidelity adds tool/execution/reasoning/unknown blocks and non-message objects. Headings, lists, tables, code, citations, metadata, attachment references, page setup, and visible fallbacks are structural OOXML. Image bytes are not embedded because the normalized model has no image bytes. T034 supplies the same active path, numbering, Prompt Index, and timestamps used by Markdown. T035 supplies the same Deep Research and full-fidelity event serialization. Package inspection in tests is not the T040 verifier.
+
+
+## T038 core source/output verifier
+
+T038 reopens Raw JSON, Normalized JSON, both Markdown transcripts, both DOCX transcripts, and `_record.json`. It recomputes SHA-256, compares message and prompt counts, checks opening, middle, and trailing coverage, and blocks clean verified-complete when source completeness is partial, unknown, or pagination is not terminated. It does not call the Markdown or DOCX renderers. Remark and Mammoth stay unused. T039, T040, and T030 are not this module.
 
 ## T029 privacy-diagnostics boundary
 

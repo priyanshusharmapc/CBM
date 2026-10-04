@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T036 plus T056/T057 complete; T030 blocked on T038; T037, T038, and T040 not started** |
+| Implement | **In progress, T001 through T036 plus T056/T057 complete; T038 implemented on this branch and not merged; T030, T037, T039, and T040 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,8 +108,21 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T036 merged checkpoint to Google Drive. T037, T038, and T040 are not started and are not complete. T041 is not complete. T030 remains dependency-blocked on T038. The share copy and reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. No completeness upgrade is included. No live acquisition is included. No T040 independent DOCX verifier is included. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Review and merge the T038 pull request only after its CI is green. Do not start T030, T037, T039, or T040 in that merge. T038 does not claim Markdown parser verification, DOCX package verification, or multi-axis completion. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
+
+
+## T038 evidence
+
+- implementation branch: `impl/t038-core-verifier`;
+- primary requirements: REQ-ARCH-010 and REQ-VERIFY-001 through REQ-VERIFY-009;
+- dependencies: T031 raw/normalized baseline, T034 human-readable path, and T019 pagination proofs;
+- verifier reopens bytes and SHA-256 hashes and does not import producer renderers;
+- producer success is not verifier success;
+- partial, unknown, and incomplete pagination sources cannot become clean verified-complete;
+- no T039 Markdown parser, no T040 DOCX package verifier, no T030 completion evaluator, no T037 regeneration;
+- no new dependency and no lockfile change;
+- not merged by this change.
 
 ## T036 evidence
 

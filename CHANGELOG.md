@@ -6,6 +6,11 @@ This project is not yet released.
 
 ## Unreleased
 
+### T038 independent core verifier
+- Added an independent core source/output verifier that reopens bytes and SHA-256 hashes.
+- Producer success does not count as verifier success.
+- Did not add a dependency and did not implement the Markdown parser verifier, the DOCX package verifier, or the completion evaluator.
+
 ### T032 canonical Markdown
 - Added a project-owned deterministic CommonMark/GFM serializer.
 - Replaced the standard and full-fidelity Markdown deferred slots with `Conversation.md` and `Conversation - Full Fidelity.md`.

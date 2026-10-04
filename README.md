@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T036 plus T056 and T057 are complete and validated. T030 remains dependency-blocked on T038. T037, T038, and T040 are not started. T041 is not complete. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. The share copy and offline reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. There is no completeness upgrade and no live acquisition. No HTML, no fabricated timestamps, and no private chain-of-thought.** Live acquisition remains hard-disabled.
+> **T001 through T036 plus T056 and T057 are complete and validated. T038 is implemented on this branch and is not merged. T030, T037, T039, and T040 are not started. T041 is not complete. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. The share copy and offline reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. There is no completeness upgrade and no live acquisition. No HTML, no fabricated timestamps, and no private chain-of-thought.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -86,14 +86,15 @@ Completed Tasks and Analyze:
 - T026: COMPLETE and validated through GitHub Actions, PR #53, merged main `8574b410ecf97dcffc2f2d061a95aec00dbfbf50`
 - T028: COMPLETE and validated through GitHub Actions, PR #55, merged main `8453bc963294b0d64bbd31ef032f61b33ad7d294`
 - T029: COMPLETE and validated through GitHub Actions, PR #57, merged main `3b2a64ae9ea3430da3e267ff653fe3e801e59f29`
-- T030: dependency-blocked until T038 completes
+- T030: not started. T038 is its dependency and is implemented on this branch, not merged
+- T038: implemented on `impl/t038-core-verifier`, not merged
 - T031: COMPLETE and validated through GitHub Actions, PR #59, merged main `936e3b93056dd1f59579f91862e8ff4d73179bc2`
 - T032: COMPLETE and validated through GitHub Actions, PR #61, merged main `09515e352f89b7cba61a8a0b3e4ef7b1676114e9`
 - T033: COMPLETE and validated through GitHub Actions, PR #63, merged main `c7f58120d07ba6ce2a7baaed10ac257df1b20859`
 - T034: COMPLETE and validated through GitHub Actions, PR #65, merged main `bef1736a9e7a571be6e4c2f23200f7fd4b1464e5`
 - T035: COMPLETE and validated through GitHub Actions, PR #67, merged main `b2065580a0019190704ad14e9a3c74085cfa02d3`
 - T036: COMPLETE and validated through GitHub Actions, PR #69, merged main `2a0ba756047463f6bfbc7f01c043d25c4a9fdbe4`
-- Not started: T037 regeneration, T038 independent verifier, T039 independent Markdown verifier, T040 independent DOCX verifier, T041 optional-output verification
+- Not started: T037 regeneration, T039 independent Markdown verifier, T040 independent DOCX verifier, T041 optional-output verification, T030 completion evaluator
 - Also dependency-ready and not started: T052 and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
@@ -150,7 +151,7 @@ Present now:
 - T028 implements archive-visible forensic NDJSON, a concise Run Summary front, immutable run-attempt history, explicit loss accounting/logger health, 64 MiB segment rotation with SHA/range continuity, quiescent final reconciliation, and the T029 payload-transform hook.
 - T029 enforces mandatory final privacy scrubbing before forensic persistence, summarizes routine bodies by size/SHA-256, builds a content-free Compatibility/Troubleshooting Bundle with keyed pseudonyms/coarse environment and endpoint shapes, and keeps share-copy redaction derived, review-required, and non-canonical.
 - T031 writes source-faithful Raw JSON and deterministic Normalized JSON with complete branch/tree evidence and SHA-256 record metadata, and emits no HTML.
-- T032 writes deterministic `Conversation.md` and `Conversation - Full Fidelity.md` with a project-owned serializer. T033 writes `Conversation.docx` and `Conversation - Full Fidelity.docx` with direct structural OOXML via docx@9.8.1, not HTML and not an HTML conversion. T034 applies one shared active-path projection to both Markdown and DOCX, with message and exchange numbers, a full Prompt Index that is not truncated, and source timestamps only when present. Absent timestamps are not fabricated. T035 applies one shared event projection for Deep Research and full-fidelity events across Markdown and DOCX. Standard and Full Fidelity both carry Deep Research report structure; Full Fidelity adds activity regions and auxiliary events in source order; standard keeps the T032 auxiliary suppression. No HTML, no fabricated timestamps, no private chain-of-thought, and no T040 verifier are included. T036 writes a derived, non-canonical share copy from accepted Markdown through T029 and a read-only offline reader. Redaction is heuristic and incomplete. Neither output is archive authority or a completeness upgrade. No live acquisition and no T037 regeneration are included.
+- T032 writes deterministic `Conversation.md` and `Conversation - Full Fidelity.md` with a project-owned serializer. T033 writes `Conversation.docx` and `Conversation - Full Fidelity.docx` with direct structural OOXML via docx@9.8.1, not HTML and not an HTML conversion. T034 applies one shared active-path projection to both Markdown and DOCX, with message and exchange numbers, a full Prompt Index that is not truncated, and source timestamps only when present. Absent timestamps are not fabricated. T035 applies one shared event projection for Deep Research and full-fidelity events across Markdown and DOCX. Standard and Full Fidelity both carry Deep Research report structure; Full Fidelity adds activity regions and auxiliary events in source order; standard keeps the T032 auxiliary suppression. No HTML, no fabricated timestamps, no private chain-of-thought, and no T040 verifier are included. T036 writes a derived, non-canonical share copy from accepted Markdown through T029 and a read-only offline reader. Redaction is heuristic and incomplete. Neither output is archive authority or a completeness upgrade. No live acquisition and no T037 regeneration are included. T038 reopens the canonical bytes and hashes independently and does not implement T039, T040, or T030.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -213,7 +214,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T036 plus T056 and T057 are complete. T030 remains blocked on T038. T037, T038, and T040 are not started. T041 is not complete. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. The share copy and reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. No completeness upgrade and no live acquisition are included. No HTML, no fabricated timestamps, and no private chain-of-thought are included. No T040 independent DOCX verifier is included. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T036 plus T056 and T057 are complete. T038 is implemented on this branch and is not merged. T030, T037, T039, and T040 are not started. T041 is not complete. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. The share copy and reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. No completeness upgrade and no live acquisition are included. No HTML, no fabricated timestamps, and no private chain-of-thought are included. No T040 independent DOCX verifier is included. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

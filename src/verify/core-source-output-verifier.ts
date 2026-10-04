@@ -1,0 +1,1251 @@
+import { parseNormalizedConversation } from "../domain/normalized-content.js";
+import type {
+  NormalizedContentBlock,
+  NormalizedConversation,
+  NormalizedJsonObject,
+  NormalizedJsonValue,
+  NormalizedMessage,
+} from "../domain/normalized-content.js";
+import {
+  paginationTerminationProven,
+  type PaginationProof,
+} from "../ingest/pagination-progress.js";
+import type {
+  SourceCompletenessState,
+  SourceTrustClass,
+} from "../ingest/source-trust.js";
+import { sha256Bytes } from "../shared/sha256.js";
+
+export const CORE_SOURCE_OUTPUT_VERIFIER_VERSION = "t038-1" as const;
+
+const RAW_PATH = "Raw Conversation.json";
+const NORMALIZED_PATH = "Normalized Conversation.json";
+const RECORD_PATH = "_record.json";
+const STANDARD_MARKDOWN_PATH = "Conversation.md";
+const FULL_MARKDOWN_PATH = "Conversation - Full Fidelity.md";
+const STANDARD_DOCX_PATH = "Conversation.docx";
+const FULL_DOCX_PATH = "Conversation - Full Fidelity.docx";
+
+const REQUIRED_PATHS = [
+  RAW_PATH,
+  NORMALIZED_PATH,
+  RECORD_PATH,
+  STANDARD_MARKDOWN_PATH,
+  FULL_MARKDOWN_PATH,
+  STANDARD_DOCX_PATH,
+  FULL_DOCX_PATH,
+] as const;
+
+type HumanProfile = "standard" | "full-fidelity";
+type HumanFormat = "markdown" | "docx";
+
+export type VerificationDisposition = "pass" | "warn" | "fail";
+
+export interface CoreVerifierArtifactBytes {
+  readonly relativePath: string;
+  readonly bytes: Uint8Array;
+}
+
+export interface CoreSourceCompletenessInput {
+  readonly completenessState: SourceCompletenessState;
+  readonly trustClass: SourceTrustClass;
+  readonly paginationProof: PaginationProof | null;
+}
+
+export interface CoreVerifierInput {
+  readonly artifacts: readonly CoreVerifierArtifactBytes[];
+  readonly sourceCompleteness: CoreSourceCompletenessInput | null;
+}
+
+export interface VerificationCheck {
+  readonly id: string;
+  readonly disposition: VerificationDisposition;
+  readonly detail: string;
+}
+
+export interface CoreVerificationResult {
+  readonly schemaVersion: 1;
+  readonly verifier: "T038";
+  readonly verifierVersion: typeof CORE_SOURCE_OUTPUT_VERIFIER_VERSION;
+  readonly independentOfProducer: true;
+  readonly producerSuccessIsVerifierSuccess: false;
+  readonly markdownParserVerifierImplemented: false;
+  readonly docxPackageVerifierImplemented: false;
+  readonly completionEvaluatorImplemented: false;
+  readonly optionalOutputVerifierImplemented: false;
+  readonly disposition: VerificationDisposition;
+  readonly passCount: number;
+  readonly warnCount: number;
+  readonly failCount: number;
+  readonly checks: readonly VerificationCheck[];
+  readonly cleanVerifiedCompleteAllowed: boolean;
+  readonly mandatoryFailureBlocksCleanComplete: true;
+  readonly independentVerificationPassed: boolean;
+  readonly completenessPassed: boolean;
+  readonly evidenceIds: readonly string[];
+}
+
+interface OpenedHumanOutput {
+  readonly profile: HumanProfile;
+  readonly format: HumanFormat;
+  readonly text: string;
+  readonly paragraphs: readonly string[];
+}
+
+interface RecordTranscript {
+  readonly path: string;
+  readonly sha256: string;
+  readonly byteLength: number;
+}
+
+interface OpenedRecord {
+  readonly conversationId: string;
+  readonly title: string | null;
+  readonly messageCount: number;
+  readonly verificationStatus: string | null;
+  readonly rawSha256: string;
+  readonly rawByteLength: number;
+  readonly normalizedSha256: string;
+  readonly normalizedByteLength: number;
+  readonly transcripts: readonly RecordTranscript[];
+}
+
+const STANDARD_BLOCK_KINDS = new Set<NormalizedContentBlock["kind"]>([
+  "text",
+  "code",
+  "file-attachment",
+  "image",
+  "audio-transcription",
+  "video-realtime-media-reference",
+  "citation-reference",
+  "search-source-group",
+  "artifact",
+  "deep-research",
+]);
+
+const ACTIVITY_KEYS = new Set([
+  "activity",
+  "activities",
+  "search",
+  "searches",
+  "searchactivity",
+  "searchresults",
+  "tool",
+  "tools",
+  "toolactivity",
+  "technical",
+  "technicalactivity",
+  "event",
+  "events",
+  "step",
+  "steps",
+  "panel",
+  "panels",
+  "timeline",
+  "timelines",
+  "sourceactivity",
+  "researchactivity",
+]);
+
+export async function verifyCoreSourceOutput(
+  input: CoreVerifierInput,
+): Promise<CoreVerificationResult> {
+  const checks: VerificationCheck[] = [];
+  const byPath = indexArtifacts(input.artifacts, checks);
+  const opened = new Map<string, Uint8Array>();
+  for (const path of REQUIRED_PATHS) {
+    const bytes = byPath.get(path);
+    if (bytes === undefined) {
+      checks.push(check(
+        `exists:${path}`,
+        "fail",
+        `${path} is missing from the reopened artifact set`,
+      ));
+      continue;
+    }
+    opened.set(path, bytes);
+    checks.push(check(
+      `exists:${path}`,
+      "pass",
+      `${path} was reopened (${String(bytes.byteLength)} bytes)`,
+    ));
+  }
+
+  const recordBytes = opened.get(RECORD_PATH);
+  const record = recordBytes === undefined
+    ? null
+    : readRecord(recordBytes, checks);
+  if (recordBytes !== undefined && record !== null) {
+    compareDeclaredHashes(opened, record, checks);
+  }
+
+  const rawBytes = opened.get(RAW_PATH);
+  const normalizedBytes = opened.get(NORMALIZED_PATH);
+  const raw = rawBytes === undefined ? null : readRawObject(rawBytes, checks);
+  const normalized = normalizedBytes === undefined
+    ? null
+    : readNormalized(normalizedBytes, checks);
+  if (raw !== null && normalized !== null && record !== null) {
+    compareIdentity(raw, normalized, record, checks);
+  }
+
+  const humans = await openHumanOutputs(opened, checks);
+  if (normalized !== null && humans.size === 4) {
+    compareOutputs(
+      normalized,
+      humans,
+      raw === null ? null : optionalString(raw.title),
+      checks,
+    );
+  } else if (opened.size === REQUIRED_PATHS.length) {
+    checks.push(check(
+      "reopen-blocked",
+      "fail",
+      "source or human-readable outputs could not be reopened, so fidelity was not accepted",
+    ));
+  }
+
+  const sourcePassed = compareSourceCompleteness(
+    input.sourceCompleteness,
+    checks,
+  );
+  checks.push(check(
+    "producer-verification-status-not-authority",
+    "pass",
+    record === null
+      ? "no record verification status was available; producer success was not consulted"
+      : `ignored record verificationStatus ${JSON.stringify(record.verificationStatus)}; producer success is not verifier success`,
+  ));
+  const optionalCount = [...byPath.keys()].filter(
+    (path) => !REQUIRED_PATHS.includes(path as (typeof REQUIRED_PATHS)[number]),
+  ).length;
+  checks.push(check(
+    "optional-artifacts-not-authority",
+    "pass",
+    optionalCount === 0
+      ? "no optional derived artifacts were supplied"
+      : `${String(optionalCount)} optional derived artifact(s) were ignored and cannot upgrade canonical completeness`,
+  ));
+
+  return summarize(checks, sourcePassed);
+}
+
+function summarize(
+  checks: readonly VerificationCheck[],
+  sourcePassed: boolean,
+): CoreVerificationResult {
+  const passCount = checks.filter((item) => item.disposition === "pass").length;
+  const warnCount = checks.filter((item) => item.disposition === "warn").length;
+  const failCount = checks.filter((item) => item.disposition === "fail").length;
+  const outputFailed = checks.some(
+    (item) =>
+      item.disposition === "fail" &&
+      item.id !== "source-completeness",
+  );
+  const disposition: VerificationDisposition = failCount > 0
+    ? "fail"
+    : warnCount > 0
+      ? "warn"
+      : "pass";
+  const independentVerificationPassed = !outputFailed;
+  const cleanVerifiedCompleteAllowed =
+    independentVerificationPassed &&
+    sourcePassed &&
+    warnCount === 0 &&
+    disposition === "pass";
+  return Object.freeze({
+    schemaVersion: 1 as const,
+    verifier: "T038" as const,
+    verifierVersion: CORE_SOURCE_OUTPUT_VERIFIER_VERSION,
+    independentOfProducer: true as const,
+    producerSuccessIsVerifierSuccess: false as const,
+    markdownParserVerifierImplemented: false as const,
+    docxPackageVerifierImplemented: false as const,
+    completionEvaluatorImplemented: false as const,
+    optionalOutputVerifierImplemented: false as const,
+    disposition,
+    passCount,
+    warnCount,
+    failCount,
+    checks: Object.freeze([...checks]),
+    cleanVerifiedCompleteAllowed,
+    mandatoryFailureBlocksCleanComplete: true as const,
+    independentVerificationPassed,
+    completenessPassed: sourcePassed,
+    evidenceIds: Object.freeze(checks.map((item) => item.id)),
+  });
+}
+
+function check(
+  id: string,
+  disposition: VerificationDisposition,
+  detail: string,
+): VerificationCheck {
+  return Object.freeze({ id, disposition, detail });
+}
+
+function indexArtifacts(
+  artifacts: readonly CoreVerifierArtifactBytes[],
+  checks: VerificationCheck[],
+): Map<string, Uint8Array> {
+  const byPath = new Map<string, Uint8Array>();
+  const seen = new Set<string>();
+  for (const artifact of artifacts) {
+    if (seen.has(artifact.relativePath)) {
+      checks.push(check(
+        `duplicate:${artifact.relativePath}`,
+        "fail",
+        `artifact path ${artifact.relativePath} was supplied more than once`,
+      ));
+      continue;
+    }
+    seen.add(artifact.relativePath);
+    byPath.set(artifact.relativePath, artifact.bytes);
+  }
+  return byPath;
+}
+
+function compareDeclaredHashes(
+  opened: ReadonlyMap<string, Uint8Array>,
+  record: OpenedRecord,
+  checks: VerificationCheck[],
+): void {
+  compareOneHash(
+    checks,
+    "hash:raw",
+    opened.get(RAW_PATH),
+    record.rawSha256,
+    record.rawByteLength,
+  );
+  compareOneHash(
+    checks,
+    "hash:normalized",
+    opened.get(NORMALIZED_PATH),
+    record.normalizedSha256,
+    record.normalizedByteLength,
+  );
+  for (const transcript of record.transcripts) {
+    compareOneHash(
+      checks,
+      `hash:${transcript.path}`,
+      opened.get(transcript.path),
+      transcript.sha256,
+      transcript.byteLength,
+    );
+  }
+  const declared = new Set(record.transcripts.map((item) => item.path));
+  for (const path of [
+    STANDARD_MARKDOWN_PATH,
+    FULL_MARKDOWN_PATH,
+    STANDARD_DOCX_PATH,
+    FULL_DOCX_PATH,
+  ]) {
+    if (!declared.has(path)) {
+      checks.push(check(
+        `manifest:${path}`,
+        "fail",
+        `${path} is not declared in the record transcript manifest`,
+      ));
+    }
+  }
+}
+
+function compareOneHash(
+  checks: VerificationCheck[],
+  id: string,
+  bytes: Uint8Array | undefined,
+  expectedSha256: string,
+  expectedLength: number,
+): void {
+  if (bytes === undefined) {
+    checks.push(check(id, "fail", "bytes were not reopened"));
+    return;
+  }
+  const actual = sha256Bytes(bytes);
+  if (actual !== expectedSha256 || bytes.byteLength !== expectedLength) {
+    checks.push(check(
+      id,
+      "fail",
+      `reopened SHA-256 ${actual} length ${String(bytes.byteLength)} does not match record ${expectedSha256} length ${String(expectedLength)}`,
+    ));
+    return;
+  }
+  checks.push(check(
+    id,
+    "pass",
+    `reopened SHA-256 matches the record (${actual})`,
+  ));
+}
+
+function compareIdentity(
+  raw: Record<string, unknown>,
+  normalized: NormalizedConversation,
+  record: OpenedRecord,
+  checks: VerificationCheck[],
+): void {
+  const rawId = rawConversationId(raw);
+  const rawTitle = optionalString(raw.title);
+  if (
+    rawId === null ||
+    rawId !== normalized.conversationId ||
+    rawId !== record.conversationId ||
+    rawTitle !== record.title
+  ) {
+    checks.push(check(
+      "identity-agreement",
+      "fail",
+      "raw, normalized, and record conversation identity or title do not agree",
+    ));
+  } else {
+    checks.push(check(
+      "identity-agreement",
+      "pass",
+      `conversation ${rawId} agrees across raw, normalized, and record`,
+    ));
+  }
+  if (record.messageCount !== normalized.messages.length) {
+    checks.push(check(
+      "record-message-count",
+      "fail",
+      `record messageCount ${String(record.messageCount)} does not match reopened normalized message count ${String(normalized.messages.length)}`,
+    ));
+  } else {
+    checks.push(check(
+      "record-message-count",
+      "pass",
+      `record messageCount matches normalized messages (${String(record.messageCount)})`,
+    ));
+  }
+}
+
+function compareSourceCompleteness(
+  source: CoreSourceCompletenessInput | null,
+  checks: VerificationCheck[],
+): boolean {
+  if (source === null) {
+    checks.push(check(
+      "source-completeness",
+      "fail",
+      "source completeness evidence was not supplied, so clean verified-complete is blocked",
+    ));
+    return false;
+  }
+  const paginationOk = source.paginationProof === null ||
+    paginationTerminationProven(source.paginationProof);
+  const classifiedComplete =
+    source.completenessState === "COMPLETE" &&
+    source.trustClass === "structured-complete";
+  if (!classifiedComplete || !paginationOk) {
+    const paginationDetail = source.paginationProof === null
+      ? "no pagination proof"
+      : `pagination ${source.paginationProof.state}/${String(source.paginationProof.terminationReason)}`;
+    checks.push(check(
+      "source-completeness",
+      "fail",
+      `source ${source.trustClass}/${source.completenessState} with ${paginationDetail} cannot be labeled verified-complete; renderer success does not upgrade it`,
+    ));
+    return false;
+  }
+  checks.push(check(
+    "source-completeness",
+    "pass",
+    source.paginationProof === null
+      ? "structured-complete source has no pagination proof; a non-paginated complete classification is accepted"
+      : "structured-complete source has explicit pagination termination",
+  ));
+  return true;
+}
+
+function compareOutputs(
+  normalized: NormalizedConversation,
+  humans: ReadonlyMap<string, OpenedHumanOutput>,
+  title: string | null,
+  checks: VerificationCheck[],
+): void {
+  const selected = selectActiveMessages(normalized);
+  const numbered = selected.messages.map((message, index) => ({
+    message,
+    messageNumber: index + 1,
+  }));
+  const userNumbers = numbered
+    .filter((entry) => entry.message.role.role === "user")
+    .map((entry) => entry.messageNumber);
+  const regions = representativeIndexes(numbered.length);
+  const needles = coverageNeedles(normalized, selected.messages);
+
+  for (const output of humans.values()) {
+    const key = `${output.profile}:${output.format}`;
+    const searchable = output.format === "markdown"
+      ? unescapeMarkdown(output.text)
+      : output.text;
+    const messageNumbers = output.format === "markdown"
+      ? markdownNumbers(output.text, /^### Message (\d+)$/)
+      : paragraphNumbers(output.paragraphs, /^Message (\d+)$/);
+    const promptNumbers = output.format === "markdown"
+      ? markdownNumbers(output.text, /^### Prompt for message (\d+)$/)
+      : paragraphNumbers(output.paragraphs, /^Prompt for message (\d+)$/);
+    if (!sameNumbers(messageNumbers, numbered.map((entry) => entry.messageNumber))) {
+      checks.push(check(
+        `count:messages:${key}`,
+        "fail",
+        `rendered message numbers ${JSON.stringify(messageNumbers)} do not match selected source messages ${String(numbered.length)}`,
+      ));
+    } else {
+      checks.push(check(
+        `count:messages:${key}`,
+        "pass",
+        `rendered message count matches selected source messages (${String(numbered.length)})`,
+      ));
+    }
+    if (!sameNumbers(promptNumbers, userNumbers)) {
+      checks.push(check(
+        `count:prompts:${key}`,
+        "fail",
+        `rendered prompt numbers ${JSON.stringify(promptNumbers)} do not match selected user messages ${JSON.stringify(userNumbers)}`,
+      ));
+    } else {
+      checks.push(check(
+        `count:prompts:${key}`,
+        "pass",
+        `rendered prompt count matches selected user messages (${String(userNumbers.length)})`,
+      ));
+    }
+
+    for (const region of regions) {
+      const entry = numbered[region.index];
+      if (entry === undefined) {
+        continue;
+      }
+      const present = searchable.includes(entry.message.messageId);
+      checks.push(check(
+        `region:${region.name}:${key}`,
+        present ? "pass" : "fail",
+        present
+          ? `${region.name} message ${entry.message.messageId} is present`
+          : `${region.name} message ${entry.message.messageId} is absent; a leading prefix or recent-turn excerpt is not full coverage`,
+      ));
+    }
+
+    const missingIds = numbered.filter(
+      (entry) => !searchable.includes(entry.message.messageId),
+    );
+    checks.push(check(
+      `coverage:message-ids:${key}`,
+      missingIds.length === 0 ? "pass" : "fail",
+      missingIds.length === 0
+        ? "every selected message id is present"
+        : `missing selected message ids: ${missingIds.map((entry) => entry.message.messageId).join(", ")}`,
+    ));
+
+    const applicable = needles.filter((needle) =>
+      needle.profiles.includes(output.profile),
+    );
+    const missingNeedles = applicable.filter(
+      (needle) => !containsNeedle(output, needle.text),
+    );
+    checks.push(check(
+      `coverage:evidence:${key}`,
+      missingNeedles.length === 0 ? "pass" : "fail",
+      missingNeedles.length === 0
+        ? `required ${output.profile} evidence strings are present (${String(applicable.length)})`
+        : `missing evidence: ${missingNeedles.slice(0, 5).map((needle) => needle.label).join(", ")}`,
+    ));
+
+    if (output.profile === "standard") {
+      const leaks = needles.filter(
+        (needle) =>
+          needle.profiles.length === 1 &&
+          needle.profiles[0] === "full-fidelity" &&
+          containsNeedle(output, needle.text) &&
+          !needles.some(
+            (other) =>
+              other.profiles.includes("standard") &&
+              other.text === needle.text,
+          ),
+      );
+      if (leaks.length > 0) {
+        checks.push(check(
+          `profile:auxiliary-leak:${key}`,
+          "warn",
+          `standard output contains full-fidelity-only evidence (${leaks.slice(0, 3).map((needle) => needle.label).join(", ")}); this is not a coverage loss`,
+        ));
+      }
+    }
+
+  }
+
+  if (title !== null) {
+    for (const output of humans.values()) {
+      const present = containsNeedle(output, title);
+      checks.push(check(
+        `title:${output.profile}:${output.format}`,
+        present ? "pass" : "fail",
+        present
+          ? "conversation title is present"
+          : "conversation title is absent from the reopened output",
+      ));
+    }
+  }
+}
+
+interface CoverageNeedle {
+  readonly label: string;
+  readonly text: string;
+  readonly profiles: readonly HumanProfile[];
+}
+
+function coverageNeedles(
+  conversation: NormalizedConversation,
+  selected: readonly NormalizedMessage[],
+): readonly CoverageNeedle[] {
+  const needles: CoverageNeedle[] = [];
+  const push = (
+    label: string,
+    text: string | null,
+    profiles: readonly HumanProfile[],
+  ): void => {
+    if (text === null || text.length === 0) {
+      return;
+    }
+    needles.push({ label, text, profiles });
+  };
+  const both: readonly HumanProfile[] = ["standard", "full-fidelity"];
+  const full: readonly HumanProfile[] = ["full-fidelity"];
+  for (const message of selected) {
+    push(`message ${message.messageId}`, message.messageId, both);
+    for (const [index, block] of message.content.entries()) {
+      pushBlock(needles, `${message.messageId}#${String(index)}`, block);
+    }
+    pushTimestamp(needles, message.messageId, message.sourceExtras);
+  }
+  for (const [index, object] of conversation.nonMessageObjects.entries()) {
+    push(
+      `non-message ${String(index)} title`,
+      object.title,
+      full,
+    );
+    push(
+      `non-message ${String(index)} type`,
+      object.sourceType,
+      full,
+    );
+    for (const value of jsonStrings(object.rawPayload)) {
+      push(`non-message ${String(index)} payload`, value, full);
+    }
+  }
+  return Object.freeze(needles);
+}
+
+function pushBlock(
+  needles: CoverageNeedle[],
+  label: string,
+  block: NormalizedContentBlock,
+): void {
+  const both: readonly HumanProfile[] = ["standard", "full-fidelity"];
+  const full: readonly HumanProfile[] = ["full-fidelity"];
+  const profiles = STANDARD_BLOCK_KINDS.has(block.kind) ? both : full;
+  const push = (suffix: string, text: string | null): void => {
+    if (text === null || text.length === 0) {
+      return;
+    }
+    needles.push({
+      label: `${label} ${suffix}`,
+      text,
+      profiles,
+    });
+  };
+  switch (block.kind) {
+    case "text":
+      push("text", block.text);
+      break;
+    case "code":
+      push("code", block.code);
+      break;
+    case "execution-output":
+      push("execution", block.output);
+      break;
+    case "file-attachment":
+    case "image":
+    case "video-realtime-media-reference":
+      push("asset", block.asset.originalName);
+      push("asset-id", block.asset.sourceId);
+      break;
+    case "audio-transcription":
+      push("transcript", block.transcript);
+      push("asset", block.asset?.originalName ?? null);
+      break;
+    case "citation-reference":
+      push("citation-title", block.reference.title);
+      push("citation-id", block.reference.sourceId);
+      break;
+    case "search-source-group":
+      push("query", block.query);
+      for (const source of block.sources) {
+        push("source-title", source.title);
+      }
+      break;
+    case "tool-call":
+      push("tool", block.toolName);
+      break;
+    case "tool-result":
+      push("tool", block.toolName);
+      break;
+    case "artifact":
+      push("artifact-title", block.title);
+      push("artifact-type", block.sourceType);
+      break;
+    case "deep-research":
+      push("research-title", block.title);
+      if (block.content !== null) {
+        for (const line of block.content.split("\n")) {
+          push("research-line", line.trim().replace(/^#{1,6}\s+/, ""));
+        }
+      }
+      for (const source of block.sources) {
+        push("research-source", source.title);
+      }
+      for (const value of activityStrings(block.rawPayload)) {
+        needles.push({
+          label: `${label} research-activity`,
+          text: value,
+          profiles: full,
+        });
+      }
+      break;
+    case "reasoning-summary":
+      push("reasoning", block.summary);
+      break;
+    case "unknown":
+      push("unknown-type", block.sourceType);
+      for (const value of jsonStrings(block.raw)) {
+        push("unknown-payload", value);
+      }
+      break;
+    default: {
+      const unreachable: never = block;
+      void unreachable;
+    }
+  }
+}
+
+function pushTimestamp(
+  needles: CoverageNeedle[],
+  messageId: string,
+  extras: NormalizedJsonObject | null,
+): void {
+  if (extras === null) {
+    return;
+  }
+  for (const key of ["createTime", "create_time", "updateTime", "update_time"]) {
+    if (!Object.hasOwn(extras, key)) {
+      continue;
+    }
+    const value = extras[key];
+    if (typeof value === "number" && Number.isFinite(value)) {
+      needles.push({
+        label: `${messageId} ${key}`,
+        text: Object.is(value, -0) ? "-0" : String(value),
+        profiles: ["standard", "full-fidelity"],
+      });
+    } else if (typeof value === "string" && value.length > 0) {
+      needles.push({
+        label: `${messageId} ${key}`,
+        text: value,
+        profiles: ["standard", "full-fidelity"],
+      });
+    }
+  }
+}
+
+function activityStrings(
+  payload: NormalizedJsonValue | null,
+): readonly string[] {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    return [];
+  }
+  const values: string[] = [];
+  for (const [key, value] of Object.entries(payload)) {
+    if (!ACTIVITY_KEYS.has(key.toLowerCase().replace(/[_-]/g, ""))) {
+      continue;
+    }
+    values.push(...jsonStrings(value));
+  }
+  return values;
+}
+
+function jsonStrings(value: NormalizedJsonValue): readonly string[] {
+  if (typeof value === "string") {
+    return value.length === 0 ? [] : [value];
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => jsonStrings(item));
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.values(value).flatMap((item) => jsonStrings(item));
+  }
+  return [];
+}
+
+function representativeIndexes(
+  count: number,
+): readonly { readonly name: "opening" | "middle" | "trailing"; readonly index: number }[] {
+  if (count <= 0) {
+    return [];
+  }
+  const regions: { name: "opening" | "middle" | "trailing"; index: number }[] = [
+    { name: "opening", index: 0 },
+  ];
+  if (count >= 3) {
+    regions.push({ name: "middle", index: Math.floor((count - 1) / 2) });
+  }
+  regions.push({ name: "trailing", index: count - 1 });
+  return regions;
+}
+
+function containsNeedle(output: OpenedHumanOutput, needle: string): boolean {
+  if (output.format === "docx") {
+    return output.text.includes(xmlSafeText(needle));
+  }
+  return output.text.includes(needle) ||
+    unescapeMarkdown(output.text).includes(needle);
+}
+
+function sameNumbers(actual: readonly number[], expected: readonly number[]): boolean {
+  if (actual.length !== expected.length) {
+    return false;
+  }
+  return actual.every((value, index) => value === expected[index]);
+}
+
+function markdownNumbers(text: string, pattern: RegExp): number[] {
+  const numbers: number[] = [];
+  for (const line of text.split("\n")) {
+    const match = pattern.exec(line.trim());
+    const value = match?.[1];
+    if (value !== undefined) {
+      numbers.push(Number(value));
+    }
+  }
+  return numbers;
+}
+
+function paragraphNumbers(
+  paragraphs: readonly string[],
+  pattern: RegExp,
+): number[] {
+  const numbers: number[] = [];
+  for (const paragraph of paragraphs) {
+    const match = pattern.exec(paragraph.trim());
+    const value = match?.[1];
+    if (value !== undefined) {
+      numbers.push(Number(value));
+    }
+  }
+  return numbers;
+}
+
+function selectActiveMessages(
+  conversation: NormalizedConversation,
+): { readonly messages: readonly NormalizedMessage[] } {
+  const designation = readDesignation(conversation.sourceExtras);
+  if (designation.status !== "provider-designated") {
+    return { messages: conversation.messages };
+  }
+  const byNode = new Map<string, NormalizedMessage[]>();
+  const pathIds = new Set(designation.activePathNodeIds);
+  for (const message of conversation.messages) {
+    const nodeId = linkedNodeId(message, pathIds);
+    if (nodeId === null) {
+      continue;
+    }
+    const group = byNode.get(nodeId);
+    if (group === undefined) {
+      byNode.set(nodeId, [message]);
+    } else {
+      group.push(message);
+    }
+  }
+  const selected: NormalizedMessage[] = [];
+  const used = new Set<NormalizedMessage>();
+  for (const nodeId of designation.activePathNodeIds) {
+    const group = byNode.get(nodeId);
+    if (group === undefined) {
+      continue;
+    }
+    for (const message of group) {
+      if (used.has(message)) {
+        continue;
+      }
+      used.add(message);
+      selected.push(message);
+    }
+  }
+  return { messages: selected };
+}
+
+function readDesignation(
+  extras: NormalizedJsonObject | null,
+):
+  | {
+      readonly status: "provider-designated";
+      readonly activePathNodeIds: readonly string[];
+    }
+  | { readonly status: "not-designated" }
+  | { readonly status: "unusable" } {
+  if (extras === null || !Object.hasOwn(extras, "branchTree")) {
+    return { status: "not-designated" };
+  }
+  const branchTree = jsonObject(extras.branchTree);
+  if (branchTree === null) {
+    return { status: "unusable" };
+  }
+  const currentNodeId = optionalString(branchTree.currentNodeId);
+  const activePath = branchTree.activePathNodeIds;
+  if (
+    currentNodeId === null ||
+    !Array.isArray(activePath) ||
+    activePath.length === 0 ||
+    activePath.some((item) => typeof item !== "string" || item.length === 0)
+  ) {
+    return { status: "unusable" };
+  }
+  return {
+    status: "provider-designated",
+    activePathNodeIds: activePath.filter(
+      (item): item is string => typeof item === "string",
+    ),
+  };
+}
+
+function linkedNodeId(
+  message: NormalizedMessage,
+  pathIds: ReadonlySet<string>,
+): string | null {
+  const sourceNodeId = message.sourceExtras === null
+    ? null
+    : optionalString(message.sourceExtras.sourceNodeId);
+  if (sourceNodeId !== null) {
+    return sourceNodeId;
+  }
+  if (pathIds.has(message.messageId)) {
+    return message.messageId;
+  }
+  return null;
+}
+
+async function openHumanOutputs(
+  opened: ReadonlyMap<string, Uint8Array>,
+  checks: VerificationCheck[],
+): Promise<Map<string, OpenedHumanOutput>> {
+  const outputs = new Map<string, OpenedHumanOutput>();
+  const specs: readonly {
+    readonly path: string;
+    readonly profile: HumanProfile;
+    readonly format: HumanFormat;
+  }[] = [
+    { path: STANDARD_MARKDOWN_PATH, profile: "standard", format: "markdown" },
+    { path: FULL_MARKDOWN_PATH, profile: "full-fidelity", format: "markdown" },
+    { path: STANDARD_DOCX_PATH, profile: "standard", format: "docx" },
+    { path: FULL_DOCX_PATH, profile: "full-fidelity", format: "docx" },
+  ];
+  for (const spec of specs) {
+    const bytes = opened.get(spec.path);
+    if (bytes === undefined) {
+      continue;
+    }
+    try {
+      const text = spec.format === "markdown"
+        ? decodeUtf8(bytes)
+        : await docxVisibleText(bytes);
+      const paragraphs = spec.format === "docx"
+        ? text.split("\n")
+        : [];
+      outputs.set(spec.path, {
+        profile: spec.profile,
+        format: spec.format,
+        text,
+        paragraphs,
+      });
+      checks.push(check(
+        `reopen:${spec.path}`,
+        "pass",
+        `${spec.path} text was reopened without a producer renderer`,
+      ));
+    } catch (error) {
+      checks.push(check(
+        `reopen:${spec.path}`,
+        "fail",
+        error instanceof Error ? error.message : "output could not be reopened",
+      ));
+    }
+  }
+  return outputs;
+}
+
+function readRawObject(
+  bytes: Uint8Array,
+  checks: VerificationCheck[],
+): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(decodeUtf8(bytes)) as unknown;
+    if (!isRecord(parsed)) {
+      throw new Error("raw conversation JSON must be an object");
+    }
+    checks.push(check("reopen:raw", "pass", "raw JSON was reopened"));
+    return parsed;
+  } catch (error) {
+    checks.push(check(
+      "reopen:raw",
+      "fail",
+      error instanceof Error ? error.message : "raw JSON could not be reopened",
+    ));
+    return null;
+  }
+}
+
+function readNormalized(
+  bytes: Uint8Array,
+  checks: VerificationCheck[],
+): NormalizedConversation | null {
+  try {
+    const parsed = parseNormalizedConversation(decodeUtf8(bytes));
+    checks.push(check(
+      "reopen:normalized",
+      "pass",
+      "normalized JSON was reopened through the public normalized contract",
+    ));
+    return parsed;
+  } catch (error) {
+    checks.push(check(
+      "reopen:normalized",
+      "fail",
+      error instanceof Error
+        ? error.message
+        : "normalized JSON could not be reopened",
+    ));
+    return null;
+  }
+}
+
+function readRecord(
+  bytes: Uint8Array,
+  checks: VerificationCheck[],
+): OpenedRecord | null {
+  try {
+    const parsed = JSON.parse(decodeUtf8(bytes)) as unknown;
+    if (!isRecord(parsed)) {
+      throw new Error("record JSON must be an object");
+    }
+    const conversationId = optionalString(parsed.conversationId);
+    const raw = jsonObject(parsed.raw);
+    const normalized = jsonObject(parsed.normalized);
+    if (
+      conversationId === null ||
+      raw === null ||
+      normalized === null ||
+      typeof parsed.messageCount !== "number"
+    ) {
+      throw new Error("record is missing conversation identity or hash sections");
+    }
+    const transcripts = [
+      ...readTranscripts(parsed.markdownTranscripts),
+      ...readTranscripts(parsed.docxTranscripts),
+    ];
+    checks.push(check("reopen:record", "pass", "record JSON was reopened"));
+    return {
+      conversationId,
+      title: optionalString(parsed.title),
+      messageCount: parsed.messageCount,
+      verificationStatus: optionalString(parsed.verificationStatus),
+      rawSha256: requiredSha(raw.sha256, "raw sha256"),
+      rawByteLength: requiredLength(raw.byteLength, "raw byteLength"),
+      normalizedSha256: requiredSha(normalized.sha256, "normalized sha256"),
+      normalizedByteLength: requiredLength(
+        normalized.byteLength,
+        "normalized byteLength",
+      ),
+      transcripts,
+    };
+  } catch (error) {
+    checks.push(check(
+      "reopen:record",
+      "fail",
+      error instanceof Error ? error.message : "record JSON could not be reopened",
+    ));
+    return null;
+  }
+}
+
+function readTranscripts(value: unknown): RecordTranscript[] {
+  if (!Array.isArray(value)) {
+    throw new Error("record transcript manifest must be an array");
+  }
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw new Error("record transcript entry must be an object");
+    }
+    const path = optionalString(item.path);
+    if (path === null) {
+      throw new Error("record transcript path is missing");
+    }
+    return {
+      path,
+      sha256: requiredSha(item.sha256, `${path} sha256`),
+      byteLength: requiredLength(item.byteLength, `${path} byteLength`),
+    };
+  });
+}
+
+async function docxVisibleText(bytes: Uint8Array): Promise<string> {
+  const xml = await zipEntryText(bytes, "word/document.xml");
+  const paragraphs = xml.split(/<\/w:p>/).map((part) => {
+    const withBreaks = part
+      .replace(/<w:br\b[^>]*\/>/g, "\n")
+      .replace(/<w:tab\b[^>]*\/>/g, "\t");
+    return decodeXml(withBreaks.replace(/<[^>]+>/g, "")).trim();
+  });
+  return paragraphs.filter((paragraph) => paragraph.length > 0).join("\n");
+}
+
+async function zipEntryText(
+  bytes: Uint8Array,
+  name: string,
+): Promise<string> {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 0;
+  while (offset + 30 <= bytes.byteLength) {
+    const signature = view.getUint32(offset, true);
+    if (signature === 0x02014b50 || signature === 0x06054b50) {
+      break;
+    }
+    if (signature !== 0x04034b50) {
+      throw new Error("DOCX bytes are not a ZIP archive; package verification remains T040");
+    }
+    const flags = view.getUint16(offset + 6, true);
+    const method = view.getUint16(offset + 8, true);
+    const compressedSize = view.getUint32(offset + 18, true);
+    const fileNameLength = view.getUint16(offset + 26, true);
+    const extraLength = view.getUint16(offset + 28, true);
+    const nameStart = offset + 30;
+    const dataStart = nameStart + fileNameLength + extraLength;
+    const entryName = decodeUtf8(bytes.subarray(nameStart, nameStart + fileNameLength));
+    if ((flags & 0x1) !== 0) {
+      throw new Error("encrypted DOCX entries cannot be reopened");
+    }
+    if ((flags & 0x8) !== 0 && compressedSize === 0) {
+      throw new Error("DOCX data descriptors are not reopened by the core verifier");
+    }
+    if (dataStart + compressedSize > bytes.byteLength) {
+      throw new Error("DOCX local entry exceeds the reopened bytes");
+    }
+    if (entryName === name) {
+      const compressed = bytes.subarray(dataStart, dataStart + compressedSize);
+      const inflated = method === 0
+        ? compressed
+        : method === 8
+          ? await inflateRaw(compressed)
+          : null;
+      if (inflated === null) {
+        throw new Error(`unsupported ZIP method ${String(method)} for ${name}`);
+      }
+      return decodeUtf8(inflated);
+    }
+    offset = dataStart + compressedSize;
+  }
+  throw new Error(`${name} was not present; this is a reopen failure, not a T040 package verdict`);
+}
+
+async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
+  const copy = new ArrayBuffer(compressed.byteLength);
+  new Uint8Array(copy).set(compressed);
+  const stream = new Blob([copy]).stream().pipeThrough(
+    new DecompressionStream("deflate-raw"),
+  );
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+function unescapeMarkdown(text: string): string {
+  return text.replace(/\\([\\`*_[\]<>|])/g, "$1");
+}
+
+function xmlSafeText(text: string): string {
+  let safe = "";
+  for (const character of text) {
+    const code = character.codePointAt(0) ?? 0;
+    if (
+      code === 0x9 ||
+      code === 0xa ||
+      code === 0xd ||
+      (code >= 0x20 && code <= 0xfffd)
+    ) {
+      safe += character;
+    } else {
+      safe += "\uFFFD";
+    }
+  }
+  return safe;
+}
+
+function decodeXml(text: string): string {
+  return text.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (entity, body: string) => {
+    if (body === "amp") return "&";
+    if (body === "lt") return "<";
+    if (body === "gt") return ">";
+    if (body === "quot") return "\"";
+    if (body === "apos") return "'";
+    if (body.startsWith("#x") || body.startsWith("#X")) {
+      const code = Number.parseInt(body.slice(2), 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : entity;
+    }
+    if (body.startsWith("#")) {
+      const code = Number.parseInt(body.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : entity;
+    }
+    return entity;
+  });
+}
+
+function decodeUtf8(bytes: Uint8Array): string {
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
+function rawConversationId(raw: Record<string, unknown>): string | null {
+  const id = optionalString(raw.id);
+  const conversationId = optionalString(raw.conversation_id);
+  if (id !== null && conversationId !== null && id !== conversationId) {
+    return null;
+  }
+  return id ?? conversationId;
+}
+
+function requiredSha(value: unknown, label: string): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) {
+    throw new Error(`${label} must be lowercase SHA-256 hex`);
+  }
+  return value;
+}
+
+function requiredLength(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${label} must be a non-negative integer`);
+  }
+  return value;
+}
+
+function optionalString(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  return value.length === 0 ? null : value;
+}
+
+function jsonObject(value: unknown): NormalizedJsonObject | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  return value as NormalizedJsonObject;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

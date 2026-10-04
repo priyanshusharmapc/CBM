@@ -818,3 +818,41 @@ Not claimed by this task:
 
 Validation evidence: GitHub PR #69, implementation head `a90d6e08bdd36242b8a9bb808708b143006fdf56`, merged main `2a0ba756047463f6bfbc7f01c043d25c4a9fdbe4`. No failed CI runs were produced for this implementation head. PR-head CI run `37196541296`, verify job `111419518610`, passed strict typecheck, 52 test files, 321 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. The share copy and reader are derived and non-canonical. The share copy is T029 redaction of accepted Markdown, reports that redaction is heuristic and incomplete, and does not replace canonical files or upgrade completeness. Reader v1 is read-only, bundles DOMPurify and KaTeX locally, and its search cache can be deleted without deleting canonical archive objects. No PDF file, no new dependency, no live acquisition, and no T037, T038, T041, T045, or T030 work are included. T037, T038, T041, and T030 are not complete.
 
+
+### T038
+
+Implementation paths:
+
+- `src/verify/core-source-output-verifier.ts`
+- `tests/unit/core-source-output-verifier.test.ts`
+- `docs/adr/0038-core-source-output-verifier.md`
+
+Primary stable requirements:
+
+- REQ-ARCH-010
+- REQ-VERIFY-001
+- REQ-VERIFY-002
+- REQ-VERIFY-003
+- REQ-VERIFY-004
+- REQ-VERIFY-005
+- REQ-VERIFY-006
+- REQ-VERIFY-007
+- REQ-VERIFY-008
+- REQ-VERIFY-009
+
+Dependencies:
+
+- T031 raw/normalized baseline and record hashes
+- T034 human-readable active path, which this verifier reimplements instead of importing
+- T019 pagination termination proof when a proof is supplied
+
+Not claimed by this task:
+
+- REQ-OUT-012 and REQ-VERIFY-010 remain T039
+- REQ-VERIFY-011 and REQ-VERIFY-014 remain T040
+- REQ-VERIFY-012 and REQ-VERIFY-013 remain T041
+- REQ-COMP requirements for the completion evaluator remain T030
+- REQ-OUT-026 and REQ-TEST-021 remain T037
+
+Validation evidence: local `npm run ci` on `impl/t038-core-verifier`. The pull request records the head SHA after CI. No new dependency. The verifier reopens source and output bytes, recomputes SHA-256, checks counts and opening/middle/trailing coverage, and blocks clean verified-complete for partial, unknown, or incomplete-pagination sources. Producer `verificationStatus` is ignored. Remark, Mammoth, and docx-preview are not used. T039, T040, T030, and T037 are not implemented.
+

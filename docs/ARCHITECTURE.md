@@ -121,7 +121,7 @@ Raw JSON remains the highest stored conversation evidence and keeps the provider
 
 The baseline emits no HTML file. T032 writes `Conversation.md` and `Conversation - Full Fidelity.md` with the project-owned serializer. T033 writes `Conversation.docx` and `Conversation - Full Fidelity.docx` with dolanmiu/docx 9.8.1 as direct structural OOXML and does not convert HTML. T034 applies one shared active-path projection to both: provider path when branch evidence is usable, sequential message and exchange numbers, a full verbatim Prompt Index, and source timestamps only when present. Absent timestamps stay unknown. T035 serializes Deep Research report headings, tables, code, citations, and sources in both profiles, and serializes Full Fidelity activity regions plus tool, execution, reasoning, artifact, multimodal, system, and unknown events in source order. Standard output keeps the T032 auxiliary suppression. T040 does not verify these bytes.
 
-SHA-256 covers the accepted baseline artifacts. Independent verification remains a separate later step.
+SHA-256 covers the accepted baseline artifacts. T038 reopens those bytes and compares the hashes independently of the producers.
 
 T036 adds optional derived outputs only. The Redacted Share Copy is T029 redaction of the accepted Markdown artifacts, with a heuristic-incomplete report. The Offline Reader is a read-only static view that uses the T034 path for navigation and the T011 canonical conversation and project identities for grouping. Neither output is archive authority, neither is a current conversation file, and neither upgrades canonical completeness. Canonical transcripts still do not include an HTML artifact. Reader HTML lives only under the derived reader package.
 
@@ -142,6 +142,8 @@ DOCX:
 - independent rendered visual QA.
 
 Renderer success alone is never proof of verified completeness.
+
+T038 is the core reopen, hash, count, representative-region, coverage, and source-completeness verifier. It does not parse Markdown and it does not validate the DOCX package. T039 and T040 remain those layers. T030 remains the multi-axis completion evaluator.
 
 ## Live acquisition
 
