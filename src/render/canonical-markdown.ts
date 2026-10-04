@@ -14,6 +14,13 @@ import type {
   NormalizedRole,
 } from "../domain/normalized-content.js";
 import {
+  FIDELITY_EVENTS_VERSION,
+  blockIncludedInProfile,
+  deepResearchActivityRegions,
+  includeNonMessageObjects,
+  segmentResearchReport,
+} from "./fidelity-events.js";
+import {
   HUMAN_READABLE_PATH_VERSION,
   activePathStatement,
   omissionStatement,
@@ -65,19 +72,6 @@ const ROLE_LABELS: Record<NormalizedMessageRole, string> = {
   other: "Other",
 };
 
-const STANDARD_BLOCK_KINDS = new Set<NormalizedContentBlock["kind"]>([
-  "text",
-  "code",
-  "file-attachment",
-  "image",
-  "audio-transcription",
-  "video-realtime-media-reference",
-  "citation-reference",
-  "search-source-group",
-  "artifact",
-  "deep-research",
-]);
-
 const AUXILIARY_PRESERVATION_NOTE =
   "Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.";
 
@@ -116,7 +110,7 @@ export function renderCanonicalMarkdown(
     renderTranscript(input, projection, citationPresentation, citations),
   ];
   if (
-    input.profile === "full-fidelity" &&
+    includeNonMessageObjects(input.profile) &&
     input.conversation.nonMessageObjects.length > 0
   ) {
     sections.push(
@@ -187,6 +181,7 @@ function renderMetadata(
     `- Markdown profile: ${input.profile}`,
     `- Serializer: project-owned canonical markdown ${CANONICAL_MARKDOWN_VERSION}`,
     `- Human-readable path: ${HUMAN_READABLE_PATH_VERSION}`,
+    `- Fidelity events: ${FIDELITY_EVENTS_VERSION}`,
     `- ${activePathStatement(projection)}`,
     `- ${omissionStatement(projection)}`,
     `- ${timestampStatement("Created", projection.conversationCreated)}`,
@@ -297,10 +292,7 @@ function includeInProfile(
   block: NormalizedContentBlock,
   profile: CanonicalMarkdownProfile,
 ): boolean {
-  if (profile === "full-fidelity") {
-    return true;
-  }
-  return STANDARD_BLOCK_KINDS.has(block.kind);
+  return blockIncludedInProfile(block.kind, profile);
 }
 
 function roleLabel(role: NormalizedRole): string {
@@ -757,12 +749,26 @@ function renderDeepResearch(
     `- Title: ${exactOrUnavailable(block.title)}`,
   ];
   if (block.content !== null) {
-    parts.push("", renderText(block.content));
+    for (const segment of segmentResearchReport(block.content)) {
+      parts.push("", renderResearchSegment(segment));
+    }
   }
   if (block.sources.length > 0) {
     parts.push("", "Sources:");
     for (const source of block.sources) {
       parts.push("", renderCitation(source, presentation, citations));
+    }
+  }
+  if (profile === "full-fidelity") {
+    for (const region of deepResearchActivityRegions(block.rawPayload)) {
+      parts.push(
+        "",
+        "**Deep Research activity**",
+        "",
+        `- Field: ${codeSpan(region.key)}`,
+        "",
+        fenced(region.canonicalJson, "json"),
+      );
     }
   }
   const includePayload =
@@ -771,10 +777,24 @@ function renderDeepResearch(
   if (includePayload && block.rawPayload !== null) {
     parts.push(
       "",
+      "Technical structure:",
+      "",
       fenced(serializeCanonicalJson(block.rawPayload), "json"),
     );
   }
   return parts.join("\n");
+}
+
+function renderResearchSegment(
+  segment: ReturnType<typeof segmentResearchReport>[number],
+): string {
+  if (segment.kind === "heading") {
+    return `${"#".repeat(segment.level)} ${escapeInline(segment.text)}`;
+  }
+  if (segment.kind === "code") {
+    return renderCode(segment.code, segment.language);
+  }
+  return renderText(segment.text);
 }
 
 function renderReasoning(block: {

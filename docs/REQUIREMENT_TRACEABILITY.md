@@ -756,3 +756,34 @@ Not claimed by this task:
 Validation evidence: GitHub PR #65, implementation head `8c744d511d3b6c7dfd3a52c335beb02155c0e641`, merged main `bef1736a9e7a571be6e4c2f23200f7fd4b1464e5`. No failed CI runs were produced for this implementation head. PR-head CI run `37195222238`, verify job `111415573641`, passed strict typecheck, 50 test files, 312 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Both renderers use one shared active-path projection. Provider path selection, sequential message and exchange numbers, and a full verbatim Prompt Index are present. The Prompt Index is not truncated. Source timestamps are written only when present and are not fabricated. Absent timestamps stay unknown. Off-path text stays in Normalized JSON. No T035 Deep Research event serialization, no T038 verifier, and no new dependency are included. T035, T038, and T030 are not complete.
 
 
+
+### T035
+
+Implementation paths:
+
+- `src/render/fidelity-events.ts`
+- `src/render/canonical-markdown.ts`
+- `src/render/structural-docx.ts`
+- `tests/unit/fidelity-events.test.ts`
+- `docs/adr/0035-full-fidelity-events.md`
+
+Primary stable requirements:
+
+- REQ-OUT-023
+- REQ-OUT-024
+
+Dependencies:
+
+- T034 shared human-readable path
+
+Not claimed by this task:
+
+- REQ-OUT-016 and REQ-OUT-017 remain T036
+- REQ-OUT-026 and REQ-TEST-021 remain T037
+- REQ-ARCH-010 and REQ-VERIFY-001 through REQ-VERIFY-009 remain T038
+- REQ-OUT-012 and REQ-VERIFY-010 remain T039
+- REQ-VERIFY-011 and REQ-VERIFY-014 remain T040
+- REQ-COMP requirements for the completion evaluator remain T030
+
+Validation evidence: local `npm run ci` passed strict typecheck, 51 test files, 318 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Both renderers use one fidelity projection. Deep Research headings, tables, code, citations, and sources are in standard and full fidelity. Full fidelity adds activity regions and tool, execution, reasoning, unknown, and non-message events in source order. Standard output keeps the T032 auxiliary suppression. No HTML, no fabricated timestamps, no new dependency, and no T036, T037, T038, or T030 work are included.
+

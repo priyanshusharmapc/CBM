@@ -58,4 +58,4 @@ Unit tests cover a branch fixture, consecutive user messages, a multi-thousand-c
 
 ## Supersedes / superseded by
 
-Supersedes the T032 and T033 decisions to defer active-path selection, numbering, the Prompt Index, and timestamp presentation. Does not supersede Markdown or DOCX generation, and does not supersede T035 or independent verification.
+Supersedes the T032 and T033 decisions to defer active-path selection, numbering, the Prompt Index, and timestamp presentation. Does not supersede Markdown or DOCX generation. The decision to leave Deep Research activity and full-fidelity event serialization to T035 is superseded by ADR-0035. Does not supersede independent verification.

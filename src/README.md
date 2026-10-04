@@ -28,6 +28,7 @@ Implemented module slices:
 - `domain/attachment-identity.ts` + `archive/attachment-store.ts`: T009 immutable provider/fallback attachment identity, revision reuse, hash-drift protection, and optional SHA-256 physical byte deduplication
 - `render/archive-packaging.ts` + `security/sha256.ts`: T010 optional streaming Zip64/split-volume package generation, manifest/hash evidence, and volume-set verification
 - `render/human-readable-path.ts`: T034 shared active path, message/exchange numbers, Prompt Index entries, and timestamp projection
+- `render/fidelity-events.ts`: T035 shared Deep Research report segments, activity regions, and standard versus full-fidelity block inclusion
 - `render/canonical-markdown.ts`: T032 project-owned deterministic CommonMark/GFM serializer for standard and full-fidelity Markdown
 - `render/structural-docx.ts`: T033 direct structural OOXML renderer using dolanmiu/docx 9.8.1
 - `render/raw-normalized-baseline.ts`: T031 raw/normalized baseline plus T032 Markdown and T033 DOCX slot replacement
@@ -223,11 +224,11 @@ T031 turns an accepted raw conversation object, or its original UTF-8 bytes, int
 
 ## T032 canonical markdown boundary
 
-T032 serializes the normalized model into `Conversation.md` and `Conversation - Full Fidelity.md`. The serializer is project-owned. It does not call remark/unified, does not emit HTML, and does not render DOCX. Standard output keeps conversational blocks and records when auxiliary blocks were preserved only in Full Fidelity. Full Fidelity adds tool/execution/reasoning/unknown blocks and non-message objects. Optional YAML frontmatter, TOC, and reference-citation presentations are not the archive files. T034 supplies the shared active path, numbering, Prompt Index, and timestamps.
+T032 serializes the normalized model into `Conversation.md` and `Conversation - Full Fidelity.md`. The serializer is project-owned. It does not call remark/unified, does not emit HTML, and does not render DOCX. Standard output keeps conversational blocks and records when auxiliary blocks were preserved only in Full Fidelity. Full Fidelity adds tool/execution/reasoning/unknown blocks and non-message objects. Optional YAML frontmatter, TOC, and reference-citation presentations are not the archive files. T034 supplies the shared active path, numbering, Prompt Index, and timestamps. T035 supplies the shared Deep Research and full-fidelity event serialization used by both renderers.
 
 ## T033 structural DOCX boundary
 
-T033 builds `Conversation.docx` and `Conversation - Full Fidelity.docx` from the normalized model with dolanmiu/docx 9.8.1 (MIT). It does not call the Markdown serializer, does not emit HTML, and does not convert HTML into OOXML. Standard output keeps conversational blocks and records when auxiliary blocks were preserved only in Full Fidelity. Full Fidelity adds tool/execution/reasoning/unknown blocks and non-message objects. Headings, lists, tables, code, citations, metadata, attachment references, page setup, and visible fallbacks are structural OOXML. Image bytes are not embedded because the normalized model has no image bytes. T034 supplies the same active path, numbering, Prompt Index, and timestamps used by Markdown. Package inspection in tests is not the T040 verifier.
+T033 builds `Conversation.docx` and `Conversation - Full Fidelity.docx` from the normalized model with dolanmiu/docx 9.8.1 (MIT). It does not call the Markdown serializer, does not emit HTML, and does not convert HTML into OOXML. Standard output keeps conversational blocks and records when auxiliary blocks were preserved only in Full Fidelity. Full Fidelity adds tool/execution/reasoning/unknown blocks and non-message objects. Headings, lists, tables, code, citations, metadata, attachment references, page setup, and visible fallbacks are structural OOXML. Image bytes are not embedded because the normalized model has no image bytes. T034 supplies the same active path, numbering, Prompt Index, and timestamps used by Markdown. T035 supplies the same Deep Research and full-fidelity event serialization. Package inspection in tests is not the T040 verifier.
 
 ## T029 privacy-diagnostics boundary
 

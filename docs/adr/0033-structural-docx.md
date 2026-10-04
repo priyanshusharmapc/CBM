@@ -56,3 +56,4 @@ Unit tests prove byte-stable OOXML, headings, lists, tables, code, citations, me
 ## Supersedes / superseded by
 
 Supersedes the DOCX placeholder decision in ADR-0031 and the DOCX placeholder sentence in ADR-0032. Does not supersede Markdown generation or independent verification. The decision to defer active-path selection, numbering, the Prompt Index, and timestamp presentation is superseded by ADR-0034.
+The decision to defer Deep Research activity and full-fidelity event serialization is superseded by ADR-0035.

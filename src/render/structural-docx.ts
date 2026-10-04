@@ -37,6 +37,13 @@ import type {
 } from "../domain/normalized-content.js";
 import { serializeCanonicalJson } from "../ingest/canonical-candidate.js";
 import {
+  FIDELITY_EVENTS_VERSION,
+  blockIncludedInProfile,
+  deepResearchActivityRegions,
+  includeNonMessageObjects,
+  segmentResearchReport,
+} from "./fidelity-events.js";
+import {
   HUMAN_READABLE_PATH_VERSION,
   activePathStatement,
   omissionStatement,
@@ -82,18 +89,6 @@ const ROLE_COLORS: Record<NormalizedMessageRole, string> = {
   tool: "5C4B00",
   other: "5C4B00",
 };
-const STANDARD_BLOCK_KINDS = new Set<NormalizedContentBlock["kind"]>([
-  "text",
-  "code",
-  "file-attachment",
-  "image",
-  "audio-transcription",
-  "video-realtime-media-reference",
-  "citation-reference",
-  "search-source-group",
-  "artifact",
-  "deep-research",
-]);
 const AUXILIARY_PRESERVATION_NOTE =
   "Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.";
 const THIN_BORDER = {
@@ -161,7 +156,7 @@ export async function renderStructuralDocx(
     );
     children.push(
       bodyParagraph(
-        `Generator: ${STRUCTURAL_DOCX_LIBRARY} ${STRUCTURAL_DOCX_LIBRARY_VERSION} (${STRUCTURAL_DOCX_LICENSE}), direct structural OOXML ${STRUCTURAL_DOCX_VERSION}. Human-readable path ${HUMAN_READABLE_PATH_VERSION}. HTML is not emitted and HTML is not converted into this document.`,
+        `Generator: ${STRUCTURAL_DOCX_LIBRARY} ${STRUCTURAL_DOCX_LIBRARY_VERSION} (${STRUCTURAL_DOCX_LICENSE}), direct structural OOXML ${STRUCTURAL_DOCX_VERSION}. Human-readable path ${HUMAN_READABLE_PATH_VERSION}. Fidelity events ${FIDELITY_EVENTS_VERSION}. HTML is not emitted and HTML is not converted into this document.`,
       ),
     );
     renderPromptIndex(projection, children);
@@ -183,7 +178,7 @@ export async function renderStructuralDocx(
       renderMessage(message, input.profile, numbering, children);
     }
     if (
-      input.profile === "full-fidelity" &&
+      includeNonMessageObjects(input.profile) &&
       input.conversation.nonMessageObjects.length > 0
     ) {
       children.push(
@@ -411,10 +406,7 @@ function includeInProfile(
   block: NormalizedContentBlock,
   profile: StructuralDocxProfile,
 ): boolean {
-  if (profile === "full-fidelity") {
-    return true;
-  }
-  return STANDARD_BLOCK_KINDS.has(block.kind);
+  return blockIncludedInProfile(block.kind, profile);
 }
 
 function renderBlock(
@@ -514,7 +506,7 @@ function renderBlock(
       renderArtifact(block, children);
       return;
     case "deep-research":
-      renderDeepResearch(block, profile, children);
+      renderDeepResearch(block, profile, numbering, children);
       return;
     case "reasoning-summary":
       children.push(noteParagraph("Provider-exposed reasoning summary"));
@@ -801,6 +793,7 @@ function renderArtifact(
 function renderDeepResearch(
   block: NormalizedDeepResearchBlock,
   profile: StructuralDocxProfile,
+  numbering: NumberingState,
   children: Block[],
 ): void {
   children.push(noteParagraph("Deep Research"));
@@ -810,15 +803,34 @@ function renderDeepResearch(
     ),
   );
   if (block.content !== null) {
-    children.push(bodyParagraph(block.content));
+    for (const segment of segmentResearchReport(block.content)) {
+      if (segment.kind === "code") {
+        renderCode(segment.code, segment.language, children);
+        continue;
+      }
+      if (segment.kind === "heading") {
+        renderText(segment.sourceLine, numbering, children);
+        continue;
+      }
+      renderText(segment.text, numbering, children);
+    }
   }
   for (const source of block.sources) {
     renderCitation(source, children);
+  }
+  if (profile === "full-fidelity") {
+    for (const region of deepResearchActivityRegions(block.rawPayload)) {
+      children.push(
+        noteParagraph(`Deep Research activity: ${region.key}`),
+      );
+      renderCode(region.canonicalJson, "json", children);
+    }
   }
   const includePayload =
     block.rawPayload !== null &&
     (profile === "full-fidelity" || block.content === null);
   if (includePayload && block.rawPayload !== null) {
+    children.push(noteParagraph("Technical structure"));
     renderCode(serializeCanonicalJson(block.rawPayload), "json", children);
   }
 }
