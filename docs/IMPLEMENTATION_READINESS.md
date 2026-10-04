@@ -58,15 +58,15 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 46/57 tasks accepted-complete.
+- 47/57 tasks accepted-complete.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
-- T037 and T041 are accepted-complete; T041 closed through PR #87 / corrected CI `37208156601`. T042-T055 are not accepted-complete.
-- Current implementation checkpoint before this documentation merge: `b98b7b241a290d36add9db3341ec3b75828c5b97`.
+- T037 and T041-T045 are accepted-complete; T045 closed through PR #95 / CI `37211725775`. T046-T055 are not accepted-complete.
+- Current implementation checkpoint before this documentation merge: `0967cdfe8bf513ef42f85703630d672b49c2c06a`.
 - Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
 
 ## Next implementation step
 
-Primary next: T045 reader/share/index/semantic visibility surfaces. T047, T052, and T053 remain independently dependency-ready.
+Primary next: T046 accessibility/responsive qualification. T047, T052, and T053 remain independently dependency-ready.
 
 ## Separate capability gate
 

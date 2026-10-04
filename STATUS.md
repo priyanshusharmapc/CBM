@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 46/57 tasks are accepted-complete. T044 selection/import/source diagnostics UI is merged and validated; T045-T055 are not yet complete.** |
+| Implement | **In progress. 47/57 tasks are accepted-complete. T045 reader/share/index/semantic visibility is merged and validated; T046-T055 are not yet complete.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Begin T045 reader/share/index/semantic visibility surfaces. T047, T052, and T053 remain independently dependency-ready. Continue dependency-ordered implementation toward T055. Live automated/programmatic acquisition remains disabled.
+Begin T046 accessibility and responsive qualification for the completed T042-T045 UI chain. T047, T052, and T053 remain independently dependency-ready. Continue dependency-ordered implementation toward T055. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -880,4 +880,21 @@ Begin T045 reader/share/index/semantic visibility surfaces. T047, T052, and T053
 - selection derives only from canonical T014 inventory identities and supports General/Projects, active/starred/archived, Project, search, date, group, Project Source, attachment, and individual-conversation selection;
 - official export ZIP/JSON and pasted conversations JSON are assessed through T016 ingestion and T017 source trust, with trust/completeness/authority/eligibility diagnostics visible;
 - missing dates are reported only when date filters specifically exclude otherwise-visible conversations; source completeness is not presentation-upgraded;
+- stable requirement changes: 0; live automated/programmatic acquisition remains disabled.
+
+## T045 evidence
+
+- task: T045 reader/share/index/semantic visibility surfaces;
+- primary requirements: REQ-UI-008, REQ-UI-009, REQ-UI-010, REQ-UI-013, REQ-INT-010, REQ-TEST-013;
+- implementation PR: #95;
+- implementation head: `695835b204bcb54c7ac8f4dd468ab21c39fccd8f`;
+- CI run `37211725775`, success;
+- validation baseline: 62 test files / 373 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- production merge: `0967cdfe8bf513ef42f85703630d672b49c2c06a`;
+- Standard/Full Fidelity meaning and Raw source-authority separation are visible in the manager;
+- Offline Reader capability/read-only/non-authority state and deterministic cache rebuildability are visible;
+- Redacted Share Copy remains visibly derived/review-required and cannot upgrade completeness;
+- revision/check/increment/repair/rejected-candidate state and Archive Index health are read from SQLite/T011;
+- semantic current/pending/claimed/lagging/blocked/failed/missing/stale state and lag increments are read from T012;
+- durable T030 run-report status/path and forensic-log locators are visible;
 - stable requirement changes: 0; live automated/programmatic acquisition remains disabled.

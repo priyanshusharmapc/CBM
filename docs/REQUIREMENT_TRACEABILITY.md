@@ -1032,3 +1032,15 @@ Implementation paths:
 - `tests/unit/selection-import.test.ts`.
 
 Validation evidence: PR #93. Failed CI `37211047492` and `37211133461` are preserved. Corrected head `f901c77997a247dff628b1ad3b65bac2065899af`; corrected CI `37211217655` passed 61 test files / 371 tests plus strict typecheck/build/scaffold. Production merge `b98b7b241a290d36add9db3341ec3b75828c5b97`. UI selection is canonical-inventory-backed and official/manual import diagnostics are direct T016/T017 projections; no UI state can upgrade source completeness. Stable requirements changed: 0.
+
+
+### T045 closure
+
+Primary requirements: REQ-UI-008, REQ-UI-009, REQ-UI-010, REQ-UI-013, REQ-INT-010, REQ-TEST-013.
+
+Implementation paths:
+- `src/ui/archive-visibility.ts`;
+- `src/ui/operational-manager.ts`;
+- `tests/unit/archive-visibility.test.ts`.
+
+Validation evidence: PR #95. Head `695835b204bcb54c7ac8f4dd468ab21c39fccd8f`; CI `37211725775` passed 62 test files / 373 tests plus strict typecheck/build/scaffold. Production merge `0967cdfe8bf513ef42f85703630d672b49c2c06a`. Reader/share outputs remain visibly derived/non-authoritative; revision/index health and semantic status are read from SQLite; durable T030 report status/path remains visible. Stable requirements changed: 0.

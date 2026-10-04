@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-04 T045 archive visibility
+
+- Added Standard/Full Fidelity/Raw-authority explanation plus Offline Reader, Redacted Share Copy, Archive Index, revision counters, semantic work and durable T030 report visibility surfaces.
+- Reader/share outputs remain explicitly derived and non-authoritative; reader cache rebuildability is verified from reader-data.
+- SQLite/T011 and T012 remain the source for index/revision/semantic truth.
+- PR #95 CI `37211725775` passed 62 test files / 373 tests; merge `0967cdfe8bf513ef42f85703630d672b49c2c06a`.
+- Accepted-complete state advances to 47/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T044 selection/import diagnostics
 
 - Added canonical T014 inventory-backed selection across General/Projects, status, Project, search, date, group, Project Source, attachment and individual conversation dimensions.

@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This document describes both the implemented regression baseline and the remaining qualification system. T044 corrected CI `37211217655` passed 61 test files and 371 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Suite A/B, large-scale qualification, recursive visual QA, and final release convergence remain future task-owned work.
+This document describes both the implemented regression baseline and the remaining qualification system. T045 CI `37211725775` passed 62 test files and 373 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Suite A/B, large-scale qualification, recursive visual QA, and final release convergence remain future task-owned work.
 
 ## Test principles
 
@@ -20,6 +20,8 @@ T042 adds synthetic sidebar DOM/viewport fixtures covering semantic launcher anc
 T043 adds contradiction-focused projection tests that require displayed runtime state to reconcile with T030 completion/index/collision truth and T028 run identity/sequence; invalid count partitions and foreign-run log events fail rather than render.
 
 T044 adds canonical selection tests across scope/status/project/search/date/group/Source/attachment dimensions plus real T016/T017 import diagnostics, invalid identity rejection, and PARTIAL-source visibility.
+
+T045 adds real SQLite-backed visibility qualification plus generated reader/share fixtures: revision counters, Archive Index health, semantic queue/lag state, durable T030 report locators, derived reader/search/cache behavior, and visibly non-authoritative share copies are cross-checked against canonical sources.
 
 ## Planned layers
 

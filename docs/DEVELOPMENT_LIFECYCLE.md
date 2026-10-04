@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress; 46/57 accepted-complete; T044 selection/import/source diagnostics UI merged and validated
+- Implement: in progress; 47/57 accepted-complete; T045 archive visibility surfaces merged and validated
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. T044 implemented canonical inventory-backed selection plus T016/T017 import/source diagnostics through PR #93; corrected CI `37211217655` passed and production merge is `b98b7b241a290d36add9db3341ec3b75828c5b97`. T045 is primary next; T047, T052, and T053 remain independently ready.
+Tasks and Analyze have passed. T045 implemented reader/share/index/semantic/durable-report visibility through PR #95; CI `37211725775` passed and production merge is `0967cdfe8bf513ef42f85703630d672b49c2c06a`. T046 is primary next; T047, T052, and T053 remain independently ready.
