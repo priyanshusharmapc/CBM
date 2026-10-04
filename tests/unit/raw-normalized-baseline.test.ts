@@ -11,7 +11,6 @@ import {
 } from "../../src/domain/normalized-content.js";
 import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system-access.js";
 import {
-  DEFERRED_RENDERER_PLACEHOLDERS,
   RawNormalizedBaselineError,
   buildRawNormalizedBaseline,
   createBaselineTransactionPreparation,
@@ -165,13 +164,13 @@ function textOf(bytes: Uint8Array): string {
 }
 
 describe("T031 raw/normalized output baseline", () => {
-  it("preserves the full raw tree, reopens normalized JSON, and keeps hashes stable", () => {
+  it("preserves the full raw tree, reopens normalized JSON, and keeps hashes stable", async () => {
     const raw = mappingFixture();
-    const first = buildRawNormalizedBaseline({
+    const first = await buildRawNormalizedBaseline({
       raw: { authority: "canonical-object", value: asJson(raw) },
       normalized: normalizedFor("conv-branch"),
     });
-    const second = buildRawNormalizedBaseline({
+    const second = await buildRawNormalizedBaseline({
       raw: { authority: "canonical-object", value: asJson(raw) },
       normalized: normalizedFor("conv-branch"),
     });
@@ -189,7 +188,7 @@ describe("T031 raw/normalized output baseline", () => {
     expect(first.byteAuthority).toBe("canonical-object");
     expect(first.htmlArtifactEmitted).toBe(false);
     expect(first.branchAnnexEmitted).toBe(false);
-    expect(first.canonicalTranscriptsEmitted).toBe(false);
+    expect(first.canonicalTranscriptsEmitted).toBe(true);
     expect(first.verificationStatus).toBe(
       "not-independently-verified",
     );
@@ -267,12 +266,26 @@ describe("T031 raw/normalized output baseline", () => {
         sha256: SHA_A,
       }),
     ]);
-    expect(record.deferredRoles).toHaveLength(2);
+    expect(record.deferredRoles).toEqual([]);
+    const docxTranscripts = (
+      JSON.parse(textOf(artifact(first, "other").bytes)) as {
+        docxTranscripts: {
+          transcriptEmitted: boolean;
+          htmlEmitted: boolean;
+          path: string;
+          generatorVersion: string;
+          generatorLicense: string;
+        }[];
+      }
+    ).docxTranscripts;
+    expect(docxTranscripts).toHaveLength(2);
     expect(
-      record.deferredRoles.every(
+      docxTranscripts.every(
         (role) =>
-          role.transcriptEmitted === false &&
-          role.htmlEmitted === false,
+          role.transcriptEmitted === true &&
+          role.htmlEmitted === false &&
+          role.generatorVersion === "9.8.1" &&
+          role.generatorLicense === "MIT",
       ),
     ).toBe(true);
     const markdownTranscripts = (
@@ -293,20 +306,17 @@ describe("T031 raw/normalized output baseline", () => {
       ),
     ).toBe(true);
 
-    for (const placeholder of DEFERRED_RENDERER_PLACEHOLDERS) {
-      const file = artifact(first, placeholder.role);
-      expect(file.relativePath).toBe(
-        `Deferred Outputs/${placeholder.filename}`,
-      );
-      expect(file.mediaType).toBe("application/json");
-      expect(JSON.parse(textOf(file.bytes))).toMatchObject({
-        kind: "deferred-renderer-placeholder",
-        role: placeholder.role,
-        owningTask: placeholder.owningTask,
-        htmlEmitted: false,
-        transcriptEmitted: false,
-      });
-    }
+    expect(artifact(first, "standard-docx").relativePath).toBe(
+      "Conversation.docx",
+    );
+    expect(artifact(first, "full-fidelity-docx").relativePath).toBe(
+      "Conversation - Full Fidelity.docx",
+    );
+    expect(artifact(first, "standard-docx").mediaType).toBe(
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    expect(artifact(first, "standard-docx").transcriptEmitted).toBe(true);
+    expect(artifact(first, "standard-docx").htmlEmitted).toBe(false);
 
     const standard = textOf(artifact(first, "standard-markdown").bytes);
     const fullFidelity = textOf(
@@ -329,12 +339,17 @@ describe("T031 raw/normalized output baseline", () => {
     expect(fullFidelity).toContain("Markdown profile: full-fidelity");
     expect(standard).toContain("Markdown profile: standard");
     expect(first.markdownTranscriptsEmitted).toBe(true);
-    expect(first.docxTranscriptsEmitted).toBe(false);
+    expect(first.docxTranscriptsEmitted).toBe(true);
 
     expect(
+      first.artifacts.some((item) => item.relativePath.endsWith(".html")),
+    ).toBe(false);
+    expect(
+      first.artifacts.some((item) => item.relativePath.endsWith(".docx")),
+    ).toBe(true);
+    expect(
       first.artifacts.some((item) =>
-        item.relativePath.endsWith(".html") ||
-        item.relativePath.endsWith(".docx"),
+        item.relativePath.startsWith("Deferred Outputs/"),
       ),
     ).toBe(false);
 
@@ -349,11 +364,11 @@ describe("T031 raw/normalized output baseline", () => {
     );
   });
 
-  it("stores original raw bytes without relabeling them as the canonical object hash", () => {
+  it("stores original raw bytes without relabeling them as the canonical object hash", async () => {
     const originalText =
       '{"mapping":{"a":{"children":[],"id":"a","parent":null}},"current_node":"a","id":"conv-bytes"}\n';
     const original = new TextEncoder().encode(originalText);
-    const baseline = buildRawNormalizedBaseline({
+    const baseline = await buildRawNormalizedBaseline({
       raw: { authority: "original-bytes", bytes: original },
       normalized: normalizedFor("conv-bytes"),
     });
@@ -380,9 +395,9 @@ describe("T031 raw/normalized output baseline", () => {
     );
   });
 
-  it("rejects incomplete or cyclic branch evidence", () => {
+  it("rejects incomplete or cyclic branch evidence", async () => {
     const normalized = normalizedFor("conv-branch");
-    expect(() =>
+    await expect(
       buildRawNormalizedBaseline({
         raw: {
           authority: "canonical-object",
@@ -390,7 +405,7 @@ describe("T031 raw/normalized output baseline", () => {
         },
         normalized,
       }),
-    ).toThrow(RawNormalizedBaselineError);
+    ).rejects.toBeInstanceOf(RawNormalizedBaselineError);
 
     const cycle = mappingFixture();
     const cycleB = cycle.mapping.b;
@@ -400,28 +415,23 @@ describe("T031 raw/normalized output baseline", () => {
     }
     cycleB.parent = "c";
     cycleC.children = ["b"];
-    expect(() =>
+    await expect(
       buildRawNormalizedBaseline({
         raw: { authority: "canonical-object", value: asJson(cycle) },
         normalized,
       }),
-    ).toThrow(RawNormalizedBaselineError);
+    ).rejects.toBeInstanceOf(RawNormalizedBaselineError);
 
-    try {
+    await expect(
       buildRawNormalizedBaseline({
         raw: { authority: "canonical-object", value: asJson(cycle) },
         normalized,
-      });
-    } catch (error) {
-      expect(error).toBeInstanceOf(RawNormalizedBaselineError);
-      expect((error as RawNormalizedBaselineError).code).toBe(
-        "BRANCH_CYCLE",
-      );
-    }
+      }),
+    ).rejects.toMatchObject({ code: "BRANCH_CYCLE" });
   });
 
-  it("stages raw, normalized, record, and deferred JSON through the T006 transaction", async () => {
-    const baseline = buildRawNormalizedBaseline({
+  it("stages raw, normalized, markdown, and structural DOCX through the T006 transaction", async () => {
+    const baseline = await buildRawNormalizedBaseline({
       raw: { authority: "canonical-object", value: asJson(mappingFixture()) },
       normalized: normalizedFor("conv-branch"),
     });
@@ -475,11 +485,18 @@ describe("T031 raw/normalized output baseline", () => {
       ),
     ).toBe(true);
     expect(
-      prepared.artifacts.some((item) =>
-        item.targetPath.endsWith(".html") ||
-        item.targetPath.endsWith(".docx"),
-      ),
+      prepared.artifacts.some((item) => item.targetPath.endsWith(".html")),
     ).toBe(false);
+    expect(
+      prepared.artifacts.some((item) =>
+        item.targetPath.endsWith("Conversation.docx"),
+      ),
+    ).toBe(true);
+    expect(
+      prepared.artifacts.some((item) =>
+        item.targetPath.endsWith("Conversation - Full Fidelity.docx"),
+      ),
+    ).toBe(true);
 
     const staged = await stageConversationTransactionArtifacts(
       filesystem,

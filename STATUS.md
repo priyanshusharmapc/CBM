@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T032 plus T056/T057 complete; T030 blocked on T038; T033 and T038 not started** |
+| Implement | **In progress, T001 through T032 plus T056/T057 complete; T033 structural DOCX implemented on this branch and not merged; T030 blocked on T038; T038 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,8 +108,24 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T032 merged checkpoint to Google Drive. T033 and T038 are not started and are not complete. T030 remains dependency-blocked on T038. DOCX slots remain JSON under Deferred Outputs/ and are not Conversation.docx or the Full Fidelity DOCX transcript. No T039 independent Markdown verifier and no T034 Prompt Index are included. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Do not merge T033 from this branch until review. T033 structural DOCX is implemented here and is not merged. T038 and T040 are not started. T034 Prompt Index, numbering, and active-path behavior are not included. T030 remains dependency-blocked on T038. No HTML artifact and no HTML-to-DOCX conversion are included. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
+
+## T033 evidence
+
+- implementation branch: `impl/t033-structural-docx`;
+- primary requirements: REQ-OUT-004, REQ-OUT-014, REQ-OUT-015;
+- dependencies: T015 normalized model and T031 raw/normalized baseline; T032 is on main and is not used to produce DOCX bytes;
+- generator: dolanmiu/docx 9.8.1, MIT, already pinned; no new package and no lockfile change;
+- `Conversation.docx` and `Conversation - Full Fidelity.docx` replace the DOCX deferred slots;
+- direct structural OOXML/WordprocessingML; no HTML file and no HTML-to-DOCX conversion;
+- no T040 independent DOCX verifier and no Mammoth or docx-preview check;
+- no T034 Prompt Index, message/exchange numbering, active path, or fabricated timestamps;
+- the baseline records both Markdown and DOCX artifacts and does not mark the transaction verified;
+- local `npm run ci`: strict typecheck, 49 test files, 309 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T033 on this branch is not merged;
+- T038 is not complete;
+- live automated/programmatic acquisition remains disabled.
 
 ## T032 evidence
 

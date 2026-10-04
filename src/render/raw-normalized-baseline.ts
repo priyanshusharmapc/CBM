@@ -17,6 +17,14 @@ import {
   renderCanonicalMarkdown,
   type CanonicalMarkdownProfile,
 } from "./canonical-markdown.js";
+import {
+  DOCX_MEDIA_TYPE,
+  FULL_FIDELITY_DOCX_FILENAME,
+  STANDARD_DOCX_FILENAME,
+  STRUCTURAL_DOCX_VERSION,
+  renderStructuralDocx,
+  type StructuralDocxProfile,
+} from "./structural-docx.js";
 import { sha256Bytes } from "../shared/sha256.js";
 
 export const RAW_NORMALIZED_BASELINE_VERSION = 1 as const;
@@ -45,18 +53,22 @@ export const MARKDOWN_TRANSCRIPT_OUTPUTS = [
   readonly filename: string;
 }[];
 
-export const DEFERRED_RENDERER_PLACEHOLDERS = [
+export const DOCX_TRANSCRIPT_OUTPUTS = [
   {
     role: "standard-docx",
-    owningTask: "T033",
-    filename: "standard-docx.json",
+    profile: "standard",
+    filename: STANDARD_DOCX_FILENAME,
   },
   {
     role: "full-fidelity-docx",
-    owningTask: "T033",
-    filename: "full-fidelity-docx.json",
+    profile: "full-fidelity",
+    filename: FULL_FIDELITY_DOCX_FILENAME,
   },
-] as const;
+] as const satisfies readonly {
+  readonly role: "standard-docx" | "full-fidelity-docx";
+  readonly profile: StructuralDocxProfile;
+  readonly filename: string;
+}[];
 
 const BASELINE_EXTRA_KEYS = [
   "outputBaseline",
@@ -88,11 +100,14 @@ export interface BaselineArtifact {
     | "raw"
     | "normalized"
     | "markdown-transcript"
-    | "deferred-renderer-placeholder"
+    | "docx-transcript"
     | "record";
   readonly role: TransactionArtifactRole;
   readonly relativePath: string;
-  readonly mediaType: "application/json" | "text/markdown";
+  readonly mediaType:
+    | "application/json"
+    | "text/markdown"
+    | typeof DOCX_MEDIA_TYPE;
   readonly bytes: Uint8Array;
   readonly sha256: string;
   readonly transcriptEmitted: boolean;
@@ -110,8 +125,8 @@ export interface RawNormalizedBaseline {
   readonly htmlArtifactEmitted: false;
   readonly branchAnnexEmitted: false;
   readonly markdownTranscriptsEmitted: true;
-  readonly docxTranscriptsEmitted: false;
-  readonly canonicalTranscriptsEmitted: false;
+  readonly docxTranscriptsEmitted: true;
+  readonly canonicalTranscriptsEmitted: true;
   readonly verificationStatus: "not-independently-verified";
   readonly independentVerifierOwner: "T038";
   readonly normalized: NormalizedConversation;
@@ -232,18 +247,31 @@ function markdownTranscriptArtifact(input: {
   });
 }
 
-function assertNoHtmlOrDocxPath(relativePath: string): void {
+function assertNoHtmlPath(relativePath: string): void {
   const filename = relativePath.split("/").at(-1) ?? relativePath;
-  if (
-    filename.endsWith(".html") ||
-    filename.endsWith(".htm") ||
-    filename.endsWith(".docx")
-  ) {
+  if (filename.endsWith(".html") || filename.endsWith(".htm")) {
     throw new RawNormalizedBaselineError(
       "HTML_ARTIFACT_FORBIDDEN",
-      "T032 markdown integration cannot emit HTML or DOCX transcripts",
+      "baseline output cannot emit an HTML artifact",
     );
   }
+}
+
+function docxTranscriptArtifact(input: {
+  readonly role: "standard-docx" | "full-fidelity-docx";
+  readonly relativePath: string;
+  readonly bytes: Uint8Array;
+}): BaselineArtifact {
+  return Object.freeze({
+    kind: "docx-transcript",
+    role: input.role,
+    relativePath: input.relativePath,
+    mediaType: DOCX_MEDIA_TYPE,
+    bytes: input.bytes,
+    sha256: sha256Bytes(input.bytes),
+    transcriptEmitted: true,
+    htmlEmitted: false,
+  });
 }
 
 function nonEmptyString(
@@ -622,29 +650,9 @@ function parseRawSource(source: RawBaselineSource): {
   };
 }
 
-function placeholderValue(input: {
-  readonly role: (typeof DEFERRED_RENDERER_PLACEHOLDERS)[number]["role"];
-  readonly owningTask: "T033";
-  readonly conversationId: string;
-}): NormalizedJsonObject {
-  return {
-    schemaVersion: RAW_NORMALIZED_BASELINE_VERSION,
-    kind: "deferred-renderer-placeholder",
-    role: input.role,
-    status: "deferred",
-    owningTask: input.owningTask,
-    conversationId: input.conversationId,
-    mediaType: "application/json",
-    htmlEmitted: false,
-    transcriptEmitted: false,
-    reason:
-      "T033 direct structural DOCX is not implemented. This JSON placeholder is not a transcript and not HTML.",
-  };
-}
-
-export function buildRawNormalizedBaseline(
+export async function buildRawNormalizedBaseline(
   input: RawNormalizedBaselineInput,
-): RawNormalizedBaseline {
+): Promise<RawNormalizedBaseline> {
   const parsed = parseRawSource(input.raw);
   const conversationId = rawConversationId(parsed.rawObject);
   if (input.normalized.conversationId !== conversationId) {
@@ -663,8 +671,8 @@ export function buildRawNormalizedBaseline(
       htmlArtifactEmitted: false,
       branchAnnexEmitted: false,
       markdownTranscriptsEmitted: true,
-      docxTranscriptsEmitted: false,
-      canonicalTranscriptsEmitted: false,
+      docxTranscriptsEmitted: true,
+      canonicalTranscriptsEmitted: true,
       verificationStatus: "not-independently-verified",
     },
     rawIntegrity: {
@@ -730,20 +738,23 @@ export function buildRawNormalizedBaseline(
     markdownArtifacts.map((artifact) => [artifact.role, artifact]),
   );
 
-  const placeholders = DEFERRED_RENDERER_PLACEHOLDERS.map((placeholder) =>
-    canonicalJsonArtifact({
-      kind: "deferred-renderer-placeholder",
-      role: placeholder.role,
-      relativePath: `${DEFERRED_OUTPUTS_DIRECTORY}/${placeholder.filename}`,
-      value: placeholderValue({
-        role: placeholder.role,
-        owningTask: placeholder.owningTask,
-        conversationId,
+  const docxArtifacts: BaselineArtifact[] = [];
+  for (const output of DOCX_TRANSCRIPT_OUTPUTS) {
+    const bytes = await renderStructuralDocx({
+      conversation: normalized,
+      profile: output.profile,
+      title,
+    });
+    docxArtifacts.push(
+      docxTranscriptArtifact({
+        role: output.role,
+        relativePath: output.filename,
+        bytes,
       }),
-    }),
-  );
-  const placeholderByRole = new Map(
-    placeholders.map((artifact) => [artifact.role, artifact]),
+    );
+  }
+  const docxByRole = new Map(
+    docxArtifacts.map((artifact) => [artifact.role, artifact]),
   );
 
   const activePathMessageCount = tree.activePathNodeIds.filter(
@@ -807,30 +818,35 @@ export function buildRawNormalizedBaseline(
           serializerVersion: CANONICAL_MARKDOWN_VERSION,
         };
       }),
-      deferredRoles: DEFERRED_RENDERER_PLACEHOLDERS.map((placeholder) => {
-        const artifact = placeholderByRole.get(placeholder.role);
+      deferredRoles: [],
+      docxTranscripts: DOCX_TRANSCRIPT_OUTPUTS.map((output) => {
+        const artifact = docxByRole.get(output.role);
         if (artifact === undefined) {
           throw new RawNormalizedBaselineError(
             "INCOMPLETE_BRANCH_TREE",
-            "deferred renderer placeholder inventory is incomplete",
+            "DOCX transcript inventory is incomplete",
           );
         }
         return {
-          role: placeholder.role,
-          owningTask: placeholder.owningTask,
-          status: "deferred",
+          role: output.role,
+          profile: output.profile,
           path: artifact.relativePath,
           sha256: artifact.sha256,
           byteLength: artifact.bytes.byteLength,
-          mediaType: "application/json",
-          transcriptEmitted: false,
+          mediaType: DOCX_MEDIA_TYPE,
+          transcriptEmitted: true,
           htmlEmitted: false,
+          generator: "dolanmiu/docx",
+          generatorVersion: "9.8.1",
+          generatorLicense: "MIT",
+          structuralMethod: "direct-ooxml",
+          serializerVersion: STRUCTURAL_DOCX_VERSION,
         };
       }),
       rendererVersions: {
         baseline: "t031-1",
         markdown: CANONICAL_MARKDOWN_VERSION,
-        docx: null,
+        docx: STRUCTURAL_DOCX_VERSION,
       },
       verificationStatus: "not-independently-verified",
       independentVerifierOwner: "T038",
@@ -839,8 +855,8 @@ export function buildRawNormalizedBaseline(
 
   const standardMarkdown = markdownByRole.get("standard-markdown");
   const fullFidelityMarkdown = markdownByRole.get("full-fidelity-markdown");
-  const standardDocx = placeholderByRole.get("standard-docx");
-  const fullFidelityDocx = placeholderByRole.get("full-fidelity-docx");
+  const standardDocx = docxByRole.get("standard-docx");
+  const fullFidelityDocx = docxByRole.get("full-fidelity-docx");
   if (
     standardMarkdown === undefined ||
     fullFidelityMarkdown === undefined ||
@@ -864,7 +880,7 @@ export function buildRawNormalizedBaseline(
   ]);
 
   for (const artifact of artifacts) {
-    assertNoHtmlOrDocxPath(artifact.relativePath);
+    assertNoHtmlPath(artifact.relativePath);
     if (artifact.htmlEmitted !== false) {
       throw new RawNormalizedBaselineError(
         "HTML_ARTIFACT_FORBIDDEN",
@@ -881,13 +897,25 @@ export function buildRawNormalizedBaseline(
           "markdown transcripts must be text/markdown",
         );
       }
+    } else if (artifact.kind === "docx-transcript") {
+      if (
+        artifact.mediaType !== DOCX_MEDIA_TYPE ||
+        artifact.transcriptEmitted !== true ||
+        !artifact.relativePath.endsWith(".docx") ||
+        artifact.relativePath.includes("Deferred Outputs/")
+      ) {
+        throw new RawNormalizedBaselineError(
+          "HTML_ARTIFACT_FORBIDDEN",
+          "DOCX transcripts must be structural OOXML files",
+        );
+      }
     } else if (
       artifact.mediaType !== "application/json" ||
       artifact.transcriptEmitted !== false
     ) {
       throw new RawNormalizedBaselineError(
         "HTML_ARTIFACT_FORBIDDEN",
-        "non-markdown baseline artifacts must remain non-transcript JSON",
+        "non-transcript baseline artifacts must remain JSON",
       );
     }
   }
@@ -911,8 +939,8 @@ export function buildRawNormalizedBaseline(
     htmlArtifactEmitted: false,
     branchAnnexEmitted: false,
     markdownTranscriptsEmitted: true,
-    docxTranscriptsEmitted: false,
-    canonicalTranscriptsEmitted: false,
+    docxTranscriptsEmitted: true,
+    canonicalTranscriptsEmitted: true,
     verificationStatus: "not-independently-verified",
     independentVerifierOwner: "T038",
     normalized,

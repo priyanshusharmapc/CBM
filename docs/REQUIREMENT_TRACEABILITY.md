@@ -681,3 +681,38 @@ Not claimed by this task:
 
 Validation evidence: GitHub PR #61, implementation head `427646f63f78972c2e4b06fb394c33d4d61c12ac`, merged main `09515e352f89b7cba61a8a0b3e4ef7b1676114e9`. No failed CI runs were produced for this implementation head. PR-head CI run `37193653902`, verify job `111410897543`, passed strict typecheck, 48 test files, 306 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. The serializer is byte-deterministic. Code fences grow past contained backtick runs without changing code bytes. Tables, math source, links, and unresolved citations keep source semantics and do not invent destinations. Optional YAML frontmatter, TOC, and reference-citation presentation do not remove canonical source content and are not the archive files. Markdown roles are `Conversation.md` and `Conversation - Full Fidelity.md`. No DOCX renderer is included. DOCX roles remain JSON placeholders and are not `Conversation.docx` or the Full Fidelity DOCX transcript. No HTML artifact, no T039 independent Markdown verifier, and no T034 Prompt Index are included. T006 prepare/stage accepts the set and does not claim T038 verification. T033 and T038 are not implemented.
 
+
+### T033
+
+Implementation paths:
+
+- `src/render/structural-docx.ts`
+- `src/render/raw-normalized-baseline.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/structural-docx.test.ts`
+- `tests/unit/raw-normalized-baseline.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0033-structural-docx.md`
+
+Primary stable requirements:
+
+- REQ-OUT-004
+- REQ-OUT-014
+- REQ-OUT-015
+
+Dependencies:
+
+- T015 normalized content model
+- T031 raw/normalized output baseline
+
+Not claimed by this task:
+
+- REQ-OUT-007, REQ-OUT-009, REQ-OUT-018, REQ-OUT-019, REQ-OUT-020, REQ-OUT-021, REQ-OUT-022, and REQ-OUT-025 remain T034
+- REQ-OUT-023 and REQ-OUT-024 remain T035
+- REQ-VERIFY requirements for independent DOCX verification remain T040
+- REQ-ARCH-010 and REQ-VERIFY-001 through REQ-VERIFY-009 remain T038
+
+Validation evidence: local `npm run ci` on branch `impl/t033-structural-docx` before pull request open: typecheck passed, 49 test files, 309 tests passed, userscript/SQLite/local-processing builds passed, and scaffold/no-network verification passed. Remote GitHub Actions remains the merge gate. DOCX bytes come from dolanmiu/docx 9.8.1 (MIT) as direct structural OOXML and do not come from Markdown or HTML. Roles are `Conversation.docx` and `Conversation - Full Fidelity.docx`. No HTML artifact is emitted. No T040 verifier, no T034 Prompt Index, and no active-path selection are included. T006 prepare/stage accepts the set and does not claim T038 verification. T038 is not implemented.
+

@@ -55,4 +55,4 @@ Unit tests prove byte-stable output, dynamic fences, table/math/link preservatio
 
 ## Supersedes / superseded by
 
-Supersedes the Markdown placeholder decision in ADR-0031. Does not supersede the DOCX placeholder decision.
+Supersedes the Markdown placeholder decision in ADR-0031. The DOCX placeholder sentence in this ADR is superseded by ADR-0033.

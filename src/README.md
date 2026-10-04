@@ -28,7 +28,8 @@ Implemented module slices:
 - `domain/attachment-identity.ts` + `archive/attachment-store.ts`: T009 immutable provider/fallback attachment identity, revision reuse, hash-drift protection, and optional SHA-256 physical byte deduplication
 - `render/archive-packaging.ts` + `security/sha256.ts`: T010 optional streaming Zip64/split-volume package generation, manifest/hash evidence, and volume-set verification
 - `render/canonical-markdown.ts`: T032 project-owned deterministic CommonMark/GFM serializer for standard and full-fidelity Markdown
-- `render/raw-normalized-baseline.ts`: T031 raw/normalized baseline plus T032 markdown slot replacement and T033 DOCX placeholders
+- `render/structural-docx.ts`: T033 direct structural OOXML renderer using dolanmiu/docx 9.8.1
+- `render/raw-normalized-baseline.ts`: T031 raw/normalized baseline plus T032 Markdown and T033 DOCX slot replacement
 - `archive/path-planner.ts`: T004 pure identity-aware archive hierarchy, sanitization, attachment naming, descendant-budget planning, and pending-collision detection
 - `archive/collision-resolver.ts`: T005 pure true-collision classification, ten-second decision-window state, safe Version N allocation, and persistence-ready result summaries
 - `archive/conversation-transaction.ts`: T006 durable per-conversation PREPARED -> COMMITTED promotion/recovery state machine
@@ -217,11 +218,15 @@ T028 uses the existing T011 run row only for canonical summary/manifest relative
 
 ## T031 raw/normalized baseline boundary
 
-T031 turns an accepted raw conversation object, or its original UTF-8 bytes, into Raw JSON, T015 Normalized JSON, branch/tree evidence, and SHA-256 record metadata. It does not acquire provider data or emit HTML. T032 fills the Markdown roles at this same boundary. DOCX remains a deferred non-transcript placeholder. T038 still owns independent verification.
+T031 turns an accepted raw conversation object, or its original UTF-8 bytes, into Raw JSON, T015 Normalized JSON, branch/tree evidence, and SHA-256 record metadata. It does not acquire provider data or emit HTML. T032 fills the Markdown roles and T033 fills the DOCX roles at this same boundary. DOCX bytes are not produced from Markdown. T038 still owns independent verification. T040 is not started.
 
 ## T032 canonical markdown boundary
 
 T032 serializes the normalized message array into `Conversation.md` and `Conversation - Full Fidelity.md`. The serializer is project-owned. It does not call remark/unified, does not emit HTML, and does not render DOCX. Standard output keeps conversational blocks and records when auxiliary blocks were preserved only in Full Fidelity. Full Fidelity adds tool/execution/reasoning/unknown blocks and non-message objects. Optional YAML frontmatter, TOC, and reference-citation presentations are not the archive files. Active path, numbering, Prompt Index, and timestamp presentation remain T034.
+
+## T033 structural DOCX boundary
+
+T033 builds `Conversation.docx` and `Conversation - Full Fidelity.docx` from the normalized message array with dolanmiu/docx 9.8.1 (MIT). It does not call the Markdown serializer, does not emit HTML, and does not convert HTML into OOXML. Standard output keeps conversational blocks and records when auxiliary blocks were preserved only in Full Fidelity. Full Fidelity adds tool/execution/reasoning/unknown blocks and non-message objects. Headings, lists, tables, code, citations, metadata, attachment references, page setup, and visible fallbacks are structural OOXML. Image bytes are not embedded because the normalized model has no image bytes. Active path, numbering, Prompt Index, and timestamp presentation remain T034. Package inspection in tests is not the T040 verifier.
 
 ## T029 privacy-diagnostics boundary
 

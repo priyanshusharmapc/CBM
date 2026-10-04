@@ -1868,7 +1868,7 @@ describe("T002 self-describing Archive System", () => {
 });
 
 describe("T031 raw/normalized baseline contract", () => {
-  it("publishes no-HTML baseline rules and deferred non-transcript renderer slots", () => {
+  it("publishes no-HTML baseline rules and structural DOCX transcripts", () => {
     expect(ARCHIVE_CONTRACT.outputBaseline).toEqual({
       implementationTask: "T031",
       rawFilename: "Raw Conversation.json",
@@ -1888,15 +1888,24 @@ describe("T031 raw/normalized baseline contract", () => {
       deferredPlaceholderMediaType: "application/json",
       deferredPlaceholdersAreTranscripts: false,
       markdownTranscriptsEmitted: true,
-      docxTranscriptsEmitted: false,
-      canonicalTranscriptFilenamesEmitted: false,
+      docxTranscriptsEmitted: true,
+      canonicalTranscriptFilenamesEmitted: true,
       standardMarkdownFilename: "Conversation.md",
       fullFidelityMarkdownFilename:
         "Conversation - Full Fidelity.md",
       markdownMediaType: "text/markdown",
       markdownSerializer: "project-owned",
       markdownSerializerVersion: "t032-1",
-      deferredRoles: ["standard-docx", "full-fidelity-docx"],
+      standardDocxFilename: "Conversation.docx",
+      fullFidelityDocxFilename: "Conversation - Full Fidelity.docx",
+      docxMediaType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      docxGenerator: "dolanmiu/docx",
+      docxGeneratorVersion: "9.8.1",
+      docxLicense: "MIT",
+      docxMethod: "direct-structural-ooxml",
+      htmlToDocxUsed: false,
+      deferredRoles: [],
       markdownOwner: "T032",
       docxOwner: "T033",
       independentVerifierOwner: "T038",
@@ -1913,6 +1922,9 @@ describe("T031 raw/normalized baseline contract", () => {
     );
     expect(human?.content).toContain(
       "T032 replaces the Markdown slots with canonical Conversation.md and Conversation - Full Fidelity.md",
+    );
+    expect(human?.content).toContain(
+      "T033 replaces the DOCX slots with canonical Conversation.docx and Conversation - Full Fidelity.docx",
     );
     expect(human?.content).toContain(
       "No HTML artifact is emitted",

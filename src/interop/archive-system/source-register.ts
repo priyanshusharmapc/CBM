@@ -96,7 +96,7 @@ export const SOURCE_REGISTER_ENTRIES = [
     originalLocator: "https://github.com/dolanmiu/docx",
     bundledLocalPath: null,
     licenseAuthority: "Governed by pinned package and upstream repository license.",
-    productVersionRelation: "Planned direct OOXML generator",
+    productVersionRelation: "T033 direct structural OOXML generator, npm docx@9.8.1, MIT",
     disposition: "implementation-reference",
     pinRequiredBeforeReuse: false,
   },

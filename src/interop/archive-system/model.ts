@@ -617,17 +617,22 @@ export interface ArchiveContractMachineView {
     readonly deferredPlaceholderMediaType: "application/json";
     readonly deferredPlaceholdersAreTranscripts: false;
     readonly markdownTranscriptsEmitted: true;
-    readonly docxTranscriptsEmitted: false;
-    readonly canonicalTranscriptFilenamesEmitted: false;
+    readonly docxTranscriptsEmitted: true;
+    readonly canonicalTranscriptFilenamesEmitted: true;
     readonly standardMarkdownFilename: "Conversation.md";
     readonly fullFidelityMarkdownFilename: "Conversation - Full Fidelity.md";
     readonly markdownMediaType: "text/markdown";
     readonly markdownSerializer: "project-owned";
     readonly markdownSerializerVersion: "t032-1";
-    readonly deferredRoles: readonly [
-      "standard-docx",
-      "full-fidelity-docx",
-    ];
+    readonly standardDocxFilename: "Conversation.docx";
+    readonly fullFidelityDocxFilename: "Conversation - Full Fidelity.docx";
+    readonly docxMediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    readonly docxGenerator: "dolanmiu/docx";
+    readonly docxGeneratorVersion: "9.8.1";
+    readonly docxLicense: "MIT";
+    readonly docxMethod: "direct-structural-ooxml";
+    readonly htmlToDocxUsed: false;
+    readonly deferredRoles: readonly [];
     readonly markdownOwner: "T032";
     readonly docxOwner: "T033";
     readonly independentVerifierOwner: "T038";
