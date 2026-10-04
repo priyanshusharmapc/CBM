@@ -202,9 +202,15 @@ describe("T033 structural DOCX renderer", () => {
     expect(document).toContain("w:pgMar");
     expect(document).toContain("w:keepNext");
     expect(files.has("word/footer1.xml")).toBe(true);
-    expect(document).not.toContain("Prompt Index");
-    expect(document).not.toContain("Message Number");
-    expect(document).not.toContain("Exchange Number");
+    expect(document).toContain("Prompt Index");
+    expect(document).toContain("Message Number: 1");
+    expect(document).toContain("Exchange Number: 1");
+    expect(document).toContain("Created: unknown");
+    expect(document).toContain("Updated: unknown");
+    expect(document).toContain("Active path: not designated.");
+    expect(document).toContain("w:bookmarkStart");
+    expect(document).toContain('w:anchor="message1"');
+    expect(document).not.toContain("1970-");
   });
 
   it("keeps auxiliary and non-message content in Full Fidelity only", async () => {

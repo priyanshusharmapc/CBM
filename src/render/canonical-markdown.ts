@@ -9,11 +9,20 @@ import type {
   NormalizedConversation,
   NormalizedDeepResearchBlock,
   NormalizedJsonValue,
-  NormalizedMessage,
   NormalizedMessageRole,
   NormalizedNonMessageObject,
   NormalizedRole,
 } from "../domain/normalized-content.js";
+import {
+  HUMAN_READABLE_PATH_VERSION,
+  activePathStatement,
+  omissionStatement,
+  projectHumanReadablePath,
+  timestampStatement,
+  type HumanReadableMessage,
+  type HumanReadableProjection,
+  type PromptIndexEntry,
+} from "./human-readable-path.js";
 
 export const CANONICAL_MARKDOWN_VERSION = "t032-1" as const;
 export const STANDARD_MARKDOWN_FILENAME = "Conversation.md" as const;
@@ -99,10 +108,12 @@ export function renderCanonicalMarkdown(
   const citationPresentation =
     input.citationPresentation ?? "inline";
   const citations: CitationDefinition[] = [];
+  const projection = projectHumanReadablePath(input.conversation);
   const sections = [
     renderTitle(input),
-    renderMetadata(input),
-    renderTranscript(input, citationPresentation, citations),
+    renderMetadata(input, projection),
+    renderPromptIndex(projection),
+    renderTranscript(input, projection, citationPresentation, citations),
   ];
   if (
     input.profile === "full-fidelity" &&
@@ -160,7 +171,10 @@ function renderTitle(input: CanonicalMarkdownInput): string {
   return `# ${escapeProseLine(heading)}`;
 }
 
-function renderMetadata(input: CanonicalMarkdownInput): string {
+function renderMetadata(
+  input: CanonicalMarkdownInput,
+  projection: HumanReadableProjection,
+): string {
   const title =
     input.title === null
       ? "unavailable"
@@ -172,15 +186,63 @@ function renderMetadata(input: CanonicalMarkdownInput): string {
     `- Conversation ID: ${codeSpan(input.conversation.conversationId)}`,
     `- Markdown profile: ${input.profile}`,
     `- Serializer: project-owned canonical markdown ${CANONICAL_MARKDOWN_VERSION}`,
+    `- Human-readable path: ${HUMAN_READABLE_PATH_VERSION}`,
+    `- ${activePathStatement(projection)}`,
+    `- ${omissionStatement(projection)}`,
+    `- ${timestampStatement("Created", projection.conversationCreated)}`,
+    `- ${timestampStatement("Updated", projection.conversationUpdated)}`,
   ].join("\n");
+}
+
+function renderPromptIndex(
+  projection: HumanReadableProjection,
+): string {
+  const lines = [
+    "## Prompt Index",
+    "",
+    activePathStatement(projection),
+    "",
+    omissionStatement(projection),
+    "",
+  ];
+  if (projection.prompts.length === 0) {
+    lines.push("No canonical-path user prompts are present.");
+    return lines.join("\n");
+  }
+  for (const prompt of projection.prompts) {
+    lines.push(`### Prompt for message ${String(prompt.messageNumber)}`);
+    lines.push("");
+    lines.push(`- Message Number: ${String(prompt.messageNumber)}`);
+    lines.push(`- Exchange Number: ${String(prompt.exchangeNumber)}`);
+    lines.push(
+      `- [Jump to message ${String(prompt.messageNumber)}](#${prompt.markdownAnchor})`,
+    );
+    lines.push("");
+    lines.push(renderVerbatimPrompt(prompt));
+    lines.push("");
+  }
+  return lines.join("\n").replace(/\n+$/, "");
+}
+
+function renderVerbatimPrompt(prompt: PromptIndexEntry): string {
+  if (prompt.textBlocks.length === 0) {
+    return "Prompt text: absent";
+  }
+  return prompt.textBlocks
+    .map((block, index) => {
+      const label = `Verbatim text block ${String(index + 1)} of ${String(prompt.textBlocks.length)}:`;
+      return `${label}\n\n${fenced(block.text, "")}`;
+    })
+    .join("\n\n");
 }
 
 function renderTranscript(
   input: CanonicalMarkdownInput,
+  projection: HumanReadableProjection,
   citationPresentation: CitationPresentation,
   citations: CitationDefinition[],
 ): string {
-  const messages = input.conversation.messages.map((message) =>
+  const messages = projection.messages.map((message) =>
     renderMessage(
       message,
       input.profile,
@@ -192,12 +254,23 @@ function renderTranscript(
 }
 
 function renderMessage(
-  message: NormalizedMessage,
+  entry: HumanReadableMessage,
   profile: CanonicalMarkdownProfile,
   citationPresentation: CitationPresentation,
   citations: CitationDefinition[],
 ): string {
-  const parts = [roleHeading(message.role)];
+  const message = entry.message;
+  const parts = [
+    `### Message ${String(entry.messageNumber)}`,
+    [
+      `- Message Number: ${String(entry.messageNumber)}`,
+      `- Exchange Number: ${String(entry.exchangeNumber)}`,
+      `- Role: ${roleLabel(message.role)}`,
+      `- Message ID: ${codeSpan(message.messageId)}`,
+      `- ${timestampStatement("Created", entry.created)}`,
+      `- ${timestampStatement("Updated", entry.updated)}`,
+    ].join("\n"),
+  ];
   let omittedAuxiliary = 0;
   for (const block of message.content) {
     if (!includeInProfile(block, profile)) {
@@ -230,12 +303,12 @@ function includeInProfile(
   return STANDARD_BLOCK_KINDS.has(block.kind);
 }
 
-function roleHeading(role: NormalizedRole): string {
+function roleLabel(role: NormalizedRole): string {
   const label = ROLE_LABELS[role.role];
   if (role.sourceRole === role.role) {
-    return `### ${label}`;
+    return label;
   }
-  return `### ${label} (${escapeProseLine(role.sourceRole)})`;
+  return `${label} (${escapeProseLine(role.sourceRole)})`;
 }
 
 function renderBlock(

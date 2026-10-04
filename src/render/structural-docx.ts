@@ -1,11 +1,14 @@
 import {
   AlignmentType,
+  BookmarkEnd,
+  BookmarkStart,
   BorderStyle,
   Document,
   ExternalHyperlink,
   Footer,
   Header,
   HeadingLevel,
+  InternalHyperlink,
   LevelFormat,
   Packer,
   PageBreak,
@@ -17,6 +20,7 @@ import {
   TextRun,
   WidthType,
   type INumberingOptions,
+  type ParagraphChild,
 } from "docx";
 
 import type {
@@ -27,12 +31,21 @@ import type {
   NormalizedConversation,
   NormalizedDeepResearchBlock,
   NormalizedJsonValue,
-  NormalizedMessage,
   NormalizedMessageRole,
   NormalizedNonMessageObject,
   NormalizedRole,
 } from "../domain/normalized-content.js";
 import { serializeCanonicalJson } from "../ingest/canonical-candidate.js";
+import {
+  HUMAN_READABLE_PATH_VERSION,
+  activePathStatement,
+  omissionStatement,
+  projectHumanReadablePath,
+  timestampStatement,
+  type HumanReadableMessage,
+  type HumanReadableProjection,
+  type PromptIndexEntry,
+} from "./human-readable-path.js";
 
 export const STRUCTURAL_DOCX_VERSION = "t033-1" as const;
 export const STRUCTURAL_DOCX_LIBRARY = "dolanmiu/docx" as const;
@@ -133,11 +146,25 @@ export async function renderStructuralDocx(
       bodyParagraph(`Conversation ID: ${input.conversation.conversationId}`),
     );
     children.push(bodyParagraph(`DOCX profile: ${input.profile}`));
+    const projection = projectHumanReadablePath(input.conversation);
+    children.push(bodyParagraph(activePathStatement(projection)));
+    children.push(bodyParagraph(omissionStatement(projection)));
     children.push(
       bodyParagraph(
-        `Generator: ${STRUCTURAL_DOCX_LIBRARY} ${STRUCTURAL_DOCX_LIBRARY_VERSION} (${STRUCTURAL_DOCX_LICENSE}), direct structural OOXML ${STRUCTURAL_DOCX_VERSION}. HTML is not emitted and HTML is not converted into this document.`,
+        timestampStatement("Created", projection.conversationCreated),
       ),
     );
+    children.push(
+      bodyParagraph(
+        timestampStatement("Updated", projection.conversationUpdated),
+      ),
+    );
+    children.push(
+      bodyParagraph(
+        `Generator: ${STRUCTURAL_DOCX_LIBRARY} ${STRUCTURAL_DOCX_LIBRARY_VERSION} (${STRUCTURAL_DOCX_LICENSE}), direct structural OOXML ${STRUCTURAL_DOCX_VERSION}. Human-readable path ${HUMAN_READABLE_PATH_VERSION}. HTML is not emitted and HTML is not converted into this document.`,
+      ),
+    );
+    renderPromptIndex(projection, children);
     children.push(new Paragraph({ children: [new PageBreak()] }));
     children.push(
       styledParagraph("Transcript", {
@@ -145,14 +172,14 @@ export async function renderStructuralDocx(
         keepNext: true,
       }),
     );
-    if (input.conversation.messages.length === 0) {
+    if (projection.messages.length === 0) {
       children.push(
         bodyParagraph(
-          "No messages are present in the normalized conversation.",
+          "No messages are present on the rendered path.",
         ),
       );
     }
-    for (const message of input.conversation.messages) {
+    for (const message of projection.messages) {
       renderMessage(message, input.profile, numbering, children);
     }
     if (
@@ -232,19 +259,131 @@ export async function renderStructuralDocx(
   });
 }
 
+function renderPromptIndex(
+  projection: HumanReadableProjection,
+  children: Block[],
+): void {
+  children.push(
+    styledParagraph("Prompt Index", {
+      heading: HeadingLevel.HEADING_2,
+      keepNext: true,
+    }),
+  );
+  children.push(bodyParagraph(activePathStatement(projection)));
+  children.push(bodyParagraph(omissionStatement(projection)));
+  if (projection.prompts.length === 0) {
+    children.push(
+      bodyParagraph("No canonical-path user prompts are present."),
+    );
+    return;
+  }
+  for (const prompt of projection.prompts) {
+    children.push(
+      styledParagraph(
+        `Prompt for message ${String(prompt.messageNumber)}`,
+        {
+          heading: HeadingLevel.HEADING_3,
+          keepNext: true,
+        },
+      ),
+    );
+    children.push(
+      bodyParagraph(`Message Number: ${String(prompt.messageNumber)}`),
+    );
+    children.push(
+      bodyParagraph(`Exchange Number: ${String(prompt.exchangeNumber)}`),
+    );
+    children.push(
+      new Paragraph({
+        spacing: { after: 80 },
+        children: [
+          new InternalHyperlink({
+            anchor: prompt.docxBookmark,
+            children: [
+              new TextRun({
+                text: `Jump to message ${String(prompt.messageNumber)}`,
+                style: "Hyperlink",
+                font: "Calibri",
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    renderVerbatimPrompt(prompt, children);
+  }
+}
+
+function renderVerbatimPrompt(
+  prompt: PromptIndexEntry,
+  children: Block[],
+): void {
+  if (prompt.textBlocks.length === 0) {
+    children.push(bodyParagraph("Prompt text: absent"));
+    return;
+  }
+  prompt.textBlocks.forEach((block, index) => {
+    children.push(
+      noteParagraph(
+        `Verbatim text block ${String(index + 1)} of ${String(prompt.textBlocks.length)}`,
+      ),
+    );
+    const lines = block.text.split("\n");
+    if (lines.length === 0) {
+      children.push(bodyParagraph(""));
+      return;
+    }
+    for (const line of lines) {
+      children.push(
+        new Paragraph({
+          spacing: { after: 40 },
+          children: [
+            new TextRun({
+              text: xmlSafe(line),
+              font: "Consolas",
+              size: 20,
+            }),
+          ],
+        }),
+      );
+    }
+  });
+}
+
 function renderMessage(
-  message: NormalizedMessage,
+  entry: HumanReadableMessage,
   profile: StructuralDocxProfile,
   numbering: NumberingState,
   children: Block[],
 ): void {
+  const message = entry.message;
   children.push(
-    styledParagraph(roleLabel(message.role), {
+    new Paragraph({
       heading: HeadingLevel.HEADING_3,
       keepNext: true,
-      color: ROLE_COLORS[message.role.role],
+      keepLines: true,
+      spacing: { before: 200, after: 80 },
+      children: [
+        new BookmarkStart(entry.docxBookmark, entry.messageNumber),
+        new TextRun({
+          text: xmlSafe(`Message ${String(entry.messageNumber)}`),
+          font: "Calibri",
+          color: ROLE_COLORS[message.role.role],
+        }),
+        new BookmarkEnd(entry.messageNumber),
+      ] as unknown as readonly ParagraphChild[],
     }),
   );
+  children.push(
+    bodyParagraph(`Message Number: ${String(entry.messageNumber)}`),
+  );
+  children.push(
+    bodyParagraph(`Exchange Number: ${String(entry.exchangeNumber)}`),
+  );
+  children.push(bodyParagraph(`Role: ${roleLabel(message.role)}`));
+  children.push(bodyParagraph(`Message ID: ${message.messageId}`));
+  children.push(bodyParagraph(timestampStatement("Created", entry.created)));
+  children.push(bodyParagraph(timestampStatement("Updated", entry.updated)));
   let omittedAuxiliary = 0;
   let rendered = 0;
   for (const block of message.content) {

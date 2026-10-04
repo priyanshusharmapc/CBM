@@ -119,7 +119,7 @@ T031 writes `Raw Conversation.json`, `Normalized Conversation.json`, and `_recor
 
 Raw JSON remains the highest stored conversation evidence and keeps the provider mapping/tree. Normalized JSON is the deterministic T015 projection plus complete branch/tree evidence in `sourceExtras.branchTree`. No branch annex is required.
 
-The baseline emits no HTML file. T032 writes `Conversation.md` and `Conversation - Full Fidelity.md` with the project-owned serializer. T033 writes `Conversation.docx` and `Conversation - Full Fidelity.docx` with dolanmiu/docx 9.8.1 as direct structural OOXML and does not convert HTML. Neither profile adds a Prompt Index, message numbers, or fabricated timestamps; those stay with T034. T040 does not verify these bytes.
+The baseline emits no HTML file. T032 writes `Conversation.md` and `Conversation - Full Fidelity.md` with the project-owned serializer. T033 writes `Conversation.docx` and `Conversation - Full Fidelity.docx` with dolanmiu/docx 9.8.1 as direct structural OOXML and does not convert HTML. T034 applies one shared active-path projection to both: provider path when branch evidence is usable, sequential message and exchange numbers, a full verbatim Prompt Index, and source timestamps only when present. Absent timestamps stay unknown. T035 is not included. T040 does not verify these bytes.
 
 SHA-256 covers the accepted baseline artifacts. Independent verification remains a separate later step.
 

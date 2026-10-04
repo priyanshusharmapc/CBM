@@ -113,16 +113,19 @@ function normalizedFor(conversationId: string) {
         messageId: "m-a",
         sourceRole: "user",
         content: [{ type: "text", text: "root" }],
+        sourceExtras: { sourceNodeId: "a" },
       },
       {
         messageId: "m-b",
         sourceRole: "assistant",
         content: [{ type: "text", text: "main" }],
+        sourceExtras: { sourceNodeId: "b" },
       },
       {
         messageId: "m-c",
         sourceRole: "user",
         content: [{ type: "text", text: "leaf <html> mention" }],
+        sourceExtras: { sourceNodeId: "c" },
       },
       {
         messageId: "m-file",
@@ -331,11 +334,20 @@ describe("T031 raw/normalized output baseline", () => {
     expect(artifact(first, "standard-markdown").mediaType).toBe(
       "text/markdown",
     );
-    expect(standard).toContain("root");
-    expect(standard).toContain("main");
-    expect(standard).toContain("leaf \\<html\\> mention");
-    expect(standard).toContain("notes.txt");
-    expect(standard).not.toMatch(/(^|[^\\])<html>/);
+    const transcript = standard.slice(standard.indexOf("## Transcript"));
+    const promptIndex = standard.slice(0, standard.indexOf("## Transcript"));
+    expect(transcript).toContain("root");
+    expect(transcript).toContain("main");
+    expect(transcript).toContain("leaf \\<html\\> mention");
+    expect(promptIndex).toContain("leaf <html> mention");
+    expect(promptIndex).toContain("## Prompt Index");
+    expect(promptIndex).toContain("provider-designated current node c");
+    expect(promptIndex).toContain("m-file");
+    expect(transcript).not.toContain("notes.txt");
+    expect(transcript).not.toContain("side branch");
+    expect(standard).toContain("Created: unknown");
+    expect(standard).not.toContain("1970-");
+    expect(transcript).not.toMatch(/(^|[^\\])<html>/);
     expect(fullFidelity).toContain("Markdown profile: full-fidelity");
     expect(standard).toContain("Markdown profile: standard");
     expect(first.markdownTranscriptsEmitted).toBe(true);

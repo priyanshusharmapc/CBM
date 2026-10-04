@@ -114,8 +114,10 @@ describe("T032 canonical markdown serializer", () => {
     expect(first).toContain("Price $5");
     expect(first).toContain("| ---: | :--- |");
     expect(first).toContain("| a\\\\\\|b | 1 |");
-    expect(first).not.toContain("\n# not a heading");
-    expect(first).toContain("\\# not a heading");
+    const transcript = first.slice(first.indexOf("## Transcript"));
+    expect(transcript).not.toContain("\n# not a heading");
+    expect(transcript).toContain("\\# not a heading");
+    expect(first.slice(0, first.indexOf("## Transcript"))).toContain("\n# not a heading");
     expect(first).toContain("1\\. not a list");
     expect(first).toContain("print('hi')");
     expect(first).toContain("````\nstill code");
@@ -129,9 +131,14 @@ describe("T032 canonical markdown serializer", () => {
     );
     expect(first).not.toContain("## Contents");
     expect(first.startsWith("---\n")).toBe(false);
-    expect(first).not.toContain("## Prompt Index");
-    expect(first).not.toContain("Message Number");
-    expect(first).not.toContain("Exchange Number");
+    expect(first).toContain("## Prompt Index");
+    expect(first).toContain("Message Number: 1");
+    expect(first).toContain("Exchange Number: 1");
+    expect(first).toContain("Created: unknown");
+    expect(first).toContain("Updated: unknown");
+    expect(first).toContain("Active path: not designated.");
+    expect(first).toContain("Price $5 and math $x^2$ plus $$E=mc^2$$");
+    expect(first).not.toContain("1970-");
   });
 
   it("puts auxiliary events only in the full-fidelity transcript", () => {

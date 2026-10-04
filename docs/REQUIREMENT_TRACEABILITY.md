@@ -716,3 +716,43 @@ Not claimed by this task:
 
 Validation evidence: GitHub PR #63, implementation head `f61efa28b9ed1a64f922408dc713895711300aaf`, merged main `c7f58120d07ba6ce2a7baaed10ac257df1b20859`. No failed CI runs were produced for this implementation head. PR-head CI run `37194410312`, verify job `111413166319`, passed strict typecheck, 49 test files, 309 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. DOCX bytes come from direct structural OOXML via docx@9.8.1 (dolanmiu/docx, MIT) and do not come from Markdown or HTML. Roles are `Conversation.docx` and `Conversation - Full Fidelity.docx`. No HTML artifact is emitted. No T040 verifier, no T034 Prompt Index, and no active-path selection are included. T006 prepare/stage accepts the set and does not claim T038 verification. T034, T038, and T040 are not implemented.
 
+
+### T034
+
+Implementation paths:
+
+- `src/render/human-readable-path.ts`
+- `src/render/canonical-markdown.ts`
+- `src/render/structural-docx.ts`
+- `tests/unit/human-readable-path.test.ts`
+- `tests/unit/canonical-markdown.test.ts`
+- `tests/unit/structural-docx.test.ts`
+- `tests/unit/raw-normalized-baseline.test.ts`
+- `docs/adr/0034-human-readable-path.md`
+
+Primary stable requirements:
+
+- REQ-OUT-007
+- REQ-OUT-009
+- REQ-OUT-018
+- REQ-OUT-019
+- REQ-OUT-020
+- REQ-OUT-021
+- REQ-OUT-022
+- REQ-OUT-025
+
+Dependencies:
+
+- T032 canonical Markdown renderer
+- T033 structural DOCX renderer
+
+Not claimed by this task:
+
+- REQ-OUT-023 and REQ-OUT-024 remain T035
+- REQ-OUT-012 and REQ-VERIFY-010 remain T039
+- REQ-VERIFY-011 and REQ-VERIFY-014 remain T040
+- REQ-ARCH-010 and REQ-VERIFY-001 through REQ-VERIFY-009 remain T038
+
+Validation evidence: local `npm run ci` passed strict typecheck, 50 test files, 312 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Both renderers use one active-path projection. Provider path selection, sequential message and exchange numbers, a full verbatim Prompt Index, and source timestamps are present. Absent timestamps stay unknown. Off-path text stays in Normalized JSON. No T035 Deep Research event serialization, no T038 verifier, and no new dependency are included.
+
+
