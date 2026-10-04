@@ -123,6 +123,9 @@ The baseline emits no HTML file. T032 writes `Conversation.md` and `Conversation
 
 SHA-256 covers the accepted baseline artifacts. Independent verification remains a separate later step.
 
+T036 adds optional derived outputs only. The Redacted Share Copy is T029 redaction of the accepted Markdown artifacts, with a heuristic-incomplete report. The Offline Reader is a read-only static view that uses the T034 path for navigation and the T011 canonical conversation and project identities for grouping. Neither output is archive authority, neither is a current conversation file, and neither upgrades canonical completeness. Canonical transcripts still do not include an HTML artifact. Reader HTML lives only under the derived reader package.
+
+
 ## Output verification
 
 Generation and verification are independent.

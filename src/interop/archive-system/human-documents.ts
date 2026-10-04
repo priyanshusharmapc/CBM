@@ -185,6 +185,9 @@ Share-copy redaction is derived output only. A redacted share copy records sourc
 
 T029 does not create a second privacy authority in SQLite, does not rewrite canonical Raw or derived archive artifacts, and does not enable live provider acquisition.
 
+T036 generates the optional Redacted Share Copy from accepted Markdown artifacts through the T029 redactor. The copy is derived and non-canonical. Its report states that redaction is heuristic and incomplete and may miss private information. It does not replace Raw, Normalized, Markdown, or DOCX and does not upgrade canonical completeness. The optional Offline Archive Reader is a separate read-only static view over accepted artifacts and canonical conversation and project identities. It bundles DOMPurify and KaTeX locally, does not require a CDN, and cannot back up, sync, resolve collisions, or edit SQLite. Its search cache is disposable. Deleting that cache does not delete canonical archive objects. Reader HTML is not a canonical transcript and does not change the rule that no canonical HTML artifact is emitted. No PDF file is emitted. Live acquisition stays disabled.
+
+
 ## Settings integrity and runtime binding
 
 T027 defines one versioned settings authority for every setting exposed to the operator. Every exposed setting has a typed schema, default, constraints, visible control/current-value descriptor, persistence rule, reload restoration rule, actual runtime consumer, migration behavior, and reset-to-default behavior.

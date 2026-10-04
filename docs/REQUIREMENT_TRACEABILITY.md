@@ -787,3 +787,34 @@ Not claimed by this task:
 
 Validation evidence: GitHub PR #67, implementation head `814416538825b7d9c307c2cc9db79234a041cd61`, merged main `b2065580a0019190704ad14e9a3c74085cfa02d3`. No failed CI runs were produced for this implementation head. PR-head CI run `37195760283`, verify job `111417160083`, passed strict typecheck, 51 test files, 318 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Both renderers use one shared event projection. Deep Research headings, tables, code, citations, and sources are in standard and full fidelity. Full fidelity adds activity regions and tool, execution, reasoning, unknown, and non-message events in source order. Standard output keeps the T032 auxiliary suppression. No HTML, no fabricated timestamps, no private chain-of-thought, no new dependency, and no T036, T037, T038, or T030 work are included. T036, T038, and T030 are not complete.
 
+
+### T036
+
+Implementation paths:
+
+- `src/render/redacted-share-copy.ts`
+- `src/render/offline-reader.ts`
+- `tests/unit/redacted-share-reader.test.ts`
+- `docs/adr/0036-redacted-share-reader.md`
+
+Primary stable requirements:
+
+- REQ-OUT-016
+- REQ-OUT-017
+
+Dependencies:
+
+- T029 privacy redaction
+- T034 shared human-readable path
+- T011 canonical conversation and project identities
+
+Not claimed by this task:
+
+- REQ-OUT-026 and REQ-TEST-021 remain T037
+- REQ-ARCH-010 and REQ-VERIFY-001 through REQ-VERIFY-009 remain T038
+- REQ-VERIFY-012 and REQ-VERIFY-013 remain T041
+- REQ-UI-008 and REQ-UI-009 remain T045
+- REQ-COMP requirements for the completion evaluator remain T030
+
+Validation evidence: local `npm run ci` passed strict typecheck, 52 test files, 321 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. The share copy is T029 redaction of accepted Markdown, reports heuristic incomplete redaction, and does not replace canonical files or upgrade completeness. The reader is read-only, bundles DOMPurify and KaTeX locally, and its search cache can be deleted without deleting canonical archive objects. No PDF file, no new dependency, no live acquisition, and no T037, T038, T041, T045, or T030 work are included.
+

@@ -26,6 +26,8 @@ Assume:
 ### Content
 - sanitize source-derived HTML;
 - no remote scripts/fonts required by Offline Reader;
+- Offline Reader HTML is sanitized with bundled DOMPurify and is not archive authority;
+- Redacted Share Copy redaction is heuristic and does not authorize sharing;
 - do not execute archive content;
 - preserve unknown content without guessing semantics.
 

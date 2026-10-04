@@ -29,6 +29,8 @@ Implemented module slices:
 - `render/archive-packaging.ts` + `security/sha256.ts`: T010 optional streaming Zip64/split-volume package generation, manifest/hash evidence, and volume-set verification
 - `render/human-readable-path.ts`: T034 shared active path, message/exchange numbers, Prompt Index entries, and timestamp projection
 - `render/fidelity-events.ts`: T035 shared Deep Research report segments, activity regions, and standard versus full-fidelity block inclusion
+- `render/redacted-share-copy.ts`: T036 derived redacted share copy of accepted Markdown through T029, with a heuristic-incomplete report
+- `render/offline-reader.ts`: T036 read-only offline reader over accepted artifacts, local DOMPurify and KaTeX, and a disposable search cache
 - `render/canonical-markdown.ts`: T032 project-owned deterministic CommonMark/GFM serializer for standard and full-fidelity Markdown
 - `render/structural-docx.ts`: T033 direct structural OOXML renderer using dolanmiu/docx 9.8.1
 - `render/raw-normalized-baseline.ts`: T031 raw/normalized baseline plus T032 Markdown and T033 DOCX slot replacement
@@ -237,3 +239,12 @@ T029 makes privacy scrubbing mandatory on the canonical forensic persistence pat
 The default Compatibility/Troubleshooting Bundle is content-free: it exposes versions, contract/schema IDs, coarse browser/userscript-manager data, boolean capabilities, sanitized endpoint shapes, status/error/pagination/verification/logger metrics, safe aggregate counts and keyed pseudonyms. Raw identifiers, bodies, titles, filenames, profile email, credential values, raw private response bodies, full paths and full user-agent strings are not included. Arbitrary diagnostic payloads use the strict sanitizer before inclusion. Pseudonym keys stay local and are never serialized.
 
 Share-copy redaction is derived and review-required. It returns source/derived hashes and redaction findings with automatic sharing and canonical mutation explicitly disabled. T029 never rewrites canonical Raw/Normalized/rendered/assets/revision/index state and does not authorize disclosure merely because redaction ran.
+
+## T036 redacted share copy and offline reader
+
+T036 generates two optional derived outputs. It does not add a dependency. DOMPurify 3.4.16 and KaTeX 0.19.0 were already selected by the Plan and pinned.
+
+The share copy takes the accepted `Conversation.md` and `Conversation - Full Fidelity.md` strings. It does not render a second transcript from Raw JSON. T029 `createDerivedShareCopy` supplies credential and email redaction. The derived files add an explicit warning that redaction is heuristic and incomplete. The manifest records source and derived hashes, finding counts, review required, and the prohibitions on automatic sharing, canonical mutation, and completeness upgrades.
+
+The offline reader is one archive-level static package under `Derived/Offline Reader`. It embeds the accepted Markdown, uses the T034 projection for prompt jumps and the active path, and groups conversations by T011 canonical project identity. General is the null project id. Display HTML is sanitized on the page with bundled DOMPurify before insertion. Math uses bundled KaTeX and local woff2 fonts. The page content security policy sets `connect-src 'none'`. The reader script does not call fetch, XMLHttpRequest, or WebSocket, and it cannot back up, sync, resolve collisions, or edit SQLite. The search cache file is rebuilt from reader data and can be deleted without removing canonical files or reader data. No PDF file is emitted. Print is the local print stylesheet. Output verification of these optional artifacts remains T041. The product UI remains T045.
+

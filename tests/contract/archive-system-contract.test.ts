@@ -1725,6 +1725,12 @@ describe("T002 self-describing Archive System", () => {
     expect(human?.content).toContain(
       "Redaction does not substitute for user review",
     );
+    expect(human?.content).toContain(
+      "T036 generates the optional Redacted Share Copy from accepted Markdown",
+    );
+    expect(human?.content).toContain(
+      "Deleting that cache does not delete canonical archive objects",
+    );
 
     const parsed = JSON.parse(machine?.content ?? "{}") as {
       privacyDiagnostics?: typeof ARCHIVE_CONTRACT.privacyDiagnostics;
