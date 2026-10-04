@@ -121,6 +121,24 @@ T022 manual Resume authorization remains an independent user-intent prerequisite
 
 The current live automated/programmatic acquisition compliance gate remains disabled. T023 is qualified only with synthetic remote permissions and does not create a live-provider permission by itself.
 
+## Request pacing, jitter, adaptive slowdown, and phase timeouts
+
+T024 extends the T023 central scheduler. Timing cannot be bypassed by calling a separate wrapper.
+
+The Plan default ordinary provider start-to-start spacing is 2000 ms plus a uniformly selected integer jitter in the inclusive range 0 through 1000 ms. The first admitted request does not wait for an artificial predecessor. Every later request uses the most recent provider start time, the configured minimum spacing, one injected RNG sample, and any bounded adaptive-slowdown increment.
+
+Tests inject the clock, timer port, and RNG so the exact start schedule is reproducible. Production uses the same policy with the system clock/timers and a normal RNG.
+
+Adaptive slowdown is conservative and separate from Retry-After/global cooldown. A failed request, a timed-out request, or a successful request consuming at least 80 percent of its phase timeout increments one slowdown level, capped at four. Each level adds one configured minimum-spacing unit. A fast success decays one level. Manual cancellation does not increase slowdown. T024 does not interpret HTTP 429, Retry-After, or retry budgets; those remain deferred to the T025/T026 retry/cooldown boundary.
+
+Request phases are finite and settings-bound. Inventory and generic provider reads use the inventory timeout, conversation detail/page reads use the conversation timeout, and attachment/Project Source file reads use the file timeout. Plan defaults are 90 seconds, 180 seconds, and 300 seconds respectively. T027 is the only settings authority for these values and for spacing/jitter.
+
+Timeout is terminal to the caller immediately: the request result rejects with explicit timeout state and the AbortSignal is triggered. If the underlying provider executor ignores cancellation, T023 safety still wins: the sole physical provider slot remains occupied until that executor actually settles. A queued request therefore cannot overlap a timed-out but still physically running provider operation.
+
+Scheduler snapshots and events expose pacing waits, selected jitter, adaptive slowdown, phase timeout, timeout requests, caller terminal state, and physical running occupancy. This permits deterministic proof that configured bounds are respected and every caller-facing request has a finite lifecycle.
+
+The current live automated/programmatic acquisition compliance gate remains disabled. T024 qualification uses only synthetic scheduler permissions and fake clocks.
+
 ## Settings integrity and runtime binding
 
 T027 defines one versioned settings authority for every setting exposed to the operator. Every exposed setting has a typed schema, default, constraints, visible control/current-value descriptor, persistence rule, reload restoration rule, actual runtime consumer, migration behavior, and reset-to-default behavior.

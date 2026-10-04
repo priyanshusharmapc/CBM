@@ -503,3 +503,25 @@ Primary stable requirements:
 - REQ-TEST-007
 
 Validation evidence: GitHub PR #47, merged main `5a0ac50573bcd06526db67b0e1d0451a96e15256`. Failed CI runs `37166142149` / verify job `111329307431`, `37166184117` / verify job `111329427605`, and `37166224783` / verify job `111329549799` were preserved and repaired. Final PR-head CI run `37166265674`, verify job `111329671787`, passed strict typecheck, 39 test files, 249 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Every exposed setting has one typed schema definition, visible effective control/current value, persistence, reload restoration, runtime consumer/effect, migration, reset and deterministic test; every mutable setting passes control change -> persistence -> reload -> restored value -> runtime consumer -> reset; fixed invariants reject contradictory overrides; legacy/dead keys migrate safely; corrupt/future settings recover defaults without becoming authority.
+
+### T024
+
+Implementation paths:
+
+- `src/scheduler/request-timing.ts`
+- `src/scheduler/request-scheduler.ts`
+- `src/settings/settings-runtime.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/request-timing.test.ts`
+- `tests/unit/request-scheduler.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0027-request-timing-policy.md`
+
+Primary stable requirements:
+
+- REQ-API-003
+- REQ-API-005
+
+Validation target: injected RNG reproduces exact 0..configured jitter; observed start-to-start gaps obey configured minimum+jitter+adaptive slowdown; T027 settings produce the active timing policy; every remote request kind maps to a finite inventory/conversation/file timeout; timeout terminalizes the caller and aborts the signal while physical provider occupancy remains until executor settlement; adaptive slowdown is bounded and does not absorb Retry-After/cooldown/retry-budget behavior. PR/CI identifiers are recorded after the final head is green.

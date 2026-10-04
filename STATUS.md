@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T023 plus T027/T056/T057 complete; T024 next** |
+| Implement | **In progress, T001 through T023 plus T027/T056/T057 complete; T024 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T027 merged checkpoint to Google Drive, then begin T024 request spacing, jitter, and phase-aware timeout/cancellation policy. Keep T026 cooldown/429 policy deferred to its owning task; live automated/programmatic acquisition remains disabled unless its separate compliance gate is satisfied.
+Validate T024 scheduler-native pacing, deterministic jitter, adaptive slowdown, settings-bound finite phase timeouts, and timeout/cancellation slot-retention semantics through the full PR/CI gate. Keep T025/T026 Retry-After/cooldown/retry behavior deferred; live automated/programmatic acquisition remains disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -481,3 +481,18 @@ Persist the T027 merged checkpoint to Google Drive, then begin T024 request spac
 - preserved failed CI run `37166224783`, verify job `111329549799`, exposed option-order drift between schema defaults and effective multi-select values;
 - final repaired PR-head CI run `37166265674`, verify job `111329671787`, passed strict typecheck, 39 test files, 249 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T027 is COMPLETE.
+
+## T024 active candidate
+
+- branch: `impl/t024-request-timing`;
+- primary requirements: REQ-API-003 and REQ-API-005;
+- T023 central scheduler now owns start-to-start pacing directly, so timing cannot be bypassed by a wrapper;
+- Plan default minimum start spacing is 2000 ms plus uniform integer jitter 0..1000 ms using injected deterministic RNG for qualification;
+- request kinds map to inventory/conversation/file phases with T027 defaults 90/180/300 seconds;
+- timeout rejects the caller and aborts its signal immediately while retaining T023 physical provider occupancy until the underlying executor settles;
+- bounded adaptive slowdown increments on failure, timeout, or near-timeout success, caps at four minimum-spacing units, decays on fast success, and ignores manual cancellation;
+- scheduler snapshots/events expose pacing wait, jitter, slowdown contribution, phase timeout, timeout request, caller terminal state, and physical running occupancy;
+- T025/T026 remain owners of Retry-After/global cooldown/retry budgets and are not pre-implemented by T024;
+- T023 regression tests use an explicit zero-delay synthetic policy so they remain focused on admission/concurrency semantics;
+- live automated/programmatic acquisition remains disabled;
+- CI validation is pending and T024 is not complete until a green PR head is merged.

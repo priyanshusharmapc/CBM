@@ -2,6 +2,17 @@ import {
   assertManualResumeAuthorization,
   type ManualResumeAuthorization,
 } from "../application/manual-resume.js";
+import {
+  AdaptiveRequestSlowdown,
+  DEFAULT_REQUEST_TIMING_POLICY,
+  SYSTEM_REQUEST_TIMING_PORT,
+  planRequestStart,
+  validateRequestTimingPolicy,
+  type RemoteRequestPhase,
+  type RequestStartTiming,
+  type RequestTimingPolicy,
+  type RequestTimingPort,
+} from "./request-timing.js";
 
 export const CENTRAL_REQUEST_SCHEDULER_SCHEMA_VERSION = 1 as const;
 export const PROVIDER_REQUEST_CONCURRENCY = 1 as const;
@@ -51,6 +62,12 @@ export interface RemoteRequestExecutionContext {
   readonly concurrencySlot: 1;
   readonly lane: "provider-remote";
   readonly admittedAt: string;
+  readonly phase: RemoteRequestPhase;
+  readonly timeoutMs: number;
+  readonly minimumSpacingMs: number;
+  readonly jitterMs: number;
+  readonly adaptiveSlowdownMs: number;
+  readonly pacingDelayMs: number;
   readonly signal: AbortSignal;
 }
 
@@ -75,6 +92,13 @@ export interface RemoteRequestTaskSnapshot {
   readonly state: RemoteRequestState;
   readonly admissionId: string | null;
   readonly admissionSequence: number | null;
+  readonly phase: RemoteRequestPhase | null;
+  readonly timeoutMs: number | null;
+  readonly startedAtMs: number | null;
+  readonly pacingDelayMs: number | null;
+  readonly jitterMs: number | null;
+  readonly adaptiveSlowdownMs: number | null;
+  readonly timedOut: boolean;
   readonly errorName: string | null;
   readonly errorMessage: string | null;
 }
@@ -88,7 +112,9 @@ export interface RemoteRequestHandle<T> {
 
 export type RemoteRequestSchedulerEventType =
   | "ENQUEUED"
+  | "PACING_WAIT"
   | "ADMITTED"
+  | "TIMEOUT_REQUESTED"
   | "CANCEL_REQUESTED"
   | "SUCCEEDED"
   | "FAILED"
@@ -102,6 +128,11 @@ export interface RemoteRequestSchedulerEvent {
   readonly queueDepth: number;
   readonly running: number;
   readonly admissionId: string | null;
+  readonly phase: RemoteRequestPhase | null;
+  readonly timeoutMs: number | null;
+  readonly pacingDelayMs: number | null;
+  readonly jitterMs: number | null;
+  readonly adaptiveSlowdownMs: number | null;
 }
 
 export interface CentralRequestSchedulerSnapshot {
@@ -116,6 +147,11 @@ export interface CentralRequestSchedulerSnapshot {
   readonly cancelled: number;
   readonly maxObservedRunning: number;
   readonly totalAdmissions: number;
+  readonly pacingRequestId: string | null;
+  readonly pacingDelayMs: number | null;
+  readonly adaptiveSlowdownLevel: number;
+  readonly adaptiveSlowdownExtraMs: number;
+  readonly timingPolicy: RequestTimingPolicy;
   readonly disposed: boolean;
   readonly events: readonly RemoteRequestSchedulerEvent[];
 }
@@ -130,7 +166,8 @@ export class RemoteRequestSchedulerError extends Error {
     | "INVALID_FIXTURE_ID"
     | "SCHEDULER_DISPOSED"
     | "INVALID_ADMISSION_CONTEXT"
-    | "REMOTE_REQUEST_CANCELLED";
+    | "REMOTE_REQUEST_CANCELLED"
+    | "REMOTE_REQUEST_TIMEOUT";
 
   constructor(
     code: RemoteRequestSchedulerError["code"],
@@ -163,6 +200,15 @@ interface InternalJob {
   externalAbortListener: (() => void) | null;
   cancelRequested: boolean;
   cancelError: RemoteRequestSchedulerError | null;
+  phase: RemoteRequestPhase | null;
+  timeoutMs: number | null;
+  startedAtMs: number | null;
+  pacingDelayMs: number | null;
+  jitterMs: number | null;
+  adaptiveSlowdownMs: number | null;
+  timeoutHandle: unknown | null;
+  timedOut: boolean;
+  resultSettled: boolean;
 }
 
 function nonEmpty(value: string, label: string): string {
@@ -248,7 +294,18 @@ export function assertCentralSchedulerAdmission(
     (context as RemoteRequestExecutionContext)
       .admissionId.trim().length === 0 ||
     (context as RemoteRequestExecutionContext)
-      .requestId.trim().length === 0
+      .requestId.trim().length === 0 ||
+    !["inventory", "conversation", "file"].includes(
+      (context as RemoteRequestExecutionContext).phase,
+    ) ||
+    !Number.isFinite(
+      (context as RemoteRequestExecutionContext).timeoutMs,
+    ) ||
+    (context as RemoteRequestExecutionContext).timeoutMs <= 0 ||
+    !Number.isFinite(
+      (context as RemoteRequestExecutionContext).pacingDelayMs,
+    ) ||
+    (context as RemoteRequestExecutionContext).pacingDelayMs < 0
   ) {
     throw new RemoteRequestSchedulerError(
       "INVALID_ADMISSION_CONTEXT",
@@ -266,20 +323,61 @@ function snapshotOf(
     state: job.state,
     admissionId: job.admissionId,
     admissionSequence: job.admissionSequence,
+    phase: job.phase,
+    timeoutMs: job.timeoutMs,
+    startedAtMs: job.startedAtMs,
+    pacingDelayMs: job.pacingDelayMs,
+    jitterMs: job.jitterMs,
+    adaptiveSlowdownMs: job.adaptiveSlowdownMs,
+    timedOut: job.timedOut,
     errorName: job.errorName,
     errorMessage: job.errorMessage,
   });
+}
+
+export interface CentralRequestSchedulerOptions {
+  readonly timingPolicy?: RequestTimingPolicy;
+  readonly timing?: RequestTimingPort;
+  readonly random?: () => number;
 }
 
 export class CentralRequestScheduler {
   readonly #jobs = new Map<string, InternalJob>();
   readonly #queue: string[] = [];
   readonly #events: RemoteRequestSchedulerEvent[] = [];
+  readonly #timingPolicy: RequestTimingPolicy;
+  readonly #timing: RequestTimingPort;
+  readonly #random: () => number;
+  readonly #adaptiveSlowdown: AdaptiveRequestSlowdown;
   #activeRequestId: string | null = null;
   #eventSequence = 0;
   #admissionSequence = 0;
   #maxObservedRunning = 0;
+  #lastAdmissionStartedAtMs: number | null = null;
+  #pacingTimer: unknown | null = null;
+  #pacingRequestId: string | null = null;
   #disposed = false;
+
+  constructor(
+    options: CentralRequestSchedulerOptions = {},
+  ) {
+    this.#timingPolicy =
+      options.timingPolicy ??
+      DEFAULT_REQUEST_TIMING_POLICY;
+    validateRequestTimingPolicy(
+      this.#timingPolicy,
+    );
+    this.#timing =
+      options.timing ??
+      SYSTEM_REQUEST_TIMING_PORT;
+    this.#random =
+      options.random ??
+      Math.random;
+    this.#adaptiveSlowdown =
+      new AdaptiveRequestSlowdown(
+        this.#timingPolicy,
+      );
+  }
 
   get concurrency(): typeof PROVIDER_REQUEST_CONCURRENCY {
     return PROVIDER_REQUEST_CONCURRENCY;
@@ -306,6 +404,12 @@ export class CentralRequestScheduler {
         }).length,
         running: this.#runningCount(),
         admissionId: job.admissionId,
+        phase: job.phase,
+        timeoutMs: job.timeoutMs,
+        pacingDelayMs: job.pacingDelayMs,
+        jitterMs: job.jitterMs,
+        adaptiveSlowdownMs:
+          job.adaptiveSlowdownMs,
       }),
     );
   }
@@ -322,6 +426,53 @@ export class CentralRequestScheduler {
     }
     job.externalSignal = null;
     job.externalAbortListener = null;
+  }
+
+  #clearJobTimeout(job: InternalJob): void {
+    if (job.timeoutHandle !== null) {
+      this.#timing.clearTimeout(job.timeoutHandle);
+      job.timeoutHandle = null;
+    }
+  }
+
+  #resolveOnce(
+    job: InternalJob,
+    value: unknown,
+  ): void {
+    if (job.resultSettled) {
+      return;
+    }
+    job.resultSettled = true;
+    job.resolve(value);
+  }
+
+  #rejectOnce(
+    job: InternalJob,
+    error: Error,
+  ): void {
+    if (job.resultSettled) {
+      return;
+    }
+    job.resultSettled = true;
+    job.reject(error);
+  }
+
+  #removeQueuedRequest(requestId: string): void {
+    const index = this.#queue.indexOf(requestId);
+    if (index >= 0) {
+      this.#queue.splice(index, 1);
+    }
+  }
+
+  #clearPacingWait(requestId: string): void {
+    if (this.#pacingRequestId !== requestId) {
+      return;
+    }
+    if (this.#pacingTimer !== null) {
+      this.#timing.clearTimeout(this.#pacingTimer);
+    }
+    this.#pacingTimer = null;
+    this.#pacingRequestId = null;
   }
 
   #cancel(
@@ -350,6 +501,7 @@ export class CentralRequestScheduler {
     this.#clearExternalAbort(job);
 
     if (job.state === "RUNNING") {
+      this.#clearJobTimeout(job);
       // A provider executor may ignore AbortSignal. Keep the sole
       // provider-facing slot occupied until that executor actually
       // settles, otherwise cancellation could create hidden overlap.
@@ -359,10 +511,59 @@ export class CentralRequestScheduler {
       return;
     }
 
+    this.#clearPacingWait(job.requestId);
+    this.#removeQueuedRequest(job.requestId);
     job.state = "CANCELLED";
     this.#record(job, "CANCELLED");
-    job.reject(error);
-    this.#drain();
+    this.#rejectOnce(job, error);
+    queueMicrotask(() => this.#drain());
+  }
+
+  #handleTimeout(job: InternalJob): void {
+    if (
+      this.#disposed ||
+      this.#activeRequestId !== job.requestId ||
+      job.state !== "RUNNING" ||
+      job.timeoutMs === null ||
+      job.startedAtMs === null
+    ) {
+      return;
+    }
+
+    const error = new RemoteRequestSchedulerError(
+      "REMOTE_REQUEST_TIMEOUT",
+      "remote " +
+        (job.phase ?? "provider") +
+        " request timed out after " +
+        job.timeoutMs +
+        " ms",
+    );
+
+    job.timedOut = true;
+    job.cancelRequested = true;
+    job.cancelError = error;
+    job.errorName = error.name;
+    job.errorMessage = error.message;
+    this.#clearJobTimeout(job);
+    job.controller.abort(error);
+    this.#clearExternalAbort(job);
+    this.#record(job, "TIMEOUT_REQUESTED");
+
+    const elapsedMs = Math.max(
+      0,
+      this.#timing.nowMs() - job.startedAtMs,
+    );
+    this.#adaptiveSlowdown.record({
+      outcome: "TIMED_OUT",
+      elapsedMs,
+      timeoutMs: job.timeoutMs,
+    });
+
+    // Finite caller lifecycle: timeout is terminal to the caller now.
+    // Physical provider occupancy remains until the executor settles.
+    job.state = "CANCELLED";
+    this.#record(job, "CANCELLED");
+    this.#rejectOnce(job, error);
   }
 
   #validateBeforeAdmission(job: InternalJob): void {
@@ -384,26 +585,190 @@ export class CentralRequestScheduler {
     }
   }
 
+  #settleExecutor(
+    job: InternalJob,
+    outcome:
+      | { readonly kind: "fulfilled"; readonly value: unknown }
+      | { readonly kind: "rejected"; readonly error: unknown },
+  ): void {
+    if (this.#activeRequestId !== job.requestId) {
+      return;
+    }
+
+    this.#activeRequestId = null;
+    this.#clearJobTimeout(job);
+    this.#clearExternalAbort(job);
+
+    const elapsedMs =
+      job.startedAtMs === null
+        ? 0
+        : Math.max(
+            0,
+            this.#timing.nowMs() - job.startedAtMs,
+          );
+
+    if (job.timedOut) {
+      // Timeout already terminalized the caller and updated slowdown.
+      // This settlement only releases the physically occupied slot.
+      queueMicrotask(() => this.#drain());
+      return;
+    }
+
+    if (job.cancelRequested) {
+      const cancellation =
+        job.cancelError ??
+        new RemoteRequestSchedulerError(
+          "REMOTE_REQUEST_CANCELLED",
+          "remote request cancelled",
+        );
+      job.state = "CANCELLED";
+      this.#adaptiveSlowdown.record({
+        outcome: "CANCELLED",
+        elapsedMs,
+        timeoutMs: job.timeoutMs ?? 1,
+      });
+      this.#record(job, "CANCELLED");
+      this.#rejectOnce(job, cancellation);
+      this.#drain();
+      return;
+    }
+
+    if (outcome.kind === "fulfilled") {
+      job.state = "SUCCEEDED";
+      this.#adaptiveSlowdown.record({
+        outcome: "SUCCESS",
+        elapsedMs,
+        timeoutMs: job.timeoutMs ?? 1,
+      });
+      this.#record(job, "SUCCEEDED");
+      this.#resolveOnce(job, outcome.value);
+    } else {
+      const failure =
+        outcome.error instanceof Error
+          ? outcome.error
+          : new Error(String(outcome.error));
+      job.state = "FAILED";
+      job.errorName = failure.name;
+      job.errorMessage = failure.message;
+      this.#adaptiveSlowdown.record({
+        outcome: "FAILED",
+        elapsedMs,
+        timeoutMs: job.timeoutMs ?? 1,
+      });
+      this.#record(job, "FAILED");
+      this.#rejectOnce(job, failure);
+    }
+
+    this.#drain();
+  }
+
+  #admit(
+    job: InternalJob,
+    timing: RequestStartTiming,
+  ): void {
+    if (
+      this.#disposed ||
+      this.#activeRequestId !== null ||
+      job.state !== "QUEUED"
+    ) {
+      return;
+    }
+
+    this.#admissionSequence += 1;
+    const admissionSequence = this.#admissionSequence;
+    const admissionId =
+      "remote-admission#" + admissionSequence;
+    const startedAtMs = this.#timing.nowMs();
+
+    job.state = "RUNNING";
+    job.admissionId = admissionId;
+    job.admissionSequence = admissionSequence;
+    job.phase = timing.phase;
+    job.timeoutMs = timing.timeoutMs;
+    job.startedAtMs = startedAtMs;
+    job.pacingDelayMs = timing.delayBeforeStartMs;
+    job.jitterMs = timing.jitterMs;
+    job.adaptiveSlowdownMs =
+      timing.adaptiveSlowdownMs;
+    this.#activeRequestId = job.requestId;
+    this.#lastAdmissionStartedAtMs = startedAtMs;
+    this.#maxObservedRunning = Math.max(
+      this.#maxObservedRunning,
+      this.#runningCount(),
+    );
+    this.#record(job, "ADMITTED");
+
+    job.timeoutHandle = this.#timing.setTimeout(
+      () => this.#handleTimeout(job),
+      timing.timeoutMs,
+    );
+
+    const context: RemoteRequestExecutionContext =
+      Object.freeze({
+        [CENTRAL_SCHEDULER_ADMISSION_BRAND]:
+          true as const,
+        schemaVersion:
+          CENTRAL_REQUEST_SCHEDULER_SCHEMA_VERSION,
+        requestId: job.requestId,
+        requestKind: job.kind,
+        admissionId,
+        admissionSequence,
+        concurrencySlot: 1 as const,
+        lane: "provider-remote" as const,
+        admittedAt: this.#timing.nowIso(),
+        phase: timing.phase,
+        timeoutMs: timing.timeoutMs,
+        minimumSpacingMs:
+          timing.minimumSpacingMs,
+        jitterMs: timing.jitterMs,
+        adaptiveSlowdownMs:
+          timing.adaptiveSlowdownMs,
+        pacingDelayMs:
+          timing.delayBeforeStartMs,
+        signal: job.controller.signal,
+      });
+
+    let execution: Promise<unknown>;
+    try {
+      execution = job.execute(context);
+    } catch (error) {
+      execution = Promise.reject(error);
+    }
+
+    void execution.then(
+      (value) => {
+        this.#settleExecutor(job, {
+          kind: "fulfilled",
+          value,
+        });
+      },
+      (error: unknown) => {
+        this.#settleExecutor(job, {
+          kind: "rejected",
+          error,
+        });
+      },
+    );
+  }
+
   #drain(): void {
     if (
       this.#disposed ||
-      this.#activeRequestId !== null
+      this.#activeRequestId !== null ||
+      this.#pacingTimer !== null
     ) {
       return;
     }
 
     let job: InternalJob | undefined;
-    while (this.#queue.length > 0 && job === undefined) {
-      const id = this.#queue.shift();
-      if (id === undefined) {
-        break;
-      }
+    for (const id of this.#queue) {
       const candidate = this.#jobs.get(id);
       if (
         candidate !== undefined &&
         candidate.state === "QUEUED"
       ) {
         job = candidate;
+        break;
       }
     }
 
@@ -418,103 +783,65 @@ export class CentralRequestScheduler {
         error instanceof Error
           ? error
           : new Error(String(error));
+      this.#removeQueuedRequest(job.requestId);
       job.state = "FAILED";
       job.errorName = failure.name;
       job.errorMessage = failure.message;
       this.#clearExternalAbort(job);
       this.#record(job, "FAILED");
-      job.reject(failure);
+      this.#rejectOnce(job, failure);
       queueMicrotask(() => this.#drain());
       return;
     }
 
-    this.#admissionSequence += 1;
-    const admissionSequence = this.#admissionSequence;
-    const admissionId =
-      "remote-admission#" + admissionSequence;
+    const timing = planRequestStart({
+      kind: job.kind,
+      policy: this.#timingPolicy,
+      nowMs: this.#timing.nowMs(),
+      lastStartMs:
+        this.#lastAdmissionStartedAtMs,
+      adaptiveSlowdown:
+        this.#adaptiveSlowdown.snapshot(),
+      random: this.#random,
+    });
 
-    job.state = "RUNNING";
-    job.admissionId = admissionId;
-    job.admissionSequence = admissionSequence;
-    this.#activeRequestId = job.requestId;
-    this.#maxObservedRunning = Math.max(
-      this.#maxObservedRunning,
-      this.#runningCount(),
-    );
-    this.#record(job, "ADMITTED");
+    job.phase = timing.phase;
+    job.timeoutMs = timing.timeoutMs;
+    job.pacingDelayMs =
+      timing.delayBeforeStartMs;
+    job.jitterMs = timing.jitterMs;
+    job.adaptiveSlowdownMs =
+      timing.adaptiveSlowdownMs;
 
-    const context: RemoteRequestExecutionContext =
-      Object.freeze({
-        [CENTRAL_SCHEDULER_ADMISSION_BRAND]:
-          true as const,
-        schemaVersion:
-          CENTRAL_REQUEST_SCHEDULER_SCHEMA_VERSION,
-        requestId: job.requestId,
-        requestKind: job.kind,
-        admissionId,
-        admissionSequence,
-        concurrencySlot: 1 as const,
-        lane: "provider-remote" as const,
-        admittedAt: new Date().toISOString(),
-        signal: job.controller.signal,
-      });
+    if (timing.delayBeforeStartMs > 0) {
+      this.#pacingRequestId = job.requestId;
+      this.#record(job, "PACING_WAIT");
+      this.#pacingTimer = this.#timing.setTimeout(
+        () => {
+          this.#pacingTimer = null;
+          this.#pacingRequestId = null;
 
-    void job.execute(context).then(
-      (value) => {
-        if (job.state !== "RUNNING") {
-          return;
-        }
-        this.#activeRequestId = null;
-        this.#clearExternalAbort(job);
+          if (
+            this.#disposed ||
+            this.#activeRequestId !== null ||
+            job?.state !== "QUEUED"
+          ) {
+            this.#drain();
+            return;
+          }
 
-        if (job.cancelRequested) {
-          const cancellation =
-            job.cancelError ??
-            new RemoteRequestSchedulerError(
-              "REMOTE_REQUEST_CANCELLED",
-              "remote request cancelled",
-            );
-          job.state = "CANCELLED";
-          this.#record(job, "CANCELLED");
-          job.reject(cancellation);
-        } else {
-          job.state = "SUCCEEDED";
-          this.#record(job, "SUCCEEDED");
-          job.resolve(value);
-        }
-        this.#drain();
-      },
-      (error: unknown) => {
-        if (job.state !== "RUNNING") {
-          return;
-        }
-        this.#activeRequestId = null;
-        this.#clearExternalAbort(job);
+          this.#removeQueuedRequest(
+            job.requestId,
+          );
+          this.#admit(job, timing);
+        },
+        timing.delayBeforeStartMs,
+      );
+      return;
+    }
 
-        if (job.cancelRequested) {
-          const cancellation =
-            job.cancelError ??
-            new RemoteRequestSchedulerError(
-              "REMOTE_REQUEST_CANCELLED",
-              "remote request cancelled",
-            );
-          job.state = "CANCELLED";
-          this.#record(job, "CANCELLED");
-          job.reject(cancellation);
-        } else {
-          const failure =
-            error instanceof Error
-              ? error
-              : new Error(String(error));
-          job.state = "FAILED";
-          job.errorName = failure.name;
-          job.errorMessage = failure.message;
-          this.#record(job, "FAILED");
-          job.reject(failure);
-        }
-        this.#drain();
-      },
-    );
+    this.#removeQueuedRequest(job.requestId);
+    this.#admit(job, timing);
   }
 
   submit<T>(
@@ -587,6 +914,15 @@ export class CentralRequestScheduler {
       externalAbortListener: null,
       cancelRequested: false,
       cancelError: null,
+      phase: null,
+      timeoutMs: null,
+      startedAtMs: null,
+      pacingDelayMs: null,
+      jitterMs: null,
+      adaptiveSlowdownMs: null,
+      timeoutHandle: null,
+      timedOut: false,
+      resultSettled: false,
     };
 
     this.#jobs.set(requestId, job);
@@ -633,7 +969,6 @@ export class CentralRequestScheduler {
 
   snapshot(): CentralRequestSchedulerSnapshot {
     let queued = 0;
-    let running = 0;
     let succeeded = 0;
     let failed = 0;
     let cancelled = 0;
@@ -644,7 +979,6 @@ export class CentralRequestScheduler {
           queued += 1;
           break;
         case "RUNNING":
-          running += 1;
           break;
         case "SUCCEEDED":
           succeeded += 1;
@@ -664,7 +998,7 @@ export class CentralRequestScheduler {
       providerConcurrency:
         PROVIDER_REQUEST_CONCURRENCY,
       queued,
-      running,
+      running: this.#runningCount(),
       succeeded,
       failed,
       cancelled,
@@ -672,6 +1006,20 @@ export class CentralRequestScheduler {
         this.#maxObservedRunning,
       totalAdmissions:
         this.#admissionSequence,
+      pacingRequestId:
+        this.#pacingRequestId,
+      pacingDelayMs:
+        this.#pacingRequestId === null
+          ? null
+          : (this.#jobs.get(
+              this.#pacingRequestId,
+            )?.pacingDelayMs ?? null),
+      adaptiveSlowdownLevel:
+        this.#adaptiveSlowdown.snapshot().level,
+      adaptiveSlowdownExtraMs:
+        this.#adaptiveSlowdown.snapshot()
+          .extraSpacingMs,
+      timingPolicy: this.#timingPolicy,
       disposed: this.#disposed,
       events: Object.freeze([...this.#events]),
     });
@@ -683,28 +1031,41 @@ export class CentralRequestScheduler {
     }
     this.#disposed = true;
 
-    for (const job of this.#jobs.values()) {
-      if (job.state === "QUEUED") {
-        this.#cancel(
-          job,
-          "central request scheduler disposed",
-        );
-      } else if (job.state === "RUNNING") {
-        const error = new RemoteRequestSchedulerError(
-          "REMOTE_REQUEST_CANCELLED",
-          "central request scheduler disposed",
-        );
-        job.cancelRequested = true;
-        job.cancelError = error;
-        job.errorName = error.name;
-        job.errorMessage = error.message;
-        job.controller.abort(error);
-        this.#clearExternalAbort(job);
-        job.state = "CANCELLED";
-        this.#record(job, "CANCELLED");
-        job.reject(error);
-      }
+    if (this.#pacingTimer !== null) {
+      this.#timing.clearTimeout(
+        this.#pacingTimer,
+      );
+      this.#pacingTimer = null;
+      this.#pacingRequestId = null;
     }
+
+    for (const job of this.#jobs.values()) {
+      if (
+        job.state === "SUCCEEDED" ||
+        job.state === "FAILED" ||
+        (job.state === "CANCELLED" &&
+          job.resultSettled)
+      ) {
+        continue;
+      }
+
+      const error = new RemoteRequestSchedulerError(
+        "REMOTE_REQUEST_CANCELLED",
+        "central request scheduler disposed",
+      );
+      job.cancelRequested = true;
+      job.cancelError = error;
+      job.errorName = error.name;
+      job.errorMessage = error.message;
+      job.controller.abort(error);
+      this.#clearJobTimeout(job);
+      this.#clearExternalAbort(job);
+      this.#removeQueuedRequest(job.requestId);
+      job.state = "CANCELLED";
+      this.#record(job, "CANCELLED");
+      this.#rejectOnce(job, error);
+    }
+
     this.#queue.length = 0;
     this.#activeRequestId = null;
   }

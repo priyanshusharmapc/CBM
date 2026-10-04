@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T023 plus T027, T056, and T057 are complete and validated. T024 request pacing, jitter, and phase-aware timeout policy is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T023 plus T027, T056, and T057 are complete and validated. T024 request pacing, jitter, adaptive slowdown, and phase-aware timeout policy is the active implementation slice.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -81,7 +81,7 @@ Completed Tasks and Analyze:
 - T022: COMPLETE and validated through GitHub Actions, PR #43, merged main `91e14ed0b68859b1073bdbed2fd15f6700dd1440`
 - T023: COMPLETE and validated through GitHub Actions, PR #45, merged main `07368a6b5c62518c3d312dc873a3e118d3aab935`
 - T027: COMPLETE and validated through GitHub Actions, PR #47, merged main `5a0ac50573bcd06526db67b0e1d0451a96e15256`
-- Primary next task: T024 request pacing, jitter, and phase-aware timeout policy
+- T024: active implementation slice on `impl/t024-request-timing`, pending PR validation
 - Also dependency-ready: T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
@@ -132,6 +132,7 @@ Present now:
 - T022 reconstructs resumable T021 run state read-only from canonical SQLite and keeps startup/reload remote admission blocked until an explicit foreground-user Resume command mints a run-bound authorization for later T023 scheduler use.
 - T023 centralizes every permitted provider-facing read behind one runtime-branded scheduler admission, fixes provider concurrency at one, holds the slot through late cancellation settlement, and leaves T057 local processing as a separate lane.
 - T027 establishes one versioned settings authority with visible effective controls, persistence/reload, migration/reset, immutable safety controls, and explicit runtime consumers for every exposed setting.
+- T024 active candidate enforces scheduler-native start-to-start pacing, deterministic injected jitter, bounded adaptive slowdown, settings-bound phase timeouts, and finite caller timeout while retaining the physical provider slot until executor settlement.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -194,7 +195,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T023 plus T027, T056 and T057 are complete. Continue with T024 request pacing, jitter, and phase-aware timeout policy as the next dependency-valid task. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T023 plus T027, T056 and T057 are complete. T024 is the active implementation slice and remains incomplete until its final PR head passes the established validation gate. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

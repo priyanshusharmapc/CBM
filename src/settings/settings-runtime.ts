@@ -4,6 +4,10 @@ import {
 import {
   PROVIDER_REQUEST_CONCURRENCY,
 } from "../scheduler/request-scheduler.js";
+import {
+  REQUEST_TIMING_POLICY_VERSION,
+  type RequestTimingPolicy,
+} from "../scheduler/request-timing.js";
 import type {
   LocalProcessingPoolOptions,
 } from "../workers/local-processing-pool.js";
@@ -390,6 +394,28 @@ export function runtimeValueForSetting(
     case "ui.reducedMotion":
       return runtime.ui.reducedMotion;
   }
+}
+
+export function requestTimingPolicyFromSettings(
+  runtime: RuntimeSettings,
+): RequestTimingPolicy {
+  return Object.freeze({
+    version: REQUEST_TIMING_POLICY_VERSION,
+    minimumStartSpacingMs:
+      runtime.acquisition.requestSpacingMs,
+    jitterMaxMs:
+      runtime.acquisition.jitterMaxMs,
+    phaseTimeouts: Object.freeze({
+      inventoryMs:
+        runtime.acquisition.inventoryTimeoutMs,
+      conversationMs:
+        runtime.acquisition.conversationTimeoutMs,
+      fileMs:
+        runtime.acquisition.fileTimeoutMs,
+    }),
+    adaptiveSlowdownMaxLevel: 4,
+    slowRequestFraction: 0.8,
+  });
 }
 
 export function localProcessingPoolOptionsFromSettings(

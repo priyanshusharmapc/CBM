@@ -12,6 +12,10 @@ import {
   type RemoteRequestExecutionContext,
 } from "../../src/scheduler/request-scheduler.js";
 import {
+  REQUEST_TIMING_POLICY_VERSION,
+  type RequestTimingPolicy,
+} from "../../src/scheduler/request-timing.js";
+import {
   LocalProcessingPool,
   type LocalProcessingWorkerTransport,
 } from "../../src/workers/local-processing-pool.js";
@@ -37,6 +41,27 @@ function deferred<T>(): {
 
 function syntheticPermission(id: string) {
   return createSyntheticRemoteRequestPermission(id);
+}
+
+const IMMEDIATE_TEST_TIMING_POLICY: RequestTimingPolicy =
+  Object.freeze({
+    version: REQUEST_TIMING_POLICY_VERSION,
+    minimumStartSpacingMs: 0,
+    jitterMaxMs: 0,
+    phaseTimeouts: Object.freeze({
+      inventoryMs: 60_000,
+      conversationMs: 60_000,
+      fileMs: 60_000,
+    }),
+    adaptiveSlowdownMaxLevel: 0,
+    slowRequestFraction: 1,
+  });
+
+function testScheduler(): CentralRequestScheduler {
+  return new CentralRequestScheduler({
+    timingPolicy: IMMEDIATE_TEST_TIMING_POLICY,
+    random: () => 0,
+  });
 }
 
 class ImmediateLocalWorker
@@ -180,7 +205,7 @@ function validResumeRun(): ResumableRunSnapshot {
 
 describe("T023 central remote request admission", () => {
   it("admits exactly one provider-facing request at a time and records every admission", async () => {
-    const scheduler = new CentralRequestScheduler();
+    const scheduler = testScheduler();
     const gates = [
       deferred<string>(),
       deferred<string>(),
@@ -270,7 +295,7 @@ describe("T023 central remote request admission", () => {
   });
 
   it("keeps the sole remote slot occupied after cancellation until the underlying executor settles", async () => {
-    const scheduler = new CentralRequestScheduler();
+    const scheduler = testScheduler();
     const firstGate = deferred<string>();
     const secondGate = deferred<string>();
     const started: string[] = [];
@@ -342,7 +367,7 @@ describe("T023 central remote request admission", () => {
   });
 
   it("rejects forged permission/admission state and unsupported request kinds", async () => {
-    const scheduler = new CentralRequestScheduler();
+    const scheduler = testScheduler();
 
     const forged = scheduler.submit({
       requestId: "forged-permission",
@@ -387,7 +412,7 @@ describe("T023 central remote request admission", () => {
   });
 
   it("accepts T022 manual-Resume authorization only when it is genuine and run-bound", async () => {
-    const scheduler = new CentralRequestScheduler();
+    const scheduler = testScheduler();
     const run = validResumeRun();
     const authorization = authorizeManualResume(run, {
       action: "resume",
@@ -432,7 +457,7 @@ describe("T023 central remote request admission", () => {
   });
 
   it("keeps T057 local processing independent while remote acquisition waits", async () => {
-    const scheduler = new CentralRequestScheduler();
+    const scheduler = testScheduler();
     const remoteGate = deferred<string>();
 
     const firstRemote = scheduler.submit({

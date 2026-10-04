@@ -327,6 +327,36 @@ export interface ArchiveContractMachineView {
     readonly cooldownAnd429Owner: "T026";
     readonly liveAcquisitionEnabled: false;
   };
+  readonly requestTiming: {
+    readonly implementationTask: "T024";
+    readonly policyVersion: 1;
+    readonly minimumStartSpacingDefaultMs: 2000;
+    readonly jitterDefaultMaxMs: 1000;
+    readonly jitterDistribution:
+      "uniform-integer-inclusive";
+    readonly deterministicInjectedRngRequired: true;
+    readonly phaseTimeoutDefaultsMs: {
+      readonly inventory: 90000;
+      readonly conversation: 180000;
+      readonly file: 300000;
+    };
+    readonly finitePhaseTimeoutRequired: true;
+    readonly explicitCancellationRequired: true;
+    readonly callerTimeoutTerminalizesImmediately: true;
+    readonly physicalProviderSlotHeldUntilExecutorSettles: true;
+    readonly adaptiveSlowdownRequired: true;
+    readonly adaptiveSlowdownMaxLevel: 4;
+    readonly adaptiveSlowdownUnit:
+      "minimum-start-spacing";
+    readonly settingsOwner: "T027";
+    readonly schedulerOwner: "T023";
+    readonly retryAndCooldownDeferred: true;
+    readonly retryAndCooldownOwners: readonly [
+      "T025",
+      "T026",
+    ];
+    readonly liveAcquisitionEnabled: false;
+  };
   readonly settings: {
     readonly implementationTask: "T027";
     readonly schemaVersion: 1;

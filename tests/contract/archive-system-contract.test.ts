@@ -1345,6 +1345,96 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T024 bounded pacing, deterministic jitter, adaptive slowdown, and finite phase timeouts", () => {
+    expect(ARCHIVE_CONTRACT.requestTiming).toEqual({
+      implementationTask: "T024",
+      policyVersion: 1,
+      minimumStartSpacingDefaultMs: 2000,
+      jitterDefaultMaxMs: 1000,
+      jitterDistribution: "uniform-integer-inclusive",
+      deterministicInjectedRngRequired: true,
+      phaseTimeoutDefaultsMs: {
+        inventory: 90000,
+        conversation: 180000,
+        file: 300000,
+      },
+      finitePhaseTimeoutRequired: true,
+      explicitCancellationRequired: true,
+      callerTimeoutTerminalizesImmediately: true,
+      physicalProviderSlotHeldUntilExecutorSettles: true,
+      adaptiveSlowdownRequired: true,
+      adaptiveSlowdownMaxLevel: 4,
+      adaptiveSlowdownUnit: "minimum-start-spacing",
+      settingsOwner: "T027",
+      schedulerOwner: "T023",
+      retryAndCooldownDeferred: true,
+      retryAndCooldownOwners: ["T025", "T026"],
+      liveAcquisitionEnabled: false,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "2000 ms plus a uniformly selected integer jitter",
+    );
+    expect(human?.content).toContain(
+      "Plan defaults are 90 seconds, 180 seconds, and 300 seconds",
+    );
+    expect(human?.content).toContain(
+      "Timeout is terminal to the caller immediately",
+    );
+    expect(human?.content).toContain(
+      "sole physical provider slot remains occupied until that executor actually settles",
+    );
+    expect(human?.content).toContain(
+      "T024 does not interpret HTTP 429, Retry-After, or retry budgets",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      requestTiming?: typeof ARCHIVE_CONTRACT.requestTiming;
+    };
+    expect(parsed.requestTiming).toEqual(
+      ARCHIVE_CONTRACT.requestTiming,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      requestTiming?: {
+        implementationTask?: string;
+        minimumStartSpacingDefaultMs?: number;
+        jitterDefaultMaxMs?: number;
+        finitePhaseTimeoutRequired?: boolean;
+        adaptiveSlowdownRequired?: boolean;
+        retryAndCooldownDeferred?: boolean;
+        settingsOwner?: string;
+        schedulerOwner?: string;
+      };
+    };
+    expect(schemaCatalog.requestTiming).toMatchObject({
+      implementationTask: "T024",
+      minimumStartSpacingDefaultMs: 2000,
+      jitterDefaultMaxMs: 1000,
+      finitePhaseTimeoutRequired: true,
+      adaptiveSlowdownRequired: true,
+      retryAndCooldownDeferred: true,
+      settingsOwner: "T027",
+      schedulerOwner: "T023",
+    });
+  });
+
   it("publishes T027 settings integrity, persistence, and runtime-binding rules", () => {
     expect(ARCHIVE_CONTRACT.settings).toEqual({
       implementationTask: "T027",
