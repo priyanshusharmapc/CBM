@@ -1020,3 +1020,15 @@ Implementation paths:
 - `tests/unit/operational-state.test.ts`.
 
 Validation evidence: PR #91. CI `37210506052` passed 60 test files / 366 tests plus strict typecheck/build/scaffold. Production merge `631a6a847a256dbdbf4313fcba17a317390f8de9`. T030 remains completion authority, T028 remains forensic-log authority, and the UI rejects contradictory runtime/index/collision/count/run-id evidence instead of displaying generic working state. Stable requirements changed: 0.
+
+
+### T044 closure
+
+Primary requirements: REQ-UI-005, REQ-UI-006, REQ-UI-007.
+
+Implementation paths:
+- `src/ui/selection-import.ts`;
+- `src/ui/operational-manager.ts`;
+- `tests/unit/selection-import.test.ts`.
+
+Validation evidence: PR #93. Failed CI `37211047492` and `37211133461` are preserved. Corrected head `f901c77997a247dff628b1ad3b65bac2065899af`; corrected CI `37211217655` passed 61 test files / 371 tests plus strict typecheck/build/scaffold. Production merge `b98b7b241a290d36add9db3341ec3b75828c5b97`. UI selection is canonical-inventory-backed and official/manual import diagnostics are direct T016/T017 projections; no UI state can upgrade source completeness. Stable requirements changed: 0.

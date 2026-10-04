@@ -58,15 +58,15 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 45/57 tasks accepted-complete.
+- 46/57 tasks accepted-complete.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
 - T037 and T041 are accepted-complete; T041 closed through PR #87 / corrected CI `37208156601`. T042-T055 are not accepted-complete.
-- Current implementation checkpoint before this documentation merge: `631a6a847a256dbdbf4313fcba17a317390f8de9`.
+- Current implementation checkpoint before this documentation merge: `b98b7b241a290d36add9db3341ec3b75828c5b97`.
 - Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
 
 ## Next implementation step
 
-Primary next: T044 scope selection, import, and source-completeness diagnostics UI. T045, T047, T052, and T053 are also dependency-ready as applicable.
+Primary next: T045 reader/share/index/semantic visibility surfaces. T047, T052, and T053 remain independently dependency-ready.
 
 ## Separate capability gate
 

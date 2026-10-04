@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress; 45/57 accepted-complete; T043 live operational state and forensic-log projection merged and validated
+- Implement: in progress; 46/57 accepted-complete; T044 selection/import/source diagnostics UI merged and validated
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. T043 implemented canonical runtime/T030 state projection plus T028 forensic-log projection through PR #91; CI `37210506052` passed and production merge is `631a6a847a256dbdbf4313fcba17a317390f8de9`. T044 is primary next; T045, T047, T052, and T053 are also dependency-ready as applicable.
+Tasks and Analyze have passed. T044 implemented canonical inventory-backed selection plus T016/T017 import/source diagnostics through PR #93; corrected CI `37211217655` passed and production merge is `b98b7b241a290d36add9db3341ec3b75828c5b97`. T045 is primary next; T047, T052, and T053 remain independently ready.

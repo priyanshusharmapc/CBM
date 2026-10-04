@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-04 T044 selection/import diagnostics
+
+- Added canonical T014 inventory-backed selection across General/Projects, status, Project, search, date, group, Project Source, attachment and individual conversation dimensions.
+- Added official-export ZIP/JSON and pasted conversations.json assessment through T016 ingestion and T017 trust/completeness diagnostics.
+- Corrected missing-date diagnostics to count only otherwise-visible rows excluded specifically by date filters.
+- PR #93 corrected CI `37211217655` passed 61 test files / 371 tests; merge `b98b7b241a290d36add9db3341ec3b75828c5b97`. Earlier failed runs are preserved.
+- Accepted-complete state advances to 46/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T043 operational projection
 
 - Added typed live operational cards for acquisition, processing, buffers, attachments, Sources, problems, retry/cooldown, comparison/staging/rendering/verification, SQLite/index, collisions, semantic work and completion.
