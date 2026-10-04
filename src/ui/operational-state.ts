@@ -1,0 +1,649 @@
+import type {
+  ExecutionReport,
+} from "../application/completion-evaluator.js";
+import type {
+  ForensicEvent,
+} from "../logging/forensic-logger.js";
+import type {
+  OperationalManagerController,
+} from "./operational-manager.js";
+
+export const OPERATIONAL_STATE_PROJECTION_VERSION =
+  "t043-1" as const;
+
+export type AcquisitionPhase =
+  | "idle"
+  | "inventory"
+  | "conversation"
+  | "files"
+  | "retry"
+  | "cooldown"
+  | "paused"
+  | "complete"
+  | "failed"
+  | "cancelled";
+
+export type ProcessingPhase =
+  | "idle"
+  | "queued"
+  | "running"
+  | "draining"
+  | "complete"
+  | "failed"
+  | "cancelled";
+
+export type ComparisonPhase =
+  | "not-started"
+  | "comparing"
+  | "unchanged"
+  | "accepted-new"
+  | "accepted-changed"
+  | "rejected"
+  | "failed";
+
+export type RenderingPhase =
+  | "not-started"
+  | "rendering"
+  | "complete"
+  | "failed";
+
+export type VerificationPhase =
+  | "not-started"
+  | "verifying"
+  | "pass"
+  | "warn"
+  | "fail";
+
+export type SqlitePhase =
+  | "not-started"
+  | "opening"
+  | "staging"
+  | "promoting"
+  | "valid"
+  | "invalid"
+  | "failed";
+
+export type CollisionPhase =
+  | "none"
+  | "decision-required"
+  | "resolved"
+  | "failed";
+
+export type SemanticPhase =
+  | "idle"
+  | "queued"
+  | "running"
+  | "caught-up"
+  | "failed";
+
+export type RetryPhase =
+  | "none"
+  | "immediate-retry"
+  | "late-retry"
+  | "cooldown";
+
+export interface OperationalCountSet {
+  readonly selected: number;
+  readonly complete: number;
+  readonly pending: number;
+  readonly retryWait: number;
+  readonly partial: number;
+  readonly unavailable: number;
+  readonly failed: number;
+}
+
+export interface OperationalRuntimeState {
+  readonly runId: string;
+  readonly acquisition: {
+    readonly phase: AcquisitionPhase;
+    readonly admittedRequests: number;
+    readonly completedRequests: number;
+    readonly activeRequests: number;
+  };
+  readonly processing: {
+    readonly phase: ProcessingPhase;
+    readonly queued: number;
+    readonly active: number;
+    readonly completed: number;
+    readonly failed: number;
+  };
+  readonly buffers: {
+    readonly items: number;
+    readonly capacityItems: number;
+    readonly bytes: number;
+    readonly capacityBytes: number;
+  };
+  readonly attachments: OperationalCountSet;
+  readonly sources: OperationalCountSet;
+  readonly retry: {
+    readonly phase: RetryPhase;
+    readonly attempt: number;
+    readonly cooldownUntil: string | null;
+    readonly reason: string | null;
+  };
+  readonly pipeline: {
+    readonly comparison: ComparisonPhase;
+    readonly transaction: string;
+    readonly rendering: RenderingPhase;
+    readonly verification: VerificationPhase;
+    readonly sqlite: SqlitePhase;
+    readonly collisions: CollisionPhase;
+    readonly semantic: SemanticPhase;
+  };
+  readonly semantics: {
+    readonly queued: number;
+    readonly active: number;
+    readonly completed: number;
+    readonly failed: number;
+    readonly lagging: number;
+  };
+}
+
+export interface OperationalStateCard {
+  readonly key:
+    | "overall"
+    | "acquisition"
+    | "processing"
+    | "buffers"
+    | "attachments"
+    | "sources"
+    | "problems"
+    | "retry"
+    | "pipeline"
+    | "sqlite"
+    | "collisions"
+    | "semantics"
+    | "completion";
+  readonly label: string;
+  readonly state: string;
+  readonly detail: string;
+}
+
+export interface OperationalLogEntry {
+  readonly sequence: number;
+  readonly timestamp: string;
+  readonly severity: string;
+  readonly category: string;
+  readonly eventType: string;
+  readonly message: string;
+}
+
+export interface OperationalStateProjection {
+  readonly schemaVersion: 1;
+  readonly version:
+    typeof OPERATIONAL_STATE_PROJECTION_VERSION;
+  readonly runId: string;
+  readonly cards: readonly OperationalStateCard[];
+  readonly liveLog: readonly OperationalLogEntry[];
+  readonly liveLogSource: "T028";
+  readonly completionSource: "T030";
+  readonly unexplainedGenericStateCount: 0;
+}
+
+export class OperationalStateProjectionError extends Error {
+  readonly code:
+    | "RUN_ID_MISMATCH"
+    | "INVALID_COUNT"
+    | "RUNTIME_REPORT_MISMATCH"
+    | "FORENSIC_LOG_MISMATCH";
+
+  constructor(
+    code: OperationalStateProjectionError["code"],
+    message: string,
+  ) {
+    super(message);
+    this.name = "OperationalStateProjectionError";
+    this.code = code;
+  }
+}
+
+function assertCount(value: number, label: string): void {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 0
+  ) {
+    throw new OperationalStateProjectionError(
+      "INVALID_COUNT",
+      `${label} must be a non-negative safe integer`,
+    );
+  }
+}
+
+function validateCountSet(
+  value: OperationalCountSet,
+  label: string,
+): void {
+  for (const [key, count] of Object.entries(value)) {
+    assertCount(count, `${label}.${key}`);
+  }
+  const classified =
+    value.complete +
+    value.pending +
+    value.retryWait +
+    value.partial +
+    value.unavailable +
+    value.failed;
+  if (classified !== value.selected) {
+    throw new OperationalStateProjectionError(
+      "RUNTIME_REPORT_MISMATCH",
+      `${label} classified counts must equal selected`,
+    );
+  }
+}
+
+function countDetail(value: OperationalCountSet): string {
+  return [
+    `selected ${String(value.selected)}`,
+    `complete ${String(value.complete)}`,
+    `pending ${String(value.pending)}`,
+    `retry ${String(value.retryWait)}`,
+    `partial ${String(value.partial)}`,
+    `unavailable ${String(value.unavailable)}`,
+    `failed ${String(value.failed)}`,
+  ].join(" · ");
+}
+
+function runtimeState(
+  input: {
+    readonly state: string;
+    readonly detail: string;
+  },
+): Pick<OperationalStateCard, "state" | "detail"> {
+  return Object.freeze({
+    state: input.state,
+    detail: input.detail,
+  });
+}
+
+function validateRuntime(
+  runtime: OperationalRuntimeState,
+  report: ExecutionReport,
+): void {
+  if (runtime.runId !== report.runId) {
+    throw new OperationalStateProjectionError(
+      "RUN_ID_MISMATCH",
+      "runtime runId must match the T030 execution report",
+    );
+  }
+
+  for (const [label, value] of [
+    ["acquisition.admittedRequests", runtime.acquisition.admittedRequests],
+    ["acquisition.completedRequests", runtime.acquisition.completedRequests],
+    ["acquisition.activeRequests", runtime.acquisition.activeRequests],
+    ["processing.queued", runtime.processing.queued],
+    ["processing.active", runtime.processing.active],
+    ["processing.completed", runtime.processing.completed],
+    ["processing.failed", runtime.processing.failed],
+    ["buffers.items", runtime.buffers.items],
+    ["buffers.capacityItems", runtime.buffers.capacityItems],
+    ["buffers.bytes", runtime.buffers.bytes],
+    ["buffers.capacityBytes", runtime.buffers.capacityBytes],
+    ["retry.attempt", runtime.retry.attempt],
+    ["semantics.queued", runtime.semantics.queued],
+    ["semantics.active", runtime.semantics.active],
+    ["semantics.completed", runtime.semantics.completed],
+    ["semantics.failed", runtime.semantics.failed],
+    ["semantics.lagging", runtime.semantics.lagging],
+  ] as const) {
+    assertCount(value, label);
+  }
+  validateCountSet(runtime.attachments, "attachments");
+  validateCountSet(runtime.sources, "sources");
+
+  if (
+    runtime.buffers.items >
+      runtime.buffers.capacityItems ||
+    runtime.buffers.bytes >
+      runtime.buffers.capacityBytes
+  ) {
+    throw new OperationalStateProjectionError(
+      "RUNTIME_REPORT_MISMATCH",
+      "buffer occupancy cannot exceed configured capacity",
+    );
+  }
+
+  const runtimeIndexPresent =
+    runtime.pipeline.sqlite !== "not-started";
+  if (report.axes.index.present !== runtimeIndexPresent) {
+    throw new OperationalStateProjectionError(
+      "RUNTIME_REPORT_MISMATCH",
+      "SQLite runtime presence does not match the T030 index axis",
+    );
+  }
+
+  if (
+    runtime.pipeline.sqlite === "valid" &&
+    !report.axes.index.valid
+  ) {
+    throw new OperationalStateProjectionError(
+      "RUNTIME_REPORT_MISMATCH",
+      "SQLite runtime state claims valid while T030 index axis is invalid",
+    );
+  }
+
+  if (
+    runtime.pipeline.collisions === "resolved" &&
+    report.collisions.unresolvedCollisionCount !== 0
+  ) {
+    throw new OperationalStateProjectionError(
+      "RUNTIME_REPORT_MISMATCH",
+      "collision runtime state claims resolved with unresolved T030 collisions",
+    );
+  }
+}
+
+function projectLog(
+  runId: string,
+  events: readonly ForensicEvent[],
+): readonly OperationalLogEntry[] {
+  const sorted = [...events].sort(
+    (left, right) => left.sequence - right.sequence,
+  );
+  let previous = 0;
+  for (const event of sorted) {
+    if (event.runId !== runId) {
+      throw new OperationalStateProjectionError(
+        "FORENSIC_LOG_MISMATCH",
+        "T028 event runId does not match operational run",
+      );
+    }
+    if (event.sequence <= previous) {
+      throw new OperationalStateProjectionError(
+        "FORENSIC_LOG_MISMATCH",
+        "T028 live log sequence must be strictly increasing",
+      );
+    }
+    previous = event.sequence;
+  }
+
+  return Object.freeze(
+    sorted.map((event) =>
+      Object.freeze({
+        sequence: event.sequence,
+        timestamp: event.occurredAt,
+        severity: event.severity,
+        category: event.category,
+        eventType: event.eventType,
+        message: event.message ?? "",
+      }),
+    ),
+  );
+}
+
+export function projectOperationalState(input: {
+  readonly runtime: OperationalRuntimeState;
+  readonly completion: ExecutionReport;
+  readonly forensicEvents: readonly ForensicEvent[];
+}): OperationalStateProjection {
+  validateRuntime(input.runtime, input.completion);
+
+  const problem = input.completion.axes.problem;
+  const index = input.completion.axes.index;
+  const collisions = input.completion.collisions;
+
+  const cards: OperationalStateCard[] = [];
+
+  const push = (
+    card: OperationalStateCard,
+  ): void => {
+    cards.push(Object.freeze(card));
+  };
+
+  push({
+    key: "overall",
+    label: "Overall",
+    state: input.completion.headline,
+    detail:
+      `mode ${input.completion.mode} · scope ${input.completion.scope.description}`,
+  });
+
+  push({
+    key: "acquisition",
+    label: "Acquisition",
+    ...runtimeState({
+      state: input.runtime.acquisition.phase,
+      detail:
+        `admitted ${String(input.runtime.acquisition.admittedRequests)} · active ${String(input.runtime.acquisition.activeRequests)} · completed ${String(input.runtime.acquisition.completedRequests)}`,
+    }),
+  });
+
+  push({
+    key: "processing",
+    label: "Processing",
+    state: input.runtime.processing.phase,
+    detail:
+      `queued ${String(input.runtime.processing.queued)} · active ${String(input.runtime.processing.active)} · completed ${String(input.runtime.processing.completed)} · failed ${String(input.runtime.processing.failed)}`,
+  });
+
+  push({
+    key: "buffers",
+    label: "Buffers",
+    state:
+      input.runtime.buffers.items === 0 &&
+      input.runtime.buffers.bytes === 0
+        ? "empty"
+        : "occupied",
+    detail:
+      `${String(input.runtime.buffers.items)}/${String(input.runtime.buffers.capacityItems)} items · ${String(input.runtime.buffers.bytes)}/${String(input.runtime.buffers.capacityBytes)} bytes`,
+  });
+
+  push({
+    key: "attachments",
+    label: "Attachments",
+    state:
+      input.runtime.attachments.failed > 0
+        ? "failed"
+        : input.runtime.attachments.retryWait > 0
+          ? "retry-wait"
+          : input.runtime.attachments.pending > 0
+            ? "pending"
+            : input.runtime.attachments.partial > 0
+              ? "partial"
+              : "settled",
+    detail: countDetail(input.runtime.attachments),
+  });
+
+  push({
+    key: "sources",
+    label: "Sources",
+    state:
+      input.runtime.sources.failed > 0
+        ? "failed"
+        : input.runtime.sources.retryWait > 0
+          ? "retry-wait"
+          : input.runtime.sources.pending > 0
+            ? "pending"
+            : input.runtime.sources.partial > 0
+              ? "partial"
+              : "settled",
+    detail: countDetail(input.runtime.sources),
+  });
+
+  push({
+    key: "problems",
+    label: "Problems",
+    state:
+      problem.unresolvedCount === 0
+        ? "none"
+        : problem.errorBearing
+          ? "error-bearing"
+          : problem.retryWaitCount > 0
+            ? "retry-wait"
+            : "unresolved",
+    detail:
+      `unresolved ${String(problem.unresolvedCount)} · retry ${String(problem.retryWaitCount)} · HTTP 5xx ${String(problem.unresolvedHttp5xxCount)}`,
+  });
+
+  push({
+    key: "retry",
+    label: "Retry / cooldown",
+    state: input.runtime.retry.phase,
+    detail: [
+      `attempt ${String(input.runtime.retry.attempt)}`,
+      input.runtime.retry.cooldownUntil === null
+        ? "no cooldown deadline"
+        : `until ${input.runtime.retry.cooldownUntil}`,
+      input.runtime.retry.reason === null
+        ? "no retry reason"
+        : input.runtime.retry.reason,
+    ].join(" · "),
+  });
+
+  push({
+    key: "pipeline",
+    label: "Staging / comparison / rendering / verification",
+    state: input.runtime.pipeline.verification,
+    detail:
+      `comparison ${input.runtime.pipeline.comparison} · transaction ${input.runtime.pipeline.transaction} · rendering ${input.runtime.pipeline.rendering} · verification ${input.runtime.pipeline.verification}`,
+  });
+
+  push({
+    key: "sqlite",
+    label: "SQLite / Archive Index",
+    state: input.runtime.pipeline.sqlite,
+    detail:
+      `present ${String(index.present)} · valid ${String(index.valid)} · blocks clean complete ${String(index.blocksCleanComplete)}`,
+  });
+
+  push({
+    key: "collisions",
+    label: "Collisions",
+    state: input.runtime.pipeline.collisions,
+    detail:
+      `total ${String(collisions.collisionCount ?? 0)} · unresolved ${String(collisions.unresolvedCollisionCount)} · manual ${String(collisions.manuallyResolvedCount ?? 0)} · automatic version ${String(collisions.automaticallyVersionedCount ?? 0)}`,
+  });
+
+  push({
+    key: "semantics",
+    label: "Semantic work",
+    state: input.runtime.pipeline.semantic,
+    detail:
+      `queued ${String(input.runtime.semantics.queued)} · active ${String(input.runtime.semantics.active)} · completed ${String(input.runtime.semantics.completed)} · failed ${String(input.runtime.semantics.failed)} · lagging ${String(input.runtime.semantics.lagging)}`,
+  });
+
+  push({
+    key: "completion",
+    label: "Completion",
+    state: input.completion.headline,
+    detail:
+      input.completion.blockingReasons.length === 0
+        ? "no T030 blocking reasons"
+        : input.completion.blockingReasons.join(" · "),
+  });
+
+  return Object.freeze({
+    schemaVersion: 1 as const,
+    version: OPERATIONAL_STATE_PROJECTION_VERSION,
+    runId: input.runtime.runId,
+    cards: Object.freeze(cards),
+    liveLog: projectLog(
+      input.runtime.runId,
+      input.forensicEvents,
+    ),
+    liveLogSource: "T028" as const,
+    completionSource: "T030" as const,
+    unexplainedGenericStateCount: 0 as const,
+  });
+}
+
+function replaceChildren(
+  element: Element,
+  children: readonly Node[],
+): void {
+  while (element.firstChild !== null) {
+    element.removeChild(element.firstChild);
+  }
+  for (const child of children) {
+    element.appendChild(child);
+  }
+}
+
+export function renderOperationalProjection(
+  controller: OperationalManagerController,
+  projection: OperationalStateProjection,
+): void {
+  const shadow = controller.host.shadowRoot;
+  if (shadow === null) {
+    throw new Error(
+      "T043 requires the T042 manager ShadowRoot",
+    );
+  }
+
+  const documentValue = controller.host.ownerDocument;
+  const stateSection = shadow.querySelector<HTMLElement>(
+    '[data-cbm-section="operational-state"]',
+  );
+  const logSection = shadow.querySelector<HTMLElement>(
+    '[data-cbm-section="live-log"]',
+  );
+  if (stateSection === null || logSection === null) {
+    throw new Error(
+      "T043 operational-state/live-log slots are missing",
+    );
+  }
+
+  const heading = documentValue.createElement("h2");
+  heading.textContent = "Operational state";
+  const grid = documentValue.createElement("dl");
+  grid.className = "state-grid";
+
+  for (const card of projection.cards) {
+    const item = documentValue.createElement("div");
+    item.className = "state-item";
+    item.dataset.stateKey = card.key;
+
+    const term = documentValue.createElement("dt");
+    term.textContent = card.label;
+    const value = documentValue.createElement("dd");
+
+    const state = documentValue.createElement("strong");
+    state.textContent = card.state;
+    const detail = documentValue.createElement("span");
+    detail.textContent = card.detail;
+
+    value.append(state, detail);
+    item.append(term, value);
+    grid.append(item);
+  }
+  replaceChildren(stateSection, [heading, grid]);
+
+  const logHeading = documentValue.createElement("h2");
+  logHeading.textContent = "Live forensic log";
+  const provenance = documentValue.createElement("p");
+  provenance.className = "projection-note";
+  provenance.textContent =
+    `Projection of T028 events for run ${projection.runId}; T030 remains completion authority.`;
+
+  const log = documentValue.createElement("ol");
+  log.className = "live-log";
+  log.setAttribute("aria-live", "polite");
+  log.setAttribute("aria-relevant", "additions text");
+
+  if (projection.liveLog.length === 0) {
+    const empty = documentValue.createElement("li");
+    empty.textContent =
+      "No durable forensic events are currently attached.";
+    log.append(empty);
+  } else {
+    for (const event of projection.liveLog) {
+      const item = documentValue.createElement("li");
+      item.dataset.sequence = String(event.sequence);
+      item.textContent = [
+        event.timestamp,
+        event.severity.toUpperCase(),
+        event.category,
+        event.eventType,
+        event.message,
+      ]
+        .filter((value) => value.length > 0)
+        .join(" · ");
+      log.append(item);
+    }
+  }
+
+  replaceChildren(logSection, [
+    logHeading,
+    provenance,
+    log,
+  ]);
+}
