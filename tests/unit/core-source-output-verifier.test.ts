@@ -101,7 +101,7 @@ function conversation(nodeIds: readonly string[]) {
       {
         messageId: "m-b",
         sourceRole: "assistant",
-        content: [{ type: "text", text: "MIDDLE-TOKEN answer" }],
+        content: [{ type: "text", text: "MIDDLE-TOKEN answer 🚀 𐀀" }],
         sourceExtras: { sourceNodeId: "b" },
       },
       {
@@ -385,6 +385,35 @@ describe("T038 independent core source/output verifier", () => {
     expect(result.independentVerificationPassed).toBe(false);
     expect(result.checks.some((item) => item.id.startsWith("hash:") && item.disposition === "fail")).toBe(false);
     expect(result.checks.some((item) => item.id.includes("region:trailing") && item.disposition === "fail")).toBe(true);
+  });
+
+  it("rejects supplementary Unicode corruption in DOCX even when record hashes are refreshed", async () => {
+    let artifacts = await producedArtifacts(["a", "b", "c", "d", "e"]);
+    const docxPath = "Conversation.docx";
+    const docx = artifacts.find((artifact) => artifact.relativePath === docxPath);
+    if (docx === undefined) {
+      throw new Error("docx missing");
+    }
+    const corrupted = await replaceDocumentXml(docx.bytes, (xml) =>
+      xml.replaceAll(
+        "MIDDLE-TOKEN answer 🚀 𐀀",
+        "MIDDLE-TOKEN answer � �",
+      ),
+    );
+    artifacts = refreshRecord(replaceArtifact(artifacts, docxPath, corrupted));
+    const result = await verifyCoreSourceOutput({
+      artifacts,
+      sourceCompleteness: COMPLETE,
+    });
+    expect(result.disposition).toBe("fail");
+    expect(result.cleanVerifiedCompleteAllowed).toBe(false);
+    expect(
+      result.checks.some(
+        (item) =>
+          item.id === "coverage:evidence:standard:docx" &&
+          item.disposition === "fail",
+      ),
+    ).toBe(true);
   });
 
   it("fails a same-size hash drift that leaves the file looking intact", async () => {

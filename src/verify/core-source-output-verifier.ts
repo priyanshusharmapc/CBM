@@ -1176,7 +1176,9 @@ function xmlSafeText(text: string): string {
       code === 0x9 ||
       code === 0xa ||
       code === 0xd ||
-      (code >= 0x20 && code <= 0xfffd)
+      (code >= 0x20 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd) ||
+      (code >= 0x10000 && code <= 0x10ffff)
     ) {
       safe += character;
     } else {
