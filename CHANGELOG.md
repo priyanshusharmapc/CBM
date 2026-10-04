@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-04 T043 operational projection
+
+- Added typed live operational cards for acquisition, processing, buffers, attachments, Sources, problems, retry/cooldown, comparison/staging/rendering/verification, SQLite/index, collisions, semantic work and completion.
+- Added live T028 forensic-event projection with durable sequence ordering; T030 remains the only completion authority.
+- Added contradiction guards for run IDs, count partitions, buffer capacity, SQLite/index truth and collision truth. No generic unexplained working state is emitted.
+- PR #91 CI `37210506052` passed 60 test files / 366 tests; merge `631a6a847a256dbdbf4313fcba17a317390f8de9`.
+- Accepted-complete state advances to 45/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T042 operational manager
 
 - Added compact icon-only sidebar launcher with semantic anchors, fallback anchors, and fixed safe fallback.

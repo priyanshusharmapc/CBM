@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress; 44/57 accepted-complete; T042 compact launcher and foreground manager merged and validated
+- Implement: in progress; 45/57 accepted-complete; T043 live operational state and forensic-log projection merged and validated
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. T042 implemented the resilient compact launcher and foreground manager through PR #89; corrected CI `37209584201` passed and production merge is `d13ed8d2f792e64f43553854ec63543038fb9968`. T043 is primary next; T044/T045 now have their T042 dependency satisfied, while T047/T052/T053 remain independently ready.
+Tasks and Analyze have passed. T043 implemented canonical runtime/T030 state projection plus T028 forensic-log projection through PR #91; CI `37210506052` passed and production merge is `631a6a847a256dbdbf4313fcba17a317390f8de9`. T044 is primary next; T045, T047, T052, and T053 are also dependency-ready as applicable.

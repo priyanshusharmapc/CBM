@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 44/57 tasks are accepted-complete. T042 launcher/manager shell is merged and validated; T043-T055 are not yet complete.** |
+| Implement | **In progress. 45/57 tasks are accepted-complete. T043 operational-state/log projection is merged and validated; T044-T055 are not yet complete.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Begin T043 live operational-state and forensic-log projection on the T042 manager shell. T044, T045, T047, T052, and T053 are dependency-ready as applicable. Continue dependency-ordered implementation toward T055. Live automated/programmatic acquisition remains disabled.
+Begin T044 scope selection, import, and source-completeness diagnostics UI. T045, T047, T052, and T053 remain dependency-ready as applicable. Continue dependency-ordered implementation toward T055. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -851,4 +851,18 @@ Begin T043 live operational-state and forensic-log projection on the T042 manage
 - manager uses the available content viewport and preserves a plausible visible left sidebar instead of obscuring core ChatGPT navigation;
 - Shadow DOM isolates manager styling from host-page CSS; open/close/Escape and DOM-mutation/resize repositioning are implemented;
 - T043-T045 details remain explicit placeholders and are not claimed complete;
+- stable requirement changes: 0; live automated/programmatic acquisition remains disabled.
+
+## T043 evidence
+
+- task: T043 live operational state and forensic-log projection;
+- primary requirements: REQ-UI-003, REQ-UI-004, REQ-UI-012;
+- implementation PR: #91;
+- CI run `37210506052`, success;
+- validation baseline: 60 test files / 366 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- production merge: `631a6a847a256dbdbf4313fcba17a317390f8de9`;
+- operational cards expose overall, acquisition, processing, buffers, attachments, Sources, problems, retry/cooldown, staging/comparison/rendering/verification, SQLite/index, collisions, semantic work, and completion;
+- T030 ExecutionReport remains completion authority and T028 durable ForensicEvent records remain log authority;
+- mismatched run IDs, invalid count partitions, impossible buffer occupancy, contradictory SQLite/index state, resolved-collision contradictions, and foreign-run forensic events are rejected rather than displayed;
+- no generic unexplained working state is emitted;
 - stable requirement changes: 0; live automated/programmatic acquisition remains disabled.

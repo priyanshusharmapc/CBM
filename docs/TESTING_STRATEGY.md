@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This document describes both the implemented regression baseline and the remaining qualification system. T042 corrected CI `37209584201` passed 59 test files and 363 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Suite A/B, large-scale qualification, recursive visual QA, and final release convergence remain future task-owned work.
+This document describes both the implemented regression baseline and the remaining qualification system. T043 CI `37210506052` passed 60 test files and 366 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Suite A/B, large-scale qualification, recursive visual QA, and final release convergence remain future task-owned work.
 
 ## Test principles
 
@@ -16,6 +16,8 @@ T041 adds independent qualification that normalized unknown content cannot disap
 T037 adds direct qualification that a changed accepted Raw fully regenerates all current canonical derivatives and verification/index bindings, that stale prior-Raw candidate bindings are rejected, and that the previous readable set remains authoritative until atomic promotion closure.
 
 T042 adds synthetic sidebar DOM/viewport fixtures covering semantic launcher anchoring, fallback anchoring, fixed fallback, desktop/tablet/mobile geometry, and rejection of implausible overlay geometry. The manager preserves a visible left sidebar and keeps primary controls inside the available viewport.
+
+T043 adds contradiction-focused projection tests that require displayed runtime state to reconcile with T030 completion/index/collision truth and T028 run identity/sequence; invalid count partitions and foreign-run log events fail rather than render.
 
 ## Planned layers
 

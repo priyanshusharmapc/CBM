@@ -1008,3 +1008,15 @@ Implementation paths:
 - `tests/unit/operational-manager.test.ts`.
 
 Validation evidence: PR #89. Initial CI `37209538096` failed on TypeScript closure narrowing and is preserved. Corrected head `4e81e9f5e044dac2754e57ed10141290a4483991`; corrected CI `37209584201` passed 59 test files / 363 tests plus strict typecheck/build/scaffold. Production merge `d13ed8d2f792e64f43553854ec63543038fb9968`. The launcher prioritizes semantic profile/account anchors, then sidebar fallbacks, then a fixed fallback. The manager consumes the available content viewport and preserves a plausible visible left sidebar. Stable requirements changed: 0.
+
+
+### T043 closure
+
+Primary requirements: REQ-UI-003, REQ-UI-004, REQ-UI-012.
+
+Implementation paths:
+- `src/ui/operational-state.ts`;
+- `src/ui/operational-manager.ts`;
+- `tests/unit/operational-state.test.ts`.
+
+Validation evidence: PR #91. CI `37210506052` passed 60 test files / 366 tests plus strict typecheck/build/scaffold. Production merge `631a6a847a256dbdbf4313fcba17a317390f8de9`. T030 remains completion authority, T028 remains forensic-log authority, and the UI rejects contradictory runtime/index/collision/count/run-id evidence instead of displaying generic working state. Stable requirements changed: 0.
