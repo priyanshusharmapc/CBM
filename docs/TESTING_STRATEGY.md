@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This document describes both the implemented regression baseline and the remaining qualification system. After the T033/T038/T040/T030 integrity repair chain, final repair CI `37205309726` passed 56 test files and 353 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Suite A/B, large-scale qualification, recursive visual QA, and final release convergence remain future task-owned work.
+This document describes both the implemented regression baseline and the remaining qualification system. T037 corrected CI `37207584897` passed 57 test files and 356 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Suite A/B, large-scale qualification, recursive visual QA, and final release convergence remain future task-owned work.
 
 ## Test principles
 
@@ -10,6 +10,8 @@ This document describes both the implemented regression baseline and the remaini
 - use synthetic/local surfaces for ordinary development;
 - never use the user's personal ChatGPT account for ordinary qualification;
 - inject crashes/failures instead of assuming happy-path reliability.
+
+T037 adds direct qualification that a changed accepted Raw fully regenerates all current canonical derivatives and verification/index bindings, that stale prior-Raw candidate bindings are rejected, and that the previous readable set remains authoritative until atomic promotion closure.
 
 ## Planned layers
 

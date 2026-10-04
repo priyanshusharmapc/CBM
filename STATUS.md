@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 41/57 tasks are accepted-complete. The T033/T038/T040/T030 integrity repairs are merged and revalidated. T037 and T041-T055 are not yet complete.** |
+| Implement | **In progress. 42/57 tasks are accepted-complete. T037 is merged and validated; T041-T055 are not yet complete.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -801,3 +801,23 @@ Begin T037 full downstream regeneration from accepted Raw. T041, T042, T047, T05
 - preserved failed CI run `37190629714`, verify job `111401856003`, exposed a signed-URL assignment-regex overmatch plus deterministic query-name fixture ordering;
 - final repaired PR-head CI run `37190689650`, verify job `111402045723`, passed strict typecheck, 46 test files, 296 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T029 is COMPLETE.
+
+## T037 evidence
+
+- task: T037 full downstream regeneration after accepted Raw change;
+- primary requirements: REQ-OUT-026 and REQ-TEST-021;
+- implementation branch: `impl/t037-downstream-regeneration`;
+- pull request: #85;
+- initial CI run `37207551830`, verify job `111451815613`, failed on a TypeScript narrowing error and remains preserved as failure evidence;
+- corrected implementation head: `2ca776daabee99338d8f3a897f9e8872e0d7bdef`;
+- corrected CI run: `37207584897`, verify job `111451918492`, success;
+- production merge: `dbf34eb5239750532ed4a266637597c93f771a4c`;
+- final validated baseline: 57 test files / 356 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- new accepted Raw is projected through a fresh normalization callback and regenerated T031-T035 deterministic output path rather than patching existing derivatives;
+- T038, T039, and T040 must independently pass before the replacement transaction can advance;
+- regenerated `_verification.json`, candidate `conversation_outputs`, `verification_results`, and `current_normalized_sha256` are bound to the candidate revision;
+- stale candidate index state still bound to the prior Raw is rejected before staging;
+- prior readable files and Archive Index remain authoritative through `INDEX_STAGED`; T006 promotion publishes the complete replacement set atomically;
+- retained historical revision stores prior Raw evidence without retaining historical rendered derivatives by default;
+- stable requirement changes: 0;
+- live automated/programmatic acquisition remains disabled.

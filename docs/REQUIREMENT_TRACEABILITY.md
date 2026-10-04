@@ -968,3 +968,17 @@ The live T031-T040 GitHub CI history was independently verified. Four merged tas
 ## 2026-10-04 integrity repair closure
 
 The post-T040 audit reopenings are closed after targeted repair and full CI. T033 repair PR #80 merged at `ee4353c339093a8cb20361e3888ee5d3a6c4dab8` after corrected CI `37204847039`; T038 repair PR #81 merged at `045dc4c3566953ddf50181ff292d9e2ca409176d` after CI `37204943159`; T040 repair PR #82 merged at `709b9f2234d9272026be5fa7938de38c92724520` after CI `37205056543`; T030 repair PR #83 merged at `120aa2c47f360f24cb9af273f08de893888d21bf` after corrected CI `37205309726`. The final repair baseline passed 56 test files and 353 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. T033/T038/T040/T030 are restored to accepted-complete. Stable requirement definitions changed: 0. Historical failed repair runs remain part of the evidence record.
+
+
+### T037 closure
+
+Primary requirements: REQ-OUT-026 and REQ-TEST-021.
+
+Implementation paths:
+- `src/application/downstream-regeneration.ts`;
+- `src/application/index.ts`;
+- `tests/unit/downstream-regeneration.test.ts`.
+
+Validation evidence: PR #85. Initial CI run `37207551830` / verify job `111451815613` failed on a TypeScript narrowing issue and is preserved. Corrected head `2ca776daabee99338d8f3a897f9e8872e0d7bdef`; corrected CI `37207584897` / verify job `111451918492` passed 57 test files / 356 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Production merge `dbf34eb5239750532ed4a266637597c93f771a4c`.
+
+Behavioral evidence: accepted changed Raw is freshly normalized and fully rerendered; T038/T039/T040 independently gate replacement; a regenerated verification record and current SQLite derivative/verification bindings are candidate-revision-bound; stale candidate index bindings to the prior Raw fail before staging; root current artifacts and Archive Index remain unchanged through INDEX_STAGED; T006 promotion publishes the complete replacement set; only prior Raw is retained as historical revision evidence by default. Stable requirements changed: 0.

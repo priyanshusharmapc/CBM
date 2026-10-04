@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-04 T037 downstream regeneration
+
+- Implemented full source-bound regeneration after an accepted Raw revision changes.
+- Regenerates Normalized JSON, Standard/Full Fidelity Markdown and DOCX, hashes/record metadata, verification evidence, and dependent current SQLite output/verification bindings from the new Raw rather than patching prior derivatives.
+- Requires T038/T039/T040 to pass before T006 replacement can advance; prior readable files/index remain authoritative until promotion closure.
+- Rejects a candidate Archive Index that still binds current state to the prior Raw revision.
+- PR #85 corrected CI `37207584897` passed 57 test files / 356 tests plus typecheck/build/scaffold; merge `dbf34eb5239750532ed4a266637597c93f771a4c`. Initial failed CI `37207551830` is preserved.
+- Accepted-complete state advances to 42/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 integrity repair closure
 
 - T033 repair PR #80 preserves valid supplementary Unicode and bounds deterministic Date/Math.random mutation to synchronous DOCX construction. Corrected CI `37204847039` passed; merge `ee4353c339093a8cb20361e3888ee5d3a6c4dab8`.

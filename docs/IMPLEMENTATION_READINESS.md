@@ -58,15 +58,15 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 41/57 tasks accepted-complete.
+- 42/57 tasks accepted-complete.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
-- T037 and T041-T055 are not accepted-complete.
-- Main implementation checkpoint under audit: `d900fe5d615d3fd346761ebe9489a14a24a240c5`.
+- T037 is accepted-complete through PR #85 / corrected CI `37207584897`; T041-T055 are not accepted-complete.
+- Current implementation checkpoint before this documentation merge: `dbf34eb5239750532ed4a266637597c93f771a4c`.
 - Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
 
 ## Next implementation step
 
-Primary next: T037 downstream regeneration. T041, T042, T047, T052, and T053 are also dependency-ready. Continue dependency-ordered implementation toward T055.
+Primary next: T041 unsupported-normalized-type and optional-derived-output verification. T042, T047, T052, and T053 are also dependency-ready. Continue dependency-ordered implementation toward T055.
 
 ## Separate capability gate
 
