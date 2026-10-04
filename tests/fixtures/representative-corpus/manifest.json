@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "task": "T051",
+  "sourceCorpus": {
+    "provider": "google-drive",
+    "rootFolderId": "1KXuaYG3pJsRPPPuePW5b7xWdNzARMOJ8",
+    "title": "LLM Conversations",
+    "accessMode": "read-only-observation",
+    "sourceMutationPerformed": false
+  },
+  "sanitizationPolicy": {
+    "version": "t051-1",
+    "forbiddenPatterns": [
+      "private-local-path",
+      "email-address",
+      "bearer-or-api-secret",
+      "session-or-thread-secret",
+      "credential-bearing-url"
+    ],
+    "executableContentAllowed": false,
+    "networkReferencesAllowed": false
+  },
+  "fixtures": [
+    {
+      "fixtureId": "chatgpt-mantis-short",
+      "fixturePath": "tests/fixtures/representative-corpus/chatgpt-mantis-short.json",
+      "source": {
+        "provider": "google-drive",
+        "sourceFileId": "1jIH1TeFY4umih22gBdiXQZ-bqj0pu0-y",
+        "sourceTitle": "Mantis-Mating-Cannibalism-2026-05-04.html",
+        "sourceMimeType": "text/html",
+        "sourceModifiedTime": "2026-05-04T12:03:19.645Z",
+        "sourceSizeBytes": 9230,
+        "corpusBranch": [
+          "LLM Conversations",
+          "ChatGPT",
+          "Chat GPT Pro 5"
+        ]
+      },
+      "selectionRationale": "Short benign ChatGPT conversation with multiple turns, one consecutive assistant continuation, table-like prose, emphasis, and explanatory structure.",
+      "expected": {
+        "provider": "ChatGPT",
+        "messageCount": 5,
+        "roles": [
+          "user",
+          "assistant",
+          "user",
+          "assistant",
+          "assistant"
+        ],
+        "features": [
+          "multi-turn",
+          "consecutive-assistant",
+          "table-like-prose",
+          "unicode-safe-text"
+        ]
+      },
+      "sanitization": {
+        "transformed": true,
+        "actions": [
+          "removed presentation HTML/CSS",
+          "removed image placeholder token",
+          "kept conversational text only"
+        ],
+        "privateIdentifiersRemoved": true
+      }
+    },
+    {
+      "fixtureId": "third-party-iit-structured",
+      "fixturePath": "tests/fixtures/representative-corpus/third-party-iit-structured.json",
+      "source": {
+        "provider": "google-drive",
+        "sourceFileId": "1gXbVCZHlLZcogMXj2qbin8oz8O0rDKpw",
+        "sourceTitle": "Grok-Consciousness-Calibration-Depth-Hard-Problem-Forensic-Copy-2026-07-09.md",
+        "sourceMimeType": "application/octetstream",
+        "sourceModifiedTime": "2026-07-08T21:50:13.589Z",
+        "sourceSizeBytes": 199604,
+        "corpusBranch": [
+          "LLM Conversations",
+          "Third Party Chats"
+        ]
+      },
+      "selectionRationale": "Third-party long-form conversation excerpt with headings, ordered explanation, table-like concepts, mathematical symbols, and a long structured assistant response.",
+      "expected": {
+        "provider": "Grok",
+        "messageCount": 2,
+        "roles": [
+          "user",
+          "assistant"
+        ],
+        "features": [
+          "long-form",
+          "headings",
+          "ordered-list",
+          "table-like-structure",
+          "math-symbols",
+          "third-party-provider"
+        ]
+      },
+      "sanitization": {
+        "transformed": true,
+        "actions": [
+          "excluded forensic metadata",
+          "excluded local paths",
+          "excluded session/thread identifiers",
+          "copied only one topic-safe conversation turn pair"
+        ],
+        "privateIdentifiersRemoved": true
+      }
+    }
+  ]
+}

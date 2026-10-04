@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "third-party-iit-structured",
+  "provider": "Grok",
+  "sourceAuthority": "representative-read-only-test-fixture",
+  "title": "How IIT Works - Structured Excerpt",
+  "messages": [
+    {
+      "index": 1,
+      "role": "user",
+      "text": "how does IIT work tho, even tho its mathematical how does it work explain all parts of it"
+    },
+    {
+      "index": 2,
+      "role": "assistant",
+      "text": "# How IIT Works - Full Breakdown\\n\\nIntegrated Information Theory (IIT) says consciousness is identified with a system's intrinsic cause-effect structure. How much consciousness is associated with how integrated that structure is, often denoted Phi (Φ), while the character of experience is associated with the structure's form.\\n\\n## 1. Core claim in plain English\\nIIT starts from properties of experience and asks what properties a physical system would need to satisfy them. It therefore frames axioms about experience and corresponding physical postulates.\\n\\n## 2. Axioms to postulates\\nExistence maps to intrinsic cause-effect power. Composition maps to interacting units and subsets. Information means the state is specific rather than unconstrained. Integration requires irreducibility across partitions. Exclusion requires a definite system and grain rather than every overlapping candidate counting equally.\\n\\n## 3. Basic physical ingredients\\nA model specifies elements, their current state, and transition dynamics. A transition probability matrix can express how possible next states depend on the current state.\\n\\n## 4. Cause-effect power\\nFor a mechanism in a current state, IIT examines how that state constrains possible past causes and future effects. A cause repertoire asks which pasts are compatible; an effect repertoire asks which futures are compatible.\\n\\n## 5. Why the mathematics matters\\nThe mathematics tries to quantify whether a cause-effect structure can be decomposed without losing what the whole specifies. The theory distinguishes local mechanism-level integration from integration of the larger candidate system."
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "fixtureId": "chatgpt-mantis-short",
+  "provider": "ChatGPT",
+  "sourceAuthority": "representative-read-only-test-fixture",
+  "title": "Mantis Mating Cannibalism",
+  "messages": [
+    {
+      "index": 1,
+      "role": "user",
+      "text": "Why do mantins eat males head"
+    },
+    {
+      "index": 2,
+      "role": "assistant",
+      "text": "Female praying mantises sometimes eat the male's head during or after mating because it can provide a nutritional boost. The extra protein and energy may help the female produce larger or healthier egg cases. Mantises are predators, males are usually smaller, and the male can be vulnerable while mating. It is not true that all female mantises always do this; sexual cannibalism varies by species and situation and may be more likely when the female is hungry or food is scarce. A male can sometimes keep mating briefly after losing its head because some mating movements are controlled by nerve circuits outside the brain."
+    },
+    {
+      "index": 3,
+      "role": "user",
+      "text": "Sexual cannibalism where else is it"
+    },
+    {
+      "index": 4,
+      "role": "assistant",
+      "text": "I'll give examples beyond praying mantises and separate well-known cases from rarer reports so it does not sound like every species does it."
+    },
+    {
+      "index": 5,
+      "role": "assistant",
+      "text": "Sexual cannibalism is best known in arthropods, especially spiders, and is reported more rarely in some other animals. Examples include redback and black widow spiders, mantises, some scorpions and other insects, some octopuses, and rare vertebrate reports. The behavior can reflect opportunistic feeding, nutritional benefit, or in some species a reproductive tradeoff. It is especially associated with systems where females are substantially larger than males."
+    }
+  ]
+}
