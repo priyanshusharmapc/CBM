@@ -56,6 +56,10 @@ function conversation() {
         sourceExtras: { sourceNodeId: "node-b" },
         content: [
           {
+            type: "text",
+            text: "Assistant prose 🚀 𐀀 unique-assistant-prose survives exactly.",
+          },
+          {
             type: "code",
             language: "python",
             code: "print('hi')\n````\nstill code",
@@ -225,6 +229,32 @@ describe("T040 independent DOCX package verifier", () => {
     if (result.disposition !== "pass") {
       console.log(result.checks.filter((item) => item.disposition !== "pass"));
     }
+  });
+
+  it("fails when ordinary assistant prose is corrupted, including supplementary Unicode", async () => {
+    const result = await verifyDocxPackage({
+      conversation: conversation(),
+      title: "DOCX fixture",
+      documents: await documents(async (bytes) =>
+        rewriteZip(bytes, (name, text) => {
+          if (name !== "word/document.xml" || text === null) {
+            return null;
+          }
+          return {
+            text: text.replaceAll(
+              "Assistant prose 🚀 𐀀 unique-assistant-prose survives exactly.",
+              "Assistant prose � � unique-assistant-prose was corrupted.",
+            ),
+          };
+        }),
+      ),
+    });
+
+    expect(failed("text:standard", result)).toBe(true);
+    expect(failed("text:full-fidelity", result)).toBe(true);
+    expect(failed("reader-content:standard", result)).toBe(true);
+    expect(failed("reader-content:full-fidelity", result)).toBe(true);
+    expect(result.cleanFidelityAllowed).toBe(false);
   });
 
   it("fails a corrupt package even if some bytes remain", async () => {

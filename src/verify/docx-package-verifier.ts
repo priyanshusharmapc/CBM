@@ -518,6 +518,12 @@ function compareSemantic(
   );
   pushGroup(
     checks,
+    `text:${profile}`,
+    textProblems(included, semantic.text),
+    "ordinary message text survives independent semantic extraction",
+  );
+  pushGroup(
+    checks,
     `tables:${profile}`,
     tableProblems(included, semantic.tables),
     "mammoth tables match normalized table cells",
@@ -625,6 +631,30 @@ function promptProblems(
       }
     }
   });
+  return problems;
+}
+
+function textProblems(
+  included: readonly {
+    readonly blocks: readonly NormalizedContentBlock[];
+  }[],
+  text: string,
+): string[] {
+  const problems: string[] = [];
+  const compactText = compact(text);
+  for (const item of included) {
+    for (const block of item.blocks) {
+      if (block.kind !== "text") {
+        continue;
+      }
+      for (const token of ordinaryTextTokens(block.text)) {
+        const expected = compact(token);
+        if (expected.length > 0 && !compactText.includes(expected)) {
+          problems.push(`ordinary text is missing: ${token.slice(0, 80)}`);
+        }
+      }
+    }
+  }
   return problems;
 }
 
@@ -838,6 +868,14 @@ function readerProblemsFor(
       if (!includedInProfile(block.kind, profile)) {
         continue;
       }
+      if (block.kind === "text") {
+        for (const token of ordinaryTextTokens(block.text)) {
+          const expected = compact(token);
+          if (expected.length > 0 && !compactReader.includes(expected)) {
+            problems.push(`reader text is missing ordinary text: ${token.slice(0, 80)}`);
+          }
+        }
+      }
       for (const table of tablesInBlock(block)) {
         for (const row of table.rows) {
           for (const cell of row) {
@@ -855,6 +893,41 @@ function readerProblemsFor(
     }
   }
   return problems;
+}
+
+function ordinaryTextTokens(text: string): string[] {
+  const lines = text.split("\n");
+  const tokens: string[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index] ?? "";
+    const next = lines[index + 1];
+    if (next !== undefined && isTableStart(line, next)) {
+      index += 2;
+      while (index < lines.length) {
+        const current = lines[index] ?? "";
+        if (current.trim().length === 0 || splitRow(current) === null) {
+          break;
+        }
+        index += 1;
+      }
+      continue;
+    }
+    let token = line.trim();
+    if (token.length === 0) {
+      index += 1;
+      continue;
+    }
+    token = token
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^[-*+]\s+/, "")
+      .replace(/^\d{1,9}[.)]\s+/, "");
+    if (token.length > 0) {
+      tokens.push(token);
+    }
+    index += 1;
+  }
+  return tokens;
 }
 
 function tablesInBlock(block: NormalizedContentBlock): ExpectedTable[] {
