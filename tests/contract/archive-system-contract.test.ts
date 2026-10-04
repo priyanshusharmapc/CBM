@@ -6,6 +6,14 @@ import {
   SOURCE_REGISTER_ENTRIES,
   buildArchiveSystemArtifacts,
 } from "../../src/interop/archive-system/index.js";
+import {
+  SETTINGS_GROUPS,
+  SETTINGS_SCHEMA_VERSION,
+  SETTING_IDS,
+} from "../../src/settings/settings-schema.js";
+import {
+  SETTINGS_STORAGE_KEY,
+} from "../../src/settings/settings-store.js";
 
 interface FreshHarnessView {
   readonly purpose: string;
@@ -1334,6 +1342,87 @@ describe("T002 self-describing Archive System", () => {
       spacingAndJitterOwner: "T024",
       cooldownAnd429Owner: "T026",
       liveAcquisitionEnabled: false,
+    });
+  });
+
+  it("publishes T027 settings integrity, persistence, and runtime-binding rules", () => {
+    expect(ARCHIVE_CONTRACT.settings).toEqual({
+      implementationTask: "T027",
+      schemaVersion: SETTINGS_SCHEMA_VERSION,
+      storageKey: SETTINGS_STORAGE_KEY,
+      exposedSettingCount: SETTING_IDS.length,
+      groups: SETTINGS_GROUPS,
+      visibleControlForEveryExposedSetting: true,
+      persistenceRequired: true,
+      reloadRestoresEffectiveRuntimeValue: true,
+      runtimeConsumerRequired: true,
+      migrationRequired: true,
+      resetToDefaultRequired: true,
+      deadOrUiOnlySettingsAllowed: false,
+      immutableContradictionAllowed: false,
+      requestConcurrencySettingFixedToT023: true,
+      localWorkerConcurrencyBoundToT057: true,
+      renderedManagerOwner: "T042",
+      settingIds: SETTING_IDS,
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "Every exposed setting has a typed schema",
+    );
+    expect(human?.content).toContain(
+      "Provider request concurrency remains exactly one",
+    );
+    expect(human?.content).toContain(
+      "T042 owns rendering those same descriptors",
+    );
+    expect(human?.content).toContain(
+      "Dead, UI-only, behaviorless, or hidden contradictory settings are not allowed",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      settings?: typeof ARCHIVE_CONTRACT.settings;
+    };
+    expect(parsed.settings).toEqual(
+      ARCHIVE_CONTRACT.settings,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      settings?: {
+        implementationTask?: string;
+        schemaVersion?: number;
+        exposedSettingCount?: number;
+        everyExposedSettingHasControl?: boolean;
+        runtimeConsumerRequired?: boolean;
+        deadOrUiOnlySettingsAllowed?: boolean;
+        renderedManagerOwner?: string;
+        settingIds?: string[];
+      };
+    };
+    expect(schemaCatalog.settings).toMatchObject({
+      implementationTask: "T027",
+      schemaVersion: SETTINGS_SCHEMA_VERSION,
+      exposedSettingCount: SETTING_IDS.length,
+      everyExposedSettingHasControl: true,
+      runtimeConsumerRequired: true,
+      deadOrUiOnlySettingsAllowed: false,
+      renderedManagerOwner: "T042",
+      settingIds: [...SETTING_IDS],
     });
   });
 

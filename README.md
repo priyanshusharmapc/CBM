@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T023, plus T056 and T057 are complete and validated. T027 settings schema, persistence, migration, and runtime binding is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T023, plus T056 and T057 are complete and validated. T027 settings schema, persistence, migration, and runtime binding is the active implementation slice.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -80,8 +80,8 @@ Completed Tasks and Analyze:
 - T057: COMPLETE and validated through GitHub Actions, PR #41, merged main `c99107ca797173f0fd02556dafb346538cae2d32`
 - T022: COMPLETE and validated through GitHub Actions, PR #43, merged main `91e14ed0b68859b1073bdbed2fd15f6700dd1440`
 - T023: COMPLETE and validated through GitHub Actions, PR #45, merged main `07368a6b5c62518c3d312dc873a3e118d3aab935`
-- Primary next task: T027 settings schema, persistence, migration, and runtime binding
-- Also dependency-ready: T027, T028, T052, and T053
+- T027: active implementation slice on `impl/t027-settings`, pending PR validation
+- Also dependency-ready: T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
@@ -130,6 +130,7 @@ Present now:
 - T057 adds a separate bounded local-processing Worker lane with Plan default concurrency 2 and hard supported cap 4, local SHA-256/T015 normalization handlers, cancellation/failure task-state propagation, dedicated SQLite-worker separation, and zero provider/network or archive-mutation authority.
 - T022 reconstructs resumable T021 run state read-only from canonical SQLite and keeps startup/reload remote admission blocked until an explicit foreground-user Resume command mints a run-bound authorization for later T023 scheduler use.
 - T023 centralizes every permitted provider-facing read behind one runtime-branded scheduler admission, fixes provider concurrency at one, holds the slot through late cancellation settlement, and leaves T057 local processing as a separate lane.
+- T027 active candidate establishes one versioned settings authority with visible effective controls, persistence/reload, migration/reset, immutable safety controls, and explicit runtime consumers for every exposed setting.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -192,7 +193,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T023, plus T056 and T057, are complete. Continue with T027 settings schema, persistence, migration, and runtime binding as the next dependency-valid task; T024 remains blocked until T027 completes. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T023, plus T056 and T057, are complete. T027 is the active implementation slice and remains incomplete until its final PR head passes the established validation gate; T024 remains blocked until T027 completes. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

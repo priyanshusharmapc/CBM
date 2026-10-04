@@ -480,3 +480,26 @@ Primary stable requirements:
 - REQ-API-002
 
 Validation evidence: GitHub PR #45, merged main `07368a6b5c62518c3d312dc873a3e118d3aab935`. Failed CI run `37165176384` / verify job `111326503811` was preserved and repaired after strict TypeScript caught the cancellation-signal observation fixture. Final PR-head CI run `37165212364`, verify job `111326607793`, passed strict typecheck, 38 test files, 238 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Qualified remote reads execute only under runtime-branded central scheduler admission; synthetic concurrency fixtures never exceed one active provider executor; cancellation cannot release the provider slot before the cancelled executor actually settles; admission/queue/terminal instrumentation covers every test request; T022 manual authorization remains independently required when supplied; T057 local work completes while remote work waits; live acquisition remains disabled; T024/T026 policy remains deferred.
+
+### T027
+
+Implementation paths:
+
+- `src/settings/settings-schema.ts`
+- `src/settings/settings-store.ts`
+- `src/settings/settings-runtime.ts`
+- `src/settings/index.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/settings.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0026-settings-integrity.md`
+
+Primary stable requirements:
+
+- REQ-SET-001
+- REQ-SET-002
+- REQ-TEST-007
+
+Validation target: every exposed setting has one typed schema definition, visible effective control/current value, persistence, reload restoration, runtime consumer/effect, migration, reset and deterministic test; every mutable setting passes control change -> persistence -> reload -> restored value -> runtime consumer -> reset; fixed invariants reject contradictory overrides; legacy/dead keys migrate safely; corrupt/future settings recover defaults without becoming authority. PR/CI identifiers are recorded after the final head is green.

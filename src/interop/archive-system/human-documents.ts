@@ -121,6 +121,24 @@ T022 manual Resume authorization remains an independent user-intent prerequisite
 
 The current live automated/programmatic acquisition compliance gate remains disabled. T023 is qualified only with synthetic remote permissions and does not create a live-provider permission by itself.
 
+## Settings integrity and runtime binding
+
+T027 defines one versioned settings authority for every setting exposed to the operator. Every exposed setting has a typed schema, default, constraints, visible control/current-value descriptor, persistence rule, reload restoration rule, actual runtime consumer, migration behavior, and reset-to-default behavior.
+
+The canonical settings envelope uses schema version 1 under the browser-local key \`chatgpt-backup-manager.settings\`. Browser-local settings persistence is convenience/runtime configuration, not accepted archive authority. Run records may preserve a settings fingerprint as provenance, but the archive cannot infer accepted conversation truth from browser settings state.
+
+Settings schema version 0 migrates forward to version 1. Unknown/dead keys are dropped during migration. Invalid/corrupt or future-version persisted settings fail safely to effective defaults without overwriting the original persisted evidence merely to hide the incompatibility.
+
+The control surface exposes the current effective runtime value, not only the last user-entered text. Changing a mutable control persists the value; reconstructing the settings store after reload restores that value; building runtime settings then yields the same value to the declared consumer. Reset restores the schema default.
+
+Controls that would contradict fixed product safety invariants are visible but read-only. Provider request concurrency remains exactly one because T023 owns that invariant. Raw JSON, Normalized JSON, Markdown, DOCX, SHA-256 integrity, required forensic logging, path-profile authority, and rejected-candidate preservation are likewise not exposed as misleading mutable switches in the current baseline.
+
+Mutable acquisition policy includes scan scopes, minimum spacing, jitter maximum, bounded retry counts/late rounds, and finite phase timeout values. T024 and T025 consume the scheduler/retry policy settings when those tasks land. Local processing concurrency is bound to the T057 supported range of one through four workers. Selection behavior, post-run verification, logging projection, density, log-pane sizing, auto-scroll, and reduced-motion values have explicit runtime-policy consumers rather than UI-only storage.
+
+T027 exposes semantic control descriptors so the required control/current-value contract is testable before the foreground manager exists. T042 owns rendering those same descriptors into the final visible manager. T027 does not create a competing UI implementation.
+
+Dead, UI-only, behaviorless, or hidden contradictory settings are not allowed. A setting is not considered exposed unless its schema definition and runtime binding both exist.
+
 ## Normalized rich-content model
 
 \`Normalized Conversation.json\` is the canonical deterministic rich-content projection of accepted provider-exposed source data. It does not replace Raw evidence.

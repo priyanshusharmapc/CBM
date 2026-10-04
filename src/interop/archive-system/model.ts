@@ -327,6 +327,32 @@ export interface ArchiveContractMachineView {
     readonly cooldownAnd429Owner: "T026";
     readonly liveAcquisitionEnabled: false;
   };
+  readonly settings: {
+    readonly implementationTask: "T027";
+    readonly schemaVersion: 1;
+    readonly storageKey: string;
+    readonly exposedSettingCount: number;
+    readonly groups: readonly [
+      "acquisition",
+      "processing",
+      "outputs",
+      "archive",
+      "logging",
+      "ui",
+    ];
+    readonly visibleControlForEveryExposedSetting: true;
+    readonly persistenceRequired: true;
+    readonly reloadRestoresEffectiveRuntimeValue: true;
+    readonly runtimeConsumerRequired: true;
+    readonly migrationRequired: true;
+    readonly resetToDefaultRequired: true;
+    readonly deadOrUiOnlySettingsAllowed: false;
+    readonly immutableContradictionAllowed: false;
+    readonly requestConcurrencySettingFixedToT023: true;
+    readonly localWorkerConcurrencyBoundToT057: true;
+    readonly renderedManagerOwner: "T042";
+    readonly settingIds: readonly string[];
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;
