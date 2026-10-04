@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T021 plus T056/T057 complete; T022 next** |
+| Implement | **In progress, T001 through T021 plus T056/T057 complete; T022 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T057 merged checkpoint to Google Drive, then begin T022 manual Resume. Keep scheduled/automatic remote restart excluded and live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
+Validate T022 manual Resume through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. Keep scheduled/automatic remote restart excluded and live automated/programmatic acquisition disabled unless its separate compliance gate is satisfied.
 
 ## T056 evidence
 
@@ -423,3 +423,18 @@ Persist the T057 merged checkpoint to Google Drive, then begin T022 manual Resum
 - preserved failed CI run `37163724235`, verify job `111322277679`, passed all 36 test files / 221 tests but exposed an unobserved disposal-cancellation Promise rejection in the fixture;
 - final repaired PR-head CI run `37163779884`, verify job `111322434024`, passed strict typecheck, 36 test files, 221 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T057 is COMPLETE.
+
+## T022 active candidate
+
+- implementation branch: `impl/t022-manual-resume`;
+- primary requirements: REQ-PROD-005, REQ-API-009, REQ-API-010;
+- resumable T021 workflow state is reconstructed read-only from canonical SQLite `runs`/`run_items` plus related transaction/verification/problem evidence;
+- startup/reload projections are always `BLOCKED_UNTIL_EXPLICIT_USER_ACTION` and have no provider/network callback;
+- completed/failed/pending counts, prior run ID/mode/settings/scope, attempts, errors, commit IDs, archive generations, destination hint and current archive health are preserved;
+- only an explicit `foreground-user` Resume command for the exact run can create a run-bound manual authorization;
+- startup/reload/automatic/scheduled/background origins fail closed;
+- authorization preserves the same run lineage and local-safe state and is explicitly neither scheduled nor automatic;
+- a module-private runtime brand prevents a forged plain object from passing the manual-authorization assertion;
+- invalid archive health and run-ID mismatch fail closed;
+- T023 remains remote Request Scheduler owner, and T022 introduces no provider/network adapter;
+- CI validation is pending and T022 is not complete until a green PR head is merged.

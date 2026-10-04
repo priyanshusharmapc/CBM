@@ -17,6 +17,7 @@ Implemented module slices:
 - `ingest/pagination-progress.ts`: T019 page/cursor/byte/new-item progress tracker with explicit terminal proof and fail-closed repeated-cursor, chain-mismatch, non-progress, malformed, bound-exhaustion, uncertain-end and abort states
 - `index/problem-registry.ts`: T020 durable cross-run problem/HTTP-5xx registry over the existing SQLite `problems` table, with append-only occurrence/recovery history, source identity independent of optional foreign-key links, and hypothesis-only mobile recovery evidence
 - `application/archive-workflows.ts`: T021 four-mode orchestration over one canonical object engine, deterministic selection normalization, fixed T014/T018/T006 pipeline ownership, committed-result closure checks, per-object isolation, and T030-deferred final completion
+- `application/manual-resume.ts`: T022 read-only resumable-run projection and explicit foreground-user, run-bound Resume authorization with no automatic/scheduled startup remote admission
 - `workers/local-processing-pool.ts`: T057 bounded off-main-thread local processing pool with Plan default 2/max 4 workers, cancellation/failure propagation, Worker replacement, transferable byte copies, and non-authoritative result return
 - `workers/local-processing-session.ts`: T057 local SHA-256 and T015 normalization worker operations
 - `workers/local-processing-worker-entry.ts`: separate browser Worker entry bundled as `dist/local-processing-worker.js`
@@ -163,3 +164,9 @@ T057 adds a bounded deterministic local-processing lane that is intentionally se
 Task state is QUEUED, RUNNING, SUCCEEDED, FAILED, or CANCELLED. Queued cancellation prevents dispatch. Running cancellation terminates the CPU Worker and replaces it, avoiding reliance on cooperative cancellation for non-yielding JavaScript. Worker runtime/message failure marks only the active task FAILED, replaces the Worker, and allows independent queued work to continue. Binary inputs are copied into transferable buffers so caller-owned bytes remain intact.
 
 The local pool has no provider/network lane and no canonical mutation authority. It cannot commit T006, mutate T011, establish verifier authority, or establish accepted archive authority; results return to the ordinary canonical caller. `dist/local-processing-worker.js` is a separate deterministic build output and the scaffold gate rejects network primitives in it.
+
+## T022 manual-Resume boundary
+
+T022 reconstructs resumable T021 state from canonical SQLite rather than browser cache. Only open T021 workflow-mode runs with no `ended_at` are projected. The projection retains the prior run ID/mode/status, settings fingerprint, raw scope JSON, archive generations, local run-item attempts/errors/commit IDs, completed/failed/pending counts, a safe destination hint when recoverable, latest persisted run activity and current archive health. Detection is read-only and always reports remote admission as `BLOCKED_UNTIL_EXPLICIT_USER_ACTION`.
+
+An explicit foreground-user Resume interaction for the same run can create an in-memory branded authorization that preserves run lineage/settings/scope/local-safe state and is explicitly `scheduled: false` and `automatic: false`. Startup, reload, automatic, scheduled and background origins cannot mint it. Invalid archive health, forged plain authorization objects, or run-ID mismatch fail closed. T023 remains the central remote Request Scheduler owner, so T022 performs no provider request and does not weaken the separate live-acquisition compliance gate.

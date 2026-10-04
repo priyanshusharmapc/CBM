@@ -95,6 +95,18 @@ Local worker tasks expose QUEUED, RUNNING, SUCCEEDED, FAILED, and CANCELLED stat
 
 The pool cannot commit T006 transactions, mutate T011 SQLite/index state, establish verifier authority, or bypass canonical acceptance boundaries. Local worker bundles are separately built and scaffold-verified to contain no provider/network primitives.
 
+## Manual Resume
+
+T022 detects resumable T021 run state from the canonical SQLite \`runs\` and \`run_items\` evidence after startup or reload. Detection is read-only. It preserves the prior run ID, mode, scope JSON, settings fingerprint, archive generation lineage, per-conversation attempts/status/commit IDs, current archive health, and completed/failed/pending counts.
+
+Startup or reload never authorizes provider/remote acquisition merely because a resumable run exists. The startup projection is always \`BLOCKED_UNTIL_EXPLICIT_USER_ACTION\`.
+
+Remote Resume authorization requires an explicit foreground-user Resume interaction bound to the same run ID. The authorization preserves that prior run as its lineage, preserves already-safe local state, is marked neither scheduled nor automatic, and is valid only while archive health is acceptable.
+
+Scheduled automatic remote acquisition is outside the baseline. Automatic remote Resume after browser/process restart is prohibited. Background, startup, reload, scheduled, or automatic origins cannot mint the manual authorization.
+
+The authorization is only the user-action gate for later request admission. T023 remains the owner of the central remote Request Scheduler. T022 itself introduces no provider/network adapter and cannot bypass the live-acquisition compliance gate.
+
 ## Normalized rich-content model
 
 \`Normalized Conversation.json\` is the canonical deterministic rich-content projection of accepted provider-exposed source data. It does not replace Raw evidence.

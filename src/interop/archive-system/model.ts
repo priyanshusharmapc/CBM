@@ -295,6 +295,23 @@ export interface ArchiveContractMachineView {
     readonly cancelledRunningWorkerIsTerminatedAndReplaced: true;
     readonly resultsReturnToCanonicalCaller: true;
   };
+  readonly manualResume: {
+    readonly implementationTask: "T022";
+    readonly automaticResumeAllowed: false;
+    readonly scheduledAutomaticRemoteAcquisitionAllowed: false;
+    readonly startupOrReloadRemoteAdmissionAllowed: false;
+    readonly resumableStateDetectionIsReadOnly: true;
+    readonly explicitForegroundUserActionRequired: true;
+    readonly runLineagePreserved: true;
+    readonly localSafeStatePreserved: true;
+    readonly archiveHealthRequiredForAuthorization: true;
+    readonly authorizationIsRunBound: true;
+    readonly startupRemoteAdmission:
+      "BLOCKED_UNTIL_EXPLICIT_USER_ACTION";
+    readonly authorizedRemoteAdmission:
+      "EXPLICIT_FOREGROUND_USER_ACTION";
+    readonly remoteRequestSchedulerOwner: "T023";
+  };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
     readonly projectConversationRootTemplate: string;

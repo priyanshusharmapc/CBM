@@ -439,3 +439,24 @@ Secondary stable requirement traceability:
 - REQ-RSCH-004
 
 Validation evidence: GitHub PR #41, merged main `c99107ca797173f0fd02556dafb346538cae2d32`. Failed CI runs `37163686133` / verify job `111322167364` and `37163724235` / verify job `111322277679` were preserved and repaired. Final PR-head CI run `37163779884`, verify job `111322434024`, passed strict typecheck, 36 test files, 221 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Default concurrency is 2 and supported configuration fails closed outside 1 through 4; dispatch never exceeds the bound; local work is physically separated from the foreground bundle and dedicated SQLite worker; queued/running cancellation and Worker failure become canonical task state; a cancelled/failed Worker is replaced before independent later work; byte transfer does not detach caller-owned input; SHA-256/T015 normalization execute through the worker protocol; workers cannot perform provider acquisition, transaction/index mutation, verifier authority or accepted-archive authority.
+
+### T022
+
+Implementation paths:
+
+- `src/application/manual-resume.ts`
+- `src/application/index.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/manual-resume.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0024-manual-resume-no-auto-restart.md`
+
+Primary stable requirements:
+
+- REQ-PROD-005
+- REQ-API-009
+- REQ-API-010
+
+Validation target: startup/reload detects open T021 run state read-only from SQLite with prior run ID/mode/settings/scope/local item state/archive health intact and no remote admission; ended/foreign-mode runs do not become T022 resumable runs; portable SQLite reload reconstructs the same lineage without browser cache; startup/reload/automatic/scheduled/background origins cannot authorize remote work; explicit foreground-user Resume creates a branded authorization bound to the same run; forged objects, run mismatch and invalid archive health fail closed. PR/CI identifiers are recorded after the final head is green.

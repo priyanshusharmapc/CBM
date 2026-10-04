@@ -1174,6 +1174,86 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T022 manual Resume and no-auto-restart rules", () => {
+    expect(ARCHIVE_CONTRACT.manualResume).toEqual({
+      implementationTask: "T022",
+      automaticResumeAllowed: false,
+      scheduledAutomaticRemoteAcquisitionAllowed: false,
+      startupOrReloadRemoteAdmissionAllowed: false,
+      resumableStateDetectionIsReadOnly: true,
+      explicitForegroundUserActionRequired: true,
+      runLineagePreserved: true,
+      localSafeStatePreserved: true,
+      archiveHealthRequiredForAuthorization: true,
+      authorizationIsRunBound: true,
+      startupRemoteAdmission:
+        "BLOCKED_UNTIL_EXPLICIT_USER_ACTION",
+      authorizedRemoteAdmission:
+        "EXPLICIT_FOREGROUND_USER_ACTION",
+      remoteRequestSchedulerOwner: "T023",
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "Startup or reload never authorizes provider/remote acquisition",
+    );
+    expect(human?.content).toContain(
+      "explicit foreground-user Resume interaction",
+    );
+    expect(human?.content).toContain(
+      "Automatic remote Resume after browser/process restart is prohibited",
+    );
+    expect(human?.content).toContain(
+      "T023 remains the owner of the central remote Request Scheduler",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      manualResume?: typeof ARCHIVE_CONTRACT.manualResume;
+    };
+    expect(parsed.manualResume).toEqual(
+      ARCHIVE_CONTRACT.manualResume,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      manualResume?: {
+        implementationTask?: string;
+        startupRemoteAdmission?: string;
+        explicitForegroundUserActionRequired?: boolean;
+        automaticResumeAllowed?: boolean;
+        scheduledAutomaticRemoteAcquisitionAllowed?: boolean;
+        runLineagePreserved?: boolean;
+        localSafeStatePreserved?: boolean;
+        remoteRequestSchedulerOwner?: string;
+      };
+    };
+    expect(schemaCatalog.manualResume).toEqual({
+      implementationTask: "T022",
+      startupRemoteAdmission:
+        "BLOCKED_UNTIL_EXPLICIT_USER_ACTION",
+      explicitForegroundUserActionRequired: true,
+      automaticResumeAllowed: false,
+      scheduledAutomaticRemoteAcquisitionAllowed: false,
+      runLineagePreserved: true,
+      localSafeStatePreserved: true,
+      remoteRequestSchedulerOwner: "T023",
+    });
+  });
+
   it("source-registers every bundled methodology adaptation with an exact private-source revision", () => {
     const bundled = SOURCE_REGISTER_ENTRIES.filter(
       (entry) => entry.disposition === "bundled-adaptation",

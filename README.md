@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T022 except T022, plus T056 and T057 are complete and validated. T022 manual Resume is the primary next task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T021, plus T056 and T057 are complete and validated. T022 manual Resume is the active implementation slice.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -78,7 +78,7 @@ Completed Tasks and Analyze:
 - T020: COMPLETE and validated through GitHub Actions, PR #37, merged main `91ef983f1e8d9d8d24376b85c0002e8f8de25036`
 - T021: COMPLETE and validated through GitHub Actions, PR #39, merged main `cdfcf2518b6f3a0faf1815c580425062b1372066`
 - T057: COMPLETE and validated through GitHub Actions, PR #41, merged main `c99107ca797173f0fd02556dafb346538cae2d32`
-- Primary next task: T022 manual Resume
+- T022: active implementation slice on `impl/t022-manual-resume`, pending PR validation
 - Also dependency-ready: T027, T028, T052, and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
@@ -126,6 +126,7 @@ Present now:
 - T020 persists durable cross-run problem/HTTP-5xx state over the canonical SQLite `problems` table, retaining append-only occurrence/recovery history, Project/title/archive context, affected runs/attempts, and non-authoritative mobile-recovery hypotheses.
 - T021 routes all four top-level workflows through one canonical object engine with fixed T014/T018/T006 ownership, shared required output and verification rules, per-conversation isolation, filesystem-first Recovery selection, and no mode-specific archive authority.
 - T057 adds a separate bounded local-processing Worker lane with Plan default concurrency 2 and hard supported cap 4, local SHA-256/T015 normalization handlers, cancellation/failure task-state propagation, dedicated SQLite-worker separation, and zero provider/network or archive-mutation authority.
+- T022 active candidate reconstructs resumable T021 run state read-only from canonical SQLite and keeps startup/reload remote admission blocked until an explicit foreground-user Resume command mints a run-bound authorization for later T023 scheduler use.
 
 The current userscript remains intentionally inert. Product behavior is added only by the dependency-ordered Tasks graph.
 
@@ -188,7 +189,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T021, plus T056 and T057, are complete. Continue with T022 manual Resume as the next dependency-valid task. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T021, plus T056 and T057, are complete. T022 is the active implementation slice and remains incomplete until the final PR head passes the established validation gate. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 
