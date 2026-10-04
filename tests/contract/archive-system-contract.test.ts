@@ -1866,3 +1866,56 @@ describe("T002 self-describing Archive System", () => {
     }
   });
 });
+
+describe("T031 raw/normalized baseline contract", () => {
+  it("publishes no-HTML baseline rules and deferred non-transcript renderer slots", () => {
+    expect(ARCHIVE_CONTRACT.outputBaseline).toEqual({
+      implementationTask: "T031",
+      rawFilename: "Raw Conversation.json",
+      normalizedFilename: "Normalized Conversation.json",
+      recordFilename: "_record.json",
+      rawIsHighestStoredConversationEvidence: true,
+      normalizedModelOwner: "T015",
+      transactionOwner: "T006",
+      rawOriginalBytesPreservedWhenAvailable: true,
+      canonicalObjectHashLabeledSeparately: true,
+      sha256Algorithm: "SHA-256",
+      htmlArtifactEmitted: false,
+      branchAnnexRequired: false,
+      rawPreservesBranchTree: true,
+      normalizedPreservesBranchTree: true,
+      deferredPlaceholderDirectory: "Deferred Outputs",
+      deferredPlaceholderMediaType: "application/json",
+      deferredPlaceholdersAreTranscripts: false,
+      canonicalTranscriptFilenamesEmitted: false,
+      deferredRoles: [
+        "standard-markdown",
+        "standard-docx",
+        "full-fidelity-markdown",
+        "full-fidelity-docx",
+      ],
+      markdownOwner: "T032",
+      docxOwner: "T033",
+      independentVerifierOwner: "T038",
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    expect(human?.content).toContain(
+      "without emitting HTML and without pretending Markdown or DOCX transcripts already exist",
+    );
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      outputBaseline?: typeof ARCHIVE_CONTRACT.outputBaseline;
+    };
+    expect(parsed.outputBaseline).toEqual(
+      ARCHIVE_CONTRACT.outputBaseline,
+    );
+  });
+});

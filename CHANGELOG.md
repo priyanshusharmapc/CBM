@@ -6,6 +6,13 @@ This project is not yet released.
 
 ## Unreleased
 
+### T031 raw/normalized output baseline
+- Added source-faithful Raw JSON, deterministic T015 Normalized JSON, full branch/tree evidence, and `_record.json` SHA-256 metadata.
+- Preserved original raw bytes when supplied and kept that hash distinct from the canonical object hash.
+- Emitted no HTML artifact and no canonical Markdown/DOCX transcript.
+- Satisfied the existing T006 renderer role slots with explicit non-transcript `Deferred Outputs/*.json` placeholders owned by T032 and T033.
+- Did not implement Markdown, DOCX, or the independent verifier.
+
 ### Repository foundation
 - Established the private GitHub repository as the canonical implementation repository.
 - Added human and AI operating documentation.

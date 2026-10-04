@@ -213,6 +213,10 @@ Retry/resume appends attempt lineage and never rewrites earlier attempts. Restar
 
 T028 uses the existing T011 run row only for canonical summary/manifest relative paths and does not create a second substantive SQLite event authority. T028 originally exposed a payload-transform hook without defining privacy policy; T029 now composes its mandatory privacy scrub as the final transform immediately before persistence, after any caller-supplied transform. T028/T029 perform no provider acquisition.
 
+## T031 raw/normalized baseline boundary
+
+T031 turns an accepted raw conversation object, or its original UTF-8 bytes, into Raw JSON, T015 Normalized JSON, branch/tree evidence, and SHA-256 record metadata. It does not acquire provider data, emit HTML, or render Markdown/DOCX. Deferred renderer placeholders exist only so the T006 role set can be staged without claiming those transcripts exist. T038 still owns independent verification.
+
 ## T029 privacy-diagnostics boundary
 
 T029 makes privacy scrubbing mandatory on the canonical forensic persistence path. Secret-shaped fields and signed URL credentials are redacted, while routine body fields become size/SHA-256 summaries rather than second copies of conversation/provider content. Any caller payload transform runs first, then T029 privacy runs last so custom instrumentation cannot bypass the scrub.

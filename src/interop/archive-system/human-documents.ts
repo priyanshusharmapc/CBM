@@ -219,6 +219,18 @@ Provider-exposed reasoning summaries/metadata may be preserved as typed blocks. 
 
 Source extras remain JSON-compatible raw evidence alongside typed normalized fields so later provider additions can survive without being promoted into guessed semantics.
 
+## Raw and normalized output baseline
+
+T031 writes the required raw/normalized baseline for an accepted conversation without emitting HTML and without pretending Markdown or DOCX transcripts already exist.
+
+\`Raw Conversation.json\` is the highest stored conversation evidence. When the producer supplies the original UTF-8 bytes, those bytes are stored and hashed unchanged. Their SHA-256 is the original byte hash. A separate canonical object hash is recorded and is not labeled as the original byte stream. When only a parsed object is available, the archive stores canonical JSON and leaves the original byte hash unavailable.
+
+\`Normalized Conversation.json\` is deterministic T015 normalized JSON. It reopens through the T015 parser. The complete raw mapping/tree, including nodes that are not on the provider-designated active path and nodes without messages, is preserved in normalized \`sourceExtras.branchTree\`. No separate branch-annex file is emitted.
+
+\`_record.json\` records conversation identity, raw and normalized paths, SHA-256 hashes, byte lengths, branch/tree evidence, message and active-path counts, and the attachment inventory known to the normalized model. Same-size corruption changes the SHA-256. The record does not claim independent verification; that remains T038.
+
+T006 still requires raw, normalized, standard Markdown, standard DOCX, Full Fidelity Markdown, and Full Fidelity DOCX roles before a conversation transaction can be prepared. T031 satisfies the four renderer roles only with explicit \`Deferred Outputs/*.json\` placeholders. Those placeholders are \`application/json\`, set \`htmlEmitted\` and \`transcriptEmitted\` to false, and name T032 or T033 as the owner. They are not \`Conversation.md\`, \`Conversation.docx\`, or either Full Fidelity transcript, and they are not HTML. Output qualification still requires the real transcripts from T032 and T033.
+
 ## Official OpenAI export ingestion
 
 T016 accepts only user-supplied export material: a ZIP, an already extracted folder, or directly supplied conversation JSON. The adapter performs no provider network request and does not invoke live ChatGPT acquisition.

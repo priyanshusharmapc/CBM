@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **T001 through T029 plus T056 and T057 are complete and validated. T030 is dependency-blocked on T038; T031 raw/normalized output baseline is the primary next executable task.** The repository now includes the capability-gated local filesystem layer, canonical SQLite Archive Index, crash-safe per-conversation promotion, and durable revision/increment/repair/rejection ledger accounting. Live acquisition remains hard-disabled.
+> **T001 through T029 plus T056 and T057 are complete and validated. T031 raw/normalized output baseline is implemented on this branch and is not merged. T030 remains dependency-blocked on T038. T032, T033, and T038 are not started.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -87,8 +87,9 @@ Completed Tasks and Analyze:
 - T028: COMPLETE and validated through GitHub Actions, PR #55, merged main `8453bc963294b0d64bbd31ef032f61b33ad7d294`
 - T029: COMPLETE and validated through GitHub Actions, PR #57, merged main `3b2a64ae9ea3430da3e267ff653fe3e801e59f29`
 - T030: dependency-blocked until T038 completes
-- Primary next executable task: T031 raw/normalized output baseline, branch preservation, and artifact hashes
-- Also dependency-ready: T052 and T053
+- T031: raw/normalized output baseline implemented on `impl/t031-raw-normalized-baseline`; not merged
+- Not started here: T032 Markdown, T033 DOCX, T038 independent verifier
+- Also dependency-ready and not started here: T052 and T053
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
@@ -205,7 +206,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-T001 through T029 plus T056 and T057 are complete. T030 remains blocked on T038. Continue with T031 as the next dependency-valid task in the implementation roadmap. Preserve stable `REQ-*` traceability and the Git workflow in `AGENTS.md`. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+T001 through T029 plus T056 and T057 are complete. T031 adds the raw/normalized baseline on this branch. T030 remains blocked on T038. Do not treat deferred renderer placeholders as Markdown or DOCX. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

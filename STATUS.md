@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T029 plus T056/T057 complete; T030 blocked on T038; T031 next** |
+| Implement | **In progress, T001 through T029 plus T056/T057 complete; T031 raw/normalized baseline implemented on this branch; T030 blocked on T038** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,22 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T029 merged checkpoint to Google Drive, then begin T031 raw/normalized output baseline, branch preservation, and artifact hashes. T030 remains dependency-blocked on T038. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Do not start T032, T033, T030, T038, T052, or T053 from this branch. T031 is the raw/normalized baseline only. T030 remains dependency-blocked on T038. The current release remains implementation-blocked for live automated/programmatic acquisition.
+
+
+## T031 evidence
+
+- implementation branch: `impl/t031-raw-normalized-baseline`;
+- primary requirements: REQ-OUT-001, REQ-OUT-002, REQ-OUT-005, REQ-OUT-006, REQ-OUT-008;
+- dependencies: T015 normalized model and T006 conversation transactions;
+- original raw bytes stay byte-faithful, with a separate canonical object hash when those bytes exist;
+- parsed-object raw input is stored as canonical JSON and does not claim an original byte hash;
+- normalized JSON reopens through the T015 parser and carries the complete mapping/tree in `sourceExtras.branchTree`;
+- no branch annex and no HTML artifact are emitted;
+- Markdown/DOCX roles are explicit non-transcript JSON placeholders under `Deferred Outputs/`, owned by T032 and T033;
+- `_record.json` records SHA-256 metadata without claiming T038 verification;
+- the baseline can prepare and stage a T006 transaction and does not mark it verified;
+- live automated/programmatic acquisition remains disabled.
 
 ## T056 evidence
 

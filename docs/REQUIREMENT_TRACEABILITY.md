@@ -616,3 +616,33 @@ Primary stable requirements:
 - REQ-SEC-005
 
 Validation evidence: GitHub PR #57, merged main `3b2a64ae9ea3430da3e267ff653fe3e801e59f29`. Failed CI runs `37190572488` / verify job `111401685432` and `37190629714` / verify job `111401856003` were preserved and repaired. Final PR-head CI run `37190689650`, verify job `111402045723`, passed strict typecheck, 46 test files, 296 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. The mandatory final T028 payload transform removes secret/signed-URL credential values before persistence and summarizes routine bodies by byte size/SHA-256; synthetic private diagnostics prove the default Compatibility/Troubleshooting Bundle excludes bodies, titles, filenames, raw account/workspace/conversation/project IDs, profile email, credentials, raw private response bodies, full paths and full user-agent text while retaining coarse versions/environment/endpoint/status/logger/count diagnostics plus keyed pseudonymous correlation; pseudonym keys never leave the generator; share copies are derived/review-required/non-canonical and leave source/canonical artifacts unchanged.
+
+### T031
+
+Implementation paths:
+
+- `src/render/raw-normalized-baseline.ts`
+- `src/ingest/canonical-candidate.ts`
+- `src/archive/path-planner.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/raw-normalized-baseline.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0031-raw-normalized-output-baseline.md`
+
+Primary stable requirements:
+
+- REQ-OUT-001
+- REQ-OUT-002
+- REQ-OUT-005
+- REQ-OUT-006
+- REQ-OUT-008
+
+Dependencies:
+
+- T015 normalized content model
+- T006 conversation transactions
+
+Validation evidence: local `npm run ci` on branch `impl/t031-raw-normalized-baseline` passed strict typecheck, 47 test files, 301 tests, deterministic userscript/SQLite/local-processing builds, and scaffold/no-network verification. Raw and normalized artifacts reopen; hashes are stable and detect same-size corruption; branch/tree evidence includes off-path and messageless nodes; the baseline emits no HTML and no canonical Markdown/DOCX transcript; T006 prepare/stage accepts the artifact set without a T038 verification claim. Remote GitHub Actions remains the merge gate. T032, T033, and T038 are not implemented here.
+

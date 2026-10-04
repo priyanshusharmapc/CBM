@@ -66,6 +66,12 @@ export interface SourceNeutralCandidateProjection {
     readonly CanonicalIngestionAssetReference[];
 }
 
+export function serializeCanonicalJson(
+  value: NormalizedJsonValue,
+): string {
+  return stableJson(value);
+}
+
 function stableJson(value: NormalizedJsonValue): string {
   if (
     value === null ||
@@ -185,7 +191,7 @@ export function createCanonicalIngestionCandidate(input: {
     );
   }
 
-  const rawJson = stableJson(input.rawSource) + "\n";
+  const rawJson = serializeCanonicalJson(input.rawSource) + "\n";
   const rawSha256 = sha256Text(rawJson);
   const normalizedJson =
     serializeNormalizedConversation(input.normalized) + "\n";

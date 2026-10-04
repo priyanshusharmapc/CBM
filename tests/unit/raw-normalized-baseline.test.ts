@@ -1,0 +1,477 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  prepareConversationTransaction,
+  stageConversationTransactionArtifacts,
+  type ConversationTransactionPreparationGuard,
+} from "../../src/archive/conversation-transaction.js";
+import {
+  normalizeProviderExposedConversation,
+  type NormalizedJsonValue,
+} from "../../src/domain/normalized-content.js";
+import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system-access.js";
+import {
+  DEFERRED_RENDERER_PLACEHOLDERS,
+  RawNormalizedBaselineError,
+  buildRawNormalizedBaseline,
+  createBaselineTransactionPreparation,
+  reopenNormalizedBaseline,
+  reopenRawBaseline,
+  type RawNormalizedBaseline,
+} from "../../src/render/raw-normalized-baseline.js";
+import { sha256Bytes } from "../../src/shared/sha256.js";
+import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
+
+const SHA_A = "a".repeat(64);
+
+interface FixtureNode {
+  id: string;
+  parent: string | null;
+  children: string[];
+  message: {
+    id: string;
+    author: { role: string };
+    content: { parts: string[] };
+  } | null;
+}
+
+function mappingFixture(): {
+  id: string;
+  conversation_id: string;
+  title: string;
+  project_id: string;
+  project_name: string;
+  create_time: number;
+  update_time: number;
+  current_node: string;
+  mapping: Record<string, FixtureNode>;
+} {
+  return {
+    id: "conv-branch",
+    conversation_id: "conv-branch",
+    title: "Branch fixture",
+    project_id: "project-1",
+    project_name: "Project One",
+    create_time: 10,
+    update_time: 20,
+    current_node: "c",
+    mapping: {
+      a: {
+        id: "a",
+        parent: null,
+        children: ["b", "d", "e"],
+        message: {
+          id: "m-a",
+          author: { role: "user" },
+          content: { parts: ["root"] },
+        },
+      },
+      b: {
+        id: "b",
+        parent: "a",
+        children: ["c"],
+        message: {
+          id: "m-b",
+          author: { role: "assistant" },
+          content: { parts: ["main"] },
+        },
+      },
+      c: {
+        id: "c",
+        parent: "b",
+        children: [] as string[],
+        message: {
+          id: "m-c",
+          author: { role: "user" },
+          content: { parts: ["leaf <html> mention"] },
+        },
+      },
+      d: {
+        id: "d",
+        parent: "a",
+        children: [] as string[],
+        message: {
+          id: "m-d",
+          author: { role: "assistant" },
+          content: { parts: ["side branch"] },
+        },
+      },
+      e: {
+        id: "e",
+        parent: "a",
+        children: [] as string[],
+        message: null,
+      },
+    },
+  };
+}
+
+function normalizedFor(conversationId: string) {
+  return normalizeProviderExposedConversation({
+    conversationId,
+    messages: [
+      {
+        messageId: "m-a",
+        sourceRole: "user",
+        content: [{ type: "text", text: "root" }],
+      },
+      {
+        messageId: "m-b",
+        sourceRole: "assistant",
+        content: [{ type: "text", text: "main" }],
+      },
+      {
+        messageId: "m-c",
+        sourceRole: "user",
+        content: [{ type: "text", text: "leaf <html> mention" }],
+      },
+      {
+        messageId: "m-file",
+        sourceRole: "user",
+        content: [
+          {
+            type: "file-attachment",
+            asset: {
+              sourceId: "file-1",
+              originalName: "notes.txt",
+              sha256: SHA_A,
+              sourceCategory: "file",
+            },
+          },
+        ],
+      },
+    ],
+    sourceExtras: { producerNote: "kept" },
+  });
+}
+
+function asJson(value: unknown): NormalizedJsonValue {
+  return JSON.parse(JSON.stringify(value)) as NormalizedJsonValue;
+}
+
+function artifact(
+  baseline: RawNormalizedBaseline,
+  role: RawNormalizedBaseline["artifacts"][number]["role"],
+) {
+  const found = baseline.artifacts.find(
+    (candidate) => candidate.role === role,
+  );
+  expect(found).toBeDefined();
+  return found!;
+}
+
+function textOf(bytes: Uint8Array): string {
+  return new TextDecoder().decode(bytes);
+}
+
+describe("T031 raw/normalized output baseline", () => {
+  it("preserves the full raw tree, reopens normalized JSON, and keeps hashes stable", () => {
+    const raw = mappingFixture();
+    const first = buildRawNormalizedBaseline({
+      raw: { authority: "canonical-object", value: asJson(raw) },
+      normalized: normalizedFor("conv-branch"),
+    });
+    const second = buildRawNormalizedBaseline({
+      raw: { authority: "canonical-object", value: asJson(raw) },
+      normalized: normalizedFor("conv-branch"),
+    });
+
+    expect(first.artifacts.map((item) => item.bytes)).toEqual(
+      second.artifacts.map((item) => item.bytes),
+    );
+    expect(first.artifacts.map((item) => item.sha256)).toEqual(
+      second.artifacts.map((item) => item.sha256),
+    );
+    expect(first.canonicalObjectSha256).toBe(
+      artifact(first, "raw").sha256,
+    );
+    expect(first.originalByteSha256).toBeNull();
+    expect(first.byteAuthority).toBe("canonical-object");
+    expect(first.htmlArtifactEmitted).toBe(false);
+    expect(first.branchAnnexEmitted).toBe(false);
+    expect(first.canonicalTranscriptsEmitted).toBe(false);
+    expect(first.verificationStatus).toBe(
+      "not-independently-verified",
+    );
+
+    const reopenedRaw = reopenRawBaseline(
+      artifact(first, "raw").bytes,
+    );
+    expect(reopenedRaw).toEqual(raw);
+    expect(textOf(artifact(first, "raw").bytes)).toContain(
+      "side branch",
+    );
+    expect(textOf(artifact(first, "raw").bytes)).toContain(
+      "leaf <html> mention",
+    );
+
+    const normalizedBytes = artifact(first, "normalized").bytes;
+    const reopened = reopenNormalizedBaseline(normalizedBytes);
+    expect(reopened.conversationId).toBe("conv-branch");
+    expect(reopened.messages).toHaveLength(4);
+    expect(reopened.sourceExtras).toMatchObject({
+      producerNote: "kept",
+      outputBaseline: {
+        task: "T031",
+        htmlArtifactEmitted: false,
+        branchAnnexEmitted: false,
+      },
+      branchTree: {
+        annexRequired: false,
+        currentNodeId: "c",
+        nodeCount: 5,
+        activePathNodeIds: ["a", "b", "c"],
+      },
+    });
+    const branchTree = reopened.sourceExtras?.branchTree as {
+      nodes: { id: string; parentId: string | null; childIds: string[] }[];
+    };
+    expect(branchTree.nodes.map((node) => node.id)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+    ]);
+    expect(
+      branchTree.nodes.find((node) => node.id === "a")?.childIds,
+    ).toEqual(["b", "d", "e"]);
+    expect(first.branchNodeIds).toEqual(["a", "b", "c", "d", "e"]);
+    expect(first.activePathNodeIds).toEqual(["a", "b", "c"]);
+
+    const record = JSON.parse(
+      textOf(artifact(first, "other").bytes),
+    ) as {
+      raw: { sha256: string; byteAuthority: string };
+      normalized: { sha256: string };
+      branch: { nodeIds: string[]; annexRequired: boolean };
+      htmlArtifact: null;
+      attachmentInventory: { sha256: string }[];
+      verificationStatus: string;
+      deferredRoles: { transcriptEmitted: boolean; htmlEmitted: boolean }[];
+    };
+    expect(record.raw.sha256).toBe(artifact(first, "raw").sha256);
+    expect(record.normalized.sha256).toBe(
+      artifact(first, "normalized").sha256,
+    );
+    expect(record.raw.byteAuthority).toBe("canonical-object");
+    expect(record.branch.nodeIds).toEqual(first.branchNodeIds);
+    expect(record.branch.annexRequired).toBe(false);
+    expect(record.htmlArtifact).toBeNull();
+    expect(record.verificationStatus).toBe(
+      "not-independently-verified",
+    );
+    expect(record.attachmentInventory).toEqual([
+      expect.objectContaining({
+        messageId: "m-file",
+        sha256: SHA_A,
+      }),
+    ]);
+    expect(record.deferredRoles).toHaveLength(4);
+    expect(
+      record.deferredRoles.every(
+        (role) =>
+          role.transcriptEmitted === false &&
+          role.htmlEmitted === false,
+      ),
+    ).toBe(true);
+
+    for (const placeholder of DEFERRED_RENDERER_PLACEHOLDERS) {
+      const file = artifact(first, placeholder.role);
+      expect(file.relativePath).toBe(
+        `Deferred Outputs/${placeholder.filename}`,
+      );
+      expect(file.mediaType).toBe("application/json");
+      expect(JSON.parse(textOf(file.bytes))).toMatchObject({
+        kind: "deferred-renderer-placeholder",
+        role: placeholder.role,
+        owningTask: placeholder.owningTask,
+        htmlEmitted: false,
+        transcriptEmitted: false,
+      });
+    }
+
+    expect(
+      first.artifacts.some((item) =>
+        item.relativePath.endsWith(".html") ||
+        item.relativePath.endsWith("Conversation.md") ||
+        item.relativePath.endsWith(".docx"),
+      ),
+    ).toBe(false);
+
+    const corrupted = new Uint8Array(artifact(first, "raw").bytes);
+    corrupted[corrupted.length - 3] =
+      (corrupted[corrupted.length - 3] ?? 0) ^ 1;
+    expect(sha256Bytes(corrupted)).not.toBe(
+      artifact(first, "raw").sha256,
+    );
+    expect(corrupted.byteLength).toBe(
+      artifact(first, "raw").bytes.byteLength,
+    );
+  });
+
+  it("stores original raw bytes without relabeling them as the canonical object hash", () => {
+    const originalText =
+      '{"mapping":{"a":{"children":[],"id":"a","parent":null}},"current_node":"a","id":"conv-bytes"}\n';
+    const original = new TextEncoder().encode(originalText);
+    const baseline = buildRawNormalizedBaseline({
+      raw: { authority: "original-bytes", bytes: original },
+      normalized: normalizedFor("conv-bytes"),
+    });
+    const raw = artifact(baseline, "raw");
+
+    expect(raw.bytes).toEqual(original);
+    expect(baseline.originalByteSha256).toBe(sha256Bytes(original));
+    expect(baseline.byteAuthority).toBe("original-bytes");
+    expect(baseline.canonicalObjectSha256).not.toBe(
+      baseline.originalByteSha256,
+    );
+    expect(reopenRawBaseline(raw.bytes)).toEqual(
+      JSON.parse(originalText),
+    );
+    const integrity = reopenNormalizedBaseline(
+      artifact(baseline, "normalized").bytes,
+    ).sourceExtras?.rawIntegrity as {
+      byteAuthority: string;
+      originalByteSha256: string;
+    };
+    expect(integrity.byteAuthority).toBe("original-bytes");
+    expect(integrity.originalByteSha256).toBe(
+      baseline.originalByteSha256,
+    );
+  });
+
+  it("rejects incomplete or cyclic branch evidence", () => {
+    const normalized = normalizedFor("conv-branch");
+    expect(() =>
+      buildRawNormalizedBaseline({
+        raw: {
+          authority: "canonical-object",
+          value: asJson({ id: "conv-branch", current_node: "a" }),
+        },
+        normalized,
+      }),
+    ).toThrow(RawNormalizedBaselineError);
+
+    const cycle = mappingFixture();
+    const cycleB = cycle.mapping.b;
+    const cycleC = cycle.mapping.c;
+    if (cycleB === undefined || cycleC === undefined) {
+      throw new Error("fixture nodes b and c are required");
+    }
+    cycleB.parent = "c";
+    cycleC.children = ["b"];
+    expect(() =>
+      buildRawNormalizedBaseline({
+        raw: { authority: "canonical-object", value: asJson(cycle) },
+        normalized,
+      }),
+    ).toThrow(RawNormalizedBaselineError);
+
+    try {
+      buildRawNormalizedBaseline({
+        raw: { authority: "canonical-object", value: asJson(cycle) },
+        normalized,
+      });
+    } catch (error) {
+      expect(error).toBeInstanceOf(RawNormalizedBaselineError);
+      expect((error as RawNormalizedBaselineError).code).toBe(
+        "BRANCH_CYCLE",
+      );
+    }
+  });
+
+  it("stages raw, normalized, record, and deferred JSON through the T006 transaction", async () => {
+    const baseline = buildRawNormalizedBaseline({
+      raw: { authority: "canonical-object", value: asJson(mappingFixture()) },
+      normalized: normalizedFor("conv-branch"),
+    });
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const preparation = createBaselineTransactionPreparation({
+      baseline,
+      conversationRoot: "General/Branch fixture",
+      commitId: "commit-t031",
+      runId: "run-t031",
+      startedAt: "2026-10-04T09:00:00.000Z",
+      baseRevision: null,
+      baseRawSha256: null,
+      baseIndexSha256: null,
+      candidateIndexSha256: "b".repeat(64),
+    });
+    const guard: ConversationTransactionPreparationGuard = {
+      async observeAcceptedBase() {
+        return {
+          writerCoordinationValidated: true,
+          baseRevision: preparation.baseRevision,
+          baseRawSha256: preparation.baseRawSha256,
+          baseIndexSha256: preparation.baseIndexSha256,
+        };
+      },
+    };
+
+    const prepared = await prepareConversationTransaction(
+      filesystem,
+      preparation,
+      guard,
+    );
+    expect(prepared.state).toBe("PREPARED");
+    expect(prepared.artifacts.map((item) => item.role)).toEqual([
+      "raw",
+      "normalized",
+      "standard-markdown",
+      "standard-docx",
+      "full-fidelity-markdown",
+      "full-fidelity-docx",
+      "other",
+    ]);
+    expect(
+      prepared.artifacts.some((item) =>
+        item.targetPath.endsWith("Conversation.md") ||
+        item.targetPath.endsWith(".html"),
+      ),
+    ).toBe(false);
+
+    const staged = await stageConversationTransactionArtifacts(
+      filesystem,
+      prepared.commitId,
+      prepared.artifacts.map((planned) => {
+        const source = baseline.artifacts.find(
+          (item) => item.role === planned.role,
+        );
+        if (source === undefined) {
+          throw new Error("missing baseline artifact");
+        }
+        return {
+          targetPath: planned.targetPath,
+          chunks: [source.bytes],
+        };
+      }),
+      "2026-10-04T09:01:00.000Z",
+    );
+    expect(staged.state).toBe("STAGED");
+
+    for (const planned of staged.artifacts) {
+      const source = baseline.artifacts.find(
+        (item) => item.role === planned.role,
+      );
+      expect(memory.getFile(planned.stagedPath)).toEqual(source?.bytes);
+      expect(planned.candidateSha256).toBe(source?.sha256);
+    }
+
+    const stagedRaw = memory.getFile(
+      staged.artifacts[0]?.stagedPath ?? "",
+    );
+    const stagedNormalized = memory.getFile(
+      staged.artifacts[1]?.stagedPath ?? "",
+    );
+    expect(reopenRawBaseline(stagedRaw ?? new Uint8Array())).toEqual(
+      mappingFixture(),
+    );
+    expect(
+      reopenNormalizedBaseline(stagedNormalized ?? new Uint8Array())
+        .conversationId,
+    ).toBe("conv-branch");
+    expect(staged.state).not.toBe("VERIFIED");
+  });
+});

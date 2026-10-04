@@ -1,0 +1,908 @@
+import type {
+  ConversationTransactionPreparation,
+  TransactionArtifactRole,
+} from "../archive/conversation-transaction.js";
+import {
+  parseNormalizedConversation,
+  serializeNormalizedConversation,
+  type NormalizedAssetReference,
+  type NormalizedContentBlock,
+  type NormalizedConversation,
+  type NormalizedJsonObject,
+  type NormalizedJsonValue,
+} from "../domain/normalized-content.js";
+import { serializeCanonicalJson } from "../ingest/canonical-candidate.js";
+import { sha256Bytes } from "../shared/sha256.js";
+
+export const RAW_NORMALIZED_BASELINE_VERSION = 1 as const;
+export const RAW_CONVERSATION_FILENAME =
+  "Raw Conversation.json" as const;
+export const NORMALIZED_CONVERSATION_FILENAME =
+  "Normalized Conversation.json" as const;
+export const CONVERSATION_RECORD_FILENAME = "_record.json" as const;
+export const DEFERRED_OUTPUTS_DIRECTORY =
+  "Deferred Outputs" as const;
+
+export const DEFERRED_RENDERER_PLACEHOLDERS = [
+  {
+    role: "standard-markdown",
+    owningTask: "T032",
+    filename: "standard-markdown.json",
+  },
+  {
+    role: "standard-docx",
+    owningTask: "T033",
+    filename: "standard-docx.json",
+  },
+  {
+    role: "full-fidelity-markdown",
+    owningTask: "T032",
+    filename: "full-fidelity-markdown.json",
+  },
+  {
+    role: "full-fidelity-docx",
+    owningTask: "T033",
+    filename: "full-fidelity-docx.json",
+  },
+] as const;
+
+const CANONICAL_TRANSCRIPT_FILENAMES = [
+  "Conversation.md",
+  "Conversation.docx",
+  "Conversation - Full Fidelity.md",
+  "Conversation - Full Fidelity.docx",
+] as const;
+
+const BASELINE_EXTRA_KEYS = [
+  "outputBaseline",
+  "rawIntegrity",
+  "branchTree",
+] as const;
+
+export type RawByteAuthority =
+  | "original-bytes"
+  | "canonical-object";
+
+export type RawBaselineSource =
+  | {
+      readonly authority: "original-bytes";
+      readonly bytes: Uint8Array;
+    }
+  | {
+      readonly authority: "canonical-object";
+      readonly value: NormalizedJsonValue;
+    };
+
+export interface RawNormalizedBaselineInput {
+  readonly raw: RawBaselineSource;
+  readonly normalized: NormalizedConversation;
+}
+
+export interface BaselineArtifact {
+  readonly kind:
+    | "raw"
+    | "normalized"
+    | "deferred-renderer-placeholder"
+    | "record";
+  readonly role: TransactionArtifactRole;
+  readonly relativePath: string;
+  readonly mediaType: "application/json";
+  readonly bytes: Uint8Array;
+  readonly sha256: string;
+  readonly transcriptEmitted: false;
+  readonly htmlEmitted: false;
+}
+
+export interface RawNormalizedBaseline {
+  readonly schemaVersion: typeof RAW_NORMALIZED_BASELINE_VERSION;
+  readonly conversationId: string;
+  readonly byteAuthority: RawByteAuthority;
+  readonly originalByteSha256: string | null;
+  readonly canonicalObjectSha256: string;
+  readonly branchNodeIds: readonly string[];
+  readonly activePathNodeIds: readonly string[];
+  readonly htmlArtifactEmitted: false;
+  readonly branchAnnexEmitted: false;
+  readonly canonicalTranscriptsEmitted: false;
+  readonly verificationStatus: "not-independently-verified";
+  readonly independentVerifierOwner: "T038";
+  readonly normalized: NormalizedConversation;
+  readonly artifacts: readonly BaselineArtifact[];
+}
+
+export class RawNormalizedBaselineError extends Error {
+  readonly code:
+    | "INVALID_RAW_JSON"
+    | "IDENTITY_MISMATCH"
+    | "MISSING_MAPPING"
+    | "MISSING_CURRENT_NODE"
+    | "CURRENT_NODE_NOT_IN_MAPPING"
+    | "INCONSISTENT_NODE_ID"
+    | "INCOMPLETE_BRANCH_TREE"
+    | "BRANCH_CYCLE"
+    | "HTML_ARTIFACT_FORBIDDEN"
+    | "NORMALIZED_READBACK_FAILED";
+
+  constructor(
+    code: RawNormalizedBaselineError["code"],
+    message: string,
+  ) {
+    super(message);
+    this.name = "RawNormalizedBaselineError";
+    this.code = code;
+  }
+}
+
+interface ExtractedNode {
+  readonly id: string;
+  readonly parentId: string | null;
+  readonly childIds: readonly string[];
+  readonly hasMessage: boolean;
+}
+
+interface ExtractedBranchTree {
+  readonly currentNodeId: string;
+  readonly nodes: readonly ExtractedNode[];
+  readonly activePathNodeIds: readonly string[];
+}
+
+function isRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+function utf8(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
+}
+
+function decodeUtf8(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new RawNormalizedBaselineError(
+      "INVALID_RAW_JSON",
+      "raw conversation bytes are not valid UTF-8",
+    );
+  }
+}
+
+function hashedJsonArtifact(input: {
+  readonly kind: BaselineArtifact["kind"];
+  readonly role: TransactionArtifactRole;
+  readonly relativePath: string;
+  readonly text: string;
+}): BaselineArtifact {
+  const bytes = utf8(input.text);
+  return Object.freeze({
+    kind: input.kind,
+    role: input.role,
+    relativePath: input.relativePath,
+    mediaType: "application/json",
+    bytes,
+    sha256: sha256Bytes(bytes),
+    transcriptEmitted: false,
+    htmlEmitted: false,
+  });
+}
+
+function canonicalJsonArtifact(input: {
+  readonly kind: BaselineArtifact["kind"];
+  readonly role: TransactionArtifactRole;
+  readonly relativePath: string;
+  readonly value: NormalizedJsonValue;
+}): BaselineArtifact {
+  return hashedJsonArtifact({
+    kind: input.kind,
+    role: input.role,
+    relativePath: input.relativePath,
+    text: `${serializeCanonicalJson(input.value)}\n`,
+  });
+}
+
+function assertNoTranscriptPath(relativePath: string): void {
+  const filename = relativePath.split("/").at(-1) ?? relativePath;
+  if (
+    filename.endsWith(".html") ||
+    filename.endsWith(".htm") ||
+    CANONICAL_TRANSCRIPT_FILENAMES.includes(
+      filename as (typeof CANONICAL_TRANSCRIPT_FILENAMES)[number],
+    )
+  ) {
+    throw new RawNormalizedBaselineError(
+      "HTML_ARTIFACT_FORBIDDEN",
+      "T031 baseline cannot emit HTML or canonical Markdown/DOCX transcripts",
+    );
+  }
+}
+
+function nonEmptyString(
+  value: unknown,
+): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length === 0 ? null : value;
+}
+
+function rawConversationId(
+  raw: Record<string, unknown>,
+): string {
+  const id = nonEmptyString(raw.id);
+  const conversationId = nonEmptyString(raw.conversation_id);
+  if (
+    id !== null &&
+    conversationId !== null &&
+    id !== conversationId
+  ) {
+    throw new RawNormalizedBaselineError(
+      "IDENTITY_MISMATCH",
+      "raw conversation id fields disagree",
+    );
+  }
+  const resolved = id ?? conversationId;
+  if (resolved === null) {
+    throw new RawNormalizedBaselineError(
+      "IDENTITY_MISMATCH",
+      "raw conversation JSON is missing a conversation id",
+    );
+  }
+  return resolved;
+}
+
+function optionalFiniteNumber(
+  value: unknown,
+): number | null {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : null;
+}
+
+function extractBranchTree(
+  raw: Record<string, unknown>,
+): ExtractedBranchTree {
+  const mapping = raw.mapping;
+  if (!isRecord(mapping)) {
+    throw new RawNormalizedBaselineError(
+      "MISSING_MAPPING",
+      "raw conversation JSON must retain a mapping/tree object",
+    );
+  }
+
+  const currentNodeId = nonEmptyString(raw.current_node);
+  if (currentNodeId === null) {
+    throw new RawNormalizedBaselineError(
+      "MISSING_CURRENT_NODE",
+      "raw conversation JSON must retain current_node",
+    );
+  }
+
+  const nodes = new Map<string, ExtractedNode>();
+  for (const [key, rawNode] of Object.entries(mapping)) {
+    if (!isRecord(rawNode)) {
+      throw new RawNormalizedBaselineError(
+        "INCOMPLETE_BRANCH_TREE",
+        "every mapping entry must be an object",
+      );
+    }
+    const declaredId = nonEmptyString(rawNode.id);
+    const id = declaredId ?? key;
+    if (declaredId !== null && declaredId !== key) {
+      throw new RawNormalizedBaselineError(
+        "INCONSISTENT_NODE_ID",
+        "mapping key and node id must identify the same branch node",
+      );
+    }
+    if (nodes.has(id)) {
+      throw new RawNormalizedBaselineError(
+        "INCOMPLETE_BRANCH_TREE",
+        "mapping contains a duplicate branch node id",
+      );
+    }
+
+    let parentId: string | null = null;
+    if (rawNode.parent !== undefined && rawNode.parent !== null) {
+      parentId = nonEmptyString(rawNode.parent);
+      if (parentId === null) {
+        throw new RawNormalizedBaselineError(
+          "INCOMPLETE_BRANCH_TREE",
+          "branch parent must be a non-empty string or null",
+        );
+      }
+    }
+
+    const childIds: string[] = [];
+    if (rawNode.children !== undefined) {
+      if (!Array.isArray(rawNode.children)) {
+        throw new RawNormalizedBaselineError(
+          "INCOMPLETE_BRANCH_TREE",
+          "branch children must be an array when present",
+        );
+      }
+      for (const child of rawNode.children) {
+        const childId = nonEmptyString(child);
+        if (childId === null) {
+          throw new RawNormalizedBaselineError(
+            "INCOMPLETE_BRANCH_TREE",
+            "branch child ids must be non-empty strings",
+          );
+        }
+        if (childIds.includes(childId)) {
+          throw new RawNormalizedBaselineError(
+            "INCOMPLETE_BRANCH_TREE",
+            "a branch node repeats a child id",
+          );
+        }
+        childIds.push(childId);
+      }
+    }
+
+    nodes.set(
+      id,
+      Object.freeze({
+        id,
+        parentId,
+        childIds: Object.freeze(childIds),
+        hasMessage: isRecord(rawNode.message),
+      }),
+    );
+  }
+
+  if (!nodes.has(currentNodeId)) {
+    throw new RawNormalizedBaselineError(
+      "CURRENT_NODE_NOT_IN_MAPPING",
+      "current_node is not present in the raw mapping",
+    );
+  }
+
+  for (const node of nodes.values()) {
+    if (
+      node.parentId !== null &&
+      !nodes.has(node.parentId)
+    ) {
+      throw new RawNormalizedBaselineError(
+        "INCOMPLETE_BRANCH_TREE",
+        "a branch parent does not resolve inside the raw mapping",
+      );
+    }
+    for (const childId of node.childIds) {
+      if (!nodes.has(childId)) {
+        throw new RawNormalizedBaselineError(
+          "INCOMPLETE_BRANCH_TREE",
+          "a branch child does not resolve inside the raw mapping",
+        );
+      }
+    }
+  }
+
+  const visitState = new Map<string, "visiting" | "done">();
+  const visit = (id: string): void => {
+    const state = visitState.get(id);
+    if (state === "done") {
+      return;
+    }
+    if (state === "visiting") {
+      throw new RawNormalizedBaselineError(
+        "BRANCH_CYCLE",
+        "raw branch parent links contain a cycle",
+      );
+    }
+    visitState.set(id, "visiting");
+    const parentId = nodes.get(id)?.parentId ?? null;
+    if (parentId !== null) {
+      visit(parentId);
+    }
+    visitState.set(id, "done");
+  };
+  for (const id of nodes.keys()) {
+    visit(id);
+  }
+
+  const reversed: string[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null = currentNodeId;
+  while (cursor !== null) {
+    if (seen.has(cursor)) {
+      throw new RawNormalizedBaselineError(
+        "BRANCH_CYCLE",
+        "active path contains a cycle",
+      );
+    }
+    seen.add(cursor);
+    reversed.push(cursor);
+    cursor = nodes.get(cursor)?.parentId ?? null;
+  }
+
+  const orderedNodes = Object.freeze(
+    [...nodes.values()].sort((left, right) =>
+      left.id.localeCompare(right.id),
+    ),
+  );
+
+  return Object.freeze({
+    currentNodeId,
+    nodes: orderedNodes,
+    activePathNodeIds: Object.freeze(reversed.reverse()),
+  });
+}
+
+function branchTreeJson(
+  tree: ExtractedBranchTree,
+): NormalizedJsonObject {
+  return {
+    annexRequired: false,
+    currentNodeId: tree.currentNodeId,
+    nodeCount: tree.nodes.length,
+    activePathNodeIds: tree.activePathNodeIds,
+    nodes: tree.nodes.map((node) => ({
+      id: node.id,
+      parentId: node.parentId,
+      childIds: node.childIds,
+      hasMessage: node.hasMessage,
+    })),
+  };
+}
+
+function assetInventoryEntry(
+  messageId: string,
+  block: NormalizedContentBlock,
+): NormalizedJsonObject | null {
+  const asset: NormalizedAssetReference | null =
+    block.kind === "file-attachment" ||
+    block.kind === "image" ||
+    block.kind === "video-realtime-media-reference"
+      ? block.asset
+      : block.kind === "audio-transcription"
+        ? block.asset
+        : null;
+  if (asset === null) {
+    return null;
+  }
+  return {
+    messageId,
+    kind: block.kind,
+    sourceId: asset.sourceId,
+    originalName: asset.originalName,
+    sha256: asset.sha256,
+  };
+}
+
+function attachmentInventory(
+  conversation: NormalizedConversation,
+): readonly NormalizedJsonObject[] {
+  const entries: NormalizedJsonObject[] = [];
+  for (const message of conversation.messages) {
+    for (const block of message.content) {
+      const entry = assetInventoryEntry(
+        message.messageId,
+        block,
+      );
+      if (entry !== null) {
+        entries.push(entry);
+      }
+    }
+  }
+  entries.sort((left, right) => {
+    const messageOrder = String(left.messageId).localeCompare(
+      String(right.messageId),
+    );
+    if (messageOrder !== 0) {
+      return messageOrder;
+    }
+    const kindOrder = String(left.kind).localeCompare(
+      String(right.kind),
+    );
+    if (kindOrder !== 0) {
+      return kindOrder;
+    }
+    return String(left.sourceId).localeCompare(
+      String(right.sourceId),
+    );
+  });
+  return Object.freeze(entries);
+}
+
+function withBaselineExtras(
+  conversation: NormalizedConversation,
+  extras: NormalizedJsonObject,
+): NormalizedConversation {
+  const preserved: Record<string, NormalizedJsonValue> = {};
+  const existing = conversation.sourceExtras;
+  if (existing !== null) {
+    for (const key of Object.keys(existing)) {
+      if (
+        !BASELINE_EXTRA_KEYS.includes(
+          key as (typeof BASELINE_EXTRA_KEYS)[number],
+        )
+      ) {
+        const value = existing[key];
+        if (value !== undefined) {
+          preserved[key] = value;
+        }
+      }
+    }
+  }
+  return Object.freeze({
+    conversationId: conversation.conversationId,
+    messages: conversation.messages,
+    nonMessageObjects: conversation.nonMessageObjects,
+    sourceExtras: Object.freeze({
+      ...preserved,
+      outputBaseline: extras.outputBaseline ?? null,
+      rawIntegrity: extras.rawIntegrity ?? null,
+      branchTree: extras.branchTree ?? null,
+    }),
+  });
+}
+
+function parseRawSource(source: RawBaselineSource): {
+  readonly rawObject: Record<string, unknown>;
+  readonly storedBytes: Uint8Array;
+  readonly byteAuthority: RawByteAuthority;
+  readonly originalByteSha256: string | null;
+  readonly canonicalObjectSha256: string;
+} {
+  if (source.authority === "original-bytes") {
+    const storedBytes = new Uint8Array(source.bytes);
+    const parsed = JSON.parse(decodeUtf8(storedBytes)) as unknown;
+    if (!isRecord(parsed)) {
+      throw new RawNormalizedBaselineError(
+        "INVALID_RAW_JSON",
+        "raw conversation JSON must be an object",
+      );
+    }
+    const canonicalText = `${serializeCanonicalJson(
+      parsed as NormalizedJsonValue,
+    )}\n`;
+    return {
+      rawObject: parsed,
+      storedBytes,
+      byteAuthority: "original-bytes",
+      originalByteSha256: sha256Bytes(storedBytes),
+      canonicalObjectSha256: sha256Bytes(utf8(canonicalText)),
+    };
+  }
+
+  if (
+    source.value === null ||
+    Array.isArray(source.value) ||
+    typeof source.value !== "object"
+  ) {
+    throw new RawNormalizedBaselineError(
+      "INVALID_RAW_JSON",
+      "raw conversation JSON must be an object",
+    );
+  }
+  const canonicalText = `${serializeCanonicalJson(source.value)}\n`;
+  const storedBytes = utf8(canonicalText);
+  const parsed = JSON.parse(canonicalText) as unknown;
+  if (!isRecord(parsed)) {
+    throw new RawNormalizedBaselineError(
+      "INVALID_RAW_JSON",
+      "canonical raw conversation JSON must be an object",
+    );
+  }
+  return {
+    rawObject: parsed,
+    storedBytes,
+    byteAuthority: "canonical-object",
+    originalByteSha256: null,
+    canonicalObjectSha256: sha256Bytes(storedBytes),
+  };
+}
+
+function placeholderValue(input: {
+  readonly role: (typeof DEFERRED_RENDERER_PLACEHOLDERS)[number]["role"];
+  readonly owningTask: "T032" | "T033";
+  readonly conversationId: string;
+}): NormalizedJsonObject {
+  return {
+    schemaVersion: RAW_NORMALIZED_BASELINE_VERSION,
+    kind: "deferred-renderer-placeholder",
+    role: input.role,
+    status: "deferred",
+    owningTask: input.owningTask,
+    conversationId: input.conversationId,
+    mediaType: "application/json",
+    htmlEmitted: false,
+    transcriptEmitted: false,
+    reason:
+      "T031 raw/normalized baseline does not emit HTML and does not implement Markdown or DOCX.",
+  };
+}
+
+export function buildRawNormalizedBaseline(
+  input: RawNormalizedBaselineInput,
+): RawNormalizedBaseline {
+  const parsed = parseRawSource(input.raw);
+  const conversationId = rawConversationId(parsed.rawObject);
+  if (input.normalized.conversationId !== conversationId) {
+    throw new RawNormalizedBaselineError(
+      "IDENTITY_MISMATCH",
+      "normalized conversationId must equal the raw conversation id",
+    );
+  }
+
+  const tree = extractBranchTree(parsed.rawObject);
+  const storedSha256 = sha256Bytes(parsed.storedBytes);
+  const normalized = withBaselineExtras(input.normalized, {
+    outputBaseline: {
+      schemaVersion: RAW_NORMALIZED_BASELINE_VERSION,
+      task: "T031",
+      htmlArtifactEmitted: false,
+      branchAnnexEmitted: false,
+      canonicalTranscriptsEmitted: false,
+      verificationStatus: "not-independently-verified",
+    },
+    rawIntegrity: {
+      byteAuthority: parsed.byteAuthority,
+      originalByteSha256: parsed.originalByteSha256,
+      canonicalObjectSha256: parsed.canonicalObjectSha256,
+      storedSha256,
+    },
+    branchTree: branchTreeJson(tree),
+  });
+
+  let normalizedText: string;
+  try {
+    normalizedText = `${serializeNormalizedConversation(normalized)}\n`;
+    const reopened = parseNormalizedConversation(normalizedText);
+    if (
+      serializeNormalizedConversation(reopened) + "\n" !==
+      normalizedText
+    ) {
+      throw new Error("normalized readback drifted");
+    }
+  } catch (error) {
+    if (error instanceof RawNormalizedBaselineError) {
+      throw error;
+    }
+    throw new RawNormalizedBaselineError(
+      "NORMALIZED_READBACK_FAILED",
+      "normalized baseline JSON did not reopen through the T015 parser",
+    );
+  }
+
+  const rawArtifact: BaselineArtifact = Object.freeze({
+    kind: "raw",
+    role: "raw",
+    relativePath: RAW_CONVERSATION_FILENAME,
+    mediaType: "application/json",
+    bytes: parsed.storedBytes,
+    sha256: storedSha256,
+    transcriptEmitted: false,
+    htmlEmitted: false,
+  });
+
+  const normalizedArtifact = hashedJsonArtifact({
+    kind: "normalized",
+    role: "normalized",
+    relativePath: NORMALIZED_CONVERSATION_FILENAME,
+    text: normalizedText,
+  });
+
+  const placeholders = DEFERRED_RENDERER_PLACEHOLDERS.map((placeholder) =>
+    canonicalJsonArtifact({
+      kind: "deferred-renderer-placeholder",
+      role: placeholder.role,
+      relativePath: `${DEFERRED_OUTPUTS_DIRECTORY}/${placeholder.filename}`,
+      value: placeholderValue({
+        role: placeholder.role,
+        owningTask: placeholder.owningTask,
+        conversationId,
+      }),
+    }),
+  );
+
+  const activePathMessageCount = tree.activePathNodeIds.filter(
+    (id) => tree.nodes.find((node) => node.id === id)?.hasMessage,
+  ).length;
+
+  const record = canonicalJsonArtifact({
+    kind: "record",
+    role: "other",
+    relativePath: CONVERSATION_RECORD_FILENAME,
+    value: {
+      schemaVersion: RAW_NORMALIZED_BASELINE_VERSION,
+      kind: "conversation-record",
+      conversationId,
+      title: nonEmptyString(parsed.rawObject.title),
+      projectId: nonEmptyString(parsed.rawObject.project_id),
+      projectName: nonEmptyString(parsed.rawObject.project_name),
+      createTime: optionalFiniteNumber(parsed.rawObject.create_time),
+      updateTime: optionalFiniteNumber(parsed.rawObject.update_time),
+      messageCount: normalized.messages.length,
+      activePathMessageCount,
+      attachmentInventory: attachmentInventory(normalized),
+      raw: {
+        path: rawArtifact.relativePath,
+        sha256: rawArtifact.sha256,
+        byteLength: rawArtifact.bytes.byteLength,
+        byteAuthority: parsed.byteAuthority,
+        originalByteSha256: parsed.originalByteSha256,
+        canonicalObjectSha256: parsed.canonicalObjectSha256,
+      },
+      normalized: {
+        path: normalizedArtifact.relativePath,
+        sha256: normalizedArtifact.sha256,
+        byteLength: normalizedArtifact.bytes.byteLength,
+      },
+      branch: {
+        currentNodeId: tree.currentNodeId,
+        nodeCount: tree.nodes.length,
+        nodeIds: tree.nodes.map((node) => node.id),
+        activePathNodeIds: tree.activePathNodeIds,
+        annexRequired: false,
+      },
+      htmlArtifact: null,
+      deferredRoles: placeholders.map((artifact, index) => {
+        const placeholder = DEFERRED_RENDERER_PLACEHOLDERS[index];
+        if (placeholder === undefined) {
+          throw new RawNormalizedBaselineError(
+            "INCOMPLETE_BRANCH_TREE",
+            "deferred renderer placeholder inventory is incomplete",
+          );
+        }
+        return {
+          role: placeholder.role,
+          owningTask: placeholder.owningTask,
+          status: "deferred",
+          path: artifact.relativePath,
+          sha256: artifact.sha256,
+          byteLength: artifact.bytes.byteLength,
+          mediaType: "application/json",
+          transcriptEmitted: false,
+          htmlEmitted: false,
+        };
+      }),
+      rendererVersions: {
+        baseline: "t031-1",
+        markdown: null,
+        docx: null,
+      },
+      verificationStatus: "not-independently-verified",
+      independentVerifierOwner: "T038",
+    },
+  });
+
+  const artifacts = Object.freeze([
+    rawArtifact,
+    normalizedArtifact,
+    ...placeholders,
+    record,
+  ]);
+
+  for (const artifact of artifacts) {
+    assertNoTranscriptPath(artifact.relativePath);
+    if (
+      artifact.mediaType !== "application/json" ||
+      artifact.htmlEmitted !== false ||
+      artifact.transcriptEmitted !== false
+    ) {
+      throw new RawNormalizedBaselineError(
+        "HTML_ARTIFACT_FORBIDDEN",
+        "T031 baseline artifacts must be non-HTML JSON",
+      );
+    }
+  }
+
+  const nodeIds = tree.nodes.map((node) => node.id);
+  if (nodeIds.length !== new Set(nodeIds).size) {
+    throw new RawNormalizedBaselineError(
+      "INCOMPLETE_BRANCH_TREE",
+      "branch evidence dropped or duplicated a mapping node",
+    );
+  }
+
+  return Object.freeze({
+    schemaVersion: RAW_NORMALIZED_BASELINE_VERSION,
+    conversationId,
+    byteAuthority: parsed.byteAuthority,
+    originalByteSha256: parsed.originalByteSha256,
+    canonicalObjectSha256: parsed.canonicalObjectSha256,
+    branchNodeIds: Object.freeze(nodeIds),
+    activePathNodeIds: tree.activePathNodeIds,
+    htmlArtifactEmitted: false,
+    branchAnnexEmitted: false,
+    canonicalTranscriptsEmitted: false,
+    verificationStatus: "not-independently-verified",
+    independentVerifierOwner: "T038",
+    normalized,
+    artifacts,
+  });
+}
+
+export function reopenRawBaseline(bytes: Uint8Array): NormalizedJsonValue {
+  const text = decodeUtf8(bytes);
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!isRecord(parsed)) {
+      throw new Error("not an object");
+    }
+    return parsed as NormalizedJsonValue;
+  } catch {
+    throw new RawNormalizedBaselineError(
+      "INVALID_RAW_JSON",
+      "stored raw conversation JSON could not be reopened",
+    );
+  }
+}
+
+export function reopenNormalizedBaseline(
+  bytes: Uint8Array,
+): NormalizedConversation {
+  try {
+    return parseNormalizedConversation(decodeUtf8(bytes));
+  } catch {
+    throw new RawNormalizedBaselineError(
+      "NORMALIZED_READBACK_FAILED",
+      "stored normalized conversation JSON could not be reopened",
+    );
+  }
+}
+
+export function baselineArtifact(
+  baseline: RawNormalizedBaseline,
+  role: TransactionArtifactRole,
+): BaselineArtifact {
+  const artifact = baseline.artifacts.find(
+    (candidate) => candidate.role === role,
+  );
+  if (artifact === undefined) {
+    throw new RawNormalizedBaselineError(
+      "INCOMPLETE_BRANCH_TREE",
+      `baseline is missing artifact role ${role}`,
+    );
+  }
+  return artifact;
+}
+
+function joinConversationPath(
+  conversationRoot: string,
+  relativePath: string,
+): string {
+  const root = conversationRoot.replace(/\/+$/, "");
+  return root.length === 0
+    ? relativePath
+    : `${root}/${relativePath}`;
+}
+
+export function createBaselineTransactionPreparation(input: {
+  readonly baseline: RawNormalizedBaseline;
+  readonly conversationRoot: string;
+  readonly commitId: string;
+  readonly runId?: string;
+  readonly startedAt: string;
+  readonly baseRevision: number | null;
+  readonly baseRawSha256: string | null;
+  readonly baseIndexSha256: string | null;
+  readonly candidateIndexSha256: string;
+}): ConversationTransactionPreparation {
+  const raw = baselineArtifact(input.baseline, "raw");
+  return {
+    commitId: input.commitId,
+    conversationId: input.baseline.conversationId,
+    ...(input.runId === undefined ? {} : { runId: input.runId }),
+    startedAt: input.startedAt,
+    baseRevision: input.baseRevision,
+    candidateRevision: (input.baseRevision ?? 0) + 1,
+    baseRawSha256: input.baseRawSha256,
+    candidateRawSha256: raw.sha256,
+    baseIndexSha256: input.baseIndexSha256,
+    candidateIndexSha256: input.candidateIndexSha256,
+    artifacts: input.baseline.artifacts.map((artifact) => ({
+      role: artifact.role,
+      targetPath: joinConversationPath(
+        input.conversationRoot,
+        artifact.relativePath,
+      ),
+      candidateSha256: artifact.sha256,
+      expectedByteLength: artifact.bytes.byteLength,
+    })),
+  };
+}

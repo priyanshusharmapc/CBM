@@ -598,6 +598,35 @@ export interface ArchiveContractMachineView {
     readonly shareCopyCanonicalMutationAllowed: false;
     readonly canonicalArtifactsMutatedByDiagnostics: false;
   };
+  readonly outputBaseline: {
+    readonly implementationTask: "T031";
+    readonly rawFilename: "Raw Conversation.json";
+    readonly normalizedFilename: "Normalized Conversation.json";
+    readonly recordFilename: "_record.json";
+    readonly rawIsHighestStoredConversationEvidence: true;
+    readonly normalizedModelOwner: "T015";
+    readonly transactionOwner: "T006";
+    readonly rawOriginalBytesPreservedWhenAvailable: true;
+    readonly canonicalObjectHashLabeledSeparately: true;
+    readonly sha256Algorithm: "SHA-256";
+    readonly htmlArtifactEmitted: false;
+    readonly branchAnnexRequired: false;
+    readonly rawPreservesBranchTree: true;
+    readonly normalizedPreservesBranchTree: true;
+    readonly deferredPlaceholderDirectory: "Deferred Outputs";
+    readonly deferredPlaceholderMediaType: "application/json";
+    readonly deferredPlaceholdersAreTranscripts: false;
+    readonly canonicalTranscriptFilenamesEmitted: false;
+    readonly deferredRoles: readonly [
+      "standard-markdown",
+      "standard-docx",
+      "full-fidelity-markdown",
+      "full-fidelity-docx",
+    ];
+    readonly markdownOwner: "T032";
+    readonly docxOwner: "T033";
+    readonly independentVerifierOwner: "T038";
+  };
   readonly liveAcquisition: {
     readonly implementationTask: "T026";
     readonly enabled: false;

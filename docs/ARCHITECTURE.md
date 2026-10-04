@@ -113,6 +113,16 @@ T004 plans canonical paths and detects distinct-identity collision candidates. T
 
 T006 integrates the chosen path with transaction promotion, T011 persists authoritative collision rows, T028 persists forensic evidence, and later UI tasks render the countdown/choices/results. T052 adds cross-tab/process locking and accepted-base-hash compare-and-swap.
 
+## Output baseline
+
+T031 writes `Raw Conversation.json`, `Normalized Conversation.json`, and `_record.json`.
+
+Raw JSON remains the highest stored conversation evidence and keeps the provider mapping/tree. Normalized JSON is the deterministic T015 projection plus complete branch/tree evidence in `sourceExtras.branchTree`. No branch annex is required.
+
+The baseline emits no HTML file. Standard and Full Fidelity Markdown/DOCX are not produced here. Until T032 and T033, the T006 transaction roles for those outputs are explicit JSON placeholders under `Deferred Outputs/` and are not transcripts.
+
+SHA-256 covers the accepted baseline artifacts. Independent verification remains a separate later step.
+
 ## Output verification
 
 Generation and verification are independent.

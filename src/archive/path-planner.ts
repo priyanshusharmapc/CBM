@@ -33,6 +33,11 @@ const CONVERSATION_FIXED_DESCENDANTS = [
   "Revisions/Revision 0000/revision-manifest.json",
   "Revisions/Rejected Candidates/Raw Conversation.json",
   "Revisions/Rejected Candidates/candidate-manifest.json",
+  "_record.json",
+  "Deferred Outputs/standard-markdown.json",
+  "Deferred Outputs/standard-docx.json",
+  "Deferred Outputs/full-fidelity-markdown.json",
+  "Deferred Outputs/full-fidelity-docx.json",
 ] as const;
 
 export interface ArchivePathBudget {
