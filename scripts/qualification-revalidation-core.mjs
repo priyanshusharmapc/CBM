@@ -86,9 +86,26 @@ export async function computeQualificationFingerprint(
     });
   }
 
+  const policySemantics = {
+    schemaVersion: policy.schemaVersion,
+    policyId: policy.policyId,
+    supportClaimRequiredGates:
+      [...policy.supportClaimRequiredGates],
+    releaseClaimRequiredGates:
+      [...policy.releaseClaimRequiredGates],
+    criticalDependencies:
+      [...policy.criticalDependencies],
+    criticalAssets:
+      [...policy.criticalAssets],
+  };
+  const policyDigest = sha256Bytes(
+    stableJson(policySemantics),
+  );
+
   const fingerprint = {
     schemaVersion: REVALIDATION_SCHEMA_VERSION,
     policyId: policy.policyId,
+    policyDigest,
     runtime: {
       nodeEngine:
         packageJson.engines?.node ?? null,
@@ -119,6 +136,16 @@ export function diffQualificationFingerprints(
       id: "policyId",
       before: previous.policyId,
       after: current.policyId,
+    });
+  }
+  if (
+    previous.policyDigest !== current.policyDigest
+  ) {
+    changed.push({
+      kind: "policy",
+      id: "policyDigest",
+      before: previous.policyDigest ?? null,
+      after: current.policyDigest ?? null,
     });
   }
 

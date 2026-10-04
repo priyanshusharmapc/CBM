@@ -13,6 +13,7 @@ import type {
 } from "../../src/archive/conversation-transaction.js";
 import {
   FileSystemAccessArchiveAdapter,
+  type ArchiveFileSystem,
 } from "../../src/filesystem/file-system-access.js";
 import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
 
@@ -45,6 +46,161 @@ class SerialLockPort implements ArchiveExclusiveLockPort {
     } finally {
       release();
     }
+  }
+}
+
+
+class ImmediateLockPort implements ArchiveExclusiveLockPort {
+  async runExclusive<T>(
+    _name: string,
+    action: () => Promise<T>,
+  ): Promise<T> {
+    return action();
+  }
+}
+
+class RenewalBlockingFileSystem implements ArchiveFileSystem {
+  readonly authority = "selected-local-archive-root" as const;
+  readonly browserPrivateStateAuthoritative = false as const;
+  readonly cachedHandleAuthoritative = false as const;
+
+  readonly #inner: ArchiveFileSystem;
+  #acquisitionSeen = false;
+  #heartbeatWriteStartedResolve!: () => void;
+  readonly heartbeatWriteStarted = new Promise<void>((resolve) => {
+    this.#heartbeatWriteStartedResolve = resolve;
+  });
+  #allowHeartbeatWriteResolve!: () => void;
+  readonly #allowHeartbeatWrite = new Promise<void>((resolve) => {
+    this.#allowHeartbeatWriteResolve = resolve;
+  });
+  releasedBeforeHeartbeatFinished = false;
+  heartbeatFinished = false;
+
+  constructor(inner: ArchiveFileSystem) {
+    this.#inner = inner;
+  }
+
+  allowHeartbeatWrite(): void {
+    this.#allowHeartbeatWriteResolve();
+  }
+
+  fileExists(path: string): Promise<boolean> {
+    return this.#inner.fileExists(path);
+  }
+
+  directoryExists(path: string): Promise<boolean> {
+    return this.#inner.directoryExists(path);
+  }
+
+  ensureDirectory(path: string): Promise<void> {
+    return this.#inner.ensureDirectory(path);
+  }
+
+  readChunks(
+    path: string,
+    options?: { readonly chunkSize?: number },
+  ): AsyncIterable<Uint8Array> {
+    return this.#inner.readChunks(path, options);
+  }
+
+  async writeChunks(
+    path: string,
+    chunks:
+      | AsyncIterable<Uint8Array>
+      | Iterable<Uint8Array>,
+    options?: { readonly chunkSize?: number },
+  ): Promise<void> {
+    if (path !== ARCHIVE_MUTATION_LEASE_PATH) {
+      await this.#inner.writeChunks(path, chunks, options);
+      return;
+    }
+
+    const parts: Uint8Array[] = [];
+    for await (const chunk of chunks) {
+      parts.push(new Uint8Array(chunk));
+    }
+    const size = parts.reduce(
+      (sum, part) => sum + part.byteLength,
+      0,
+    );
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const part of parts) {
+      bytes.set(part, offset);
+      offset += part.byteLength;
+    }
+    const lease = JSON.parse(
+      new TextDecoder().decode(bytes),
+    ) as {
+      state?: string;
+      acquiredAt?: string;
+      renewedAt?: string;
+    };
+
+    if (
+      lease.state === "ACTIVE" &&
+      lease.acquiredAt !== lease.renewedAt &&
+      this.#acquisitionSeen
+    ) {
+      this.#heartbeatWriteStartedResolve();
+      await this.#allowHeartbeatWrite;
+      await this.#inner.writeChunks(path, [bytes], options);
+      this.heartbeatFinished = true;
+      return;
+    }
+
+    if (
+      lease.state === "ACTIVE" &&
+      lease.acquiredAt === lease.renewedAt
+    ) {
+      this.#acquisitionSeen = true;
+    }
+
+    if (lease.state === "RELEASED") {
+      this.releasedBeforeHeartbeatFinished =
+        !this.heartbeatFinished;
+    }
+
+    await this.#inner.writeChunks(path, [bytes], options);
+  }
+
+  createWritableStream(
+    path: string,
+    options?: { readonly chunkSize?: number },
+  ): Promise<WritableStream<Uint8Array>> {
+    return this.#inner.createWritableStream(path, options);
+  }
+
+  removeFile(path: string): Promise<boolean> {
+    return this.#inner.removeFile(path);
+  }
+
+  copyFile(
+    sourcePath: string,
+    destinationPath: string,
+    options?: {
+      readonly overwrite?: boolean;
+      readonly chunkSize?: number;
+    },
+  ): Promise<void> {
+    return this.#inner.copyFile(
+      sourcePath,
+      destinationPath,
+      options,
+    );
+  }
+
+  filesEqual(
+    leftPath: string,
+    rightPath: string,
+    options?: { readonly chunkSize?: number },
+  ): Promise<boolean> {
+    return this.#inner.filesEqual(
+      leftPath,
+      rightPath,
+      options,
+    );
   }
 }
 
@@ -390,5 +546,155 @@ describe("T052 archive mutation coordination", () => {
       leaseId: "lease-b",
       state: "ACTIVE",
     });
+  });
+
+  it("blocks an unexpired lease from the same owner when it belongs to a different run", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+    let now = "2026-10-05T00:00:00.000Z";
+
+    const first = createArchiveMutationCoordinator({
+      filesystem,
+      archiveUuid: "archive-t052",
+      ownerKind: "external-harness",
+      ownerId: "shared-owner",
+      runOrCommitId: "run-first",
+      lockPort: new ImmediateLockPort(),
+      observeAcceptedBase: async () => OLD_BASE,
+      now: () => now,
+      leaseDurationMs: 60_000,
+      leaseIdFactory: () => "lease-first",
+      nonceFactory: () => "nonce-first",
+    });
+    const second = createArchiveMutationCoordinator({
+      filesystem,
+      archiveUuid: "archive-t052",
+      ownerKind: "external-harness",
+      ownerId: "shared-owner",
+      runOrCommitId: "run-second",
+      lockPort: new ImmediateLockPort(),
+      observeAcceptedBase: async () => OLD_BASE,
+      now: () => now,
+      leaseDurationMs: 60_000,
+      leaseIdFactory: () => "lease-second",
+      nonceFactory: () => "nonce-second",
+    });
+
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let firstEntered!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      firstEntered = resolve;
+    });
+
+    const firstRun = first.runExclusive(
+      OLD_BASE,
+      async () => {
+        firstEntered();
+        await firstGate;
+        return "first";
+      },
+    );
+    await entered;
+
+    let secondActionCalled = false;
+    const secondOutcome = await second
+      .runExclusive(
+        OLD_BASE,
+        async () => {
+          secondActionCalled = true;
+          return "second";
+        },
+      )
+      .then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({
+          ok: false as const,
+          error,
+        }),
+      );
+
+    releaseFirst();
+    await firstRun.catch(() => undefined);
+
+    expect(secondActionCalled).toBe(false);
+    expect(secondOutcome.ok).toBe(false);
+    if (secondOutcome.ok) {
+      throw new Error(
+        "same-owner different-run contender unexpectedly acquired the live lease",
+      );
+    }
+    expect(secondOutcome.error).toMatchObject({
+      code: "LEASE_HELD",
+    });
+  });
+
+  it("cannot let an in-flight heartbeat resurrect an ACTIVE lease after runExclusive releases", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const baseFilesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+    const filesystem =
+      new RenewalBlockingFileSystem(baseFilesystem);
+    let now = "2026-10-05T00:10:00.000Z";
+
+    const coordinator =
+      createArchiveMutationCoordinator({
+        filesystem,
+        archiveUuid: "archive-t052",
+        ownerKind: "external-harness",
+        ownerId: "heartbeat-owner",
+        runOrCommitId: "heartbeat-run",
+        lockPort: new ImmediateLockPort(),
+        observeAcceptedBase: async () => OLD_BASE,
+        now: () => now,
+        leaseDurationMs: 5_000,
+        renewIntervalMs: 1_000,
+        leaseIdFactory: () => "heartbeat-lease",
+        nonceFactory: () => "heartbeat-nonce",
+      });
+
+    let releaseAction!: () => void;
+    const actionGate = new Promise<void>((resolve) => {
+      releaseAction = resolve;
+    });
+
+    let actionEntered!: () => void;
+    const actionStarted = new Promise<void>((resolve) => {
+      actionEntered = resolve;
+    });
+    const run = coordinator.runExclusive(
+      OLD_BASE,
+      async () => {
+        actionEntered();
+        await actionGate;
+        return "done";
+      },
+    );
+
+    await actionStarted;
+    now = "2026-10-05T00:10:01.000Z";
+    await filesystem.heartbeatWriteStarted;
+
+    releaseAction();
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, 25),
+    );
+
+    filesystem.allowHeartbeatWrite();
+    await expect(run).resolves.toBe("done");
+
+    const lease = await readLease(baseFilesystem);
+    expect(lease).toMatchObject({
+      ownerId: "heartbeat-owner",
+      runOrCommitId: "heartbeat-run",
+      leaseId: "heartbeat-lease",
+      state: "RELEASED",
+    });
+    expect(
+      filesystem.releasedBeforeHeartbeatFinished,
+    ).toBe(false);
   });
 });

@@ -628,12 +628,11 @@ export function createArchiveMutationCoordinator(
           ) {
             if (
               timestampMs(prior.expiresAt) >
-              acquiredMs &&
-              prior.ownerId !== ownerId
+              acquiredMs
             ) {
               throw new ArchiveMutationCoordinationError(
                 "LEASE_HELD",
-                `archive mutation lease is held by ${prior.ownerId} until ${prior.expiresAt}`,
+                `archive mutation lease is held by ${prior.ownerKind}:${prior.ownerId} for ${prior.runOrCommitId} until ${prior.expiresAt}`,
               );
             }
 
@@ -724,7 +723,10 @@ export function createArchiveMutationCoordinator(
                 current.archiveUuid !==
                   archiveUuid ||
                 current.state !== "ACTIVE" ||
+                current.ownerKind !== ownerKind ||
                 current.ownerId !== ownerId ||
+                current.runOrCommitId !== runOrCommitId ||
+                current.nonce !== lease.nonce ||
                 current.leaseId !== lease.leaseId
               ) {
                 throw new ArchiveMutationCoordinationError(
@@ -743,25 +745,46 @@ export function createArchiveMutationCoordinator(
               }
             };
 
+          let renewalTail: Promise<void> =
+            Promise.resolve();
+
           const renew =
             async (): Promise<ArchiveMutationLease> => {
-              await assertHeld();
-              const renewedAt = options.now();
-              timestampMs(renewedAt);
-              lease = Object.freeze({
-                ...lease,
-                renewedAt,
-                expiresAt: isoAfter(
-                  renewedAt,
-                  durationMs,
-                ),
-              });
-              await persistLease(
-                options.filesystem,
-                lease,
+              let renewedLease:
+                ArchiveMutationLease | null = null;
+              const operation = renewalTail.then(
+                async () => {
+                  await assertHeld();
+                  const renewedAt = options.now();
+                  timestampMs(renewedAt);
+                  lease = Object.freeze({
+                    ...lease,
+                    renewedAt,
+                    expiresAt: isoAfter(
+                      renewedAt,
+                      durationMs,
+                    ),
+                  });
+                  await persistLease(
+                    options.filesystem,
+                    lease,
+                  );
+                  await assertHeld();
+                  renewedLease = lease;
+                },
               );
-              await assertHeld();
-              return lease;
+              renewalTail = operation.then(
+                () => undefined,
+                () => undefined,
+              );
+              await operation;
+              if (renewedLease === null) {
+                throw new ArchiveMutationCoordinationError(
+                  "LEASE_LOST",
+                  "archive mutation lease renewal completed without a lease result",
+                );
+              }
+              return renewedLease;
             };
 
           const observe =
@@ -805,18 +828,24 @@ export function createArchiveMutationCoordinator(
             ReturnType<typeof setTimeout> | null =
             null;
           let heartbeatStopped = false;
+          let heartbeatInFlight:
+            Promise<void> | null = null;
 
           const scheduleHeartbeat = (): void => {
             if (heartbeatStopped) {
               return;
             }
             heartbeatTimer = setTimeout(() => {
-              void renew()
+              const heartbeat = renew()
+                .then(() => undefined)
                 .catch((error: unknown) => {
                   heartbeatError = error;
                   heartbeatStopped = true;
                 })
                 .finally(() => {
+                  if (heartbeatInFlight === heartbeat) {
+                    heartbeatInFlight = null;
+                  }
                   if (
                     heartbeatError === null &&
                     !heartbeatStopped
@@ -824,22 +853,35 @@ export function createArchiveMutationCoordinator(
                     scheduleHeartbeat();
                   }
                 });
+              heartbeatInFlight = heartbeat;
             }, renewIntervalMs);
           };
+
+          const stopHeartbeat =
+            async (): Promise<void> => {
+              heartbeatStopped = true;
+              if (heartbeatTimer !== null) {
+                clearTimeout(heartbeatTimer);
+                heartbeatTimer = null;
+              }
+              const pending = heartbeatInFlight;
+              if (pending !== null) {
+                await pending;
+              }
+              await renewalTail;
+            };
 
           try {
             scheduleHeartbeat();
             const result = await action(context);
+            await stopHeartbeat();
             if (heartbeatError !== null) {
               throw heartbeatError;
             }
             await assertHeld();
             return result;
           } finally {
-            heartbeatStopped = true;
-            if (heartbeatTimer !== null) {
-              clearTimeout(heartbeatTimer);
-            }
+            await stopHeartbeat();
             const current = await readLease(
               options.filesystem,
             );
@@ -848,7 +890,11 @@ export function createArchiveMutationCoordinator(
               current.archiveUuid ===
                 archiveUuid &&
               current.state === "ACTIVE" &&
+              current.ownerKind === ownerKind &&
               current.ownerId === ownerId &&
+              current.runOrCommitId ===
+                runOrCommitId &&
+              current.nonce === lease.nonce &&
               current.leaseId === lease.leaseId
             ) {
               const releasedAt =

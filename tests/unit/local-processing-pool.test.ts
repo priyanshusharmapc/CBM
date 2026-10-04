@@ -409,4 +409,60 @@ describe("T057 bounded local processing pool", () => {
     );
     expect(handle.snapshot().state).toBe("CANCELLED");
   });
+  it("disposes running and queued local work, terminates workers, and ignores late worker output", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      { concurrency: 1 },
+    );
+
+    const running = pool.submit(hashTask(1));
+    const queued = pool.submit(hashTask(2));
+    const runningRequest =
+      workers[0]?.requests[0];
+    expect(runningRequest).toBeDefined();
+
+    pool.dispose();
+
+    await expect(running.result).rejects.toBeInstanceOf(
+      LocalProcessingCancelledError,
+    );
+    await expect(queued.result).rejects.toBeInstanceOf(
+      LocalProcessingCancelledError,
+    );
+    expect(pool.snapshot()).toMatchObject({
+      disposed: true,
+      queued: 0,
+      running: 0,
+      cancelled: 2,
+    });
+    expect(
+      workers.every(
+        (worker) => worker.terminated,
+      ),
+    ).toBe(true);
+
+    if (runningRequest !== undefined) {
+      workers[0]?.emitMessage(
+        success(runningRequest),
+      );
+    }
+    await Promise.resolve();
+
+    expect(
+      running.snapshot().state,
+    ).toBe("CANCELLED");
+    expect(
+      queued.snapshot().state,
+    ).toBe("CANCELLED");
+
+    expect(() =>
+      pool.submit(hashTask(3)),
+    ).toThrow(/disposed/);
+  });
+
 });

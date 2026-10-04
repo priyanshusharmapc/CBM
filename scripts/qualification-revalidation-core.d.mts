@@ -21,6 +21,7 @@ export interface AssetFingerprint {
 export interface QualificationFingerprint {
   readonly schemaVersion: number;
   readonly policyId: string;
+  readonly policyDigest: string;
   readonly runtime: Readonly<{
     nodeEngine: string | null;
     npmEngine: string | null;

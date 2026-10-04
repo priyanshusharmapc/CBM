@@ -50,6 +50,34 @@ class MemorySettingsPersistence
   }
 }
 
+
+class FailingSettingsPersistence
+  extends MemorySettingsPersistence
+{
+  failWrites = false;
+  failRemoves = false;
+
+  override async write(
+    serialized: string,
+  ): Promise<void> {
+    if (this.failWrites) {
+      throw new Error(
+        "synthetic settings write failure",
+      );
+    }
+    await super.write(serialized);
+  }
+
+  override async remove(): Promise<void> {
+    if (this.failRemoves) {
+      throw new Error(
+        "synthetic settings remove failure",
+      );
+    }
+    await super.remove();
+  }
+}
+
 class MemoryWebStorage implements WebStorageLike {
   readonly values = new Map<string, string>();
 
@@ -564,4 +592,69 @@ describe("T027 settings schema, persistence, migration, and runtime binding", ()
       ).toEqual(store.snapshot().values[id]);
     }
   });
+  it("keeps in-memory state unchanged when a required migration rewrite fails", async () => {
+    const persistence =
+      new FailingSettingsPersistence();
+    persistence.value = JSON.stringify({
+      schemaVersion: 0,
+      values: {
+        "ui.density": "compact",
+      },
+    });
+    persistence.failWrites = true;
+
+    const store = new SettingsStore(persistence);
+    const before = store.snapshot();
+
+    await expect(
+      store.load(),
+    ).rejects.toThrow(
+      "synthetic settings write failure",
+    );
+
+    expect(store.snapshot()).toEqual(before);
+    expect(store.loadStatus).toBe("DEFAULTS");
+    expect(store.recoveryError).toBeNull();
+    expect(persistence.value).toContain(
+      '"schemaVersion":0',
+    );
+  });
+
+  it("keeps runtime settings and durable settings aligned when set/reset/resetAll persistence fails", async () => {
+    const persistence =
+      new FailingSettingsPersistence();
+    const store = new SettingsStore(persistence);
+    await store.load();
+
+    const initial = store.snapshot();
+    persistence.failWrites = true;
+    await expect(
+      store.set("ui.density", "compact"),
+    ).rejects.toThrow(
+      "synthetic settings write failure",
+    );
+    expect(store.snapshot()).toEqual(initial);
+
+    persistence.failWrites = false;
+    await store.set("ui.density", "compact");
+    const changed = store.snapshot();
+
+    persistence.failWrites = true;
+    await expect(
+      store.reset("ui.density"),
+    ).rejects.toThrow(
+      "synthetic settings write failure",
+    );
+    expect(store.snapshot()).toEqual(changed);
+
+    persistence.failWrites = false;
+    persistence.failRemoves = true;
+    await expect(
+      store.resetAll(),
+    ).rejects.toThrow(
+      "synthetic settings remove failure",
+    );
+    expect(store.snapshot()).toEqual(changed);
+  });
+
 });

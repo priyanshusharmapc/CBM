@@ -27,6 +27,7 @@ function fingerprint(
     schemaVersion: 1,
     policyId:
       "t054-archive-critical-revalidation",
+    policyDigest: "f".repeat(64),
     runtime: {
       nodeEngine: ">=24 <25",
       npmEngine: ">=11 <12",
@@ -276,4 +277,64 @@ describe("T054 dependency-change revalidation gate", () => {
       expect(asset.byteLength).toBeGreaterThan(0);
     }
   });
+  it("changes the qualification fingerprint when gate policy semantics change under the same policyId", async () => {
+    const repositoryPolicy = JSON.parse(
+      await readFile(
+        path.join(
+          process.cwd(),
+          "qualification/revalidation-policy.json",
+        ),
+        "utf8",
+      ),
+    );
+    const changedPolicy = {
+      ...repositoryPolicy,
+      supportClaimRequiredGates: [
+        ...repositoryPolicy.supportClaimRequiredGates,
+        "T999-synthetic",
+      ],
+    };
+
+    const [before, after] = await Promise.all([
+      computeQualificationFingerprint(
+        process.cwd(),
+        repositoryPolicy,
+      ),
+      computeQualificationFingerprint(
+        process.cwd(),
+        changedPolicy,
+      ),
+    ]);
+
+    expect(after.digest).not.toBe(before.digest);
+  });
+
+  it("fingerprints archive-critical transaction, coordination, scheduling, persistence, logging, and UI runtime assets", async () => {
+    const repositoryPolicy = JSON.parse(
+      await readFile(
+        path.join(
+          process.cwd(),
+          "qualification/revalidation-policy.json",
+        ),
+        "utf8",
+      ),
+    ) as {
+      criticalAssets: string[];
+    };
+
+    expect(
+      repositoryPolicy.criticalAssets,
+    ).toEqual(
+      expect.arrayContaining([
+        "src/archive/conversation-transaction.ts",
+        "src/archive/mutation-coordinator.ts",
+        "src/scheduler/request-scheduler.ts",
+        "src/settings/settings-store.ts",
+        "src/logging/forensic-logger.ts",
+        "src/security/privacy-redaction.ts",
+        "src/ui/selection-import.ts",
+      ]),
+    );
+  });
+
 });

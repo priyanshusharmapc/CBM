@@ -344,23 +344,27 @@ export class SettingsStore {
       });
     }
 
-    this.#values = normalized.values;
-    this.#overrides = normalized.acceptedOverrides;
-    this.#recoveryError = null;
-
+    const serializedNormalized =
+      serializeEnvelope(
+        normalized.acceptedOverrides,
+      );
     const needsRewrite =
       envelope.schemaVersion === 0 ||
       normalized.droppedKeys.length > 0 ||
-      serializeEnvelope(this.#overrides) !== serialized;
+      serializedNormalized !== serialized;
 
     if (needsRewrite) {
       await this.#persistence.write(
-        serializeEnvelope(this.#overrides),
+        serializedNormalized,
       );
-      this.#loadStatus = "MIGRATED";
-    } else {
-      this.#loadStatus = "LOADED";
     }
+
+    this.#values = normalized.values;
+    this.#overrides =
+      normalized.acceptedOverrides;
+    this.#recoveryError = null;
+    this.#loadStatus =
+      needsRewrite ? "MIGRATED" : "LOADED";
 
     return Object.freeze({
       status: this.#loadStatus,

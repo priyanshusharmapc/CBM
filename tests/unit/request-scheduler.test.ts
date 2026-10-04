@@ -516,4 +516,85 @@ describe("T023 central remote request admission", () => {
     localPool.dispose();
     scheduler.dispose();
   });
+  it("disposes running and queued remote work without admitting or resurrecting later execution", async () => {
+    const scheduler = testScheduler();
+    const runningGate = deferred<string>();
+    const started: string[] = [];
+
+    const running = scheduler.submit({
+      requestId: "dispose-running",
+      kind: "conversation-detail",
+      permission: syntheticPermission(
+        "dispose-running",
+      ),
+      execute: async (context) => {
+        started.push(context.requestId);
+        return runningGate.promise;
+      },
+    });
+    const queued = scheduler.submit({
+      requestId: "dispose-queued",
+      kind: "conversation-detail",
+      permission: syntheticPermission(
+        "dispose-queued",
+      ),
+      execute: async (context) => {
+        started.push(context.requestId);
+        return "should-not-run";
+      },
+    });
+
+    expect(started).toEqual([
+      "dispose-running",
+    ]);
+
+    scheduler.dispose();
+
+    await expect(running.result).rejects.toMatchObject({
+      code: "REMOTE_REQUEST_CANCELLED",
+      message:
+        "central request scheduler disposed",
+    });
+    await expect(queued.result).rejects.toMatchObject({
+      code: "REMOTE_REQUEST_CANCELLED",
+      message:
+        "central request scheduler disposed",
+    });
+    expect(scheduler.snapshot()).toMatchObject({
+      disposed: true,
+      queued: 0,
+      running: 0,
+      cancelled: 2,
+      totalAdmissions: 1,
+    });
+    expect(started).toEqual([
+      "dispose-running",
+    ]);
+
+    runningGate.resolve("late-success");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(
+      running.snapshot().state,
+    ).toBe("CANCELLED");
+    expect(
+      queued.snapshot().state,
+    ).toBe("CANCELLED");
+    expect(started).toEqual([
+      "dispose-running",
+    ]);
+
+    expect(() =>
+      scheduler.submit({
+        requestId: "dispose-after",
+        kind: "conversation-detail",
+        permission: syntheticPermission(
+          "dispose-after",
+        ),
+        execute: async () => "never",
+      }),
+    ).toThrowError(RemoteRequestSchedulerError);
+  });
+
 });

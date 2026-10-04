@@ -450,3 +450,188 @@ for (const viewport of VIEWPORTS) {
     },
   );
 }
+
+
+test("post-convergence import UI contains invalid-input failures inside the manager", async ({
+  page,
+}) => {
+  await page.setViewportSize({
+    width: 1280,
+    height: 720,
+  });
+  await page.setContent(hostHtml());
+
+  await page.evaluate(() => {
+    const target = window as Window & {
+      __cbmUnhandled?: string[];
+    };
+    target.__cbmUnhandled = [];
+    window.addEventListener(
+      "unhandledrejection",
+      (event) => {
+        target.__cbmUnhandled?.push(
+          event.reason instanceof Error
+            ? event.reason.message
+            : String(event.reason),
+        );
+        event.preventDefault();
+      },
+    );
+  });
+
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => {
+    pageErrors.push(error.message);
+  });
+
+  const harness = await readFile(
+    harnessPath,
+    "utf8",
+  );
+  await page.addScriptTag({ content: harness });
+  await waitForHarness(page);
+
+  await page
+    .getByRole("button", {
+      name: "Open ChatGPT Backup Manager",
+    })
+    .click();
+
+  const dialog = page.getByRole("dialog", {
+    name: "ChatGPT Backup Manager",
+  });
+  await expect(dialog).toBeVisible();
+
+  await page
+    .getByRole("button", {
+      name: "Assess selected export",
+    })
+    .click();
+
+  await expect(
+    page.locator(
+      '#chatgpt-backup-manager-ui .source-diagnostics',
+    ),
+  ).toContainText(
+    "choose a ZIP or JSON export before assessment",
+  );
+
+  const manual = page.getByRole("textbox", {
+    name: "Pasted conversations JSON",
+  });
+  await manual.fill("{not-json");
+  await page
+    .getByRole("button", {
+      name: "Assess pasted conversations JSON",
+    })
+    .click();
+
+  await expect(
+    page.locator(
+      '#chatgpt-backup-manager-ui .source-diagnostics',
+    ),
+  ).toContainText(
+    /invalid|parse|JSON/i,
+  );
+
+  await page.waitForTimeout(50);
+
+  expect(pageErrors).toEqual([]);
+  expect(
+    await page.evaluate(
+      () =>
+        (
+          window as Window & {
+            __cbmUnhandled?: string[];
+          }
+        ).__cbmUnhandled ?? [],
+    ),
+  ).toEqual([]);
+});
+
+
+test("post-convergence selection search preserves keyboard focus across rerenders", async ({
+  page,
+}) => {
+  await page.setViewportSize({
+    width: 1280,
+    height: 720,
+  });
+  await page.setContent(hostHtml());
+  const harness = await readFile(
+    harnessPath,
+    "utf8",
+  );
+  await page.addScriptTag({ content: harness });
+  await waitForHarness(page);
+
+  await page
+    .getByRole("button", {
+      name: "Open ChatGPT Backup Manager",
+    })
+    .click();
+
+  const search = page.getByRole("searchbox", {
+    name: "Search conversations",
+  });
+  await search.focus();
+  await search.pressSequentially("project", {
+    delay: 10,
+  });
+
+  const currentSearch = page.getByRole("searchbox", {
+    name: "Search conversations",
+  });
+  await expect(currentSearch).toHaveValue(
+    "project",
+  );
+  await expect(currentSearch).toBeFocused();
+});
+
+test("post-convergence invalid date range is contained without corrupting selection state", async ({
+  page,
+}) => {
+  await page.setViewportSize({
+    width: 1280,
+    height: 720,
+  });
+  await page.setContent(hostHtml());
+  const harness = await readFile(
+    harnessPath,
+    "utf8",
+  );
+  await page.addScriptTag({ content: harness });
+  await waitForHarness(page);
+
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => {
+    pageErrors.push(error.message);
+  });
+
+  await page
+    .getByRole("button", {
+      name: "Open ChatGPT Backup Manager",
+    })
+    .click();
+
+  const to = page.getByLabel("To date");
+  await to.fill("2026-10-01");
+
+  const from = page.getByLabel("From date");
+  await from.fill("2026-10-31");
+
+  await expect(
+    page.locator(
+      '#chatgpt-backup-manager-ui .selection-warning',
+    ),
+  ).toContainText(
+    "dateFrom cannot be after dateTo",
+  );
+  await expect(
+    page.getByLabel("From date"),
+  ).toHaveValue("");
+  await expect(
+    page.getByLabel("To date"),
+  ).toHaveValue("2026-10-01");
+  expect(pageErrors).toEqual([]);
+});

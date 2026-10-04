@@ -827,6 +827,11 @@ export function mountSelectionImportUi(input: {
     defaultSelectionUiState();
   let lastImport:
     ImportAssessmentProjection | null = null;
+  let importError: string | null = null;
+  let selectionError: string | null = null;
+  let importRequestSequence = 0;
+  let focusAfterRender:
+    "search" | null = null;
   let destroyed = false;
 
   function projection(): SelectionUiProjection {
@@ -842,14 +847,81 @@ export function mountSelectionImportUi(input: {
     });
   }
 
+  function importFailureMessage(
+    error: unknown,
+  ): string {
+    return error instanceof Error
+      ? error.message
+      : String(error);
+  }
+
+  async function runImportAssessment(
+    task: () => Promise<ImportAssessmentProjection>,
+  ): Promise<void> {
+    const requestSequence =
+      importRequestSequence + 1;
+    importRequestSequence = requestSequence;
+
+    try {
+      const result = await task();
+      if (
+        destroyed ||
+        requestSequence !== importRequestSequence
+      ) {
+        return;
+      }
+      lastImport = result;
+      importError = null;
+    } catch (error) {
+      if (
+        destroyed ||
+        requestSequence !== importRequestSequence
+      ) {
+        return;
+      }
+      lastImport = null;
+      importError =
+        importFailureMessage(error);
+    }
+
+    if (
+      !destroyed &&
+      requestSequence === importRequestSequence
+    ) {
+      render();
+    }
+  }
+
   function replaceState(
     patch: Partial<SelectionUiState>,
-  ): void {
-    state = Object.freeze({
+  ): boolean {
+    const candidate = Object.freeze({
       ...state,
       ...patch,
     });
+
+    try {
+      projectSelectionUi({
+        inventory: input.inventory,
+        ...(input.metadata === undefined
+          ? {}
+          : { metadata: input.metadata }),
+        ...(input.groups === undefined
+          ? {}
+          : { groups: input.groups }),
+        state: candidate,
+      });
+    } catch (error) {
+      selectionError =
+        importFailureMessage(error);
+      render();
+      return false;
+    }
+
+    state = candidate;
+    selectionError = null;
     render();
+    return true;
   }
 
   function render(): void {
@@ -942,6 +1014,7 @@ export function mountSelectionImportUi(input: {
       "Search conversations",
     );
     search.addEventListener("input", () => {
+      focusAfterRender = "search";
       replaceState({ search: search.value });
     });
     filters.append(search);
@@ -1184,6 +1257,15 @@ export function mountSelectionImportUi(input: {
       selectedSection.append(attachmentList);
     }
 
+    if (selectionError !== null) {
+      const warning =
+        documentValue.createElement("p");
+      warning.className = "selection-warning";
+      warning.setAttribute("role", "alert");
+      warning.textContent = selectionError;
+      selectedSection.append(warning);
+    }
+
     if (view.dateMetadataUnavailableCount > 0) {
       const warning =
         documentValue.createElement("p");
@@ -1217,19 +1299,19 @@ export function mountSelectionImportUi(input: {
       "Assess selected export";
     assessFile.addEventListener(
       "click",
-      async () => {
-        const selected = file.files?.[0];
-        if (selected === undefined) {
-          throw new SelectionImportUiError(
-            "IMPORT_FILE_REQUIRED",
-            "choose a ZIP or JSON export before assessment",
-          );
-        }
-        lastImport =
-          await assessOfficialExportFileForUi(
+      () => {
+        void runImportAssessment(async () => {
+          const selected = file.files?.[0];
+          if (selected === undefined) {
+            throw new SelectionImportUiError(
+              "IMPORT_FILE_REQUIRED",
+              "choose a ZIP or JSON export before assessment",
+            );
+          }
+          return assessOfficialExportFileForUi(
             selected,
           );
-        render();
+        });
       },
     );
 
@@ -1251,12 +1333,13 @@ export function mountSelectionImportUi(input: {
       "Assess pasted conversations JSON";
     assessManual.addEventListener(
       "click",
-      async () => {
-        lastImport =
-          await assessPastedConversationsJsonForUi(
-            manual.value,
-          );
-        render();
+      () => {
+        const pasted = manual.value;
+        void runImportAssessment(() =>
+          assessPastedConversationsJsonForUi(
+            pasted,
+          ),
+        );
       },
     );
 
@@ -1275,7 +1358,16 @@ export function mountSelectionImportUi(input: {
       "aria-live",
       "polite",
     );
-    if (lastImport === null) {
+    diagnostic.setAttribute(
+      "role",
+      importError === null
+        ? "status"
+        : "alert",
+    );
+    if (importError !== null) {
+      diagnostic.textContent =
+        `Import assessment failed: ${importError}`;
+    } else if (lastImport === null) {
       diagnostic.textContent =
         "No import source has been assessed. Source trust and completeness are intentionally unclaimed.";
     } else {
@@ -1293,6 +1385,13 @@ export function mountSelectionImportUi(input: {
       }
     }
     selectedSection.append(diagnostic);
+
+    if (focusAfterRender === "search") {
+      focusAfterRender = null;
+      search.focus();
+      const caret = search.value.length;
+      search.setSelectionRange(caret, caret);
+    }
   }
 
   const controller: SelectionImportUiController =
@@ -1303,12 +1402,24 @@ export function mountSelectionImportUi(input: {
       getLastImportAssessment: () =>
         lastImport,
       setState(next: SelectionUiState): void {
+        projectSelectionUi({
+          inventory: input.inventory,
+          ...(input.metadata === undefined
+            ? {}
+            : { metadata: input.metadata }),
+          ...(input.groups === undefined
+            ? {}
+            : { groups: input.groups }),
+          state: next,
+        });
         state = next;
+        selectionError = null;
         render();
       },
       refresh: render,
       destroy(): void {
         destroyed = true;
+        importRequestSequence += 1;
         selectedSection.replaceChildren();
       },
     });
