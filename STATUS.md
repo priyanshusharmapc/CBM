@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T027 plus T056/T057 complete; T028 next** |
+| Implement | **In progress, T001 through T027 plus T056/T057 complete; T028 active** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T026 merged checkpoint to Google Drive, then begin T028 forensic logging core and logger health. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Validate T028 forensic logging core and logger health through the full PR/CI gate, merge only a green head, then persist GitHub and Drive checkpoint state. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 ## T056 evidence
 
@@ -534,3 +534,20 @@ Persist the T026 merged checkpoint to Google Drive, then begin T028 forensic log
 - preserved failed CI run `37176388039`, verify job `111359753819`, exposed a strict TypeScript cast defect in the bypass checker;
 - final repaired PR-head CI run `37176427376`, verify job `111359873954`, passed strict typecheck, 42 test files, 270 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T026 is COMPLETE.
+
+## T028 active candidate
+
+- branch: `impl/t028-forensic-logging`;
+- primary requirements: REQ-LOG-001 through REQ-LOG-007;
+- canonical run artifacts are `_logs/<run-id>/Run Summary.md`, `run-manifest.json`, and ordered `events-<NNNN>.ndjson` segments;
+- default segment rotation limit is 64 MiB, with per-segment SHA-256, event ranges, counts, and chained continuity hashes;
+- events distinguish source occurrence time, capture time, and persistence time while one run-level sequence preserves capture order;
+- lifecycle categories cover run/UI/API/acquisition/processing/filesystem/catalog/verification/error/logger evidence;
+- logger health is HEALTHY/DEGRADED/FAILED and cannot be hidden by the run's business outcome;
+- pre-init, truncation, persistence, manifest/index, and final-flush loss are explicitly counted;
+- retry/resume appends immutable attempt evidence instead of overwriting prior attempt history;
+- finalization is quiescent and reconciles assigned sequence, durable/index counts, segment hashes/ranges, continuity, summary, and manifest;
+- existing T011 runs bind only the canonical summary/manifest paths; detailed events remain archive-visible NDJSON rather than a second SQLite log authority;
+- a payload transformation hook exists for T029; T028 does not pre-implement privacy/redaction policy;
+- fault-injection coverage includes pre-init loss, truncation, segment persistence failure, manifest/index failure, restart reconciliation, resume lineage, rotation, final flush failure, and post-final rejection;
+- CI validation is pending and T028 is not complete until a green PR head is merged.

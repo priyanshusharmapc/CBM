@@ -153,6 +153,26 @@ Official OpenAI export ingestion, manual/recovery input, synthetic scheduler qua
 
 T026 does not claim that ChatGPT Web, the OpenAI API, or any other service surface currently permits this product's live automated acquisition mechanism. A future permitted basis must be explicit and separately reviewed before any implementation task may add a live adapter or permission-minting path.
 
+## Forensic logging and logger health
+
+T028 defines the mandatory forensic logging core under \`_logs/<run-id>/\`.
+
+\`Run Summary.md\` is the logical human-readable front of the run log. It begins with important run outcome, logger health, durable/indexed counts, segment count, attempt count, known loss/truncation, and integrity continuity. It is a projection of the structured evidence, not an independent authority.
+
+The detailed event stream is ordered NDJSON in \`events-0001.ndjson\`, \`events-0002.ndjson\`, and later contiguous segments. The default rotation limit is 64 MiB per segment. \`run-manifest.json\` records the ordered segment list, byte sizes, SHA-256 hashes, event counts, first/last sequence ranges, chained continuity hashes, immutable attempt history, logger health, loss counters, and final flush evidence.
+
+Structured event categories cover run, UI, API, acquisition, processing, filesystem, catalog, verification, error, and logger lifecycle evidence. Every event distinguishes source occurrence time from capture time and persistence time. A total run-level capture sequence preserves order even when one event is later lost during persistence; such loss is disclosed as a sequence gap rather than silently renumbered.
+
+Logger health is HEALTHY, DEGRADED, or FAILED. Pre-initialization loss, oversized-event truncation, event persistence failure, manifest/index persistence failure, and final flush failure are explicitly counted. A persistence/index/flush problem cannot be hidden behind a successful run outcome. Recoverable evidence loss degrades logger health; irreconcilable final evidence loss fails it.
+
+Run attempts are append-only evidence. Resume or retry creates a new immutable attempt record with its own attempt ID, number, reason, start time, and first assigned sequence while preserving prior attempts and the single run-level event sequence.
+
+Finalization is quiescent: the logger stops accepting new events, waits for already captured events to settle, rescans durable segments, and reconciles last assigned sequence, durable event count, indexed event count, segment hashes/ranges, and integrity continuity before the run log can be called finalized. The final summary and manifest are durably safe-replaced and independently re-read/verified.
+
+The T011 run row binds \`summary_relpath\` and \`forensic_manifest_relpath\` to the canonical T028 artifacts. Detailed events remain archive-visible NDJSON evidence rather than a second substantive SQLite log database.
+
+T028 exposes a payload transformation hook so T029 can apply privacy/redaction policy before persistence. T028 itself does not define redaction rules; T029 owns that policy boundary.
+
 ## Settings integrity and runtime binding
 
 T027 defines one versioned settings authority for every setting exposed to the operator. Every exposed setting has a typed schema, default, constraints, visible control/current-value descriptor, persistence rule, reload restoration rule, actual runtime consumer, migration behavior, and reset-to-default behavior.

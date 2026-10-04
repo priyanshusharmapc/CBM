@@ -33,6 +33,8 @@ Implemented module slices:
 - `filesystem/`: T056 capability-gated File System Access adapter, archive-relative path guard, bounded local I/O, and safe stage/replace/recovery primitives
 - `index/`: T011 canonical SQLite Archive Index plus T007 revision/increment/repair/rejection ledger accounting and T012 revision-bound semantic work state, deterministic rebuild/projections, external file staging, real WASM import/export, and dedicated-worker protocol
 - `interop/external-harness.ts`: T013 archive-root bootstrap/version validation for producer-neutral external harnesses
+- `logging/forensic-logger.ts`: T028 archive-visible ordered NDJSON event logging, summary/manifest projection, loss accounting, logger health, immutable attempt lineage, segment continuity and quiescent reconciliation
+- `logging/run-log-index.ts`: T028 binding of canonical forensic summary/manifest paths onto the existing T011 run row
 
 Planned module boundaries:
 
@@ -197,3 +199,14 @@ Inventory/generic provider reads, conversation detail/page reads, and attachment
 T026 keeps the current release explicitly `IMPLEMENTATION_BLOCKED` for live automated/programmatic provider acquisition. The only scheduler permission exposed by the current code remains the runtime-branded synthetic fixture permission. T026 does not add a live-provider adapter or a live permission-minting function.
 
 A hypothetical future mechanism can become eligible for a separate implementation decision only when an auditable basis names the exact agreement/authorization evidence, service surface and mechanism and explicitly permits that automated acquisition. Personal ChatGPT accounts are forbidden for development qualification. Authentication, CAPTCHA, rate-limit, anti-abuse and protective-measure bypass are forbidden. Official export, manual/recovery, synthetic and local deterministic workflows do not depend on live acquisition and remain usable while the gate is blocked.
+
+
+## T028 forensic-logging boundary
+
+T028 stores the detailed event stream as archive-visible NDJSON under `_logs/<run-id>/`, with `Run Summary.md` as the concise human-facing front and `run-manifest.json` as the ordered machine evidence/index. Every durable event retains run/attempt identity, immutable attempt number, capture sequence, lifecycle category, severity, source occurrence time, capture time, persistence time, message and JSON-compatible structured data.
+
+Sequence is assigned before asynchronous persistence, so a lost event becomes an explicit gap rather than renumbered history. Loss counters distinguish pre-init, truncation, event persistence, manifest/index and final flush loss. Logger health is HEALTHY, DEGRADED or FAILED and cannot be hidden by a successful business run. Bounded event segments retain byte size, SHA-256, sequence range and chained continuity evidence.
+
+Retry/resume appends attempt lineage and never rewrites earlier attempts. Restart/open reconciles durable segments against stale manifest/index evidence. Finalization stops new capture, waits for already-captured events, rescans segments, reconciles assigned sequence versus durable/indexed counts and explicit loss gaps, verifies integrity continuity, writes summary/manifest and independently verifies the complete log.
+
+T028 uses the existing T011 run row only for canonical summary/manifest relative paths and does not create a second substantive SQLite event authority. A payload-transform hook exists for T029, but T028 contains no privacy/redaction policy itself and performs no provider acquisition.

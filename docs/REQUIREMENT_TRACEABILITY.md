@@ -562,3 +562,31 @@ Primary stable requirements:
 - REQ-TEST-005
 
 Validation evidence: GitHub PR #53, merged main `8574b410ecf97dcffc2f2d061a95aec00dbfbf50`. Failed CI run `37176388039` / verify job `111359753819` was preserved and repaired after strict TypeScript rejected the reflective bypass-declaration cast. Final repaired PR-head CI run `37176427376`, verify job `111359873954`, passed strict typecheck, 42 test files, 270 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. The current release is hard-blocked for live automated/programmatic acquisition with no permission-minting path; synthetic scheduler permission remains usable for qualification; future eligibility requires an explicit auditable agreement/authorization basis bound to the exact service surface and mechanism; personal ChatGPT accounts fail qualification; any authentication/CAPTCHA/rate-limit/anti-abuse/protective-measure bypass declaration fails closed; official-export/manual/synthetic/local paths operate without live acquisition; scaffold/no-network verification remains enforced.
+
+
+### T028
+
+Implementation paths:
+
+- `src/logging/forensic-logger.ts`
+- `src/logging/run-log-index.ts`
+- `src/logging/index.ts`
+- `src/interop/archive-system/model.ts`
+- `src/interop/archive-system/machine-contracts.ts`
+- `src/interop/archive-system/human-documents.ts`
+- `tests/unit/forensic-logger.test.ts`
+- `tests/unit/run-log-index.test.ts`
+- `tests/contract/archive-system-contract.test.ts`
+- `docs/adr/0029-forensic-logging-core.md`
+
+Primary stable requirements:
+
+- REQ-LOG-001
+- REQ-LOG-002
+- REQ-LOG-003
+- REQ-LOG-004
+- REQ-LOG-005
+- REQ-LOG-006
+- REQ-LOG-007
+
+Validation target: the archive-visible forensic logger keeps a concise human summary in front of ordered structured event evidence; capture sequence survives asynchronous persistence and explicit sequence gaps; occurrence/capture/persistence times remain distinct; pre-init, truncation, persistence, index and flush loss are counted and disclosed; logger health degrades/fails on evidence loss; retries/resumes append immutable attempt lineage; bounded event segments carry size/hash/range/continuity evidence; restart reconciliation repairs stale durable index state from segments; finalization is quiescent and reconciles assigned sequence, durable/indexed counts and integrity continuity; T011 binds only summary/manifest paths; T029 owns payload redaction policy. PR/CI identifiers are recorded after the final head is green.

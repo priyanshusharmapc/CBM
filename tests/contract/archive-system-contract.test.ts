@@ -1541,6 +1541,127 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
+  it("publishes T028 forensic logging layout, health, ordering, and reconciliation rules", () => {
+    expect(ARCHIVE_CONTRACT.forensicLogging).toEqual({
+      implementationTask: "T028",
+      rootTemplate: "_logs/<run-id>/",
+      summaryFilename: "Run Summary.md",
+      manifestFilename: "run-manifest.json",
+      segmentFilenameTemplate: "events-<NNNN>.ndjson",
+      defaultSegmentMaxBytes: 67108864,
+      eventCategories: [
+        "run",
+        "ui",
+        "api",
+        "acquisition",
+        "processing",
+        "filesystem",
+        "catalog",
+        "verification",
+        "error",
+        "logger",
+      ],
+      occurrenceTimeRequired: true,
+      captureTimeRequired: true,
+      persistenceTimeRequired: true,
+      totalCaptureSequenceRequired: true,
+      immutableAttemptHistoryRequired: true,
+      segmentHashesAndRangesRequired: true,
+      integrityContinuityRequired: true,
+      preInitAndTruncationLossAccountingRequired: true,
+      loggerHealthStates: [
+        "HEALTHY",
+        "DEGRADED",
+        "FAILED",
+      ],
+      finalFlushQuiescent: true,
+      finalSequenceCountIndexIntegrityReconciliationRequired: true,
+      t029PayloadTransformHookAvailable: true,
+      redactionPolicyOwner: "T029",
+    });
+
+    const artifacts = buildArchiveSystemArtifacts();
+    const human = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/Archive Contract.md",
+    );
+    const machine = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-contract.json",
+    );
+    const catalog = artifacts.find(
+      (artifact) =>
+        artifact.path === "Archive System/archive-schema.json",
+    );
+
+    expect(human?.content).toContain(
+      "Run Summary.md",
+    );
+    expect(human?.content).toContain(
+      "default rotation limit is 64 MiB",
+    );
+    expect(human?.content).toContain(
+      "Every event distinguishes source occurrence time from capture time and persistence time",
+    );
+    expect(human?.content).toContain(
+      "Run attempts are append-only evidence",
+    );
+    expect(human?.content).toContain(
+      "Finalization is quiescent",
+    );
+    expect(human?.content).toContain(
+      "T029 owns that policy boundary",
+    );
+
+    const parsed = JSON.parse(machine?.content ?? "{}") as {
+      forensicLogging?: typeof ARCHIVE_CONTRACT.forensicLogging;
+    };
+    expect(parsed.forensicLogging).toEqual(
+      ARCHIVE_CONTRACT.forensicLogging,
+    );
+
+    const schemaCatalog = JSON.parse(
+      catalog?.content ?? "{}",
+    ) as {
+      forensicLogging?: {
+        implementationTask?: string;
+        defaultSegmentMaxBytes?: number;
+        occurrenceCapturePersistenceSeparated?: boolean;
+        immutableAttemptHistoryRequired?: boolean;
+        explicitLossAccountingRequired?: boolean;
+        finalFlushQuiescent?: boolean;
+        integrityContinuityRequired?: boolean;
+        redactionPolicyOwner?: string;
+      };
+    };
+    expect(schemaCatalog.forensicLogging).toEqual({
+      implementationTask: "T028",
+      rootTemplate: "_logs/<run-id>/",
+      summaryFilename: "Run Summary.md",
+      manifestFilename: "run-manifest.json",
+      segmentFilenameTemplate: "events-<NNNN>.ndjson",
+      defaultSegmentMaxBytes: 67108864,
+      eventCategories: [
+        "run",
+        "ui",
+        "api",
+        "acquisition",
+        "processing",
+        "filesystem",
+        "catalog",
+        "verification",
+        "error",
+        "logger",
+      ],
+      occurrenceCapturePersistenceSeparated: true,
+      immutableAttemptHistoryRequired: true,
+      explicitLossAccountingRequired: true,
+      finalFlushQuiescent: true,
+      integrityContinuityRequired: true,
+      redactionPolicyOwner: "T029",
+    });
+  });
+
   it("publishes T027 settings integrity, persistence, and runtime-binding rules", () => {
     expect(ARCHIVE_CONTRACT.settings).toEqual({
       implementationTask: "T027",

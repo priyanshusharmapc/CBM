@@ -526,6 +526,43 @@ export interface ArchiveContractMachineView {
     readonly commitEvidenceRequired: true;
     readonly writerCoordinationRequired: true;
   };
+  readonly forensicLogging: {
+    readonly implementationTask: "T028";
+    readonly rootTemplate: "_logs/<run-id>/";
+    readonly summaryFilename: "Run Summary.md";
+    readonly manifestFilename: "run-manifest.json";
+    readonly segmentFilenameTemplate: "events-<NNNN>.ndjson";
+    readonly defaultSegmentMaxBytes: 67108864;
+    readonly eventCategories: readonly [
+      "run",
+      "ui",
+      "api",
+      "acquisition",
+      "processing",
+      "filesystem",
+      "catalog",
+      "verification",
+      "error",
+      "logger",
+    ];
+    readonly occurrenceTimeRequired: true;
+    readonly captureTimeRequired: true;
+    readonly persistenceTimeRequired: true;
+    readonly totalCaptureSequenceRequired: true;
+    readonly immutableAttemptHistoryRequired: true;
+    readonly segmentHashesAndRangesRequired: true;
+    readonly integrityContinuityRequired: true;
+    readonly preInitAndTruncationLossAccountingRequired: true;
+    readonly loggerHealthStates: readonly [
+      "HEALTHY",
+      "DEGRADED",
+      "FAILED",
+    ];
+    readonly finalFlushQuiescent: true;
+    readonly finalSequenceCountIndexIntegrityReconciliationRequired: true;
+    readonly t029PayloadTransformHookAvailable: true;
+    readonly redactionPolicyOwner: "T029";
+  };
   readonly liveAcquisition: {
     readonly implementationTask: "T026";
     readonly enabled: false;
