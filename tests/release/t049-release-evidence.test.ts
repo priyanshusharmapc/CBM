@@ -1,0 +1,168 @@
+import {
+  readFile,
+} from "node:fs/promises";
+import path from "node:path";
+
+import {
+  describe,
+  expect,
+  it,
+} from "vitest";
+
+const root = process.cwd();
+
+async function readJson(relativePath: string) {
+  return JSON.parse(
+    await readFile(
+      path.join(root, relativePath),
+      "utf8",
+    ),
+  ) as Record<string, unknown>;
+}
+
+describe("T049 release evidence verification", () => {
+  it("binds release evidence to exact source, fresh release qualification, real Suite B support, and cross-reader pass", async () => {
+    const evidence =
+      await readJson(
+        "test-results/release/t049/release-evidence.json",
+      );
+    const exactSource =
+      evidence.exactSource as {
+        gitRevision: string;
+        packageJson: { sha256: string };
+        packageLock: { sha256: string };
+        userscript: { sha256: string };
+      };
+    const qualification =
+      evidence.qualification as {
+        suiteA: {
+          largestQualifiedTier: number;
+        };
+        suiteB: {
+          supportClaimAllowed: boolean;
+          claimedCombinations:
+            readonly string[];
+        };
+        crossReader: {
+          status: string;
+        };
+        dependencyRevalidation: {
+          state: string;
+          fingerprint: string;
+        };
+        testInventory: {
+          count: number;
+          files: readonly string[];
+        };
+      };
+
+    expect(exactSource.gitRevision).toMatch(
+      /^[a-f0-9]{40}$/,
+    );
+    expect(exactSource.packageJson.sha256).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+    expect(exactSource.packageLock.sha256).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+    expect(exactSource.userscript.sha256).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+    expect(
+      qualification.suiteA.largestQualifiedTier,
+    ).toBe(10_000);
+    expect(
+      qualification.suiteB.supportClaimAllowed,
+    ).toBe(true);
+    expect(
+      qualification.suiteB.claimedCombinations,
+    ).toEqual([
+      "chromium+violentmonkey",
+    ]);
+    expect(
+      qualification.crossReader.status,
+    ).toBe("pass");
+    expect(
+      qualification.dependencyRevalidation.state,
+    ).toBe("FRESH");
+    expect(
+      qualification.dependencyRevalidation.fingerprint,
+    ).toMatch(/^[a-f0-9]{64}$/);
+    expect(
+      qualification.testInventory.count,
+    ).toBeGreaterThan(60);
+    expect(
+      qualification.testInventory.files,
+    ).toEqual(
+      expect.arrayContaining([
+        "tests/unit/docx-package-verifier.test.ts",
+        "tests/visual/t050-semantic-visual.test.ts",
+        "tests/browser/t050-visual-output.spec.ts",
+        "tests/unit/suite-b-matrix.test.ts",
+      ]),
+    );
+    expect(evidence.releaseDecision).toBe(
+      "QUALIFIED_FOR_T055_CONVERGENCE_ONLY",
+    );
+    expect(evidence.t055Required).toBe(true);
+  });
+
+  it("records Google Docs as unexecuted rather than claiming compatibility", async () => {
+    const crossReader =
+      await readJson(
+        "test-results/cross-reader/t049/t049-cross-reader.json",
+      );
+    const rows =
+      (
+        crossReader.crossReaderQualification as {
+          readers: readonly {
+            reader: string;
+            status: string;
+          }[];
+        }
+      ).readers;
+
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          reader: "LibreOffice Writer",
+          status: "pass",
+        }),
+        expect.objectContaining({
+          reader: "Google Docs",
+          status:
+            "not-executed-not-claimed",
+        }),
+      ]),
+    );
+  });
+
+  it("publishes a deterministic SHA-256 sidecar for the release evidence document", async () => {
+    const evidenceBytes =
+      await readFile(
+        path.join(
+          root,
+          "test-results/release/t049/release-evidence.json",
+        ),
+      );
+    const sidecar =
+      await readFile(
+        path.join(
+          root,
+          "test-results/release/t049/release-evidence.sha256",
+        ),
+        "utf8",
+      );
+
+    const { createHash } =
+      await import("node:crypto");
+    const expected =
+      createHash("sha256")
+        .update(evidenceBytes)
+        .digest("hex");
+    expect(sidecar.trim()).toBe(
+      expected +
+        "  release-evidence.json",
+    );
+  });
+});

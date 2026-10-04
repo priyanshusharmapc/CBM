@@ -1,0 +1,412 @@
+import { createHash } from "node:crypto";
+import {
+  mkdir,
+  readFile,
+  readdir,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+
+const root = process.cwd();
+
+function sha256(bytes) {
+  return createHash("sha256")
+    .update(bytes)
+    .digest("hex");
+}
+
+async function readJson(relativePath) {
+  return JSON.parse(
+    await readFile(
+      path.join(root, relativePath),
+      "utf8",
+    ),
+  );
+}
+
+async function fileEvidence(relativePath) {
+  const bytes = await readFile(
+    path.join(root, relativePath),
+  );
+  return {
+    path: relativePath,
+    sha256: sha256(bytes),
+    byteLength: bytes.byteLength,
+  };
+}
+
+async function listFiles(directory) {
+  const result = [];
+  async function walk(current) {
+    for (const entry of await readdir(
+      current,
+      { withFileTypes: true },
+    )) {
+      const full =
+        path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        await walk(full);
+      } else if (entry.isFile()) {
+        result.push(
+          path.relative(root, full)
+            .split(path.sep)
+            .join("/"),
+        );
+      }
+    }
+  }
+  await walk(path.join(root, directory));
+  return result.sort();
+}
+
+function gitRevision() {
+  const result = spawnSync(
+    "git",
+    ["rev-parse", "HEAD"],
+    {
+      cwd: root,
+      encoding: "utf8",
+    },
+  );
+  if (
+    result.error !== undefined ||
+    result.status !== 0
+  ) {
+    throw new Error(
+      "unable to resolve exact Git revision",
+    );
+  }
+  const revision =
+    result.stdout.trim();
+  if (!/^[a-f0-9]{40}$/.test(revision)) {
+    throw new Error(
+      "unexpected Git revision: " +
+        revision,
+    );
+  }
+  return revision;
+}
+
+function sourceVersion(
+  source,
+  constantName,
+) {
+  const pattern = new RegExp(
+    `export const ${constantName} = ["']([^"']+)["']`,
+  );
+  const match = pattern.exec(source);
+  if (match === null) {
+    throw new Error(
+      `unable to read ${constantName}`,
+    );
+  }
+  return match[1];
+}
+
+function numericSourceVersion(
+  source,
+  constantName,
+) {
+  const pattern = new RegExp(
+    `export const ${constantName}\\s*=\\s*(\\d+)`,
+  );
+  const match = pattern.exec(source);
+  if (match === null) {
+    throw new Error(
+      `unable to read ${constantName}`,
+    );
+  }
+  return Number(match[1]);
+}
+
+const packageJson =
+  await readJson("package.json");
+const packageLock =
+  await readJson("package-lock.json");
+const suiteB =
+  await readJson(
+    "test-results/suite-b/t048-suite-b-matrix.json",
+  );
+const releaseFreshness =
+  await readJson(
+    "test-results/revalidation/t054-release-status.json",
+  );
+const crossReader =
+  await readJson(
+    "test-results/cross-reader/t049/t049-cross-reader.json",
+  );
+const scale =
+  await readJson(
+    "test-results/suite-a/t047-scale-report.json",
+  );
+const policy =
+  await readJson(
+    "qualification/revalidation-policy.json",
+  );
+const matrix =
+  await readJson(
+    "qualification/suite-b-matrix.json",
+  );
+
+const [modelSource, settingsSource] =
+  await Promise.all([
+    readFile(
+      path.join(
+        root,
+        "src/interop/archive-system/model.ts",
+      ),
+      "utf8",
+    ),
+    readFile(
+      path.join(
+        root,
+        "src/settings/settings-schema.ts",
+      ),
+      "utf8",
+    ),
+  ]);
+
+const criticalDependencies = {};
+for (const name of policy.criticalDependencies) {
+  const record =
+    packageLock.packages?.[
+      `node_modules/${name}`
+    ];
+  if (record === undefined) {
+    throw new Error(
+      `critical dependency missing from lockfile: ${name}`,
+    );
+  }
+  criticalDependencies[name] = {
+    version: String(
+      record.version ?? "",
+    ),
+    integrity:
+      record.integrity === undefined
+        ? null
+        : String(record.integrity),
+    license:
+      record.license === undefined
+        ? null
+        : String(record.license),
+  };
+}
+
+const testFiles = [
+  ...(await listFiles("tests/unit")),
+  ...(await listFiles("tests/contract")),
+  ...(await listFiles("tests/suite-a")),
+  ...(await listFiles("tests/visual")),
+  ...(await listFiles("tests/browser")),
+].filter((item) =>
+  /\.(test|spec)\.ts$/.test(item),
+);
+
+const exactRevision = gitRevision();
+const userscriptEvidence =
+  await fileEvidence(
+    "dist/chatgpt-backup-manager.user.js",
+  );
+const lockfileEvidence =
+  await fileEvidence("package-lock.json");
+const packageEvidence =
+  await fileEvidence("package.json");
+
+if (!suiteB.supportClaimAllowed) {
+  throw new Error(
+    "T048 Suite B support claim is not allowed",
+  );
+}
+if (
+  releaseFreshness.state !== "FRESH" ||
+  releaseFreshness.claim !== "release" ||
+  !releaseFreshness
+    .releaseOrSupportClaimAllowed
+) {
+  throw new Error(
+    "T054 release freshness is not FRESH",
+  );
+}
+if (
+  crossReader.crossReaderQualification
+    .status !== "pass"
+) {
+  throw new Error(
+    "T049 cross-reader qualification did not pass",
+  );
+}
+if (
+  scale.largestQualifiedTier !== 10_000
+) {
+  throw new Error(
+    "Suite A largest qualified tier is not 10,000",
+  );
+}
+
+const limitations = [
+  "Live automated/programmatic ChatGPT acquisition remains IMPLEMENTATION_BLOCKED; official export/manual/recovery/synthetic/local paths remain the supported acquisition inputs.",
+  "Browser/userscript-manager support is claimed only for Chromium + Violentmonkey 2.49.0 in this release evidence.",
+  "Chromium + Tampermonkey, Edge + Violentmonkey, Edge + Tampermonkey, Firefox + Violentmonkey, and Firefox + Tampermonkey are NOT SUPPORTED for this release.",
+  "Google Docs cross-reader compatibility was not executed and is not claimed.",
+  "The product remains private/internal; no public release number is asserted.",
+];
+
+const releaseEvidence = {
+  schemaVersion: 1,
+  task: "T049",
+  releaseDecision:
+    "QUALIFIED_FOR_T055_CONVERGENCE_ONLY",
+  exactSource: {
+    gitRevision: exactRevision,
+    packageJson: packageEvidence,
+    packageLock: lockfileEvidence,
+    userscript: userscriptEvidence,
+  },
+  versions: {
+    archiveContractVersion:
+      sourceVersion(
+        modelSource,
+        "ARCHIVE_CONTRACT_VERSION",
+      ),
+    archiveSchemaCatalogVersion:
+      sourceVersion(
+        modelSource,
+        "ARCHIVE_SCHEMA_CATALOG_VERSION",
+      ),
+    semanticSchemaVersion:
+      sourceVersion(
+        modelSource,
+        "SEMANTIC_SCHEMA_VERSION",
+      ),
+    sourceRegisterVersion:
+      sourceVersion(
+        modelSource,
+        "SOURCE_REGISTER_VERSION",
+      ),
+    settingsSchemaVersion:
+      numericSourceVersion(
+        settingsSource,
+        "SETTINGS_SCHEMA_VERSION",
+      ),
+    packageVersion:
+      packageJson.version,
+  },
+  qualification: {
+    suiteA: {
+      largestQualifiedTier:
+        scale.largestQualifiedTier,
+      report:
+        "test-results/suite-a/t047-scale-report.json",
+    },
+    suiteB: {
+      report:
+        "test-results/suite-b/t048-suite-b-matrix.json",
+      claimedCombinations:
+        matrix.claimedCombinations,
+      supportClaimAllowed:
+        suiteB.supportClaimAllowed,
+    },
+    visual: {
+      semantic:
+        "test-results/visual/t050/",
+      browser:
+        "test-results/visual/t050/browser/",
+      requirement:
+        "semantic completeness and rendered readability both mandatory",
+    },
+    crossReader: {
+      report:
+        "test-results/cross-reader/t049/t049-cross-reader.json",
+      status:
+        crossReader
+          .crossReaderQualification
+          .status,
+    },
+    dependencyRevalidation: {
+      report:
+        "test-results/revalidation/t054-release-status.json",
+      state:
+        releaseFreshness.state,
+      fingerprint:
+        releaseFreshness
+          .currentFingerprintDigest,
+    },
+    testInventory: {
+      count: testFiles.length,
+      files: testFiles,
+    },
+  },
+  archiveVerification: {
+    coreVerifier: "T038",
+    markdownVerifier: "T039",
+    docxVerifier: "T040",
+    optionalOutputVerifier: "T041",
+    allRequiredByReleaseEvidence: true,
+  },
+  uiEvidence: {
+    renderedQualification:
+      "T046",
+    visualOutputQualification:
+      "T050",
+    suiteBManagerLifecycle:
+      "T048",
+  },
+  forensicLogger: {
+    owner: "T028",
+    privacyTransformOwner: "T029",
+    selfTestEvidence:
+      "tests/unit/forensic-logger.test.ts",
+  },
+  compliance: {
+    liveAcquisitionStatus:
+      "IMPLEMENTATION_BLOCKED",
+    personalAccountQualification:
+      false,
+    protectiveMeasureBypass:
+      false,
+  },
+  criticalDependencies,
+  knownLimitations: limitations,
+  t055Required: true,
+};
+
+const outputDirectory =
+  path.join(
+    root,
+    "test-results/release/t049",
+  );
+await mkdir(outputDirectory, {
+  recursive: true,
+});
+const outputPath =
+  path.join(
+    outputDirectory,
+    "release-evidence.json",
+  );
+await writeFile(
+  outputPath,
+  JSON.stringify(
+    releaseEvidence,
+    null,
+    2,
+  ) + "\n",
+  "utf8",
+);
+
+const evidenceBytes =
+  await readFile(outputPath);
+await writeFile(
+  path.join(
+    outputDirectory,
+    "release-evidence.sha256",
+  ),
+  sha256(evidenceBytes) +
+    "  release-evidence.json\n",
+  "utf8",
+);
+
+process.stdout.write(
+  `T049 release evidence prepared for ${exactRevision}; T055 convergence remains required.\n`,
+);

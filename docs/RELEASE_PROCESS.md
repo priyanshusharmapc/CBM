@@ -43,3 +43,22 @@ Do not publish user archives, private fixtures or sensitive logs.
 ## Private first
 
 The initial release should remain private/internal until maintainers explicitly decide otherwise.
+
+
+## T049 evidence gate
+
+Before T055 may consider release readiness, CI must produce a T049 release-evidence bundle tied to the exact source revision and dependency state.
+
+Mandatory T049 evidence includes:
+
+- exact Git/userscript/package/lock hashes;
+- archive/settings schema versions;
+- Suite A, Suite B, visual and cross-reader qualification;
+- T054 **release-mode** FRESH state;
+- dependency/license inventory;
+- logger/privacy/compliance status;
+- known limitations.
+
+DOCX compatibility evidence includes the existing independent T040 package/Mammoth/docx-preview verification plus real LibreOffice Writer headless conversion of both Standard and Full Fidelity adversarial documents. Google Docs compatibility is not claimed unless a real import/view run is executed.
+
+T049's decision is only `QUALIFIED_FOR_T055_CONVERGENCE_ONLY`. T055 remains mandatory before any release-ready claim.

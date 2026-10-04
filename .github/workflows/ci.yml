@@ -33,6 +33,11 @@ jobs:
       - name: Install Chromium for rendered qualification
         run: npx playwright install --with-deps chromium
 
+      - name: Install LibreOffice Writer for T049 cross-reader qualification
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y libreoffice-writer
+
       - name: Typecheck, test, build, rendered qualification and scaffold
         run: npm run ci
 
