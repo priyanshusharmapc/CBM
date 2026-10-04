@@ -1145,3 +1145,17 @@ Implementation/qualification paths:
 - `tests/unit/docx-package-verifier.test.ts`.
 
 Validation evidence: PR #113. Failed CI runs `37223788966`, `37224836072`, `37225125868`, and `37225500726` are preserved. Corrected head `b8a8b5deed93ccada57e7073881675c7c3b090b7`; corrected CI `37225630563` passed 66 unit/contract files / 393 tests, 13 Suite A tests, 3 semantic visual tests, 14 rendered Chromium qualifications, T054 FRESH evidence, and scaffold/no-network verification. Production merge `ae648149242d52a8e24645285095a54e727a1f8a`. Stable requirements changed: 0.
+
+
+### T049 closure
+
+Primary requirements: REQ-TEST-009 and REQ-TEST-011.
+
+Implementation paths:
+- `scripts/t049-cross-reader.mjs`;
+- `scripts/t049-release-evidence.mjs`;
+- `tests/release/t049-release-evidence.test.ts`;
+- `docs/T049_RELEASE_EVIDENCE.md`;
+- T054 release-mode freshness command and CI LibreOffice Writer runtime.
+
+Validation evidence: PR #117 / CI `37237318375` / production merge `057baf5c99f79ed234c20aaae1b2dc2a071beb62`. CI passed 67 unit/contract files / 396 tests, 13 Suite A tests, 3 semantic visual tests, 14 rendered browser cases, real-manager Suite B, LibreOffice Writer 24.2.7 conversion for both DOCX profiles, T054 support/release FRESH gates, T049 release-evidence verification, and scaffold/no-network. Google Docs is not executed and not claimed. T049 emits only `QUALIFIED_FOR_T055_CONVERGENCE_ONLY`. Stable requirements changed: 0.

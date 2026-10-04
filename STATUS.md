@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 55/57 tasks are accepted-complete. T048 Suite B real browser/userscript-manager qualification is merged and validated; T049 and T055 remain.** |
+| Implement | **In progress. 56/57 tasks are accepted-complete. T049 release evidence and LibreOffice cross-reader qualification are merged and validated; only T055 final convergence remains.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Complete T049 release evidence and cross-reader output qualification on the exact T048-qualified candidate, then run final T055 convergence across all 197 stable requirements. Live automated/programmatic acquisition remains disabled.
+Run T055 final implementation convergence across all 197 stable requirements, 56 accepted prerequisite tasks, exact-source T049 release evidence, T054 release freshness, support matrix, compliance state, and live P0/P1 blocker check. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -1022,3 +1022,17 @@ Post-checkpoint hardening PR #103 merged at `16b382738585e7a3b536bbe6bd2baeb8599
 - Chromium+Tampermonkey, Edge+Violentmonkey, Edge+Tampermonkey, Firefox+Violentmonkey, and Firefox+Tampermonkey are explicitly NOT SUPPORTED for this release rather than implied;
 - production merge: `66eb723f36075458b414141cf5efa549385d4b4a`;
 - stable requirement changes: 0; no personal ChatGPT account and no live automated/programmatic acquisition were used.
+
+## T049 evidence
+
+- task: T049 release evidence and cross-reader output qualification;
+- primary requirements: REQ-TEST-009 and REQ-TEST-011;
+- implementation PR: #117;
+- CI run `37237318375`: SUCCESS;
+- baseline: 67 unit/contract files / 396 tests, 13 Suite A, 3 semantic visual, 14 Chromium rendered cases, real-manager T048 Suite B PASS, T054 support and release freshness PASS, scaffold/no-network PASS;
+- LibreOffice Writer 24.2.7 headless conversion passed for both Standard and Full Fidelity adversarial DOCX, producing valid PDF/text outputs with required markers intact;
+- Google Docs cross-reader behavior was not executed and is explicitly NOT CLAIMED;
+- exact-source release evidence includes Git/package/lock/userscript hashes, archive/settings versions, test inventory, Suite A/B/visual/cross-reader evidence, dependency/license inventory, logger/privacy/compliance state, limitations, and T054 release fingerprint;
+- T049 decision is intentionally `QUALIFIED_FOR_T055_CONVERGENCE_ONLY`;
+- production merge: `057baf5c99f79ed234c20aaae1b2dc2a071beb62`;
+- stable requirement changes: 0; live automated/programmatic acquisition remains disabled.

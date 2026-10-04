@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This document describes both the implemented regression baseline and the remaining qualification system. T048 CI `37226057347` passed 67 unit/contract files / 396 tests, 13 Suite A tests, 3 semantic visual tests, 14 Chromium rendered cases, and a real-manager Suite B lifecycle using Chromium 153 + Violentmonkey 2.49.0, with T054 FRESH and scaffold/no-network PASS. Release/cross-reader qualification and final convergence remain.
+This document describes both the implemented regression baseline and the remaining qualification system. T049 CI `37237318375` passed 67 unit/contract files / 396 tests, 13 Suite A tests, 3 semantic visual tests, 14 Chromium rendered cases, real-manager T048 Suite B, real LibreOffice Writer Standard/Full Fidelity DOCX conversion, T054 support+release FRESH evidence, T049 evidence verification, and scaffold/no-network. Only final T055 convergence remains.
 
 ## Test principles
 
@@ -106,3 +106,6 @@ The completed Plan defines a future command interface including:
 - parameterized `npm run test:suite-b`
 
 Some commands are already executable in the repository baseline; later Suite A/B, property/crash, visual, scale, and release-qualification commands remain task-owned until their corresponding implementation tasks land. The 2026-10-04 integrity audit identified regression gaps for supplementary Unicode, concurrent DOCX rendering/global-state leakage, complete assistant-prose DOCX fidelity, and mandatory T039/T040 completion gating. Those gaps now have permanent regression coverage through repair PRs #80-#83.
+
+
+T049 adds exact-source release evidence, dependency/license inventory, a release-mode T054 freshness gate, and real LibreOffice Writer cross-reader conversion of both Standard and Full Fidelity adversarial DOCX. Google Docs compatibility is explicitly not executed/not claimed. T049 cannot authorize release; it only qualifies the candidate for T055 convergence.

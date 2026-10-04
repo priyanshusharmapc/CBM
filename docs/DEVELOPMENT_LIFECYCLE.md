@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress; 55/57 accepted-complete; T048 real browser/userscript-manager Suite B merged and validated
+- Implement: in progress; 56/57 accepted-complete; T049 exact-source release evidence and LibreOffice cross-reader qualification merged and validated
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. T050 completed recursive semantic-plus-rendered visual qualification through PR #113 / corrected CI `37225630563`. T048 then exercised the exact packaged candidate through Chromium 153 + actual Violentmonkey 2.49.0 under an isolated persistent profile and synthetic/local ChatGPT target; PR #115 CI `37226057347` passed 67 unit/contract files / 396 tests, 13 Suite A, 3 semantic visual, 14 browser-rendered cases, real-manager Suite B, T054 FRESH, and scaffold/no-network verification. Production merge is `66eb723f36075458b414141cf5efa549385d4b4a`. T049 is primary next, then T055.
+Tasks and Analyze have passed. T049 assembled exact-source release evidence and executed real LibreOffice Writer cross-reader conversion through PR #117 / CI `37237318375`; production merge is `057baf5c99f79ed234c20aaae1b2dc2a071beb62`. The evidence decision remains `QUALIFIED_FOR_T055_CONVERGENCE_ONLY`. T055 is the sole remaining task and must rerun the full gate on its final head before any release-ready claim.

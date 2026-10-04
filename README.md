@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **Revalidated 2026-10-04: 55/57 tasks are accepted-complete. T048 real-manager Suite B qualification is merged and green; T049 and T055 remain.** Live acquisition remains hard-disabled.
+> **Revalidated 2026-10-04: 56/57 tasks are accepted-complete. T049 exact-source release evidence and LibreOffice cross-reader qualification are merged and green; only T055 final convergence remains.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -104,7 +104,7 @@ See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
 ## Current repository state
 
-This repository reached the T040 implementation checkpoint, completed the T033/T038/T040/T030 integrity repair chain, and has continued through T050 recursive visual qualification. The current accepted-complete count is 54/57.
+This repository reached the T040 implementation checkpoint, completed the T033/T038/T040/T030 integrity repair chain, and has continued through T049 release evidence/cross-reader qualification. The current accepted-complete count is 56/57.
 
 Present now:
 
@@ -217,7 +217,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-Current audited state: 55/57 tasks accepted-complete. T048 qualifies the exact packaged candidate through Chromium 153 + Violentmonkey 2.49.0 using a real manager lifecycle and explicit support matrix; all unqualified pairs are marked NOT SUPPORTED. T049 is the primary next task, followed by T055 final convergence. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Current audited state: 56/57 tasks accepted-complete. T049 binds exact-source/package/lock/userscript hashes, fresh T054 release evidence, Suite A/B/visual evidence, dependency/license inventory, and real LibreOffice Writer cross-reader results. Google Docs remains not executed/not claimed. T055 is the sole remaining task and final release-readiness authority. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

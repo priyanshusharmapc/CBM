@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-04 T049 release evidence and cross-reader qualification
+
+- Added exact-source release evidence binding Git/package/lock/userscript hashes, archive/settings versions, test inventory, Suite A/B/visual evidence, dependency/license inventory, logger/privacy/compliance state, known limitations, and T054 release fingerprint.
+- Added real LibreOffice Writer 24.2.7 headless conversion for both Standard and Full Fidelity adversarial DOCX, including valid PDF/text output and required-marker preservation.
+- Google Docs compatibility is explicitly NOT EXECUTED / NOT CLAIMED.
+- CI `37237318375` passed 67 unit/contract files / 396 tests, 13 Suite A, 3 semantic visual, 14 rendered browser cases, real-manager Suite B, T054 support+release FRESH, T049 evidence verification, and scaffold/no-network; production merge `057baf5c99f79ed234c20aaae1b2dc2a071beb62`.
+- Accepted-complete state advances to 56/57. T049 decision remains `QUALIFIED_FOR_T055_CONVERGENCE_ONLY`. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T050 recursive visual output QA
 
 - Added recursive semantic-plus-rendered qualification for adversarial Standard/Full Fidelity Markdown and DOCX plus both sanitized representative fixtures.
