@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This document describes both the implemented regression baseline and the remaining qualification system. T046 CI `37213936403` passed 64 test files and 380 tests plus strict typecheck/build/scaffold and 6/6 rendered Chromium viewport qualifications. Suite A/B scale/property/crash qualification, recursive visual QA, and final release convergence remain future task-owned work.
+This document describes both the implemented regression baseline and the remaining qualification system. T047 corrected CI `37215901569` passed 64 existing test files / 382 tests, 13/13 Suite A deterministic model/property/fuzz/mutation/crash/scale tests, and 8/8 Chromium qualification cases. The deterministic scale report qualified the 10,000-conversation tier. Suite B, recursive visual output QA, representative corpus intake, dependency revalidation, cross-reader qualification, and final release convergence remain.
 
 ## Test principles
 
@@ -28,6 +28,8 @@ T052 adds concurrent-writer regression coverage: serialized contenders, stale-ba
 T046 adds rendered Chromium qualification at 1920x1080, 1600x900, 1440x900, 1366x768, 1280x720, and 1024x768, with retained screenshots, keyboard/focus assertions, sidebar preservation, overflow containment, reduced-motion checks, live-region semantics, and contrast checks.
 
 T053 adds governance tests for immutable research records, provenance/license completeness, conflicting rewrite rejection, GPL/AGPL reuse authorization, and explicit stable-requirement promotion gates. T052 hardening additionally pins the canonical shared lease path, 120-second duration, 30-second renewal cadence, durable owner/run/nonce identity, stale-takeover provenance, and pre-promotion accepted-base CAS.
+
+T047 makes the historical MASTER defect set permanent through a 17-entry machine-enforced registry, adds deterministic API and filesystem fault harnesses, seeded property/fuzz tests, mutation killers, crash/recovery matrices, five repeated deterministic cycles, direct-injection SPA/rebuild qualification, and 100/1k/5k/10k scale evidence.
 
 ## Planned layers
 

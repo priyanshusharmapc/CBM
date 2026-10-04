@@ -58,15 +58,15 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 50/57 tasks accepted-complete.
+- 51/57 tasks accepted-complete.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
-- T037 and T041-T046 plus T052-T053 are accepted-complete. T053 closed through PR #100 / CI `37213568641`; T052 canonical lease hardening merged through PR #103. T047-T051 and T054-T055 remain.
+- T037 and T041-T047 plus T052-T053 are accepted-complete. T047 closed through PR #106 / CI `37215901569`; T048-T051 and T054-T055 remain.
 - Current implementation checkpoint before this documentation merge: `0967cdfe8bf513ef42f85703630d672b49c2c06a`.
 - Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
 
 ## Next implementation step
 
-Primary next: T047 Suite A. T052 is accepted-complete with canonical lease-schema hardening merged at `16b382738585e7a3b536bbe6bd2baeb85999089f`; T053 is accepted-complete through PR #100 / CI `37213568641`.
+Primary next: T050 recursive visual QA, T051 representative corpus intake, and T054 dependency-change revalidation; then T048/T049/T055.
 
 ## Separate capability gate
 

@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 50/57 tasks are accepted-complete. T053 governed research intake is merged and validated; T047-T051 and T054-T055 are not yet complete.** |
+| Implement | **In progress. 51/57 tasks are accepted-complete. T047 Suite A is merged and validated; T048-T051 and T054-T055 remain.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Begin T047 Suite A model/property/fuzz/mutation/crash qualification. T052 canonical lease hardening is merged and validated. Continue through T050/T051/T054, then T048/T049 and final T055 convergence. Live automated/programmatic acquisition remains disabled.
+Execute newly unblocked T050 recursive visual output QA, T051 representative corpus intake, and T054 dependency-change revalidation. Then run T048 Suite B, T049 release/cross-reader qualification, and final T055 convergence. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -946,3 +946,21 @@ Begin T047 Suite A model/property/fuzz/mutation/crash qualification. T052 canoni
 ### T052 canonical lease hardening
 
 Post-checkpoint hardening PR #103 merged at `16b382738585e7a3b536bbe6bd2baeb85999089f` after CI `37214509126`. The canonical shared lease path is `Archive System/locks/archive-write.lock.json`; lease duration is 120 seconds and renewal cadence is 30 seconds. The durable lease now carries a cryptographic nonce, owner kind/id, run-or-commit identity, acquired/renewed/expiry timestamps, expected accepted base, stale-takeover provenance, and readback ownership validation. T006 optimistic accepted revision/Raw/Index CAS remains the final protection because cross-producer filesystem lock creation is not assumed perfectly atomic.
+
+## T047 evidence
+
+- task: T047 Suite A model/property/fuzz/mutation/crash regression harness;
+- primary requirements: REQ-TEST-001, REQ-TEST-003, REQ-TEST-006, REQ-TEST-010;
+- implementation PR: #106;
+- first CI `37215659678` failed on a signed-URL fuzz oracle and is preserved;
+- second CI `37215769830` failed because about:blank cannot support SPA pushState and is preserved;
+- corrected head: `a800b22ac6bd0b25074c04e9e25b05f4c4328d8c`;
+- corrected CI: `37215901569`, success;
+- regression baseline: 64 existing test files / 382 tests;
+- Suite A: 13/13 deterministic API/property/fuzz/mutation/crash/scale tests;
+- browser qualification: 8/8 Chromium cases, consisting of the six T046 viewports plus two T047 direct-injection SPA/rebuild cases;
+- deterministic scale tiers 100 / 1,000 / 5,000 / 10,000 reached largest qualified tier 10,000;
+- 17 historical MASTER defect classes are a machine-enforced permanent regression registry;
+- synthetic/local only; no personal ChatGPT account and no live automated/programmatic acquisition;
+- production merge: `75a21843dc2cfa3891184b6445d0d67d31dd28d3`;
+- stable requirement changes: 0.

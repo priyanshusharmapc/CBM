@@ -1090,3 +1090,10 @@ Validation evidence: PR #100, head `8bb515833a29b3144bee38d456ea1c298f269b74`, C
 ### T052 canonical lease hardening
 
 PR #103 / CI `37214509126` / merge `16b382738585e7a3b536bbe6bd2baeb85999089f` aligns the archive-visible cross-producer lease to the frozen Plan: canonical `Archive System/locks/archive-write.lock.json` path, 120-second lease, 30-second renewal, cryptographic nonce, owner kind/id, run-or-commit identity, expected accepted base, durable stale-takeover provenance, acquisition readback, and T006 accepted revision/Raw/Index CAS before promotion. No stable requirement change.
+
+
+### T047 closure
+
+Primary requirements: REQ-TEST-001, REQ-TEST-003, REQ-TEST-006, REQ-TEST-010.
+
+Implementation/qualification paths include `tests/suite-a/`, `tests/browser/t047-suite-a-spa.spec.ts`, `docs/SUITE_A_QUALIFICATION.md`, and the mandatory Suite A/browser CI scripts. PR #106 initial CI runs `37215659678` and `37215769830` failed on harness/test-oracle defects and are preserved. Corrected head `a800b22ac6bd0b25074c04e9e25b05f4c4328d8c` passed CI `37215901569`: 64 existing files / 382 tests, 13/13 Suite A tests, 8/8 Chromium cases, permanent coverage for all 17 MASTER defect classes, and deterministic qualification through the 10,000-conversation tier. Production merge `75a21843dc2cfa3891184b6445d0d67d31dd28d3`. Stable requirements changed: 0.

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-04 T047 Suite A qualification
+
+- Added deterministic synthetic ChatGPT API/fault catalogue and fault-injected ArchiveFileSystem harness.
+- Added seeded property/fuzz, controlled mutation-killer, crash/recovery, repeated-cycle, and 100/1k/5k/10k scale qualification.
+- Added direct-injection Chromium SPA qualification for virtualization, route changes, sidebar geometry and React-like rebuilds.
+- Made all 17 historical MASTER defect classes a machine-enforced permanent regression registry.
+- PR #106 corrected CI `37215901569` passed 64 existing files / 382 tests, 13 Suite A tests, and 8 browser cases; merge `75a21843dc2cfa3891184b6445d0d67d31dd28d3`. Earlier failed runs remain evidence.
+- Accepted-complete state advances to 51/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T053 governed research intake
 
 - Added immutable, validated research-intake records with source/version/license/evidence/relevance/disposition/reason/spec-impact provenance.

@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress; 50/57 accepted-complete; T053 governed research intake merged and validated
+- Implement: in progress; 51/57 accepted-complete; T047 Suite A merged and validated
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. T053 operationalized immutable governed research intake through PR #100 / CI `37213568641` / merge `5c9e09204bff93bc8985a1640c43c30195385b95`. T052 canonical lease-protocol hardening also merged through PR #103 at `16b382738585e7a3b536bbe6bd2baeb85999089f`. T047 is primary next.
+Tasks and Analyze have passed. T047 closed the synthetic/local Suite A gate through PR #106 / corrected CI `37215901569` / merge `75a21843dc2cfa3891184b6445d0d67d31dd28d3`: seeded API/property/fuzz/mutation/crash/scale tests, permanent MASTER regressions, direct-injection SPA qualification, and a largest passing scale tier of 10,000. T050/T051/T054 are next.
