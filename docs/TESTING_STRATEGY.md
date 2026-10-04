@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This document describes both the implemented regression baseline and the remaining qualification system. T052 CI `37213082579` passed 63 test files and 376 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Suite A/B, large-scale qualification, recursive visual QA, and final release convergence remain future task-owned work.
+This document describes both the implemented regression baseline and the remaining qualification system. T046 CI `37213936403` passed 64 test files and 380 tests plus strict typecheck/build/scaffold and 6/6 rendered Chromium viewport qualifications. Suite A/B scale/property/crash qualification, recursive visual QA, and final release convergence remain future task-owned work.
 
 ## Test principles
 
@@ -24,6 +24,8 @@ T044 adds canonical selection tests across scope/status/project/search/date/grou
 T045 adds real SQLite-backed visibility qualification plus generated reader/share fixtures: revision counters, Archive Index health, semantic queue/lag state, durable T030 report locators, derived reader/search/cache behavior, and visibly non-authoritative share copies are cross-checked against canonical sources.
 
 T052 adds concurrent-writer regression coverage: serialized contenders, stale-base rejection before mutation, live-lease blocking, expired-lease takeover, and lease-loss detection before transactional promotion authorization.
+
+T046 adds rendered Chromium qualification at 1920x1080, 1600x900, 1440x900, 1366x768, 1280x720, and 1024x768, with retained screenshots, keyboard/focus assertions, sidebar preservation, overflow containment, reduced-motion checks, live-region semantics, and contrast checks.
 
 ## Planned layers
 

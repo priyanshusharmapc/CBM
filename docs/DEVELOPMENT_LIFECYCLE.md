@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress; 48/57 accepted-complete; T052 cross-tab/process mutation coordination merged and validated
+- Implement: in progress; 49/57 accepted-complete; T046 rendered accessibility/responsive qualification merged and validated
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. T052 implemented Web Locks-backed same-origin exclusion plus archive-visible lease evidence and accepted-base CAS through PR #99; CI `37213082579` passed and production merge is `c650d7684f9031733a88ad643904fcda3cea7105`. T046 is the primary next qualification task; T047 and T053 remain independently executable.
+Tasks and Analyze have passed. T046 completed rendered Chromium qualification through PR #98; CI `37213936403` passed 64 test files / 380 tests plus all six required viewport browser cases, and production merge is `20a8cef090c644a2c741a4de24f8ba3f2fe625ae`. T047 is primary next. T053 production is merged pending checkpoint; T052 hardening PR #103 is under validation.

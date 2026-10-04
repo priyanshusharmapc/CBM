@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **Revalidated 2026-10-04: 48/57 tasks are accepted-complete. T052 archive mutation coordination is merged and green; T046-T051 and T053-T055 remain.** Live acquisition remains hard-disabled.
+> **Revalidated 2026-10-04: 49/57 tasks are accepted-complete. T046 rendered accessibility/responsive qualification is merged and green; T047-T051 and T053-T055 remain not yet accepted-complete.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -99,7 +99,7 @@ Completed Tasks and Analyze:
 - T037: COMPLETE and validated through PR #85, corrected CI `37207584897`, merged main `dbf34eb5239750532ed4a266637597c93f771a4c`.
 - T041: COMPLETE and validated through PR #87, corrected CI `37208156601`, merged main `681f55a032bb4d89c4ab83992e4ce14cb73bfd03`.
 - Not started: T042-T055.
-- Also dependency-ready and not started: T052 and T053
+- T052 is accepted-complete; T053 production is merged and awaiting governance checkpoint.
 
 See [docs/DRIVE_GITHUB_AUTHORITY.md](docs/DRIVE_GITHUB_AUTHORITY.md).
 
@@ -218,7 +218,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-Current audited state: 48/57 tasks accepted-complete. T052 is complete and validated. T046 is the primary UI qualification task; T047 and T053 remain independently executable. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Current audited state: 49/57 tasks accepted-complete. T046 is complete and validated. T047 is the primary next qualification task. T053 production is merged pending checkpoint, and T052 hardening remains under validation. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

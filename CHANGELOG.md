@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-04 T046 rendered accessibility
+
+- Added real Chromium qualification for the complete T042-T045 manager chain on a synthetic/local ChatGPT-compatible surface.
+- Qualified 1920x1080, 1600x900, 1440x900, 1366x768, 1280x720, and 1024x768 with retained screenshot/report evidence.
+- Verified keyboard/focus behavior, non-modal dialog semantics, polite live regions, reduced motion, horizontal containment, sidebar/account usability, and >=4.5:1 manager contrast.
+- PR #98 CI `37213936403` passed 64 test files / 380 tests and 6/6 rendered browser cases; merge `20a8cef090c644a2c741a4de24f8ba3f2fe625ae`.
+- Accepted-complete state advances to 49/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T052 mutation coordination
 
 - Added Web Locks-backed same-origin archive mutation exclusion plus archive-visible lease evidence.

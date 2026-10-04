@@ -58,15 +58,15 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 48/57 tasks accepted-complete.
+- 49/57 tasks accepted-complete.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
-- T037 and T041-T045 are accepted-complete; T045 closed through PR #95 / CI `37211725775`. T046-T055 are not accepted-complete.
+- T037 and T041-T046 plus T052 are accepted-complete; T046 closed through PR #98 / CI `37213936403`. T047-T051 and T053-T055 are not yet accepted-complete.
 - Current implementation checkpoint before this documentation merge: `0967cdfe8bf513ef42f85703630d672b49c2c06a`.
 - Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
 
 ## Next implementation step
 
-Primary next: T046 accessibility/responsive qualification, then T047 Suite A. T053 remains independently executable. T052 is accepted-complete through PR #99 / CI `37213082579`.
+Primary next: T047 Suite A. T053 production is merged pending checkpoint. T052 is accepted-complete through PR #99 / CI `37213082579`, with canonical lease-schema hardening under PR #103.
 
 ## Separate capability gate
 

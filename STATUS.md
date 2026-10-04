@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 48/57 tasks are accepted-complete. T052 mutation coordination is merged and validated; T046-T051 and T053-T055 are not yet complete.** |
+| Implement | **In progress. 49/57 tasks are accepted-complete. T046 rendered accessibility/responsive qualification is merged and validated; T047-T051 and T053-T055 are not yet accepted-complete.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Complete T046 rendered accessibility/responsive qualification, then T047 Suite A. T053 remains independently in progress/ready. T052 is closed. Continue the dependency graph toward T055. Live automated/programmatic acquisition remains disabled.
+Begin T047 Suite A model/property/fuzz/mutation/crash qualification. T053 production is merged but still requires its governance checkpoint; T052 hardening PR #103 is under validation. Continue the dependency graph toward T055. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -911,3 +911,18 @@ Complete T046 rendered accessibility/responsive qualification, then T047 Suite A
 - live foreign leases block mutation, expired leases permit explicit takeover, lease loss fails closed, and accepted revision/Raw/Index base changes reject stale contenders before mutation work executes;
 - T006 preparation/promotion remains the transactional authority and receives writerCoordinationValidated only while the lease is held;
 - stable requirement changes: 0; live automated/programmatic acquisition remains disabled.
+
+## T046 evidence
+
+- task: T046 accessibility and responsive qualification;
+- primary requirement: REQ-TEST-004;
+- implementation PR: #98;
+- corrected implementation head: `fec483935e15ce3424fd0bd976e6283ab60068b5`;
+- CI run `37213936403`: SUCCESS;
+- unit/contract baseline: 64 test files / 380 tests;
+- rendered browser qualification: 6/6 Chromium tests passed at 1920x1080, 1600x900, 1440x900, 1366x768, 1280x720, and 1024x768;
+- screenshots and Playwright HTML/results are retained as CI artifacts;
+- qualification proves launcher keyboard reachability, visible focus, Enter open, Escape close, focus return, non-modal labelled dialog semantics, polite live regions, reduced-motion behavior, >=4.5:1 manager foreground/background contrast, horizontal containment of visible controls, and preserved clickable ChatGPT sidebar/account control;
+- production merge: `20a8cef090c644a2c741a4de24f8ba3f2fe625ae`;
+- stable requirement changes: 0;
+- no personal ChatGPT account and no live automated/programmatic acquisition were used.
