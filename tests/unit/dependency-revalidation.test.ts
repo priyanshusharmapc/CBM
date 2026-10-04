@@ -1,0 +1,279 @@
+import {
+  readFile,
+} from "node:fs/promises";
+import path from "node:path";
+
+import {
+  describe,
+  expect,
+  it,
+} from "vitest";
+
+import {
+  computeQualificationFingerprint,
+  diffQualificationFingerprints,
+  evaluateRevalidation,
+} from "../../scripts/qualification-revalidation-core.mjs";
+
+function fingerprint(
+  overrides: Partial<{
+    digest: string;
+    dependencyVersion: string;
+    dependencyIntegrity: string;
+    assetSha: string;
+  }> = {},
+) {
+  return {
+    schemaVersion: 1,
+    policyId:
+      "t054-archive-critical-revalidation",
+    runtime: {
+      nodeEngine: ">=24 <25",
+      npmEngine: ">=11 <12",
+      packageManager: "npm@11.19.0",
+    },
+    dependencies: {
+      docx: {
+        version:
+          overrides.dependencyVersion ?? "9.8.1",
+        integrity:
+          overrides.dependencyIntegrity ??
+          "sha512-old",
+        resolved:
+          "https://registry.npmjs.org/docx/-/docx-9.8.1.tgz",
+      },
+    },
+    assets: {
+      "src/render/docx-renderer.ts": {
+        sha256:
+          overrides.assetSha ??
+          "a".repeat(64),
+        byteLength: 123,
+      },
+    },
+    digest:
+      overrides.digest ?? "1".repeat(64),
+  };
+}
+
+const policy = {
+  schemaVersion: 1,
+  policyId:
+    "t054-archive-critical-revalidation",
+  supportClaimRequiredGates: [
+    "T046",
+    "T047",
+  ],
+  releaseClaimRequiredGates: [
+    "T046",
+    "T047",
+    "T048",
+    "T050",
+  ],
+  criticalDependencies: ["docx"],
+  criticalAssets: [
+    "src/render/docx-renderer.ts",
+  ],
+};
+
+describe("T054 dependency-change revalidation gate", () => {
+  it("marks archive-critical dependency version drift stale until support gates rerun", () => {
+    const previous = fingerprint();
+    const current = fingerprint({
+      digest: "2".repeat(64),
+      dependencyVersion: "9.9.0",
+    });
+
+    const stale = evaluateRevalidation({
+      previousFingerprint: previous,
+      currentFingerprint: current,
+      claim: "support",
+      policy,
+      freshPassedGates: ["T046"],
+    });
+
+    expect(stale.state).toBe("STALE");
+    expect(
+      stale.releaseOrSupportClaimAllowed,
+    ).toBe(false);
+    expect(stale.missingFreshGates).toEqual([
+      "T047",
+    ]);
+    expect(
+      stale.changedComponents,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "dependency",
+          id: "docx",
+        }),
+      ]),
+    );
+
+    const fresh = evaluateRevalidation({
+      previousFingerprint: previous,
+      currentFingerprint: current,
+      claim: "support",
+      policy,
+      freshPassedGates: [
+        "T046",
+        "T047",
+      ],
+    });
+    expect(fresh.state).toBe("FRESH");
+    expect(
+      fresh.releaseOrSupportClaimAllowed,
+    ).toBe(true);
+  });
+
+  it("treats integrity-only dependency or runtime-asset drift as qualification-invalidating", () => {
+    const previous = fingerprint();
+    const integrityChanged = fingerprint({
+      digest: "3".repeat(64),
+      dependencyIntegrity:
+        "sha512-new-integrity",
+    });
+    const assetChanged = fingerprint({
+      digest: "4".repeat(64),
+      assetSha: "b".repeat(64),
+    });
+
+    expect(
+      diffQualificationFingerprints(
+        previous,
+        integrityChanged,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "dependency",
+          id: "docx",
+        }),
+      ]),
+    );
+    expect(
+      diffQualificationFingerprints(
+        previous,
+        assetChanged,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "asset",
+          id: "src/render/docx-renderer.ts",
+        }),
+      ]),
+    );
+  });
+
+  it("blocks a renewed release claim until every release-affecting qualification reruns", () => {
+    const previous = fingerprint();
+    const current = fingerprint({
+      digest: "5".repeat(64),
+      assetSha: "c".repeat(64),
+    });
+
+    const stale = evaluateRevalidation({
+      previousFingerprint: previous,
+      currentFingerprint: current,
+      claim: "release",
+      policy,
+      freshPassedGates: [
+        "T046",
+        "T047",
+      ],
+    });
+    expect(stale.state).toBe("STALE");
+    expect(stale.missingFreshGates).toEqual([
+      "T048",
+      "T050",
+    ]);
+
+    const fresh = evaluateRevalidation({
+      previousFingerprint: previous,
+      currentFingerprint: current,
+      claim: "release",
+      policy,
+      freshPassedGates: [
+        "T046",
+        "T047",
+        "T048",
+        "T050",
+      ],
+    });
+    expect(fresh.state).toBe("FRESH");
+  });
+
+  it("requires fresh evidence when no prior fingerprint exists", () => {
+    const current = fingerprint();
+    const result = evaluateRevalidation({
+      previousFingerprint: null,
+      currentFingerprint: current,
+      claim: "support",
+      policy,
+      freshPassedGates: [],
+    });
+
+    expect(result.state).toBe("STALE");
+    expect(result.revalidationRequired).toBe(true);
+    expect(result.missingFreshGates).toEqual([
+      "T046",
+      "T047",
+    ]);
+    expect(result.changedComponents).toEqual([
+      expect.objectContaining({
+        kind: "baseline",
+        id: "no-prior-evidence",
+      }),
+    ]);
+  });
+
+  it("computes a real repository fingerprint from pinned lock integrity and local critical assets", async () => {
+    const repositoryPolicy = JSON.parse(
+      await readFile(
+        path.join(
+          process.cwd(),
+          "qualification/revalidation-policy.json",
+        ),
+        "utf8",
+      ),
+    );
+    const actual =
+      await computeQualificationFingerprint(
+        process.cwd(),
+        repositoryPolicy,
+      );
+
+    expect(actual.digest).toMatch(
+      /^[a-f0-9]{64}$/,
+    );
+    expect(
+      Object.keys(actual.dependencies),
+    ).toEqual(
+      expect.arrayContaining([
+        "docx",
+        "@sqlite.org/sqlite-wasm",
+        "@zip.js/zip.js",
+        "mammoth",
+      ]),
+    );
+    for (const dependency of Object.values(
+      actual.dependencies,
+    )) {
+      expect(
+        dependency.version.length,
+      ).toBeGreaterThan(0);
+      expect(
+        dependency.integrity,
+      ).toMatch(/^sha512-/);
+    }
+    for (const asset of Object.values(
+      actual.assets,
+    )) {
+      expect(asset.sha256).toMatch(
+        /^[a-f0-9]{64}$/,
+      );
+      expect(asset.byteLength).toBeGreaterThan(0);
+    }
+  });
+});

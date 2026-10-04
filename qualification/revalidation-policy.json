@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "policyId": "t054-archive-critical-revalidation",
+  "supportClaimRequiredGates": [
+    "T046",
+    "T047"
+  ],
+  "releaseClaimRequiredGates": [
+    "T046",
+    "T047",
+    "T048",
+    "T050"
+  ],
+  "criticalDependencies": [
+    "@sqlite.org/sqlite-wasm",
+    "@zip.js/zip.js",
+    "docx",
+    "docx-preview",
+    "dompurify",
+    "katex",
+    "mammoth",
+    "remark-gfm",
+    "remark-parse",
+    "unified",
+    "esbuild",
+    "typescript",
+    "@playwright/test"
+  ],
+  "criticalAssets": [
+    "package.json",
+    "package-lock.json",
+    "esbuild.config.mjs",
+    "playwright.config.ts",
+    "scripts/verify-scaffold.mjs",
+    "src/index/sqlite-worker-entry.ts",
+    "src/workers/local-processing-worker-entry.ts",
+    "src/render/offline-reader.ts",
+    "src/render/canonical-markdown.ts",
+    "src/render/structural-docx.ts",
+    "src/verify/core-source-output-verifier.ts",
+    "src/verify/markdown-fidelity-verifier.ts",
+    "src/verify/docx-package-verifier.ts"
+  ]
+}
