@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 43/57 tasks are accepted-complete. T037 and T041 are merged and validated; T042-T055 are not yet complete.** |
+| Implement | **In progress. 44/57 tasks are accepted-complete. T042 launcher/manager shell is merged and validated; T043-T055 are not yet complete.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,12 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-
-Begin T037 full downstream regeneration from accepted Raw. T041, T042, T047, T052, and T053 are also dependency-ready after the repaired verifier/completion chain. Continue dependency-ordered implementation toward T055. Live automated/programmatic acquisition remains disabled.
-
-
-
-
+Begin T043 live operational-state and forensic-log projection on the T042 manager shell. T044, T045, T047, T052, and T053 are dependency-ready as applicable. Continue dependency-ordered implementation toward T055. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -841,3 +836,19 @@ Begin T037 full downstream regeneration from accepted Raw. T041, T042, T047, T05
 - optional success never upgrades canonical completeness;
 - stable requirement changes: 0;
 - live automated/programmatic acquisition remains disabled.
+
+## T042 evidence
+
+- task: T042 compact launcher and foreground operational manager;
+- primary requirements: REQ-UI-001 and REQ-UI-002;
+- implementation PR: #89;
+- first CI run `37209538096` failed on TypeScript closure narrowing and remains preserved;
+- corrected head: `4e81e9f5e044dac2754e57ed10141290a4483991`;
+- corrected CI run: `37209584201`, success;
+- validation baseline: 59 test files / 363 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- production merge: `d13ed8d2f792e64f43553854ec63543038fb9968`;
+- launcher prefers semantic profile/account controls, falls back to sidebar containers, then a fixed safe launcher;
+- manager uses the available content viewport and preserves a plausible visible left sidebar instead of obscuring core ChatGPT navigation;
+- Shadow DOM isolates manager styling from host-page CSS; open/close/Escape and DOM-mutation/resize repositioning are implemented;
+- T043-T045 details remain explicit placeholders and are not claimed complete;
+- stable requirement changes: 0; live automated/programmatic acquisition remains disabled.

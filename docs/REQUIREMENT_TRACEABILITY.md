@@ -995,3 +995,16 @@ Implementation paths:
 Validation evidence: PR #87. Initial CI `37208116535` / job `111453502391` failed on a TypeScript JSON-object narrowing issue and is preserved. Corrected head `b933e4635aa49468e9685646abb0d9a532a0d432`; corrected CI `37208156601` / job `111453620940` passed 58 test files / 359 tests plus strict typecheck, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Production merge `681f55a032bb4d89c4ab83992e4ce14cb73bfd03`.
 
 Behavioral evidence: normalized unknown content must be explicitly represented in canonical Full Fidelity Markdown or carry an exact declared conversion limitation; Redacted Share Copy identity is checked against canonical conversation ID and accepted Markdown source hashes; Offline Reader identity is checked against canonical conversation IDs and exact accepted Markdown; optional file inventories and authority disclaimers are independently checked; reader cache explicitly has no evidence authority; the T041 result itself is non-authoritative and cannot upgrade canonical completeness. Stable requirements changed: 0.
+
+
+### T042 closure
+
+Primary requirements: REQ-UI-001 and REQ-UI-002.
+
+Implementation paths:
+- `src/ui/operational-manager.ts`;
+- `src/bootstrap/index.ts`;
+- `tests/fixtures/suite-a/sidebar-dom-fixtures.ts`;
+- `tests/unit/operational-manager.test.ts`.
+
+Validation evidence: PR #89. Initial CI `37209538096` failed on TypeScript closure narrowing and is preserved. Corrected head `4e81e9f5e044dac2754e57ed10141290a4483991`; corrected CI `37209584201` passed 59 test files / 363 tests plus strict typecheck/build/scaffold. Production merge `d13ed8d2f792e64f43553854ec63543038fb9968`. The launcher prioritizes semantic profile/account anchors, then sidebar fallbacks, then a fixed fallback. The manager consumes the available content viewport and preserves a plausible visible left sidebar. Stable requirements changed: 0.

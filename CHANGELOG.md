@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-04 T042 operational manager
+
+- Added compact icon-only sidebar launcher with semantic anchors, fallback anchors, and fixed safe fallback.
+- Added Shadow-DOM foreground operational manager that uses the available content viewport without covering a plausible visible ChatGPT sidebar.
+- Added open/close/Escape behavior plus DOM-mutation and resize re-placement.
+- Added synthetic Suite-A-style sidebar/viewport fixtures. Corrected CI `37209584201` passed 59 test files / 363 tests; merge `d13ed8d2f792e64f43553854ec63543038fb9968`. Initial failed CI `37209538096` is preserved.
+- Accepted-complete state advances to 44/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T041 optional derived verification
 
 - Added an independent verifier for unsupported normalized content and optional Redacted Share Copy / Offline Reader outputs.

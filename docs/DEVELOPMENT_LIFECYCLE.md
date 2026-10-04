@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress; 43/57 accepted-complete; T037 and T041 merged and validated
+- Implement: in progress; 44/57 accepted-complete; T042 compact launcher and foreground manager merged and validated
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. The integrity-repair chain is closed. T037 then implemented source-bound full derivative regeneration and atomic authority handoff through PR #85, corrected CI `37207584897`, merged at `dbf34eb5239750532ed4a266637597c93f771a4c`. T041 is complete through PR #87. T042 is the primary next task; T047, T052, and T053 are also dependency-ready.
+Tasks and Analyze have passed. T042 implemented the resilient compact launcher and foreground manager through PR #89; corrected CI `37209584201` passed and production merge is `d13ed8d2f792e64f43553854ec63543038fb9968`. T043 is primary next; T044/T045 now have their T042 dependency satisfied, while T047/T052/T053 remain independently ready.
