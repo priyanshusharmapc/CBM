@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T034 plus T056/T057 complete; T030 blocked on T038; T035, T038, and T040 not started** |
+| Implement | **In progress, T001 through T035 plus T056/T057 complete; T030 blocked on T038; T036, T038, and T040 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,8 +108,29 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T034 merged checkpoint to Google Drive. T035, T038, and T040 are not started and are not complete. T030 remains dependency-blocked on T038. Markdown and DOCX share one active-path projection. The Prompt Index is complete and is not truncated. Source timestamps are written only when present and are never fabricated. No T040 independent DOCX verifier is included. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T035 merged checkpoint to Google Drive. T036, T038, and T040 are not started and are not complete. T030 remains dependency-blocked on T038. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. No HTML, no fabricated timestamps, and no private chain-of-thought are included. No T040 independent DOCX verifier is included. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
+
+## T035 evidence
+
+- implementation branch: `impl/t035-full-fidelity-events`;
+- primary requirements: REQ-OUT-023, REQ-OUT-024;
+- dependencies: T034 shared human-readable path;
+- one shared event projection for Markdown and DOCX;
+- standard vs full-fidelity split preserved: both carry Deep Research report structure; Full Fidelity adds activity regions and auxiliary events in source order; standard keeps the T032 auxiliary suppression;
+- no HTML artifact;
+- no fabricated timestamps;
+- no private chain-of-thought;
+- no new dependency and no lockfile change;
+- pull request: #67;
+- implementation head: `814416538825b7d9c307c2cc9db79234a041cd61`;
+- merged main: `b2065580a0019190704ad14e9a3c74085cfa02d3`;
+- no failed CI runs were produced for this implementation head;
+- PR-head CI run `37195760283`, verify job `111417160083`, passed strict typecheck, 51 test files, 318 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T035 is COMPLETE;
+- T036, T038, and T040 are not complete;
+- T030 remains dependency-blocked on T038;
+- live automated/programmatic acquisition remains disabled.
 
 ## T034 evidence
 
@@ -128,8 +149,7 @@ Persist the T034 merged checkpoint to Google Drive. T035, T038, and T040 are not
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37195222238`, verify job `111415573641`, passed strict typecheck, 50 test files, 312 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T034 is COMPLETE;
-- T035, T038, and T040 are not complete;
-- T030 remains dependency-blocked on T038;
+- T034 did not complete T035, T038, or T040;
 - live automated/programmatic acquisition remains disabled.
 
 ## T033 evidence
