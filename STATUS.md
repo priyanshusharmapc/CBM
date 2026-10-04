@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T036 plus T056/T057 complete; T038 implemented on this branch and not merged; T030, T037, T039, and T040 not started** |
+| Implement | **In progress, T001 through T036 and T038 plus T056/T057 complete; T030 dependency-unblocked but not started; T037, T039, and T040 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Review and merge the T038 pull request only after its CI is green. Do not start T030, T037, T039, or T040 in that merge. T038 does not claim Markdown parser verification, DOCX package verification, or multi-axis completion. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T038 merged checkpoint to Google Drive. T030 is now dependency-unblocked but not started. Do not start T030, T039, or T040 from this checkpoint. T037 and T041 are not complete. The verifier does not import render modules, recomputes SHA-256, and ignores producer verificationStatus. No T039 Markdown parser verification and no T040 DOCX package verification are included. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 
 
@@ -116,13 +116,26 @@ Review and merge the T038 pull request only after its CI is green. Do not start 
 
 - implementation branch: `impl/t038-core-verifier`;
 - primary requirements: REQ-ARCH-010 and REQ-VERIFY-001 through REQ-VERIFY-009;
-- dependencies: T031 raw/normalized baseline, T034 human-readable path, and T019 pagination proofs;
-- verifier reopens bytes and SHA-256 hashes and does not import producer renderers;
+- dependencies: T031 raw/normalized baseline, T034 human-readable path reimplemented rather than imported, and T019 pagination proofs when a proof is supplied;
+- verifier reopens raw, normalized, Markdown, and DOCX bytes;
+- no render imports and no calls to `renderCanonicalMarkdown`, `renderStructuralDocx`, or `projectHumanReadablePath`;
+- recomputed SHA-256 and byte length; producer hashes are not trusted;
+- producer `_record.json` `verificationStatus` is ignored;
 - producer success is not verifier success;
-- partial, unknown, and incomplete pagination sources cannot become clean verified-complete;
+- opening, middle, and trailing message coverage; material evidence loss fails;
+- partial, unknown, DOM/manual/other non-`structured-complete`, missing completeness, or a supplied pagination proof that is not explicit `SOURCE_EXHAUSTED` cannot become clean verified-complete;
 - no T039 Markdown parser, no T040 DOCX package verifier, no T030 completion evaluator, no T037 regeneration;
 - no new dependency and no lockfile change;
-- not merged by this change.
+- pull request: #71;
+- implementation head: `66565107e52d1e020d3a650756ae2ce64ca85865`;
+- merged main: `ccab4cfc953738f5b51abc8bd37032a35e72b873`;
+- no failed CI runs were produced for this implementation head;
+- PR-head CI run `37197453320`, verify job `111422142100`, passed strict typecheck, 53 test files, 328 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T038 is COMPLETE;
+- T039 and T040 are not started and are not complete;
+- T030 is now dependency-unblocked but not started;
+- T037 and T041 are not complete;
+- live automated/programmatic acquisition remains disabled.
 
 ## T036 evidence
 
@@ -142,8 +155,7 @@ Review and merge the T038 pull request only after its CI is green. Do not start 
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37196541296`, verify job `111419518610`, passed strict typecheck, 52 test files, 321 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T036 is COMPLETE;
-- T037, T038, T041, and T040 are not complete;
-- T030 remains dependency-blocked on T038;
+- T036 did not complete T037, T038, T041, or T030;
 - live automated/programmatic acquisition remains disabled.
 
 ## T035 evidence
