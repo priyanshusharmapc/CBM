@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T036 and T038 plus T056/T057 complete; T030 implemented on impl/t030-completion-evaluator and not merged; T037, T039, and T040 not started** |
+| Implement | **In progress, T001 through T036, T038, and T030 plus T056/T057 complete; T039 and T040 are the next verifier tasks and were not started; T037 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Review the unmerged T030 completion-evaluator pull request. Do not merge it in this change. Do not start T039, T040, or T037. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. T039 Markdown fidelity and T040 DOCX package verification are not claimed. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T030 merged checkpoint to Google Drive. T039 and T040 are now the next verifier tasks and were not started. Do not start T039, T040, or T037 from this checkpoint. T037 and T041 are not complete. Axes stay separate. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. Output presence does not claim T039 Markdown fidelity or T040 DOCX package verification. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 
 
@@ -128,9 +128,14 @@ Review the unmerged T030 completion-evaluator pull request. Do not merge it in t
 - persistent HTTP 500 problems remain visible and force an error-bearing partial headline;
 - durable report path: `_logs/<run-id>/execution-report.json`;
 - no schema migration and no new dependency;
-- T037, T039, and T040 are not started;
-- local `npm run ci` passed strict typecheck, 54 test files, 335 tests, deterministic builds, and scaffold/no-network verification;
-- this pull request is not merged;
+- pull request: #73;
+- implementation head: `b372c9b381fb069ddba9726514d056ae21c5bdec`;
+- merged main: `a8a9fcdd38378927bf6d4201033832f6afa75751`;
+- no failed CI runs were produced for this implementation head;
+- PR-head CI run `37198227361`, verify job `111424391925`, passed strict typecheck, 54 test files, 335 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T030 is COMPLETE;
+- T039 and T040 are the next verifier tasks and were not started;
+- T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
 
 ## T038 evidence
@@ -154,7 +159,7 @@ Review the unmerged T030 completion-evaluator pull request. Do not merge it in t
 - PR-head CI run `37197453320`, verify job `111422142100`, passed strict typecheck, 53 test files, 328 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T038 is COMPLETE;
 - T039 and T040 are not started and are not complete;
-- T030 is now dependency-unblocked but not started;
+- T038 did not implement T030;
 - T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
 
