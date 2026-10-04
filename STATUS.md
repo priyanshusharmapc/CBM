@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T035 plus T056/T057 complete; T030 blocked on T038; T036, T038, and T040 not started** |
+| Implement | **In progress, T001 through T036 plus T056/T057 complete; T030 blocked on T038; T037, T038, and T040 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,8 +108,30 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T035 merged checkpoint to Google Drive. T036, T038, and T040 are not started and are not complete. T030 remains dependency-blocked on T038. Markdown and DOCX share one active-path projection and one shared event projection. Standard vs Full Fidelity split is preserved. No HTML, no fabricated timestamps, and no private chain-of-thought are included. No T040 independent DOCX verifier is included. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T036 merged checkpoint to Google Drive. T037, T038, and T040 are not started and are not complete. T041 is not complete. T030 remains dependency-blocked on T038. The share copy and reader are derived and non-canonical. Reader v1 is read-only. Redaction is heuristic. No completeness upgrade is included. No live acquisition is included. No T040 independent DOCX verifier is included. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
+
+## T036 evidence
+
+- implementation branch: `impl/t036-redacted-share-reader`;
+- primary requirements: REQ-OUT-016, REQ-OUT-017;
+- dependencies: T029 privacy redaction, T034 shared human-readable path, and T011 canonical identities;
+- share copy and reader are derived and non-canonical;
+- reader v1 is read-only;
+- redaction is heuristic and incomplete;
+- no completeness upgrade;
+- no live acquisition;
+- no PDF file;
+- no new dependency and no lockfile change;
+- pull request: #69;
+- implementation head: `a90d6e08bdd36242b8a9bb808708b143006fdf56`;
+- merged main: `2a0ba756047463f6bfbc7f01c043d25c4a9fdbe4`;
+- no failed CI runs were produced for this implementation head;
+- PR-head CI run `37196541296`, verify job `111419518610`, passed strict typecheck, 52 test files, 321 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T036 is COMPLETE;
+- T037, T038, T041, and T040 are not complete;
+- T030 remains dependency-blocked on T038;
+- live automated/programmatic acquisition remains disabled.
 
 ## T035 evidence
 
@@ -128,8 +150,7 @@ Persist the T035 merged checkpoint to Google Drive. T036, T038, and T040 are not
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37195760283`, verify job `111417160083`, passed strict typecheck, 51 test files, 318 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T035 is COMPLETE;
-- T036, T038, and T040 are not complete;
-- T030 remains dependency-blocked on T038;
+- T035 did not complete T036, T038, or T040;
 - live automated/programmatic acquisition remains disabled.
 
 ## T034 evidence
