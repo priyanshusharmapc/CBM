@@ -127,6 +127,7 @@ const FAILED_HEADLINE_REASONS = new Set<string>([
   "failed-content",
   "failed-object",
   "markdown-fidelity-failed",
+  "docx-package-failed",
 ]);
 
 export type CompletionHeadline =
@@ -201,6 +202,20 @@ export interface MarkdownFidelityObservation {
   readonly evidence: MarkdownFidelityEvidence;
 }
 
+export interface DocxPackageEvidence {
+  readonly verifier: "T040";
+  readonly independentOfProducer: true;
+  readonly disposition: "pass" | "warn" | "fail";
+  readonly failCount: number;
+  readonly warnCount: number;
+  readonly cleanFidelityAllowed: boolean;
+}
+
+export interface DocxPackageObservation {
+  readonly objectId: string;
+  readonly evidence: DocxPackageEvidence;
+}
+
 export interface TransactionObservation {
   readonly objectId: string;
   readonly state: TransactionCompletionState;
@@ -243,6 +258,7 @@ export interface CompletionEvaluationInput {
   readonly outputs: readonly OutputObservation[];
   readonly verifiers: readonly VerifierObservation[];
   readonly markdownFidelityEvidence?: readonly MarkdownFidelityObservation[];
+  readonly docxPackageEvidence?: readonly DocxPackageObservation[];
   readonly transactions: readonly TransactionObservation[];
   readonly logger: LoggerObservation | null;
   readonly problems: readonly ProblemRecord[] | null;
@@ -277,9 +293,9 @@ export interface ExecutionReport {
   readonly workflowCanDeclareFinalCompletion: false;
   readonly producerSuccessIsVerifierSuccess: false;
   readonly markdownFidelityVerified: boolean;
-  readonly docxPackageVerified: false;
+  readonly docxPackageVerified: boolean;
   readonly markdownParserVerifierImplemented: boolean;
-  readonly docxPackageVerifierImplemented: false;
+  readonly docxPackageVerifierImplemented: boolean;
   readonly runId: string;
   readonly mode: ArchiveWorkflowMode;
   readonly scope: CompletionScope;
@@ -317,9 +333,14 @@ export interface ExecutionReport {
         | "warn"
         | "fail"
         | "incomplete";
-      readonly docxPackageVerification: "not-implemented";
+      readonly docxPackageVerification:
+        | "not-implemented"
+        | "pass"
+        | "warn"
+        | "fail"
+        | "incomplete";
       readonly claimsMarkdownFidelity: boolean;
-      readonly claimsDocxPackageVerification: false;
+      readonly claimsDocxPackageVerification: boolean;
       readonly blocksCleanComplete: boolean;
     };
     readonly verifier: {
@@ -327,9 +348,9 @@ export interface ExecutionReport {
       readonly markdownParserOwner: "T039";
       readonly docxPackageOwner: "T040";
       readonly markdownParserImplemented: boolean;
-      readonly docxPackageImplemented: false;
+      readonly docxPackageImplemented: boolean;
       readonly successClaimedForMarkdownParser: boolean;
-      readonly successClaimedForDocxPackage: false;
+      readonly successClaimedForDocxPackage: boolean;
       readonly producerSuccessIgnored: true;
       readonly blocksCleanComplete: boolean;
     };
@@ -721,6 +742,117 @@ function projectMarkdownFidelity(
   };
 }
 
+interface DocxPackageProjection {
+  readonly verified: boolean;
+  readonly implemented: boolean;
+  readonly state: "not-implemented" | "pass" | "warn" | "fail" | "incomplete";
+  readonly claimsSuccess: boolean;
+  readonly blocks: boolean;
+  readonly reason: "docx-package-failed" | "docx-package-warn" | null;
+}
+
+function projectDocxPackage(
+  conversationIds: readonly string[],
+  evidence: readonly DocxPackageObservation[] | undefined,
+): DocxPackageProjection {
+  const absent: DocxPackageProjection = {
+    verified: false,
+    implemented: false,
+    state: "not-implemented",
+    claimsSuccess: false,
+    blocks: false,
+    reason: null,
+  };
+  if (evidence === undefined || evidence.length === 0) {
+    return absent;
+  }
+  const byId = new Map<string, DocxPackageEvidence>();
+  for (const item of evidence) {
+    assertObjectId(item.objectId, "docx package");
+    if (!conversationIds.includes(item.objectId)) {
+      fail("INVALID_INPUT", "docx package evidence is outside the selected scope");
+    }
+    if (byId.has(item.objectId)) {
+      fail("DUPLICATE_OBJECT", "duplicate docx package evidence");
+    }
+    if (
+      item.evidence.verifier !== "T040" ||
+      item.evidence.independentOfProducer !== true
+    ) {
+      fail("INVALID_INPUT", "docx package evidence must be an independent T040 result");
+    }
+    if (
+      !Number.isInteger(item.evidence.failCount) ||
+      item.evidence.failCount < 0 ||
+      !Number.isInteger(item.evidence.warnCount) ||
+      item.evidence.warnCount < 0
+    ) {
+      fail("INVALID_INPUT", "docx package counts must be non-negative integers");
+    }
+    byId.set(item.objectId, item.evidence);
+  }
+  let failed = false;
+  let warned = false;
+  let passed = 0;
+  for (const conversationId of conversationIds) {
+    const item = byId.get(conversationId);
+    if (item === undefined) {
+      continue;
+    }
+    const inconsistentPass = item.disposition === "pass" &&
+      (item.failCount > 0 || item.warnCount > 0 || item.cleanFidelityAllowed !== true);
+    if (item.disposition === "fail" || item.failCount > 0 || inconsistentPass) {
+      failed = true;
+    } else if (
+      item.disposition === "warn" ||
+      item.warnCount > 0 ||
+      item.cleanFidelityAllowed !== true
+    ) {
+      warned = true;
+    } else {
+      passed += 1;
+    }
+  }
+  if (failed) {
+    return {
+      verified: false,
+      implemented: true,
+      state: "fail",
+      claimsSuccess: false,
+      blocks: true,
+      reason: "docx-package-failed",
+    };
+  }
+  if (warned) {
+    return {
+      verified: false,
+      implemented: true,
+      state: "warn",
+      claimsSuccess: false,
+      blocks: true,
+      reason: "docx-package-warn",
+    };
+  }
+  if (passed === conversationIds.length) {
+    return {
+      verified: true,
+      implemented: true,
+      state: "pass",
+      claimsSuccess: true,
+      blocks: false,
+      reason: null,
+    };
+  }
+  return {
+    verified: false,
+    implemented: true,
+    state: "incomplete",
+    claimsSuccess: false,
+    blocks: false,
+    reason: null,
+  };
+}
+
 export function evaluateCompletion(
   input: CompletionEvaluationInput,
 ): ExecutionReport {
@@ -934,6 +1066,11 @@ export function evaluateCompletion(
     conversationIds,
     input.markdownFidelityEvidence,
   );
+  const docxPackage = projectDocxPackage(
+    conversationIds,
+    input.docxPackageEvidence,
+  );
+
   let outputBlocks = false;
   let outputPresence: "present" | "missing" | "not-applicable" = "not-applicable";
   const outputKeys = new Set<string>();
@@ -1110,6 +1247,13 @@ export function evaluateCompletion(
     verifierBlocks = true;
     if (markdownFidelity.reason !== null) {
       pushReason(reasons, markdownFidelity.reason);
+    }
+  }
+  if (docxPackage.blocks) {
+    outputBlocks = true;
+    verifierBlocks = true;
+    if (docxPackage.reason !== null) {
+      pushReason(reasons, docxPackage.reason);
     }
   }
   if (verifierById.size !== conversationIds.length) {
@@ -1375,9 +1519,9 @@ export function evaluateCompletion(
     workflowCanDeclareFinalCompletion: false,
     producerSuccessIsVerifierSuccess: false,
     markdownFidelityVerified: markdownFidelity.verified,
-    docxPackageVerified: false,
+    docxPackageVerified: docxPackage.verified,
     markdownParserVerifierImplemented: markdownFidelity.implemented,
-    docxPackageVerifierImplemented: false,
+    docxPackageVerifierImplemented: docxPackage.implemented,
     runId,
     mode: input.mode,
     scope: Object.freeze({
@@ -1408,9 +1552,9 @@ export function evaluateCompletion(
       output: Object.freeze({
         presence: outputPresence,
         markdownFidelity: markdownFidelity.state,
-        docxPackageVerification: "not-implemented" as const,
+        docxPackageVerification: docxPackage.state,
         claimsMarkdownFidelity: markdownFidelity.claimsSuccess,
-        claimsDocxPackageVerification: false as const,
+        claimsDocxPackageVerification: docxPackage.claimsSuccess,
         blocksCleanComplete: outputBlocks || outputPresence === "missing",
       }),
       verifier: Object.freeze({
@@ -1418,9 +1562,9 @@ export function evaluateCompletion(
         markdownParserOwner: "T039" as const,
         docxPackageOwner: "T040" as const,
         markdownParserImplemented: markdownFidelity.implemented,
-        docxPackageImplemented: false as const,
+        docxPackageImplemented: docxPackage.implemented,
         successClaimedForMarkdownParser: markdownFidelity.claimsSuccess,
-        successClaimedForDocxPackage: false as const,
+        successClaimedForDocxPackage: docxPackage.claimsSuccess,
         producerSuccessIgnored: true as const,
         blocksCleanComplete: verifierBlocks,
       }),
@@ -1527,17 +1671,40 @@ function assertDurableReport(report: ExecutionReport): void {
 }
 
 
+
+function docxEvidenceConsistent(
+  report: ExecutionReport,
+  output: ExecutionReport["axes"]["output"],
+  verifier: ExecutionReport["axes"]["verifier"],
+): boolean {
+  if (!report.docxPackageVerifierImplemented) {
+    return report.docxPackageVerified === false &&
+      output.docxPackageVerification === "not-implemented" &&
+      output.claimsDocxPackageVerification === false &&
+      verifier.docxPackageImplemented === false &&
+      verifier.successClaimedForDocxPackage === false;
+  }
+  if (verifier.docxPackageImplemented !== true) {
+    return false;
+  }
+  if (report.docxPackageVerified) {
+    return output.docxPackageVerification === "pass" &&
+      output.claimsDocxPackageVerification === true &&
+      verifier.successClaimedForDocxPackage === true;
+  }
+  return output.claimsDocxPackageVerification === false &&
+    verifier.successClaimedForDocxPackage === false &&
+    (
+      output.docxPackageVerification === "warn" ||
+      output.docxPackageVerification === "fail" ||
+      output.docxPackageVerification === "incomplete"
+    );
+}
+
 function markdownEvidenceConsistent(report: ExecutionReport): boolean {
   const output = report.axes.output;
   const verifier = report.axes.verifier;
-  if (
-    report.docxPackageVerified !== false ||
-    report.docxPackageVerifierImplemented !== false ||
-    output.claimsDocxPackageVerification !== false ||
-    output.docxPackageVerification !== "not-implemented" ||
-    verifier.docxPackageImplemented !== false ||
-    verifier.successClaimedForDocxPackage !== false
-  ) {
+  if (!docxEvidenceConsistent(report, output, verifier)) {
     return false;
   }
   if (!report.markdownParserVerifierImplemented) {

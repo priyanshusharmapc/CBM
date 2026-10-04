@@ -6,6 +6,14 @@ This project is not yet released.
 
 ## Unreleased
 
+### T040 independent DOCX package verifier
+- Inspect the OOXML package and relationships with the already pinned @zip.js/zip.js.
+- Read semantic text and tables with the already pinned mammoth package.
+- Read rendered text with the already pinned docx-preview package.
+- Do not import the DOCX producer. Do not add a dependency.
+- Let T030 record a supplied T040 result without inspecting DOCX packages.
+- Did not start T037 or T041. Did not execute LibreOffice or Google Docs.
+
 ### T039 independent Markdown fidelity verifier
 - Parse canonical Markdown with the already pinned unified, remark-parse, and remark-gfm packages.
 - Compare the parsed tree with normalized evidence for fences, tables, links, citations, math, assets, artifacts, and auxiliary content.

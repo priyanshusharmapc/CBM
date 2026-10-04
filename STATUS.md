@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T036, T038, T030, and T039 plus T056/T057 complete; T040 is the next verifier task and was not started; T037 not started** |
+| Implement | **In progress, T001 through T036, T038, T030, and T039 plus T056/T057 complete; T040 DOCX package verification is implemented and not merged; T037 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,11 +108,32 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Persist the T039 merged checkpoint to Google Drive. T040 is now the next verifier task and was not started. Do not start T040 or T037 from this checkpoint. T037 and T041 are not complete. Axes stay separate. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. Output presence does not claim T040 DOCX package verification. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Open the T040 pull request and do not merge it. Do not start T037 or T041 from this branch. T037 and T041 are not complete. Axes stay separate. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. Output presence does not claim T040 DOCX package verification unless a T040 result is supplied. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 
 
 
+
+## T040 evidence
+
+- implementation branch: `impl/t040-docx-verifier`;
+- pull request: #77;
+- implementation head: `d9ca4d7e8643bf4fbcfd11d5e57ad49b8923a6c1`;
+- primary requirements: REQ-VERIFY-011 and REQ-VERIFY-014;
+- dependencies: T033 and T038;
+- package inspection: @zip.js/zip.js 2.23.0, BSD-3-Clause, previously pinned;
+- semantic text and tables: mammoth 1.13.0, BSD-2-Clause, previously pinned;
+- Word-compatible readback: docx-preview 0.4.1, Apache-2.0, previously pinned;
+- DOM host for docx-preview: @xmldom/xmldom 0.8.15, MIT, already installed through mammoth, not added to package.json;
+- the verifier does not import `src/render/structural-docx.ts`, `docx`, or the T038 visible-text scan;
+- LibreOffice and Google Docs import were not executed;
+- T030 can record a supplied T040 result and still does not inspect DOCX packages;
+- missing T040 evidence does not claim DOCX package verification;
+- a supplied failure blocks clean completion;
+- local `npm run ci` passed strict typecheck, 56 test files, 350 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- this pull request is not merged;
+- T037 and T041 were not started;
+- live automated/programmatic acquisition remains disabled.
 
 ## T039 evidence
 

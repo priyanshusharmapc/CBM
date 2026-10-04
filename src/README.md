@@ -36,6 +36,7 @@ Implemented module slices:
 - `render/structural-docx.ts`: T033 direct structural OOXML renderer using dolanmiu/docx 9.8.1
 - `verify/core-source-output-verifier.ts`: T038 independent core source/output verifier. Reopens bytes and hashes. Does not import producer renderers, remark, or DOCX package parsers.
 - `verify/markdown-fidelity-verifier.ts`: T039 independent Markdown parser. Uses pinned unified, remark-parse, and remark-gfm. Does not import the Markdown producer.
+- `verify/docx-package-verifier.ts`: T040 independent DOCX package, semantic, and reader verifier. Uses pinned zip.js, mammoth, and docx-preview. Does not import the DOCX producer.
 - `render/raw-normalized-baseline.ts`: T031 raw/normalized baseline plus T032 Markdown and T033 DOCX slot replacement
 - `archive/path-planner.ts`: T004 pure identity-aware archive hierarchy, sanitization, attachment naming, descendant-budget planning, and pending-collision detection
 - `archive/collision-resolver.ts`: T005 pure true-collision classification, ten-second decision-window state, safe Version N allocation, and persistence-ready result summaries
@@ -179,7 +180,7 @@ Full Export and Incremental Sync select from reconciled T014 inventory and dedup
 
 T030 is the only component that can issue the final completion headline. T021 continues to report `finalCompletionClassified = false`. The evaluator reads caller-supplied observations and the existing problem, logger, transaction, and index projections. It does not promote transactions, mutate the Archive Index schema, or re-run T038.
 
-Source state and content state are both visible. Renderer success cannot upgrade a partial or unknown source. A passing T038 completeness flag cannot upgrade that source either. Asset state is separate, so content-complete plus a missing asset is not clean complete. Output presence is separate from fidelity. A supplied T039 result can be recorded as Markdown evidence. T030 does not parse Markdown. DOCX package verification remains T040 and is not claimed. Missing T039 evidence does not claim Markdown success.
+Source state and content state are both visible. Renderer success cannot upgrade a partial or unknown source. A passing T038 completeness flag cannot upgrade that source either. Asset state is separate, so content-complete plus a missing asset is not clean complete. Output presence is separate from fidelity. A supplied T039 result can be recorded as Markdown evidence. T030 does not parse Markdown. A supplied T040 result can be recorded as DOCX package evidence. T030 does not inspect DOCX packages. Missing T039 or T040 evidence does not claim that verifier's success.
 
 Pending, acquiring, queued, processing, and retry-wait observations stay visible and map to a non-success terminal class. They cannot coexist with a clean-complete headline. Unresolved T020 problems, including persistent HTTP 500 records, remain in the report and block clean completion. Logger health `FAILED` blocks clean completion even when conversation outputs are present.
 

@@ -928,3 +928,33 @@ Not claimed by this task:
 
 Validation evidence: GitHub PR #75, implementation head `0aa0964e1278718422cb84960912abe5b125a245`, merged main `3ef24fda02ff6599ac493f9a0b5eddfda00b56bc`. No failed CI runs were produced for this implementation head. PR-head CI run `37199086831`, verify job `111426909955`, passed strict typecheck, 55 test files, 342 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. Independent remark parse with unified 11.0.5, remark-parse 11.0.0, and remark-gfm 4.0.1, all already pinned and MIT. No new dependency and no lockfile change. The verifier does not import the Markdown producer. It does not import `src/render` and does not call `renderCanonicalMarkdown`. Parsed fences, tables, links, citations, math spans, assets, artifacts, and auxiliary content are compared with normalized evidence. A self-identical mutated string is not a pass. T030 records a supplied T039 result and does not parse Markdown. Absence of that evidence does not claim T039 success. T039 is COMPLETE. T040 is the next verifier task and was not started. T040 is not claimed. T037 was not started and is not complete.
 
+
+### T040
+
+Implementation paths:
+
+- `src/verify/docx-package-verifier.ts`
+- `src/application/completion-evaluator.ts`
+- `tests/unit/docx-package-verifier.test.ts`
+- `tests/unit/completion-evaluator.test.ts`
+- `docs/adr/0041-docx-package-verifier.md`
+
+Primary stable requirements:
+
+- REQ-VERIFY-011
+- REQ-VERIFY-014
+
+Dependencies:
+
+- T033 structural DOCX, used by tests as a fixture producer and not imported by the verifier
+- T038 core verifier remains a separate reopen/hash verifier and does not become the DOCX package verifier
+
+Not claimed by this task:
+
+- REQ-OUT-026 and REQ-TEST-021 remain T037
+- REQ-VERIFY-012 and REQ-VERIFY-013 remain T041
+- T030 remains the only completion authority
+- LibreOffice and Google Docs host import were not executed
+
+Validation evidence: GitHub PR #77, implementation head `d9ca4d7e8643bf4fbcfd11d5e57ad49b8923a6c1`. Local `npm run ci` passed strict typecheck, 56 test files, 350 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. GitHub Actions run ids are recorded when the pull request check completes. Package inspection uses @zip.js/zip.js 2.23.0 (BSD-3-Clause). Semantic text and tables use mammoth 1.13.0 (BSD-2-Clause). Word-compatible readback uses docx-preview 0.4.1 (Apache-2.0). @xmldom/xmldom 0.8.15 (MIT) is the DOM host already installed through mammoth and was not added to package.json. No new dependency and no lockfile change. The verifier does not import `src/render/structural-docx.ts` or `docx`. It does not treat producer success or the T038 visible document.xml text scan as this verifier. T030 records a supplied T040 result and does not inspect DOCX packages. Absence of that evidence does not claim T040 success. A supplied failure blocks clean completion. T037 was not started. T041 was not started.
+

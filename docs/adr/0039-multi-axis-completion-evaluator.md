@@ -65,3 +65,7 @@ Does not supersede T006, T011, T020, T021, T028, or T038. Does not start T037, T
 ## Amendment — T039 evidence
 
 T039 now exists. T030 still does not parse Markdown and is still the only completion authority. A caller may supply a T039 result. A clean pass is recorded as Markdown evidence. A failure or warning blocks clean completion. T040 stays not implemented. If no T039 result is supplied, the report still says Markdown fidelity is not implemented and does not claim success. This does not rewrite the completion decision above.
+
+## Amendment — T040 evidence
+
+T040 now exists. T030 still does not inspect DOCX packages and is still the only completion authority. A caller may supply a T040 result. A clean pass is recorded as DOCX package evidence. A failure or warning blocks clean completion. If no T040 result is supplied, the report still says DOCX package verification is not implemented and does not claim success. This does not rewrite the completion decision above.

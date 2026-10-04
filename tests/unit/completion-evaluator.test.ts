@@ -528,6 +528,67 @@ describe("T030 completion evaluator", () => {
     expect(failed.axes.verifier.successClaimedForMarkdownParser).toBe(false);
     expect(failed.blockingReasons).toContain("markdown-fidelity-failed");
   });
+
+  it("records supplied T040 evidence without parsing DOCX or claiming producer success", () => {
+    const passed = evaluateCompletion(baseInput({
+      docxPackageEvidence: [
+        {
+          objectId: "conv-1",
+          evidence: {
+            verifier: "T040",
+            independentOfProducer: true,
+            disposition: "pass",
+            failCount: 0,
+            warnCount: 0,
+            cleanFidelityAllowed: true,
+          },
+        },
+      ],
+    }));
+    expect(passed.cleanComplete).toBe(true);
+    expect(passed.authority).toBe("T030");
+    expect(passed.docxPackageVerified).toBe(true);
+    expect(passed.docxPackageVerifierImplemented).toBe(true);
+    expect(passed.markdownFidelityVerified).toBe(false);
+    expect(passed.markdownParserVerifierImplemented).toBe(false);
+    expect(passed.axes.output.docxPackageVerification).toBe("pass");
+    expect(passed.axes.output.claimsDocxPackageVerification).toBe(true);
+    expect(passed.axes.output.claimsMarkdownFidelity).toBe(false);
+    expect(passed.axes.output.markdownFidelity).toBe("not-implemented");
+    expect(passed.axes.verifier.docxPackageImplemented).toBe(true);
+    expect(passed.axes.verifier.successClaimedForDocxPackage).toBe(true);
+    expect(passed.axes.verifier.markdownParserImplemented).toBe(false);
+    expect(passed.axes.verifier.successClaimedForMarkdownParser).toBe(false);
+
+    const failed = evaluateCompletion(baseInput({
+      docxPackageEvidence: [
+        {
+          objectId: "conv-1",
+          evidence: {
+            verifier: "T040",
+            independentOfProducer: true,
+            disposition: "fail",
+            failCount: 1,
+            warnCount: 0,
+            cleanFidelityAllowed: false,
+          },
+        },
+      ],
+    }));
+    expect(failed.cleanComplete).toBe(false);
+    expect(failed.docxPackageVerified).toBe(false);
+    expect(failed.docxPackageVerifierImplemented).toBe(true);
+    expect(failed.axes.output.docxPackageVerification).toBe("fail");
+    expect(failed.axes.output.claimsDocxPackageVerification).toBe(false);
+    expect(failed.blockingReasons).toContain("docx-package-failed");
+
+    const absent = evaluateCompletion(baseInput({}));
+    expect(absent.docxPackageVerified).toBe(false);
+    expect(absent.docxPackageVerifierImplemented).toBe(false);
+    expect(absent.axes.output.docxPackageVerification).toBe("not-implemented");
+    expect(absent.axes.output.claimsDocxPackageVerification).toBe(false);
+    expect(absent.cleanComplete).toBe(true);
+  });
 });
 
 describe("T030 completion module boundary", () => {
