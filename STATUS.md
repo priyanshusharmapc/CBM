@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress, T001 through T036, T038, T030, and T039 plus T056/T057 complete; T040 DOCX package verification is implemented and not merged; T037 not started** |
+| Implement | **In progress, T001 through T036, T038, T030, T039, and T040 plus T056/T057 complete; T037 is unblocked because T038, T039, and T040 are complete and was not started; T041 not started** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -108,7 +108,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 
 ## Next action
 
-Open the T040 pull request and do not merge it. Do not start T037 or T041 from this branch. T037 and T041 are not complete. Axes stay separate. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. Output presence does not claim T040 DOCX package verification unless a T040 result is supplied. The current release remains implementation-blocked for live automated/programmatic acquisition.
+Persist the T040 merged checkpoint to Google Drive. T037 is now unblocked because T038, T039, and T040 are complete, but it was not started. Do not start T037 or T041 from this checkpoint. T037 and T041 are not complete. Axes stay separate. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. Output presence does not claim T040 DOCX package verification unless a T040 result is supplied. LibreOffice and Google Docs were not executed and are not claimed. The current release remains implementation-blocked for live automated/programmatic acquisition.
 
 
 
@@ -118,7 +118,8 @@ Open the T040 pull request and do not merge it. Do not start T037 or T041 from t
 
 - implementation branch: `impl/t040-docx-verifier`;
 - pull request: #77;
-- implementation head: `d9ca4d7e8643bf4fbcfd11d5e57ad49b8923a6c1`;
+- implementation head: `a24a1415a619c44fc1ec80733771d1df1191c196`;
+- merged main: `b6b1c46f9490170a44023b10695b3ab3a5b5a1d9`;
 - primary requirements: REQ-VERIFY-011 and REQ-VERIFY-014;
 - dependencies: T033 and T038;
 - package inspection: @zip.js/zip.js 2.23.0, BSD-3-Clause, previously pinned;
@@ -126,13 +127,15 @@ Open the T040 pull request and do not merge it. Do not start T037 or T041 from t
 - Word-compatible readback: docx-preview 0.4.1, Apache-2.0, previously pinned;
 - DOM host for docx-preview: @xmldom/xmldom 0.8.15, MIT, already installed through mammoth, not added to package.json;
 - the verifier does not import `src/render/structural-docx.ts`, `docx`, or the T038 visible-text scan;
-- LibreOffice and Google Docs import were not executed;
+- LibreOffice and Google Docs were not executed and are not claimed;
 - T030 can record a supplied T040 result and still does not inspect DOCX packages;
 - missing T040 evidence does not claim DOCX package verification;
 - a supplied failure blocks clean completion;
-- local `npm run ci` passed strict typecheck, 56 test files, 350 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
-- this pull request is not merged;
-- T037 and T041 were not started;
+- no failed CI runs were produced for this implementation head;
+- PR-head CI run `37200198995`, verify job `111430184682`, passed strict typecheck, 56 test files, 350 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
+- T040 is COMPLETE;
+- T037 is now unblocked because T038, T039, and T040 are complete, but it was not started;
+- T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
 
 ## T039 evidence
@@ -151,7 +154,7 @@ Open the T040 pull request and do not merge it. Do not start T037 or T041 from t
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37199086831`, verify job `111426909955`, passed strict typecheck, 55 test files, 342 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T039 is COMPLETE;
-- T040 is the next verifier task and was not started;
+- T039 did not implement T040;
 - T037 and T041 are not complete;
 - live automated/programmatic acquisition remains disabled.
 
