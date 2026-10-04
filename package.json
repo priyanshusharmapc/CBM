@@ -15,15 +15,17 @@
     "test": "vitest run tests/unit tests/contract",
     "test:unit": "vitest run tests/unit",
     "verify:scaffold": "node scripts/verify-scaffold.mjs",
-    "ci": "npm run typecheck && npm test && npm run test:suite-a && npm run build && npm run test:browser:qualification && npm run test:revalidation:t054 && npm run verify:scaffold",
+    "ci": "npm run typecheck && npm test && npm run test:suite-a && npm run test:visual:t050 && npm run build && npm run test:browser:qualification && npm run test:revalidation:t054 && npm run verify:scaffold",
     "package:userscript": "npm run build",
     "test:contract": "vitest run tests/contract",
     "test:browser:t046": "playwright test tests/browser/t046-accessibility-responsive.spec.ts",
     "test:suite-a": "vitest run tests/suite-a",
     "test:browser:t047": "playwright test tests/browser/t047-suite-a-spa.spec.ts",
-    "test:browser:qualification": "playwright test tests/browser/t046-accessibility-responsive.spec.ts tests/browser/t047-suite-a-spa.spec.ts",
+    "test:browser:qualification": "playwright test tests/browser/t046-accessibility-responsive.spec.ts tests/browser/t047-suite-a-spa.spec.ts tests/browser/t050-visual-output.spec.ts",
     "test:revalidation:t054": "node scripts/qualification-revalidation.mjs --claim support --fresh-gate T046 --fresh-gate T047 --out test-results/revalidation/t054-status.json",
-    "test:representative-corpus": "node scripts/validate-representative-corpus.mjs"
+    "test:representative-corpus": "node scripts/validate-representative-corpus.mjs",
+    "test:visual:t050": "vitest run tests/visual",
+    "test:browser:t050": "playwright test tests/browser/t050-visual-output.spec.ts"
   },
   "packageManager": "npm@11.19.0",
   "devDependencies": {

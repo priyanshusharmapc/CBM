@@ -141,6 +141,39 @@ describe("T032 canonical markdown serializer", () => {
     expect(first).not.toContain("1970-");
   });
 
+  it("preserves table shape when an inline-math cell contains backslashes", () => {
+    const source = normalizeProviderExposedConversation({
+      conversationId: "conv-table-math",
+      messages: [
+        {
+          messageId: "m-user",
+          sourceRole: "user",
+          content: [
+            {
+              type: "text",
+              text:
+                "| A | B | C |\n" +
+                "| :--- | ---: | :---: |\n" +
+                "| a\\|b | long value | $\\alpha+\\beta$ |",
+            },
+          ],
+        },
+      ],
+    });
+    const markdown = renderCanonicalMarkdown({
+      conversation: source,
+      profile: "standard",
+      title: "Table math",
+    });
+
+    expect(markdown).toContain(
+      "| :--- | ---: | :---: |",
+    );
+    expect(markdown).toContain(
+      "| a\\\\\\|b | long value | $\\alpha+\\beta$ |",
+    );
+  });
+
   it("puts auxiliary events only in the full-fidelity transcript", () => {
     const full = renderCanonicalMarkdown({
       conversation: conversation(),

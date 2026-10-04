@@ -369,14 +369,10 @@ function renderBlock(
 }
 
 function renderText(text: string): string {
-  const segments = segmentText(text);
-  return segments
-    .map((segment) =>
-      segment.kind === "math"
-        ? segment.text
-        : renderProse(segment.text),
-    )
-    .join("");
+  // Parse block/table structure before preserving inline math. Splitting the
+  // entire text by math first can bisect a GFM table row when a cell contains
+  // math, which changes the table shape and loses fidelity.
+  return renderProse(text);
 }
 
 function renderProse(text: string): string {
@@ -397,7 +393,7 @@ function renderProse(text: string): string {
       index = table.nextIndex - 1;
       continue;
     }
-    rendered.push(escapeProseLine(line));
+    rendered.push(escapeProseLinePreservingMath(line));
   }
   return rendered.join("\n");
 }
@@ -960,6 +956,21 @@ function isEscaped(text: string, index: number): boolean {
 
 function isDigit(character: string): boolean {
   return character >= "0" && character <= "9";
+}
+
+function escapeProseLinePreservingMath(line: string): string {
+  const escaped = segmentText(line)
+    .map((segment) =>
+      segment.kind === "math"
+        ? segment.text
+        : escapeInline(segment.text),
+    )
+    .join("");
+
+  return escaped
+    .replace(/^( {0,3})(#{1,6})(?=\s|$)/, "$1\\$2")
+    .replace(/^( {0,3})(\d{1,9})\.(?=\s)/, "$1$2\\.")
+    .replace(/^( {0,3})([-+])(?=\s)/, "$1\\$2");
 }
 
 function escapeProseLine(line: string): string {

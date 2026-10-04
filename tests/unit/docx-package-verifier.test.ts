@@ -352,6 +352,52 @@ describe("T040 independent DOCX package verifier", () => {
     expect(failed("code:standard", droppedCode)).toBe(true);
   });
 
+  it("accepts multiline execution output when DOCX readers normalize line breaks", async () => {
+    const source = normalizeProviderExposedConversation({
+      conversationId: "conv-docx-multiline-exec",
+      messages: [
+        {
+          messageId: "m1",
+          sourceRole: "assistant",
+          content: [
+            {
+              type: "execution-output",
+              stream: "stdout",
+              exitCode: 0,
+              output:
+                "execution line one\n" +
+                "result=result=result=result=",
+            },
+          ],
+        },
+      ],
+    });
+
+    const documents = await Promise.all(
+      (["standard", "full-fidelity"] as const).map(
+        async (profile) => ({
+          profile,
+          bytes: await renderStructuralDocx({
+            conversation: source,
+            profile,
+            title: "Multiline execution",
+          }),
+        }),
+      ),
+    );
+    const result = await verifyDocxPackage({
+      conversation: source,
+      title: "Multiline execution",
+      documents,
+    });
+
+    expect(result.disposition).toBe("pass");
+    expect(result.cleanFidelityAllowed).toBe(true);
+    expect(
+      failed("auxiliary:full-fidelity", result),
+    ).toBe(false);
+  });
+
   it("fails a replaced citation, a removed image fallback, and auxiliary leakage", async () => {
     const replacedLink = await verifyDocxPackage({
       conversation: conversation(),

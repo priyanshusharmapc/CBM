@@ -253,6 +253,53 @@ describe("T039 independent markdown fidelity verifier", () => {
     expect(failed("math:standard", math)).toBe(true);
   });
 
+  it("accepts intact GFM tables containing escaped pipes and inline math", () => {
+    const source = normalizeProviderExposedConversation({
+      conversationId: "conv-table-math",
+      messages: [
+        {
+          messageId: "m-user-table",
+          sourceRole: "user",
+          content: [
+            {
+              type: "text",
+              text:
+                "| A | B | C |\n" +
+                "| :--- | ---: | :---: |\n" +
+                "| a\\|b | long value | $\\alpha+\\beta$ |",
+            },
+          ],
+        },
+      ],
+    });
+
+    const result = verifyMarkdownFidelity({
+      conversation: source,
+      title: "Table math",
+      documents: (
+        ["standard", "full-fidelity"] as const
+      ).map((profile) => ({
+        profile,
+        bytes: new TextEncoder().encode(
+          renderCanonicalMarkdown({
+            conversation: source,
+            profile,
+            title: "Table math",
+          }),
+        ),
+      })),
+    });
+
+    expect(result.disposition).toBe("pass");
+    expect(result.cleanFidelityAllowed).toBe(true);
+    expect(
+      failed("tables:standard", result),
+    ).toBe(false);
+    expect(
+      failed("tables:full-fidelity", result),
+    ).toBe(false);
+  });
+
   it("detects dropped assets, artifacts, and full-fidelity auxiliary content", () => {
     const asset = verifyMarkdownFidelity({
       conversation: conversation(),

@@ -783,6 +783,7 @@ function auxiliaryProblems(
   const auxiliaryMessages = messages.filter((message) =>
     message.content.some((block) => !includedInProfile(block.kind, "standard")),
   );
+  const compactText = compact(text);
   if (profile === "standard") {
     if (auxiliaryMessages.length > 0 && !text.includes(AUXILIARY_NOTE)) {
       problems.push("standard output drops auxiliary content without the explicit fallback");
@@ -791,7 +792,8 @@ function auxiliaryProblems(
       if (standardTextContains(messages, token)) {
         continue;
       }
-      if (text.includes(token)) {
+      const compactToken = compact(token);
+      if (compactToken.length > 0 && compactText.includes(compactToken)) {
         problems.push(`standard output includes auxiliary token ${token}`);
       }
     }
@@ -803,7 +805,8 @@ function auxiliaryProblems(
     return problems;
   }
   for (const token of auxiliaryTokens(messages)) {
-    if (!text.includes(token)) {
+    const compactToken = compact(token);
+    if (compactToken.length > 0 && !compactText.includes(compactToken)) {
       problems.push(`full fidelity is missing auxiliary token ${token}`);
     }
   }
