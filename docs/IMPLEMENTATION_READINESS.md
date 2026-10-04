@@ -58,15 +58,15 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 54/57 tasks accepted-complete.
+- 55/57 tasks accepted-complete.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
-- T037 and T041-T047 plus T050-T054 are accepted-complete. T050 closed through PR #113 / corrected CI `37225630563`; T048, T049, and T055 remain.
+- T037 and T041-T054 except T049 are accepted-complete. T048 closed through PR #115 / CI `37226057347`; T049 and T055 remain.
 - Current implementation checkpoint before this documentation merge: `0967cdfe8bf513ef42f85703630d672b49c2c06a`.
 - Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
 
 ## Next implementation step
 
-Primary next: T048 Suite B browser/userscript-manager qualification; then T049 release/cross-reader evidence and T055 final convergence.
+Primary next: T049 release/cross-reader qualification; then T055 final convergence.
 
 ## Separate capability gate
 

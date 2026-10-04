@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 54/57 tasks are accepted-complete. T050 recursive visual output QA is merged and validated; T048, T049, and T055 remain.** |
+| Implement | **In progress. 55/57 tasks are accepted-complete. T048 Suite B real browser/userscript-manager qualification is merged and validated; T049 and T055 remain.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Complete T048 Suite B browser x userscript-manager qualification on the exact T050-qualified candidate, then T049 release/cross-reader evidence and final T055 convergence. Live automated/programmatic acquisition remains disabled.
+Complete T049 release evidence and cross-reader output qualification on the exact T048-qualified candidate, then run final T055 convergence across all 197 stable requirements. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -1006,3 +1006,19 @@ Post-checkpoint hardening PR #103 merged at `16b382738585e7a3b536bbe6bd2baeb8599
 - recursive QA exposed and repaired a Markdown table/math structural defect and a DOCX multiline auxiliary-verifier normalization defect before acceptance;
 - both semantic completeness and rendered readability are mandatory; beautiful-but-truncated and complete-but-unreadable cases remain explicit failures;
 - stable requirement changes: 0; live automated/programmatic acquisition remains disabled.
+
+## T048 evidence
+
+- task: T048 Suite B browser x userscript-manager qualification matrix;
+- primary requirements: REQ-TEST-002, REQ-TEST-014, REQ-TEST-019;
+- implementation PR: #115;
+- implementation head: `5e011759122bfee9c6461e5f595a1431afec92eb`;
+- CI run: `37226057347`, SUCCESS;
+- validation baseline: 67 unit/contract files / 396 tests, 13/13 Suite A, 3/3 semantic visual tests, 14/14 T046/T047/T050 Chromium rendered cases, real-manager Suite B PASS, T054 FRESH, scaffold/no-network PASS;
+- claimed release pair: Chromium 153.0.8010.12 + Violentmonkey 2.49.0;
+- pinned Violentmonkey artifact SHA-256: `3fa676c803a9698453ed23dfe496d4bc29a4bec52f6a95e55c43c2955921f8ee`;
+- the exact built candidate userscript was installed through Violentmonkey's actual confirmation UI in an isolated persistent profile, then exercised on a synthetic/local ChatGPT-compatible target through its real `@match` lifecycle;
+- persistent-profile identity, install lifecycle, dashboard presence, packaged-script injection, reload reinjection, SPA navigation, and profile-anchor rebuild behavior passed;
+- Chromium+Tampermonkey, Edge+Violentmonkey, Edge+Tampermonkey, Firefox+Violentmonkey, and Firefox+Tampermonkey are explicitly NOT SUPPORTED for this release rather than implied;
+- production merge: `66eb723f36075458b414141cf5efa549385d4b4a`;
+- stable requirement changes: 0; no personal ChatGPT account and no live automated/programmatic acquisition were used.

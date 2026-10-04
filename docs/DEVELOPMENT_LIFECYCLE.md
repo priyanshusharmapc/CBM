@@ -22,7 +22,7 @@ Specify
 - Checklist: complete / pass, 40/40
 - Tasks: complete, 57 tasks with 197/197 primary requirement coverage
 - Analyze: complete / pass
-- Implement: in progress; 54/57 accepted-complete; T050 recursive visual output QA merged and validated
+- Implement: in progress; 55/57 accepted-complete; T048 real browser/userscript-manager Suite B merged and validated
 
 ## Why the gates matter
 
@@ -57,4 +57,4 @@ If a later stage discovers a genuine product ambiguity or requirement contradict
 
 This repository may contain documentation and governance foundations now.
 
-Tasks and Analyze have passed. T047 closed the synthetic/local Suite A gate through PR #106 / corrected CI `37215901569`. T054 dependency revalidation and T051 representative corpus intake are accepted-complete. T050 then completed recursive semantic-plus-rendered visual qualification through PR #113 / corrected CI `37225630563` / merge `ae648149242d52a8e24645285095a54e727a1f8a`; four earlier failed T050 runs remain evidence and drove two real fidelity repairs plus two harness corrections. T048 is primary next, followed by T049 and T055.
+Tasks and Analyze have passed. T050 completed recursive semantic-plus-rendered visual qualification through PR #113 / corrected CI `37225630563`. T048 then exercised the exact packaged candidate through Chromium 153 + actual Violentmonkey 2.49.0 under an isolated persistent profile and synthetic/local ChatGPT target; PR #115 CI `37226057347` passed 67 unit/contract files / 396 tests, 13 Suite A, 3 semantic visual, 14 browser-rendered cases, real-manager Suite B, T054 FRESH, and scaffold/no-network verification. Production merge is `66eb723f36075458b414141cf5efa549385d4b4a`. T049 is primary next, then T055.

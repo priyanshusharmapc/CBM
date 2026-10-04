@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This document describes both the implemented regression baseline and the remaining qualification system. T050 corrected CI `37225630563` passed 66 unit/contract files / 393 tests, 13 Suite A tests, 3 semantic visual tests, and 14 Chromium rendered qualifications while retaining T054 FRESH evidence. Suite B, release/cross-reader qualification, and final convergence remain.
+This document describes both the implemented regression baseline and the remaining qualification system. T048 CI `37226057347` passed 67 unit/contract files / 396 tests, 13 Suite A tests, 3 semantic visual tests, 14 Chromium rendered cases, and a real-manager Suite B lifecycle using Chromium 153 + Violentmonkey 2.49.0, with T054 FRESH and scaffold/no-network PASS. Release/cross-reader qualification and final convergence remain.
 
 ## Test principles
 
@@ -36,6 +36,8 @@ T054 fingerprints archive-critical dependency versions, lock integrity, runtime 
 T051 adds isolated, sanitized representative fixtures from the read-only Google Drive LLM Conversations corpus. Provenance records source IDs/timestamps and the validator rejects private paths, emails, credentials/tokens, session/thread identifiers, network/executable material, undeclared files and role/count drift. PR #111 CI `37222980086` passed 66 files / 390 tests, 13 Suite A tests, 8 browser cases, and retained T054 FRESH status.
 
 T050 recursively qualifies Standard/Full Fidelity Markdown and DOCX plus both T051 representative fixtures on two independent axes: T039/T040 semantic completeness and Chromium/docx-preview readability. Its adversarial fixture includes large Prompt Indexes, long prompts/responses, same-role sequences, timestamps, code, execution output, lists, tables, math, citations, Deep Research, assets, tool activity, artifacts, unknown/provider-exposed content and Unicode. Failed runs exposed and repaired math-inside-GFM-table rendering and multiline DOCX auxiliary verification before final acceptance.
+
+T048 qualifies the packaged candidate through a real userscript manager rather than a manager simulator. The release claims Chromium + Violentmonkey 2.49.0 only because that exact pair passed isolated persistent-profile installation, manager confirmation/dashboard presence, packaged-script injection, reload reinjection and SPA lifecycle checks. Every other intended browser/manager row is explicitly NOT SUPPORTED for this release. The matrix and runner are included in T054 critical-asset fingerprints.
 
 ## Planned layers
 
