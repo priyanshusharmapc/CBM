@@ -9,12 +9,16 @@ import type {
   ArchiveFileSystem,
 } from "../filesystem/file-system-access.js";
 
+export const ARCHIVE_MUTATION_LEASE_DIRECTORY =
+  "Archive System/locks" as const;
 export const ARCHIVE_MUTATION_LEASE_PATH =
-  "_coordination/archive-mutation-lease.json" as const;
+  "Archive System/locks/archive-write.lock.json" as const;
 export const ARCHIVE_MUTATION_COORDINATOR_VERSION =
   "t052-1" as const;
 export const DEFAULT_MUTATION_LEASE_DURATION_MS =
   120_000 as const;
+export const DEFAULT_MUTATION_LEASE_RENEW_INTERVAL_MS =
+  30_000 as const;
 
 export interface AcceptedBaseSnapshot {
   readonly baseRevision: number | null;
@@ -22,18 +26,28 @@ export interface AcceptedBaseSnapshot {
   readonly baseIndexSha256: string | null;
 }
 
+export type ArchiveMutationOwnerKind =
+  | "browser"
+  | "external-harness";
+
 export interface ArchiveMutationLease {
   readonly schemaVersion: 1;
   readonly coordinatorVersion:
     typeof ARCHIVE_MUTATION_COORDINATOR_VERSION;
   readonly archiveUuid: string;
   readonly leaseId: string;
+  readonly nonce: string;
+  readonly ownerKind: ArchiveMutationOwnerKind;
   readonly ownerId: string;
+  readonly runOrCommitId: string;
   readonly state: "ACTIVE" | "RELEASED";
   readonly acquiredAt: string;
   readonly renewedAt: string;
   readonly expiresAt: string;
   readonly releasedAt: string | null;
+  readonly staleTakeoverAt: string | null;
+  readonly previousLeaseId: string | null;
+  readonly previousOwnerId: string | null;
   readonly expectedBase: AcceptedBaseSnapshot;
 }
 
@@ -69,24 +83,33 @@ export interface ArchiveMutationCoordinator {
 export interface ArchiveMutationCoordinatorOptions {
   readonly filesystem: ArchiveFileSystem;
   readonly archiveUuid: string;
+  readonly ownerKind: ArchiveMutationOwnerKind;
   readonly ownerId: string;
+  readonly runOrCommitId: string;
   readonly lockPort: ArchiveExclusiveLockPort;
   readonly observeAcceptedBase:
     () => Promise<AcceptedBaseSnapshot>;
   readonly now: () => string;
   readonly leaseDurationMs?: number;
+  readonly renewIntervalMs?: number;
   readonly leaseIdFactory?: () => string;
+  readonly nonceFactory?: () => string;
 }
 
 export class ArchiveMutationCoordinationError extends Error {
   readonly code:
     | "INVALID_ARCHIVE_UUID"
     | "INVALID_OWNER_ID"
+    | "INVALID_OWNER_KIND"
+    | "INVALID_RUN_OR_COMMIT_ID"
+    | "INVALID_NONCE"
     | "INVALID_TIMESTAMP"
     | "INVALID_LEASE_DURATION"
     | "STALE_BASE"
     | "LEASE_HELD"
     | "LEASE_LOST"
+    | "LEASE_CHANGED"
+    | "LEASE_EXPIRED"
     | "CORRUPT_LEASE"
     | "LOCKS_UNAVAILABLE";
 
@@ -104,7 +127,9 @@ function assertId(
   value: string,
   code:
     | "INVALID_ARCHIVE_UUID"
-    | "INVALID_OWNER_ID",
+    | "INVALID_OWNER_ID"
+    | "INVALID_RUN_OR_COMMIT_ID"
+    | "INVALID_NONCE",
   label: string,
 ): string {
   const trimmed = value.trim();
@@ -119,6 +144,31 @@ function assertId(
     );
   }
   return trimmed;
+}
+
+
+function assertOwnerKind(
+  value: ArchiveMutationOwnerKind,
+): ArchiveMutationOwnerKind {
+  if (
+    value !== "browser" &&
+    value !== "external-harness"
+  ) {
+    throw new ArchiveMutationCoordinationError(
+      "INVALID_OWNER_KIND",
+      "ownerKind must be browser or external-harness",
+    );
+  }
+  return value;
+}
+
+function defaultNonce(): string {
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(
+    bytes,
+    (value) => value.toString(16).padStart(2, "0"),
+  ).join("");
 }
 
 function timestampMs(value: string): number {
@@ -148,6 +198,26 @@ function normalizedDuration(
     );
   }
   return duration;
+}
+
+function normalizedRenewInterval(
+  value: number | undefined,
+  leaseDurationMs: number,
+): number {
+  const interval =
+    value ??
+    DEFAULT_MUTATION_LEASE_RENEW_INTERVAL_MS;
+  if (
+    !Number.isSafeInteger(interval) ||
+    interval < 1_000 ||
+    interval >= leaseDurationMs
+  ) {
+    throw new ArchiveMutationCoordinationError(
+      "INVALID_LEASE_DURATION",
+      "renew interval must be an integer from 1 second to less than the lease duration",
+    );
+  }
+  return interval;
 }
 
 function isoAfter(
@@ -255,7 +325,11 @@ function parseLease(
       ARCHIVE_MUTATION_COORDINATOR_VERSION ||
     typeof record.archiveUuid !== "string" ||
     typeof record.leaseId !== "string" ||
+    typeof record.nonce !== "string" ||
+    (record.ownerKind !== "browser" &&
+      record.ownerKind !== "external-harness") ||
     typeof record.ownerId !== "string" ||
+    typeof record.runOrCommitId !== "string" ||
     (record.state !== "ACTIVE" &&
       record.state !== "RELEASED") ||
     typeof record.acquiredAt !== "string" ||
@@ -264,6 +338,21 @@ function parseLease(
     !(
       record.releasedAt === null ||
       typeof record.releasedAt === "string"
+    ) ||
+    !(
+      record.staleTakeoverAt === undefined ||
+      record.staleTakeoverAt === null ||
+      typeof record.staleTakeoverAt === "string"
+    ) ||
+    !(
+      record.previousLeaseId === undefined ||
+      record.previousLeaseId === null ||
+      typeof record.previousLeaseId === "string"
+    ) ||
+    !(
+      record.previousOwnerId === undefined ||
+      record.previousOwnerId === null ||
+      typeof record.previousOwnerId === "string"
     )
   ) {
     throw new ArchiveMutationCoordinationError(
@@ -278,6 +367,11 @@ function parseLease(
   if (record.releasedAt !== null) {
     timestampMs(record.releasedAt);
   }
+  if (
+    typeof record.staleTakeoverAt === "string"
+  ) {
+    timestampMs(record.staleTakeoverAt);
+  }
 
   return Object.freeze({
     schemaVersion: 1 as const,
@@ -285,12 +379,27 @@ function parseLease(
       ARCHIVE_MUTATION_COORDINATOR_VERSION,
     archiveUuid: record.archiveUuid,
     leaseId: record.leaseId,
+    nonce: record.nonce,
+    ownerKind: record.ownerKind,
     ownerId: record.ownerId,
+    runOrCommitId: record.runOrCommitId,
     state: record.state,
     acquiredAt: record.acquiredAt,
     renewedAt: record.renewedAt,
     expiresAt: record.expiresAt,
     releasedAt: record.releasedAt,
+    staleTakeoverAt:
+      typeof record.staleTakeoverAt === "string"
+        ? record.staleTakeoverAt
+        : null,
+    previousLeaseId:
+      typeof record.previousLeaseId === "string"
+        ? record.previousLeaseId
+        : null,
+    previousOwnerId:
+      typeof record.previousOwnerId === "string"
+        ? record.previousOwnerId
+        : null,
     expectedBase: parseBase(record.expectedBase),
   });
 }
@@ -305,12 +414,18 @@ function serializeLease(
         lease.coordinatorVersion,
       archiveUuid: lease.archiveUuid,
       leaseId: lease.leaseId,
+      nonce: lease.nonce,
+      ownerKind: lease.ownerKind,
       ownerId: lease.ownerId,
+      runOrCommitId: lease.runOrCommitId,
       state: lease.state,
       acquiredAt: lease.acquiredAt,
       renewedAt: lease.renewedAt,
       expiresAt: lease.expiresAt,
       releasedAt: lease.releasedAt,
+      staleTakeoverAt: lease.staleTakeoverAt,
+      previousLeaseId: lease.previousLeaseId,
+      previousOwnerId: lease.previousOwnerId,
       expectedBase: {
         baseRevision:
           lease.expectedBase.baseRevision,
@@ -365,10 +480,41 @@ async function persistLease(
   filesystem: ArchiveFileSystem,
   lease: ArchiveMutationLease,
 ): Promise<void> {
-  await filesystem.ensureDirectory("_coordination");
+  await filesystem.ensureDirectory(
+    ARCHIVE_MUTATION_LEASE_DIRECTORY,
+  );
   await filesystem.writeChunks(
     ARCHIVE_MUTATION_LEASE_PATH,
     [serializeLease(lease)],
+  );
+}
+
+function leasesMatch(
+  left: ArchiveMutationLease,
+  right: ArchiveMutationLease,
+): boolean {
+  return (
+    left.archiveUuid === right.archiveUuid &&
+    left.leaseId === right.leaseId &&
+    left.nonce === right.nonce &&
+    left.ownerKind === right.ownerKind &&
+    left.ownerId === right.ownerId &&
+    left.runOrCommitId === right.runOrCommitId &&
+    left.state === right.state &&
+    left.acquiredAt === right.acquiredAt &&
+    left.renewedAt === right.renewedAt &&
+    left.expiresAt === right.expiresAt &&
+    left.releasedAt === right.releasedAt &&
+    left.staleTakeoverAt ===
+      right.staleTakeoverAt &&
+    left.previousLeaseId ===
+      right.previousLeaseId &&
+    left.previousOwnerId ===
+      right.previousOwnerId &&
+    basesEqual(
+      left.expectedBase,
+      right.expectedBase,
+    )
   );
 }
 
@@ -393,17 +539,36 @@ export function createArchiveMutationCoordinator(
     "INVALID_ARCHIVE_UUID",
     "archiveUuid",
   );
+  const ownerKind = assertOwnerKind(
+    options.ownerKind,
+  );
   const ownerId = assertId(
     options.ownerId,
     "INVALID_OWNER_ID",
     "ownerId",
   );
+  const runOrCommitId = assertId(
+    options.runOrCommitId,
+    "INVALID_RUN_OR_COMMIT_ID",
+    "runOrCommitId",
+  );
   const durationMs = normalizedDuration(
     options.leaseDurationMs,
   );
+  const renewIntervalMs = normalizedRenewInterval(
+    options.renewIntervalMs,
+    durationMs,
+  );
   let sequence = 0;
 
-  const nextLeaseId = (): string => {
+  const nextNonce = (): string =>
+    assertId(
+      options.nonceFactory?.() ?? defaultNonce(),
+      "INVALID_NONCE",
+      "nonce",
+    );
+
+  const nextLeaseId = (nonce: string): string => {
     if (options.leaseIdFactory !== undefined) {
       return assertId(
         options.leaseIdFactory(),
@@ -412,7 +577,7 @@ export function createArchiveMutationCoordinator(
       );
     }
     sequence += 1;
-    return `${ownerId}:${String(sequence)}`;
+    return `${ownerKind}:${ownerId}:${runOrCommitId}:${String(sequence)}:${nonce}`;
   };
 
   return Object.freeze({
@@ -449,31 +614,73 @@ export function createArchiveMutationCoordinator(
           const acquiredAt = options.now();
           const acquiredMs =
             timestampMs(acquiredAt);
-          const prior = await readLease(
+          let prior = await readLease(
             options.filesystem,
           );
+          let staleTakeoverAt: string | null = null;
+          let previousLeaseId: string | null = null;
+          let previousOwnerId: string | null = null;
+
           if (
             prior !== null &&
             prior.archiveUuid === archiveUuid &&
-            prior.state === "ACTIVE" &&
-            timestampMs(prior.expiresAt) >
-              acquiredMs &&
-            prior.ownerId !== ownerId
+            prior.state === "ACTIVE"
           ) {
-            throw new ArchiveMutationCoordinationError(
-              "LEASE_HELD",
-              `archive mutation lease is held by ${prior.ownerId} until ${prior.expiresAt}`,
-            );
+            if (
+              timestampMs(prior.expiresAt) >
+              acquiredMs &&
+              prior.ownerId !== ownerId
+            ) {
+              throw new ArchiveMutationCoordinationError(
+                "LEASE_HELD",
+                `archive mutation lease is held by ${prior.ownerId} until ${prior.expiresAt}`,
+              );
+            }
+
+            if (
+              timestampMs(prior.expiresAt) <=
+              acquiredMs
+            ) {
+              const reread = await readLease(
+                options.filesystem,
+              );
+              if (
+                reread === null ||
+                !leasesMatch(prior, reread)
+              ) {
+                throw new ArchiveMutationCoordinationError(
+                  "LEASE_CHANGED",
+                  "expired archive mutation lease changed during mandatory stale-takeover reread",
+                );
+              }
+              if (
+                timestampMs(reread.expiresAt) >
+                acquiredMs
+              ) {
+                throw new ArchiveMutationCoordinationError(
+                  "LEASE_HELD",
+                  "archive mutation lease was renewed during stale-takeover reread",
+                );
+              }
+              prior = reread;
+              staleTakeoverAt = acquiredAt;
+              previousLeaseId = reread.leaseId;
+              previousOwnerId = reread.ownerId;
+            }
           }
 
+          const nonce = nextNonce();
           let lease: ArchiveMutationLease =
             Object.freeze({
               schemaVersion: 1 as const,
               coordinatorVersion:
                 ARCHIVE_MUTATION_COORDINATOR_VERSION,
               archiveUuid,
-              leaseId: nextLeaseId(),
+              leaseId: nextLeaseId(nonce),
+              nonce,
+              ownerKind,
               ownerId,
+              runOrCommitId,
               state: "ACTIVE" as const,
               acquiredAt,
               renewedAt: acquiredAt,
@@ -482,6 +689,9 @@ export function createArchiveMutationCoordinator(
                 durationMs,
               ),
               releasedAt: null,
+              staleTakeoverAt,
+              previousLeaseId,
+              previousOwnerId,
               expectedBase:
                 Object.freeze({
                   ...expectedBase,
@@ -491,6 +701,18 @@ export function createArchiveMutationCoordinator(
             options.filesystem,
             lease,
           );
+          const acquiredReadback = await readLease(
+            options.filesystem,
+          );
+          if (
+            acquiredReadback === null ||
+            !leasesMatch(lease, acquiredReadback)
+          ) {
+            throw new ArchiveMutationCoordinationError(
+              "LEASE_LOST",
+              "archive-visible mutation lease ownership was lost during acquisition readback",
+            );
+          }
 
           const assertHeld =
             async (): Promise<void> => {
@@ -508,6 +730,15 @@ export function createArchiveMutationCoordinator(
                 throw new ArchiveMutationCoordinationError(
                   "LEASE_LOST",
                   "archive-visible mutation lease is no longer owned by this writer",
+                );
+              }
+              if (
+                timestampMs(current.expiresAt) <=
+                timestampMs(options.now())
+              ) {
+                throw new ArchiveMutationCoordinationError(
+                  "LEASE_EXPIRED",
+                  "archive-visible mutation lease expired before mutation completed",
                 );
               }
             };
@@ -569,11 +800,46 @@ export function createArchiveMutationCoordinator(
               assertHeld,
             });
 
+          let heartbeatError: unknown = null;
+          let heartbeatTimer:
+            ReturnType<typeof setTimeout> | null =
+            null;
+          let heartbeatStopped = false;
+
+          const scheduleHeartbeat = (): void => {
+            if (heartbeatStopped) {
+              return;
+            }
+            heartbeatTimer = setTimeout(() => {
+              void renew()
+                .catch((error: unknown) => {
+                  heartbeatError = error;
+                  heartbeatStopped = true;
+                })
+                .finally(() => {
+                  if (
+                    heartbeatError === null &&
+                    !heartbeatStopped
+                  ) {
+                    scheduleHeartbeat();
+                  }
+                });
+            }, renewIntervalMs);
+          };
+
           try {
+            scheduleHeartbeat();
             const result = await action(context);
+            if (heartbeatError !== null) {
+              throw heartbeatError;
+            }
             await assertHeld();
             return result;
           } finally {
+            heartbeatStopped = true;
+            if (heartbeatTimer !== null) {
+              clearTimeout(heartbeatTimer);
+            }
             const current = await readLease(
               options.filesystem,
             );

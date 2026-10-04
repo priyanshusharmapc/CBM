@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ARCHIVE_MUTATION_LEASE_PATH,
+  DEFAULT_MUTATION_LEASE_RENEW_INTERVAL_MS,
   createArchiveMutationCoordinator,
   type AcceptedBaseSnapshot,
   type ArchiveExclusiveLockPort,
@@ -80,6 +81,54 @@ async function readLease(
 }
 
 describe("T052 archive mutation coordination", () => {
+  it("uses the canonical shared archive lock path and 30-second renewal cadence", () => {
+    expect(ARCHIVE_MUTATION_LEASE_PATH).toBe(
+      "Archive System/locks/archive-write.lock.json",
+    );
+    expect(
+      DEFAULT_MUTATION_LEASE_RENEW_INTERVAL_MS,
+    ).toBe(30_000);
+  });
+  it("records canonical owner kind, run/commit identity, and nonce in every lease", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+    const coordinator =
+      createArchiveMutationCoordinator({
+        filesystem,
+        archiveUuid: "archive-t052",
+        ownerKind: "external-harness",
+        ownerId: "harness-1",
+        runOrCommitId: "commit-123",
+        lockPort: new SerialLockPort(),
+        observeAcceptedBase:
+          async () => OLD_BASE,
+        now: () =>
+          "2026-10-04T19:00:00.000Z",
+        nonceFactory: () =>
+          "canonical-random-nonce",
+        leaseIdFactory: () =>
+          "lease-canonical",
+      });
+
+    await coordinator.runExclusive(
+      OLD_BASE,
+      async () => "ok",
+    );
+
+    const lease = await readLease(filesystem);
+    expect(lease).toMatchObject({
+      archiveUuid: "archive-t052",
+      ownerKind: "external-harness",
+      ownerId: "harness-1",
+      runOrCommitId: "commit-123",
+      nonce: "canonical-random-nonce",
+      leaseId: "lease-canonical",
+      state: "RELEASED",
+      expectedBase: OLD_BASE,
+    });
+  });
+
   it("serializes contenders and rejects the queued stale writer after the winner advances the accepted base", async () => {
     const memory = new MemoryFileSystemAccess();
     const filesystem =
@@ -91,22 +140,28 @@ describe("T052 archive mutation coordination", () => {
     const first = createArchiveMutationCoordinator({
       filesystem,
       archiveUuid: "archive-t052",
+      ownerKind: "browser",
       ownerId: "writer-a",
+      runOrCommitId: "run-a",
       lockPort,
       observeAcceptedBase: async () => base,
       now: () => now,
       leaseDurationMs: 60_000,
       leaseIdFactory: () => "lease-a",
+      nonceFactory: () => "nonce-a",
     });
     const second = createArchiveMutationCoordinator({
       filesystem,
       archiveUuid: "archive-t052",
+      ownerKind: "browser",
       ownerId: "writer-b",
+      runOrCommitId: "run-b",
       lockPort,
       observeAcceptedBase: async () => base,
       now: () => now,
       leaseDurationMs: 60_000,
       leaseIdFactory: () => "lease-b",
+      nonceFactory: () => "nonce-b",
     });
 
     let enteredFirst!: () => void;
@@ -158,7 +213,10 @@ describe("T052 archive mutation coordination", () => {
 
     const lease = await readLease(filesystem);
     expect(lease).toMatchObject({
+      ownerKind: "browser",
       ownerId: "writer-a",
+      runOrCommitId: "run-a",
+      nonce: "nonce-a",
       leaseId: "lease-a",
       state: "RELEASED",
     });
@@ -181,7 +239,10 @@ describe("T052 archive mutation coordination", () => {
             coordinatorVersion: "t052-1",
             archiveUuid: "archive-t052",
             leaseId: "external-live",
+            nonce: "nonce-external",
+            ownerKind: "external-harness",
             ownerId: "external-writer",
+            runOrCommitId: "commit-external",
             state: "ACTIVE",
             acquiredAt:
               "2026-10-04T16:59:00.000Z",
@@ -200,7 +261,9 @@ describe("T052 archive mutation coordination", () => {
       createArchiveMutationCoordinator({
         filesystem,
         archiveUuid: "archive-t052",
+        ownerKind: "external-harness",
         ownerId: "takeover-writer",
+        runOrCommitId: "commit-takeover",
         lockPort,
         observeAcceptedBase:
           async () => OLD_BASE,
@@ -208,6 +271,8 @@ describe("T052 archive mutation coordination", () => {
         leaseDurationMs: 60_000,
         leaseIdFactory: () =>
           "takeover-lease",
+        nonceFactory: () =>
+          "nonce-takeover",
       });
 
     await expect(
@@ -238,11 +303,18 @@ describe("T052 archive mutation coordination", () => {
 
     const lease = await readLease(filesystem);
     expect(lease).toMatchObject({
+      ownerKind: "external-harness",
       ownerId: "takeover-writer",
+      runOrCommitId: "commit-takeover",
+      nonce: "nonce-takeover",
       leaseId: "takeover-lease",
       state: "RELEASED",
       releasedAt:
         "2026-10-04T17:02:00.000Z",
+      staleTakeoverAt:
+        "2026-10-04T17:02:00.000Z",
+      previousLeaseId: "external-live",
+      previousOwnerId: "external-writer",
     });
   });
 
@@ -257,13 +329,16 @@ describe("T052 archive mutation coordination", () => {
       createArchiveMutationCoordinator({
         filesystem,
         archiveUuid: "archive-t052",
+        ownerKind: "browser",
         ownerId: "writer-a",
+        runOrCommitId: "run-a",
         lockPort,
         observeAcceptedBase:
           async () => OLD_BASE,
         now: () => now,
         leaseDurationMs: 60_000,
         leaseIdFactory: () => "lease-a",
+        nonceFactory: () => "nonce-a",
       });
 
     await expect(
@@ -281,7 +356,10 @@ describe("T052 archive mutation coordination", () => {
                   coordinatorVersion: "t052-1",
                   archiveUuid: "archive-t052",
                   leaseId: "lease-b",
+                  nonce: "nonce-b",
+                  ownerKind: "browser",
                   ownerId: "writer-b",
+                  runOrCommitId: "run-b",
                   state: "ACTIVE",
                   acquiredAt:
                     "2026-10-04T18:00:04.000Z",
