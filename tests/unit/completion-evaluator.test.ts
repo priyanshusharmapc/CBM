@@ -468,6 +468,66 @@ describe("T030 completion evaluator", () => {
     expect(readBack.markdownFidelityVerified).toBe(false);
     expect(persisted.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
+
+  it("records supplied T039 evidence without parsing markdown or claiming T040", async () => {
+    const passed = evaluateCompletion(baseInput({
+      markdownFidelityEvidence: [
+        {
+          objectId: "conv-1",
+          evidence: {
+            verifier: "T039",
+            independentOfProducer: true,
+            disposition: "pass",
+            failCount: 0,
+            warnCount: 0,
+            cleanFidelityAllowed: true,
+          },
+        },
+      ],
+    }));
+    expect(passed.cleanComplete).toBe(true);
+    expect(passed.authority).toBe("T030");
+    expect(passed.markdownFidelityVerified).toBe(true);
+    expect(passed.markdownParserVerifierImplemented).toBe(true);
+    expect(passed.docxPackageVerified).toBe(false);
+    expect(passed.docxPackageVerifierImplemented).toBe(false);
+    expect(passed.axes.output.markdownFidelity).toBe("pass");
+    expect(passed.axes.output.claimsMarkdownFidelity).toBe(true);
+    expect(passed.axes.output.claimsDocxPackageVerification).toBe(false);
+    expect(passed.axes.output.docxPackageVerification).toBe("not-implemented");
+    expect(passed.axes.verifier.markdownParserImplemented).toBe(true);
+    expect(passed.axes.verifier.successClaimedForMarkdownParser).toBe(true);
+    expect(passed.axes.verifier.docxPackageImplemented).toBe(false);
+    expect(passed.axes.verifier.successClaimedForDocxPackage).toBe(false);
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const persisted = await persistExecutionReport(filesystem, passed);
+    expect((await readExecutionReport(filesystem, RUN_ID)).markdownFidelityVerified).toBe(true);
+    expect(persisted.report.docxPackageVerified).toBe(false);
+
+    const failed = evaluateCompletion(baseInput({
+      markdownFidelityEvidence: [
+        {
+          objectId: "conv-1",
+          evidence: {
+            verifier: "T039",
+            independentOfProducer: true,
+            disposition: "fail",
+            failCount: 2,
+            warnCount: 0,
+            cleanFidelityAllowed: false,
+          },
+        },
+      ],
+    }));
+    expect(failed.cleanComplete).toBe(false);
+    expect(failed.markdownFidelityVerified).toBe(false);
+    expect(failed.axes.output.markdownFidelity).toBe("fail");
+    expect(failed.axes.output.claimsMarkdownFidelity).toBe(false);
+    expect(failed.axes.output.claimsDocxPackageVerification).toBe(false);
+    expect(failed.axes.verifier.successClaimedForMarkdownParser).toBe(false);
+    expect(failed.blockingReasons).toContain("markdown-fidelity-failed");
+  });
 });
 
 describe("T030 completion module boundary", () => {

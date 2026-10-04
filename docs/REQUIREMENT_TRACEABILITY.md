@@ -898,3 +898,33 @@ Not claimed by this task:
 
 Validation evidence: GitHub PR #73, implementation head `b372c9b381fb069ddba9726514d056ae21c5bdec`, merged main `a8a9fcdd38378927bf6d4201033832f6afa75751`. No failed CI runs were produced for this implementation head. PR-head CI run `37198227361`, verify job `111424391925`, passed strict typecheck, 54 test files, 335 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. `src/application/completion-evaluator.ts` is the only final completion authority. T021 still reports `finalCompletionClassified = false`. Source/content, asset, output, verifier, logger, problem, transaction, and index states stay separate. Filesystem health and catalog/manifest integrity are additional whole-run dimensions. Pending, retry, partial, missing-asset, and logger-failed cases cannot become clean complete. Unresolved persistent HTTP 500 problems stay visible and force an error-bearing partial result. Producer `verificationStatus` is ignored. Producer success is not verifier success. A T038 completeness pass cannot upgrade a partial, unknown, or non-`structured-complete` source. The durable report is `_logs/<run-id>/execution-report.json`. No schema migration and no new dependency. T039 and T040 are the next verifier tasks and were not started. T039 and T040 success is not claimed. T037 is not started and is not complete. T030 did not implement T039, T040, or T037.
 
+
+### T039
+
+Implementation paths:
+
+- `src/verify/markdown-fidelity-verifier.ts`
+- `src/application/completion-evaluator.ts`
+- `tests/unit/markdown-fidelity-verifier.test.ts`
+- `tests/unit/completion-evaluator.test.ts`
+- `docs/adr/0040-markdown-fidelity-verifier.md`
+
+Primary stable requirements:
+
+- REQ-OUT-012
+- REQ-VERIFY-010
+
+Dependencies:
+
+- T032 canonical Markdown, used by tests as a fixture producer and not imported by the verifier
+- T038 core verifier remains a separate reopen/hash verifier and does not become the Markdown parser
+
+Not claimed by this task:
+
+- REQ-VERIFY-011 and REQ-VERIFY-014 remain T040
+- REQ-OUT-026 and REQ-TEST-021 remain T037
+- REQ-VERIFY-012 and REQ-VERIFY-013 remain T041
+- T030 remains the only completion authority
+
+Validation evidence: GitHub PR #75, implementation head `ab681fa9fce3f448e9131ce454b20075eae7dc0a`. Local `npm run ci` passed strict typecheck, 55 test files, 342 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification. GitHub Actions run ids are recorded when the pull request check completes. The verifier parses with unified 11.0.5, remark-parse 11.0.0, and remark-gfm 4.0.1, all already pinned and MIT. No new dependency and no lockfile change. It does not import `src/render` and does not call `renderCanonicalMarkdown`. Parsed fences, tables, links, citations, math spans, assets, artifacts, and auxiliary content are compared with normalized evidence. A self-identical mutated string is not a pass. T030 records a supplied T039 result and does not parse Markdown. Absence of that evidence does not claim T039 success. T040 is not claimed. T037 was not started.
+

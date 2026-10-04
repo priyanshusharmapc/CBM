@@ -6,6 +6,13 @@ This project is not yet released.
 
 ## Unreleased
 
+### T039 independent Markdown fidelity verifier
+- Parse canonical Markdown with the already pinned unified, remark-parse, and remark-gfm packages.
+- Compare the parsed tree with normalized evidence for fences, tables, links, citations, math, assets, artifacts, and auxiliary content.
+- Do not import the Markdown producer. Do not add a dependency.
+- Let T030 record a supplied T039 result without parsing Markdown and without claiming T040.
+- Did not start T040 or T037.
+
 ### T030 multi-axis completion evaluator
 - Added one completion authority that keeps source/content, asset, output, verifier, logger, problem, transaction, and index states separate.
 - Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete.

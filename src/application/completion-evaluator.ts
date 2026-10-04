@@ -126,6 +126,7 @@ const FAILED_HEADLINE_REASONS = new Set<string>([
   "failed-asset",
   "failed-content",
   "failed-object",
+  "markdown-fidelity-failed",
 ]);
 
 export type CompletionHeadline =
@@ -186,6 +187,20 @@ export interface VerifierObservation {
   readonly producerVerificationStatus: string | null;
 }
 
+export interface MarkdownFidelityEvidence {
+  readonly verifier: "T039";
+  readonly independentOfProducer: true;
+  readonly disposition: "pass" | "warn" | "fail";
+  readonly failCount: number;
+  readonly warnCount: number;
+  readonly cleanFidelityAllowed: boolean;
+}
+
+export interface MarkdownFidelityObservation {
+  readonly objectId: string;
+  readonly evidence: MarkdownFidelityEvidence;
+}
+
 export interface TransactionObservation {
   readonly objectId: string;
   readonly state: TransactionCompletionState;
@@ -227,6 +242,7 @@ export interface CompletionEvaluationInput {
   readonly assets: readonly AssetObservation[];
   readonly outputs: readonly OutputObservation[];
   readonly verifiers: readonly VerifierObservation[];
+  readonly markdownFidelityEvidence?: readonly MarkdownFidelityObservation[];
   readonly transactions: readonly TransactionObservation[];
   readonly logger: LoggerObservation | null;
   readonly problems: readonly ProblemRecord[] | null;
@@ -260,9 +276,9 @@ export interface ExecutionReport {
   readonly evaluatorVersion: typeof COMPLETION_EVALUATOR_VERSION;
   readonly workflowCanDeclareFinalCompletion: false;
   readonly producerSuccessIsVerifierSuccess: false;
-  readonly markdownFidelityVerified: false;
+  readonly markdownFidelityVerified: boolean;
   readonly docxPackageVerified: false;
-  readonly markdownParserVerifierImplemented: false;
+  readonly markdownParserVerifierImplemented: boolean;
   readonly docxPackageVerifierImplemented: false;
   readonly runId: string;
   readonly mode: ArchiveWorkflowMode;
@@ -295,9 +311,14 @@ export interface ExecutionReport {
     };
     readonly output: {
       readonly presence: "present" | "missing" | "not-applicable";
-      readonly markdownFidelity: "not-implemented";
+      readonly markdownFidelity:
+        | "not-implemented"
+        | "pass"
+        | "warn"
+        | "fail"
+        | "incomplete";
       readonly docxPackageVerification: "not-implemented";
-      readonly claimsMarkdownFidelity: false;
+      readonly claimsMarkdownFidelity: boolean;
       readonly claimsDocxPackageVerification: false;
       readonly blocksCleanComplete: boolean;
     };
@@ -305,9 +326,9 @@ export interface ExecutionReport {
       readonly coreOwner: "T038";
       readonly markdownParserOwner: "T039";
       readonly docxPackageOwner: "T040";
-      readonly markdownParserImplemented: false;
+      readonly markdownParserImplemented: boolean;
       readonly docxPackageImplemented: false;
-      readonly successClaimedForMarkdownParser: false;
+      readonly successClaimedForMarkdownParser: boolean;
       readonly successClaimedForDocxPackage: false;
       readonly producerSuccessIgnored: true;
       readonly blocksCleanComplete: boolean;
@@ -588,6 +609,118 @@ async function readAll(
   return out;
 }
 
+
+interface MarkdownFidelityProjection {
+  readonly verified: boolean;
+  readonly implemented: boolean;
+  readonly state: "not-implemented" | "pass" | "warn" | "fail" | "incomplete";
+  readonly claimsSuccess: boolean;
+  readonly blocks: boolean;
+  readonly reason: "markdown-fidelity-failed" | "markdown-fidelity-warn" | null;
+}
+
+function projectMarkdownFidelity(
+  conversationIds: readonly string[],
+  evidence: readonly MarkdownFidelityObservation[] | undefined,
+): MarkdownFidelityProjection {
+  const absent: MarkdownFidelityProjection = {
+    verified: false,
+    implemented: false,
+    state: "not-implemented",
+    claimsSuccess: false,
+    blocks: false,
+    reason: null,
+  };
+  if (evidence === undefined || evidence.length === 0) {
+    return absent;
+  }
+  const byId = new Map<string, MarkdownFidelityEvidence>();
+  for (const item of evidence) {
+    assertObjectId(item.objectId, "markdown fidelity");
+    if (!conversationIds.includes(item.objectId)) {
+      fail("INVALID_INPUT", "markdown fidelity evidence is outside the selected scope");
+    }
+    if (byId.has(item.objectId)) {
+      fail("DUPLICATE_OBJECT", "duplicate markdown fidelity evidence");
+    }
+    if (
+      item.evidence.verifier !== "T039" ||
+      item.evidence.independentOfProducer !== true
+    ) {
+      fail("INVALID_INPUT", "markdown fidelity evidence must be an independent T039 result");
+    }
+    if (
+      !Number.isInteger(item.evidence.failCount) ||
+      item.evidence.failCount < 0 ||
+      !Number.isInteger(item.evidence.warnCount) ||
+      item.evidence.warnCount < 0
+    ) {
+      fail("INVALID_INPUT", "markdown fidelity counts must be non-negative integers");
+    }
+    byId.set(item.objectId, item.evidence);
+  }
+  let failed = false;
+  let warned = false;
+  let passed = 0;
+  for (const conversationId of conversationIds) {
+    const item = byId.get(conversationId);
+    if (item === undefined) {
+      continue;
+    }
+    const inconsistentPass = item.disposition === "pass" &&
+      (item.failCount > 0 || item.warnCount > 0 || item.cleanFidelityAllowed !== true);
+    if (item.disposition === "fail" || item.failCount > 0 || inconsistentPass) {
+      failed = true;
+    } else if (
+      item.disposition === "warn" ||
+      item.warnCount > 0 ||
+      item.cleanFidelityAllowed !== true
+    ) {
+      warned = true;
+    } else {
+      passed += 1;
+    }
+  }
+  if (failed) {
+    return {
+      verified: false,
+      implemented: true,
+      state: "fail",
+      claimsSuccess: false,
+      blocks: true,
+      reason: "markdown-fidelity-failed",
+    };
+  }
+  if (warned) {
+    return {
+      verified: false,
+      implemented: true,
+      state: "warn",
+      claimsSuccess: false,
+      blocks: true,
+      reason: "markdown-fidelity-warn",
+    };
+  }
+  if (passed === conversationIds.length) {
+    return {
+      verified: true,
+      implemented: true,
+      state: "pass",
+      claimsSuccess: true,
+      blocks: false,
+      reason: null,
+    };
+  }
+  return {
+    verified: false,
+    implemented: true,
+    state: "incomplete",
+    claimsSuccess: false,
+    blocks: false,
+    reason: null,
+  };
+}
+
 export function evaluateCompletion(
   input: CompletionEvaluationInput,
 ): ExecutionReport {
@@ -797,6 +930,10 @@ export function evaluateCompletion(
     fail("SCOPE_MISMATCH", "asset observations do not match selected attachments");
   }
 
+  const markdownFidelity = projectMarkdownFidelity(
+    conversationIds,
+    input.markdownFidelityEvidence,
+  );
   let outputBlocks = false;
   let outputPresence: "present" | "missing" | "not-applicable" = "not-applicable";
   const outputKeys = new Set<string>();
@@ -966,6 +1103,14 @@ export function evaluateCompletion(
       terminalClass,
       nonTerminal,
     }));
+  }
+
+  if (markdownFidelity.blocks) {
+    outputBlocks = true;
+    verifierBlocks = true;
+    if (markdownFidelity.reason !== null) {
+      pushReason(reasons, markdownFidelity.reason);
+    }
   }
   if (verifierById.size !== conversationIds.length) {
     fail("SCOPE_MISMATCH", "verifier observations do not match conversations");
@@ -1229,9 +1374,9 @@ export function evaluateCompletion(
     evaluatorVersion: COMPLETION_EVALUATOR_VERSION,
     workflowCanDeclareFinalCompletion: false,
     producerSuccessIsVerifierSuccess: false,
-    markdownFidelityVerified: false,
+    markdownFidelityVerified: markdownFidelity.verified,
     docxPackageVerified: false,
-    markdownParserVerifierImplemented: false,
+    markdownParserVerifierImplemented: markdownFidelity.implemented,
     docxPackageVerifierImplemented: false,
     runId,
     mode: input.mode,
@@ -1262,9 +1407,9 @@ export function evaluateCompletion(
       }),
       output: Object.freeze({
         presence: outputPresence,
-        markdownFidelity: "not-implemented" as const,
+        markdownFidelity: markdownFidelity.state,
         docxPackageVerification: "not-implemented" as const,
-        claimsMarkdownFidelity: false as const,
+        claimsMarkdownFidelity: markdownFidelity.claimsSuccess,
         claimsDocxPackageVerification: false as const,
         blocksCleanComplete: outputBlocks || outputPresence === "missing",
       }),
@@ -1272,9 +1417,9 @@ export function evaluateCompletion(
         coreOwner: "T038" as const,
         markdownParserOwner: "T039" as const,
         docxPackageOwner: "T040" as const,
-        markdownParserImplemented: false as const,
+        markdownParserImplemented: markdownFidelity.implemented,
         docxPackageImplemented: false as const,
-        successClaimedForMarkdownParser: false as const,
+        successClaimedForMarkdownParser: markdownFidelity.claimsSuccess,
         successClaimedForDocxPackage: false as const,
         producerSuccessIgnored: true as const,
         blocksCleanComplete: verifierBlocks,
@@ -1373,23 +1518,50 @@ function assertDurableReport(report: ExecutionReport): void {
     report.authority !== "T030" ||
     report.workflowCanDeclareFinalCompletion !== false ||
     report.producerSuccessIsVerifierSuccess !== false ||
-    report.markdownFidelityVerified !== false ||
-    report.docxPackageVerified !== false ||
-    report.markdownParserVerifierImplemented !== false ||
-    report.docxPackageVerifierImplemented !== false ||
-    report.axes.output.claimsMarkdownFidelity !== false ||
-    report.axes.output.claimsDocxPackageVerification !== false ||
-    report.axes.output.markdownFidelity !== "not-implemented" ||
-    report.axes.output.docxPackageVerification !== "not-implemented" ||
-    report.axes.verifier.successClaimedForMarkdownParser !== false ||
-    report.axes.verifier.successClaimedForDocxPackage !== false ||
-    report.axes.verifier.markdownParserImplemented !== false ||
-    report.axes.verifier.docxPackageImplemented !== false ||
+    !markdownEvidenceConsistent(report) ||
     report.axes.sourceContent.rendererCanUpgradeSource !== false ||
     report.relativePath !== executionReportPath(report.runId)
   ) {
     fail("CORRUPT_REPORT", "execution report violates the T030 completion contract");
   }
+}
+
+
+function markdownEvidenceConsistent(report: ExecutionReport): boolean {
+  const output = report.axes.output;
+  const verifier = report.axes.verifier;
+  if (
+    report.docxPackageVerified !== false ||
+    report.docxPackageVerifierImplemented !== false ||
+    output.claimsDocxPackageVerification !== false ||
+    output.docxPackageVerification !== "not-implemented" ||
+    verifier.docxPackageImplemented !== false ||
+    verifier.successClaimedForDocxPackage !== false
+  ) {
+    return false;
+  }
+  if (!report.markdownParserVerifierImplemented) {
+    return report.markdownFidelityVerified === false &&
+      output.markdownFidelity === "not-implemented" &&
+      output.claimsMarkdownFidelity === false &&
+      verifier.markdownParserImplemented === false &&
+      verifier.successClaimedForMarkdownParser === false;
+  }
+  if (verifier.markdownParserImplemented !== true) {
+    return false;
+  }
+  if (report.markdownFidelityVerified) {
+    return output.markdownFidelity === "pass" &&
+      output.claimsMarkdownFidelity === true &&
+      verifier.successClaimedForMarkdownParser === true;
+  }
+  return output.claimsMarkdownFidelity === false &&
+    verifier.successClaimedForMarkdownParser === false &&
+    (
+      output.markdownFidelity === "warn" ||
+      output.markdownFidelity === "fail" ||
+      output.markdownFidelity === "incomplete"
+    );
 }
 
 export async function persistExecutionReport(
