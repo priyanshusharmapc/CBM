@@ -1111,3 +1111,18 @@ Implementation paths:
 - `docs/DEPENDENCY_REVALIDATION.md`.
 
 Validation evidence: PR #108. Failed CI runs `37222178942`, `37222306032`, and `37222426817` are preserved. Corrected head `896126b7f03584fe514aacf004f25e7c8cc02fc4`; corrected CI `37222536862` passed 65 existing test files / 387 tests, 13 Suite A tests, 8 browser cases, T054 support revalidation, and scaffold/no-network. Support fingerprint `fde6899a550d6eb8d9dfedc211322e13c09551d88b4b1270c448fdf49352d86f`. Production merge `adfa1ce348b4de500a2a8128b44be45c563f61eb`. Stable requirements changed: 0.
+
+
+### T051 closure
+
+Primary requirement: REQ-TEST-017.
+
+Implementation paths:
+- `tests/fixtures/representative-corpus/manifest.json`;
+- `tests/fixtures/representative-corpus/chatgpt-mantis-short.json`;
+- `tests/fixtures/representative-corpus/third-party-iit-structured.json`;
+- `scripts/validate-representative-corpus.mjs` and declaration;
+- `tests/unit/representative-corpus.test.ts`;
+- `docs/REPRESENTATIVE_CORPUS.md`.
+
+Source corpus: read-only Google Drive `LLM Conversations` root ID `1KXuaYG3pJsRPPPuePW5b7xWdNzARMOJ8`; no source mutation was performed. PR #109 passed CI but was superseded after T054 advanced main. Reconciled PR #111 head `1ae49e7bc6d2623aa8c274a52a3110c258ac9a90`, CI `37222980086` passed 66 existing files / 390 tests, 13 Suite A, 8 browser cases and T054 FRESH evidence. Production merge `59407f5a05755eabcdf9b054050030b0619ab933`. Stable requirements changed: 0.

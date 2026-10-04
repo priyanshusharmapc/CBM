@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-04 T051 representative corpus
+
+- Added isolated sanitized representative fixtures from the read-only Google Drive LLM Conversations corpus with one-to-one provider provenance.
+- Added deterministic fixture SHA-256 validation and rejection of private paths, emails, secrets, session/thread IDs, network/executable material, undeclared fixtures, and role/count drift.
+- PR #109 passed CI but was superseded after main advanced. Reconciled PR #111 CI `37222980086` passed 66 files / 390 tests, 13 Suite A tests, 8 browser cases, and T054 FRESH evidence; merge `59407f5a05755eabcdf9b054050030b0619ab933`.
+- Accepted-complete state advances to 53/57. Stable requirements changed: 0.
+
+
 ## 2026-10-04 T054 dependency revalidation
 
 - Added deterministic qualification fingerprints over runtime constraints, exact lockfile dependency version/integrity identity, and critical build/runtime assets.

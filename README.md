@@ -4,7 +4,7 @@ Private, local-first ChatGPT backup and archive manager designed around determin
 
 > **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
 >
-> **Revalidated 2026-10-04: 52/57 tasks are accepted-complete. T054 dependency-change revalidation is merged and green; T048-T051 and T055 remain.** Live acquisition remains hard-disabled.
+> **Revalidated 2026-10-04: 53/57 tasks are accepted-complete. T051 representative corpus intake is merged and green; T048-T050 and T055 remain.** Live acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -218,7 +218,7 @@ Specify
 
 Current stage: **Implementation in progress**.
 
-Current audited state: 52/57 tasks accepted-complete. T047 Suite A and T054 dependency revalidation are complete and validated. T050 and T051 are the immediate remaining upstream qualification tasks; T048/T049/T055 remain downstream. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
+Current audited state: 53/57 tasks accepted-complete. T047 Suite A, T051 representative corpus, and T054 dependency revalidation are complete and validated. T050 is the remaining upstream visual-output qualification; T048/T049/T055 remain downstream. Live automated/programmatic ChatGPT acquisition remains separately compliance-gated.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 

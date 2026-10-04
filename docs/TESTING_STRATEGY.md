@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This document describes both the implemented regression baseline and the remaining qualification system. T047 corrected CI `37215901569` passed 64 existing test files / 382 tests, 13/13 Suite A deterministic model/property/fuzz/mutation/crash/scale tests, and 8/8 Chromium qualification cases. The deterministic scale report qualified the 10,000-conversation tier. T054 dependency revalidation is now implemented and green. Suite B, recursive visual output QA, representative corpus intake, cross-reader qualification, and final release convergence remain.
+This document describes both the implemented regression baseline and the remaining qualification system. T047 corrected CI `37215901569` passed 64 existing test files / 382 tests, 13/13 Suite A deterministic model/property/fuzz/mutation/crash/scale tests, and 8/8 Chromium qualification cases. The deterministic scale report qualified the 10,000-conversation tier. T054 dependency revalidation and T051 representative corpus intake are now implemented and green. Suite B, recursive visual output QA, cross-reader qualification, and final release convergence remain.
 
 ## Test principles
 
@@ -32,6 +32,8 @@ T053 adds governance tests for immutable research records, provenance/license co
 T047 makes the historical MASTER defect set permanent through a 17-entry machine-enforced registry, adds deterministic API and filesystem fault harnesses, seeded property/fuzz tests, mutation killers, crash/recovery matrices, five repeated deterministic cycles, direct-injection SPA/rebuild qualification, and 100/1k/5k/10k scale evidence.
 
 T054 fingerprints archive-critical dependency versions, lock integrity, runtime constraints, build/runtime assets and qualification inputs. Support claims require fresh T046/T047 after drift; release claims require fresh T046/T047/T048/T050. Corrected CI `37222536862` produced FRESH support evidence with fingerprint `fde6899a550d6eb8d9dfedc211322e13c09551d88b4b1270c448fdf49352d86f`.
+
+T051 adds isolated, sanitized representative fixtures from the read-only Google Drive LLM Conversations corpus. Provenance records source IDs/timestamps and the validator rejects private paths, emails, credentials/tokens, session/thread identifiers, network/executable material, undeclared files and role/count drift. PR #111 CI `37222980086` passed 66 files / 390 tests, 13 Suite A tests, 8 browser cases, and retained T054 FRESH status.
 
 ## Planned layers
 

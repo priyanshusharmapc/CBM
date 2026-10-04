@@ -12,7 +12,7 @@ Last reconciled: 2026-10-04
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **In progress. 52/57 tasks are accepted-complete. T054 dependency-change revalidation is merged and validated; T048-T051 and T055 remain.** |
+| Implement | **In progress. 53/57 tasks are accepted-complete. T051 representative corpus intake is merged and validated; T048-T050 and T055 remain.** |
 | Release | Not started |
 
 ## Stable requirement baseline
@@ -107,7 +107,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Complete T051 representative corpus intake and T050 recursive visual output QA. Then run T048 Suite B, T049 release/cross-reader qualification, and final T055 convergence. Live automated/programmatic acquisition remains disabled.
+Complete T050 recursive visual output QA. Then run T048 Suite B, T049 release/cross-reader qualification, and final T055 convergence. Live automated/programmatic acquisition remains disabled.
 
 ## T040 evidence
 
@@ -977,4 +977,16 @@ Post-checkpoint hardening PR #103 merged at `16b382738585e7a3b536bbe6bd2baeb8599
 - current support fingerprint: `fde6899a550d6eb8d9dfedc211322e13c09551d88b4b1270c448fdf49352d86f`;
 - production merge: `adfa1ce348b4de500a2a8128b44be45c563f61eb`;
 - critical dependency version/integrity/runtime/asset drift now marks prior evidence stale until the applicable qualification set reruns;
+- stable requirement changes: 0; live automated/programmatic acquisition remains disabled.
+
+## T051 evidence
+
+- task: T051 representative corpus fixture intake;
+- primary requirement: REQ-TEST-017;
+- original PR #109 CI `37222695838` passed but branch became stale after T054 and was closed without merge;
+- reconciled PR #111 head `1ae49e7bc6d2623aa8c274a52a3110c258ac9a90`, CI `37222980086` SUCCESS;
+- validation baseline: 66 existing test files / 390 tests, 13/13 Suite A, 8/8 Chromium cases, T054 FRESH support evidence, scaffold/no-network;
+- production merge: `59407f5a05755eabcdf9b054050030b0619ab933`;
+- source corpus: read-only Google Drive `LLM Conversations` root `1KXuaYG3pJsRPPPuePW5b7xWdNzARMOJ8`;
+- copied fixtures are isolated/sanitized derivatives with Drive IDs/timestamps recorded; sourceMutationPerformed=false;
 - stable requirement changes: 0; live automated/programmatic acquisition remains disabled.
