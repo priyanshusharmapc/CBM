@@ -44,11 +44,18 @@ const wasmBinary = decodeBase64Bytes(
   __CBM_SQLITE_WASM_BASE64__,
 );
 
+const initializeSqlite =
+  sqlite3InitModule as unknown as (
+    options: {
+      readonly wasmBinary: Uint8Array;
+    },
+  ) => Promise<unknown>;
+
 const session = createArchiveIndexWorkerSession(
   async () =>
-    (await sqlite3InitModule({
+    (await initializeSqlite({
       wasmBinary,
-    })) as unknown as SqliteRuntimePort,
+    })) as SqliteRuntimePort,
 );
 
 scope.onmessage = (event): void => {
