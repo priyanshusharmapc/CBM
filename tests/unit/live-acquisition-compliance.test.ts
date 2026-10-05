@@ -18,15 +18,15 @@ function permittedBasis(
   overrides: Partial<LiveAcquisitionComplianceBasis> = {},
 ): LiveAcquisitionComplianceBasis {
   return {
-    agreementReference: "agreement-ref-for-test-only",
+    agreementReference: "owner-directive-or-reviewed-basis",
     evidenceReference: "evidence-ref-for-test-only",
-    serviceSurface: "other-documented-surface",
-    permittedMechanism: "documented test mechanism",
+    serviceSurface: "chatgpt-web",
+    permittedMechanism: "signed-in user-initiated read-only backup",
     explicitlyPermitsAutomatedAcquisition: true,
-    reviewedBy: "compliance-reviewer",
-    reviewedAt: "2026-10-04T00:00:00.000Z",
-    qualificationAccountClass:
-      "non-personal-test-environment",
+    reviewedBy: "owner-or-reviewer",
+    reviewedAt: "2026-10-05T00:00:00.000Z",
+    qualificationAccountClass: "non-personal-test-environment",
+    ownerAuthorizedPersonalQualification: false,
     bypass: {
       authenticationBypass: false,
       captchaBypass: false,
@@ -38,116 +38,51 @@ function permittedBasis(
   };
 }
 
-describe("T026 live-acquisition compliance boundary", () => {
-  it("keeps every current live service surface implementation-blocked", () => {
+describe("T026 owner-corrected live-acquisition boundary", () => {
+  it("records restoration in progress instead of a permanent live-client ban", () => {
     expect(CURRENT_LIVE_ACQUISITION_RELEASE_GATE).toEqual({
-      schemaVersion: 1,
-      releaseStatus: "IMPLEMENTATION_BLOCKED",
+      schemaVersion: 2,
+      releaseStatus: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
       implementationEnabled: false,
       complianceBasis: null,
       permissionMintingAvailable: false,
-      personalChatGPTAccountQualificationAllowed: false,
-      officialExportManualSyntheticPathsRequireLiveAcquisition:
-        false,
-      futureEnablementRequiresExplicitPermittedBasis: true,
-      basisMustBindChosenServiceSurface: true,
-      basisMustBeAuditable: true,
+      personalChatGPTAccountQualificationAllowed: true,
+      ownerAuthorizationRequiredForPersonalQualification: true,
+      officialExportManualSyntheticPathsRequireLiveAcquisition: false,
+      userRunRequired: true,
       protectiveMeasureBypassAllowed: false,
     });
-
-    for (const surface of [
-      "chatgpt-web",
-      "openai-api",
-      "other-documented-surface",
-    ] as const) {
-      expect(
-        currentReleaseLiveAcquisitionDecision(surface),
-      ).toEqual({
-        status: "IMPLEMENTATION_BLOCKED",
-        requestedSurface: surface,
-        reasons: [
-          "IMPLEMENTATION_DISABLED",
-          "COMPLIANCE_BASIS_MISSING",
-        ],
-        permissionMintingAvailable: false,
-      });
-    }
+    expect(currentReleaseLiveAcquisitionDecision("chatgpt-web")).toEqual({
+      status: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+      requestedSurface: "chatgpt-web",
+      reasons: ["IMPLEMENTATION_NOT_YET_PRESENT"],
+      permissionMintingAvailable: false,
+    });
   });
 
-  it("requires both explicit implementation enablement and a surface-bound auditable basis even for a hypothetical future release", () => {
-    const basis = permittedBasis();
-
-    expect(
-      evaluateLiveAcquisitionGate({
-        implementationEnabled: false,
-        requestedSurface: "other-documented-surface",
-        basis,
-      }),
-    ).toMatchObject({
-      status: "IMPLEMENTATION_BLOCKED",
-      reasons: ["IMPLEMENTATION_DISABLED"],
-      permissionMintingAvailable: false,
-    });
-
-    expect(
-      evaluateLiveAcquisitionGate({
-        implementationEnabled: true,
-        requestedSurface: "chatgpt-web",
-        basis,
-      }),
-    ).toMatchObject({
-      status: "IMPLEMENTATION_BLOCKED",
-      reasons: ["SERVICE_SURFACE_MISMATCH"],
-      permissionMintingAvailable: false,
-    });
-
-    expect(
-      evaluateLiveAcquisitionGate({
-        implementationEnabled: true,
-        requestedSurface: "other-documented-surface",
-        basis,
-      }),
-    ).toEqual({
-      status: "ELIGIBLE_FOR_FUTURE_IMPLEMENTATION",
-      requestedSurface: "other-documented-surface",
+  it("allows an implemented client instead of requiring the feature to stay blocked", () => {
+    expect(evaluateLiveAcquisitionGate({
+      implementationEnabled: true,
+      requestedSurface: "chatgpt-web",
+      basis: permittedBasis(),
+    })).toEqual({
+      status: "LIVE_CLIENT_AVAILABLE",
+      requestedSurface: "chatgpt-web",
       reasons: [],
-      permissionMintingAvailable: false,
+      permissionMintingAvailable: true,
     });
   });
 
-  it("forbids personal ChatGPT accounts from development qualification", () => {
-    expect(() =>
-      assertQualificationAccountClass(
-        "personal-chatgpt-account",
-      ),
-    ).toThrowError(LiveAcquisitionComplianceError);
-
-    try {
-      assertQualificationAccountClass(
-        "personal-chatgpt-account",
-      );
-    } catch (error) {
-      expect(error).toMatchObject({
-        code: "PERSONAL_ACCOUNT_FORBIDDEN",
-      });
-    }
-
-    const invalid = permittedBasis({
-      qualificationAccountClass:
-        "personal-chatgpt-account" as never,
-    });
-    expect(
-      evaluateLiveAcquisitionGate({
-        implementationEnabled: true,
-        requestedSurface: "other-documented-surface",
-        basis: invalid,
-      }).reasons,
-    ).toContain(
-      "PERSONAL_ACCOUNT_QUALIFICATION_FORBIDDEN",
-    );
+  it("allows owner-authorized personal-session qualification and rejects silent personal qualification", () => {
+    expect(() => assertQualificationAccountClass("personal-chatgpt-account", true)).not.toThrow();
+    expect(() => assertQualificationAccountClass("personal-chatgpt-account", false)).toThrowError(LiveAcquisitionComplianceError);
+    expect(() => validateLiveAcquisitionComplianceBasis(permittedBasis({
+      qualificationAccountClass: "personal-chatgpt-account",
+      ownerAuthorizedPersonalQualification: true,
+    }))).not.toThrow();
   });
 
-  it("rejects any authentication, CAPTCHA, rate-limit, anti-abuse, or protective-measure bypass declaration", () => {
+  it("still rejects authentication, CAPTCHA, rate-limit, anti-abuse, or protective-measure bypass", () => {
     const fields = [
       "authenticationBypass",
       "captchaBypass",
@@ -155,7 +90,6 @@ describe("T026 live-acquisition compliance boundary", () => {
       "antiAbuseBypass",
       "protectiveMeasureBypass",
     ] as const;
-
     for (const field of fields) {
       const invalid = permittedBasis({
         bypass: {
@@ -163,66 +97,17 @@ describe("T026 live-acquisition compliance boundary", () => {
           [field]: true,
         } as never,
       });
-
-      expect(() =>
-        validateLiveAcquisitionComplianceBasis(invalid),
-      ).toThrowError(LiveAcquisitionComplianceError);
-
-      expect(
-        evaluateLiveAcquisitionGate({
-          implementationEnabled: true,
-          requestedSurface: "other-documented-surface",
-          basis: invalid,
-        }).reasons,
-      ).toContain(
-        "PROTECTIVE_MEASURE_BYPASS_FORBIDDEN",
-      );
+      expect(() => validateLiveAcquisitionComplianceBasis(invalid)).toThrowError(LiveAcquisitionComplianceError);
     }
   });
 
-  it("does not expose a live scheduler permission while keeping synthetic qualification usable", () => {
-    const synthetic =
-      createSyntheticRemoteRequestPermission(
-        "t026-synthetic-fixture",
-      );
-    expect(() =>
-      assertRemoteRequestPermission(synthetic),
-    ).not.toThrow();
-
-    expect(() =>
-      assertRemoteRequestPermission({
-        kind: "live-provider",
-        liveProviderAcquisition: true,
-        serviceSurface: "chatgpt-web",
-      }),
-    ).toThrowError();
-  });
-
-  it("validates a future basis only as evidence and never turns it into current permission authority", () => {
-    const basis = validateLiveAcquisitionComplianceBasis(
-      permittedBasis(),
-    );
-    expect(basis.serviceSurface).toBe(
-      "other-documented-surface",
-    );
-
-    const decision = evaluateLiveAcquisitionGate({
-      implementationEnabled: true,
-      requestedSurface: basis.serviceSurface,
-      basis,
-    });
-    expect(decision.status).toBe(
-      "ELIGIBLE_FOR_FUTURE_IMPLEMENTATION",
-    );
-    expect(decision.permissionMintingAvailable).toBe(false);
-
-    // The current scheduler permission surface remains synthetic-only.
-    expect(() =>
-      assertRemoteRequestPermission({
-        ...decision,
-        kind: "live-provider",
-        liveProviderAcquisition: true,
-      }),
-    ).toThrowError();
+  it("keeps default CI scheduler qualification synthetic-only until the live adapter PR lands", () => {
+    const synthetic = createSyntheticRemoteRequestPermission("t026-synthetic-fixture");
+    expect(() => assertRemoteRequestPermission(synthetic)).not.toThrow();
+    expect(() => assertRemoteRequestPermission({
+      kind: "live-provider",
+      liveProviderAcquisition: true,
+      serviceSurface: "chatgpt-web",
+    })).toThrowError();
   });
 });
