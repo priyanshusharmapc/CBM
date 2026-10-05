@@ -613,6 +613,135 @@ export function renderNoActiveOperationalState(
   ]);
 }
 
+export function renderWorkflowRunState(
+  controller: OperationalManagerController,
+  input: {
+    readonly runId: string;
+    readonly mode: string;
+    readonly phase:
+      | "starting"
+      | "running"
+      | "complete"
+      | "partial"
+      | "failed";
+    readonly detail: string;
+    readonly selected?: number;
+    readonly committed?: number;
+    readonly unchanged?: number;
+    readonly rejected?: number;
+    readonly unavailable?: number;
+    readonly failed?: number;
+  },
+): void {
+  const shadow = controller.host.shadowRoot;
+  if (shadow === null) {
+    throw new Error(
+      "T043 requires the T042 manager ShadowRoot",
+    );
+  }
+  const documentValue =
+    controller.host.ownerDocument;
+  const stateSection =
+    shadow.querySelector<HTMLElement>(
+      '[data-cbm-section="operational-state"]',
+    );
+  const logSection =
+    shadow.querySelector<HTMLElement>(
+      '[data-cbm-section="live-log"]',
+    );
+  if (
+    stateSection === null ||
+    logSection === null
+  ) {
+    throw new Error(
+      "T043 operational-state/live-log slots are missing",
+    );
+  }
+
+  stateSection.dataset.cbmRuntimeStatus =
+    input.phase;
+  logSection.dataset.cbmRuntimeStatus =
+    input.phase;
+
+  const heading =
+    documentValue.createElement("h2");
+  heading.textContent =
+    "Operational state";
+  const grid =
+    documentValue.createElement("dl");
+  grid.className = "state-grid";
+
+  const rows: readonly [
+    string,
+    string,
+    string,
+  ][] = [
+    [
+      "Run",
+      input.phase,
+      `${input.runId} · ${input.mode}`,
+    ],
+    [
+      "Canonical engine",
+      "attached",
+      input.detail,
+    ],
+    [
+      "T030 completion",
+      "not-classified",
+      "T021 execution is shown here. Final clean/partial/failed completion remains owned by T030 and is not inferred from this operational projection.",
+    ],
+    ...(input.selected === undefined
+      ? []
+      : [[
+          "Object summary",
+          input.failed === 0
+            ? "settled"
+            : "error-bearing",
+          `selected ${String(input.selected)} · committed ${String(input.committed ?? 0)} · unchanged ${String(input.unchanged ?? 0)} · rejected ${String(input.rejected ?? 0)} · unavailable ${String(input.unavailable ?? 0)} · failed ${String(input.failed ?? 0)}`,
+        ] as [string, string, string]]),
+  ];
+
+  for (const [label, state, detail] of rows) {
+    const item =
+      documentValue.createElement("div");
+    item.className = "state-item";
+    const term =
+      documentValue.createElement("dt");
+    term.textContent = label;
+    const value =
+      documentValue.createElement("dd");
+    const strong =
+      documentValue.createElement("strong");
+    strong.textContent = state;
+    const span =
+      documentValue.createElement("span");
+    span.textContent = detail;
+    value.append(strong, span);
+    item.append(term, value);
+    grid.append(item);
+  }
+  replaceChildren(
+    stateSection,
+    [heading, grid],
+  );
+
+  const logHeading =
+    documentValue.createElement("h2");
+  logHeading.textContent =
+    "Live forensic log";
+  const logMessage =
+    documentValue.createElement("p");
+  logMessage.className =
+    "projection-note";
+  logMessage.textContent =
+    "This production integration does not fabricate T028 events. Durable forensic-log projection appears only when a T028 stream is attached to the run.";
+  replaceChildren(
+    logSection,
+    [logHeading, logMessage],
+  );
+}
+
 export function renderOperationalProjection(
   controller: OperationalManagerController,
   projection: OperationalStateProjection,
