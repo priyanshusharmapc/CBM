@@ -1,8 +1,30 @@
-import type { ArchiveIndexValidation } from "./archive-index.js";
+import type {
+  ArchiveIndexState,
+  ArchiveIndexValidation,
+} from "./archive-index.js";
+import type {
+  CandidateDerivativeIndexBinding,
+} from "../application/downstream-regeneration.js";
+import type {
+  RecordAcceptedRevisionLedgerInput,
+  RecordInitialAcceptedRevisionInput,
+  RecordRejectedCandidateInput,
+  RecordUnchangedConversationCheckInput,
+} from "./revision-ledger.js";
+import type {
+  ProductionArchiveRunFinish,
+  ProductionArchiveRunStart,
+  ProductionConversationIndexState,
+} from "./production-operations.js";
 import type { ArchiveIndexProjectionBundle, ArchiveHierarchyRow } from "./projections.js";
 import type { ArchiveIndexRebuildSnapshot } from "./rebuild.js";
 
 export type ArchiveIndexWorkerRequest =
+  | {
+      readonly id: string;
+      readonly type: "inspect";
+      readonly databaseBytes: ArrayBuffer;
+    }
   | {
       readonly id: string;
       readonly type: "initialize";
@@ -33,6 +55,43 @@ export type ArchiveIndexWorkerRequest =
     }
   | {
       readonly id: string;
+      readonly type: "production-start-run";
+      readonly input: ProductionArchiveRunStart;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-finish-run";
+      readonly input: ProductionArchiveRunFinish;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-conversation-state";
+      readonly conversationId: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-initial-acceptance";
+      readonly input: RecordInitialAcceptedRevisionInput;
+      readonly derivatives: CandidateDerivativeIndexBinding;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-changed-acceptance";
+      readonly input: RecordAcceptedRevisionLedgerInput;
+      readonly derivatives: CandidateDerivativeIndexBinding;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-unchanged";
+      readonly input: RecordUnchangedConversationCheckInput;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-rejected";
+      readonly input: RecordRejectedCandidateInput;
+    }
+  | {
+      readonly id: string;
       readonly type: "close";
     };
 
@@ -43,6 +102,15 @@ export interface ArchiveIndexWorkerError {
 }
 
 export type ArchiveIndexWorkerSuccess =
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "inspect";
+      readonly result: {
+        readonly state: ArchiveIndexState | null;
+        readonly validation: ArchiveIndexValidation;
+      };
+    }
   | {
       readonly id: string;
       readonly ok: true;
@@ -79,6 +147,61 @@ export type ArchiveIndexWorkerSuccess =
       readonly type: "export";
       readonly result: {
         readonly databaseBytes: ArrayBuffer;
+      };
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-start-run";
+      readonly result: ArchiveIndexState;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-finish-run";
+      readonly result: ArchiveIndexState;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-conversation-state";
+      readonly result:
+        ProductionConversationIndexState | null;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-initial-acceptance";
+      readonly result: {
+        readonly revisionNumber: 1;
+        readonly transactionState: "COMMITTED";
+      };
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-changed-acceptance";
+      readonly result: {
+        readonly revisionNumber: number;
+        readonly transactionState: "COMMITTED";
+      };
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-unchanged";
+      readonly result: {
+        readonly acceptedRevisionNumber: number;
+        readonly syncCheckCount: number;
+      };
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-rejected";
+      readonly result: {
+        readonly acceptedRevisionNumber: number;
+        readonly rejectedCandidateCount: number;
       };
     }
   | {
