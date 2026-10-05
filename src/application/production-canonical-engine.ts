@@ -342,6 +342,401 @@ async function planCandidateLocation(
   });
 }
 
+function sourceBasename(
+  path: string,
+): string {
+  const normalized =
+    path.replace(/\\/g, "/");
+  const slash =
+    normalized.lastIndexOf("/");
+  const leaf =
+    slash < 0
+      ? normalized
+      : normalized.slice(
+          slash + 1,
+        );
+  return leaf.trim().length > 0
+    ? leaf
+    : "attachment";
+}
+
+function versionedAttachmentFilename(
+  originalFilename: string,
+  versionNumber: number,
+): string {
+  const dot =
+    originalFilename.lastIndexOf(".");
+  if (
+    dot <= 0 ||
+    dot ===
+      originalFilename.length - 1
+  ) {
+    return (
+      originalFilename +
+      " (Version " +
+      String(versionNumber) +
+      ")"
+    );
+  }
+  return (
+    originalFilename.slice(0, dot) +
+    " (Version " +
+    String(versionNumber) +
+    ")" +
+    originalFilename.slice(dot)
+  );
+}
+
+function attachmentReadLimit(
+  source: ProductionCanonicalSource,
+  sourceEntryPath: string,
+): number {
+  const descriptor =
+    source.result.assetCatalog.find(
+      (entry) =>
+        entry.path ===
+        sourceEntryPath,
+    );
+  const declared =
+    descriptor?.uncompressedSize ??
+    null;
+  if (
+    declared !== null &&
+    declared >
+      MAX_PRODUCTION_ATTACHMENT_BYTES
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ASSET_TOO_LARGE",
+      "attachment exceeds the production byte guard: " +
+        sourceEntryPath,
+    );
+  }
+  return declared ??
+    MAX_PRODUCTION_ATTACHMENT_BYTES;
+}
+
+async function allocateAttachmentPath(
+  runtime: ProductionArchiveRuntime,
+  conversationRoot: string,
+  originalFilename: string,
+  reservedPaths: Set<string>,
+): Promise<string> {
+  for (
+    let version = 0;
+    version <= 1000;
+    version += 1
+  ) {
+    const planned =
+      planConversationAttachmentPath({
+        conversationRoot,
+        originalFilename:
+          version === 0
+            ? originalFilename
+            : versionedAttachmentFilename(
+                originalFilename,
+                version,
+              ),
+        budget:
+          runtime.pathBudget,
+      });
+    if (
+      !reservedPaths.has(
+        planned.relativePath,
+      ) &&
+      !(await runtime.filesystem.fileExists(
+        planned.relativePath,
+      ))
+    ) {
+      reservedPaths.add(
+        planned.relativePath,
+      );
+      return planned.relativePath;
+    }
+    reservedPaths.add(
+      planned.relativePath,
+    );
+  }
+  throw new ProductionCanonicalEngineError(
+    "TRUE_COLLISION",
+    "no non-overwriting attachment path was available inside the production path budget",
+  );
+}
+
+async function verifyExistingAttachment(
+  runtime: ProductionArchiveRuntime,
+  input: {
+    readonly relpath: string;
+    readonly sha256: string;
+    readonly byteSize: number;
+  },
+): Promise<void> {
+  if (
+    !(await runtime.filesystem.fileExists(
+      input.relpath,
+    ))
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "accepted attachment bytes are missing: " +
+        input.relpath,
+    );
+  }
+  const bytes =
+    await runtime.filesystem.readAllBytes(
+      input.relpath,
+      {
+        maxBytes:
+          input.byteSize,
+      },
+    );
+  if (
+    bytes.byteLength !==
+      input.byteSize ||
+    sha256Bytes(bytes) !==
+      input.sha256
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ASSET_HASH_DRIFT",
+      "accepted attachment bytes no longer match the canonical index: " +
+        input.relpath,
+    );
+  }
+}
+
+async function prepareCandidateAttachments(
+  input: {
+    readonly runtime:
+      ProductionArchiveRuntime;
+    readonly source:
+      ProductionCanonicalSource;
+    readonly candidate:
+      CanonicalIngestionCandidate;
+    readonly conversationRoot: string;
+    readonly revisionNumber: number;
+    readonly firstSeenAt: string;
+  },
+): Promise<PreparedProductionAttachments> {
+  if (
+    input.candidate
+      .assetReferences.length === 0
+  ) {
+    return Object.freeze({
+      bindings: Object.freeze([]),
+      artifacts: Object.freeze([]),
+    });
+  }
+
+  const bindings:
+    AcceptedAttachmentIndexBinding[] =
+    [];
+  const artifactByPath =
+    new Map<
+      string,
+      PreparedProductionAttachmentArtifact
+    >();
+  const relpathByAssetId =
+    new Map<string, string>();
+  const reservedPaths =
+    new Set<string>();
+
+  for (
+    let occurrenceOrdinal = 0;
+    occurrenceOrdinal <
+      input.candidate
+        .assetReferences.length;
+    occurrenceOrdinal += 1
+  ) {
+    const reference =
+      input.candidate
+        .assetReferences[
+        occurrenceOrdinal
+      ]!;
+    if (
+      reference.sourceEntryPath ===
+      null
+    ) {
+      throw new ProductionCanonicalEngineError(
+        "ASSET_SOURCE_UNRESOLVED",
+        "official/manual source did not resolve attachment bytes for " +
+          reference.sourcePointer,
+      );
+    }
+
+    const maxBytes =
+      attachmentReadLimit(
+        input.source,
+        reference.sourceEntryPath,
+      );
+    const bytes =
+      await input.source.readEntryBytes(
+        reference.sourceEntryPath,
+        maxBytes,
+      );
+    const sha256 =
+      sha256Bytes(bytes);
+    const originalFilename =
+      reference.displayName ??
+      sourceBasename(
+        reference.sourceEntryPath,
+      );
+    const mimeType =
+      reference.mimeType ??
+      "application/octet-stream";
+
+    const provisional =
+      planConversationAttachmentPath({
+        conversationRoot:
+          input.conversationRoot,
+        originalFilename,
+        budget:
+          input.runtime.pathBudget,
+      }).relativePath;
+
+    let binding =
+      await createAcceptedAttachmentIndexBinding(
+        {
+          conversationId:
+            input.candidate
+              .identity.id,
+          revisionNumber:
+            input.revisionNumber,
+          providerId:
+            reference.providerId,
+          originalFilename,
+          mimeType,
+          byteSize:
+            bytes.byteLength,
+          sha256,
+          relpath:
+            provisional,
+          firstSeenAt:
+            input.firstSeenAt,
+          role: "attachment",
+          sourceMessageId: null,
+          sourceEventPath:
+            reference.sourcePointer,
+          occurrenceOrdinal,
+        },
+      );
+
+    const alreadyPlanned =
+      relpathByAssetId.get(
+        binding.logicalIdentity.assetId,
+      );
+    let acceptedRelpath:
+      string;
+    let requiresArtifact =
+      false;
+
+    if (
+      alreadyPlanned !== undefined
+    ) {
+      acceptedRelpath =
+        alreadyPlanned;
+    } else {
+      const existing =
+        await input.runtime.worker.client
+          .productionAttachmentState(
+            binding.logicalIdentity.assetId,
+          );
+      if (existing !== null) {
+        if (
+          existing.sha256 !==
+            sha256 ||
+          existing.byteSize !==
+            bytes.byteLength
+        ) {
+          throw new ProductionCanonicalEngineError(
+            "ASSET_HASH_DRIFT",
+            "stable attachment identity produced different bytes: " +
+              binding.logicalIdentity.assetId,
+          );
+        }
+        await verifyExistingAttachment(
+          input.runtime,
+          {
+            relpath:
+              existing.relpath,
+            sha256:
+              existing.sha256,
+            byteSize:
+              existing.byteSize,
+          },
+        );
+        acceptedRelpath =
+          existing.relpath;
+      } else {
+        acceptedRelpath =
+          await allocateAttachmentPath(
+            input.runtime,
+            input.conversationRoot,
+            originalFilename,
+            reservedPaths,
+          );
+        requiresArtifact = true;
+      }
+      relpathByAssetId.set(
+        binding.logicalIdentity.assetId,
+        acceptedRelpath,
+      );
+    }
+
+    if (
+      acceptedRelpath !==
+      binding.relpath
+    ) {
+      binding =
+        await createAcceptedAttachmentIndexBinding(
+          {
+            conversationId:
+              input.candidate
+                .identity.id,
+            revisionNumber:
+              input.revisionNumber,
+            providerId:
+              reference.providerId,
+            originalFilename,
+            mimeType,
+            byteSize:
+              bytes.byteLength,
+            sha256,
+            relpath:
+              acceptedRelpath,
+            firstSeenAt:
+              input.firstSeenAt,
+            role: "attachment",
+            sourceMessageId: null,
+            sourceEventPath:
+              reference.sourcePointer,
+            occurrenceOrdinal,
+          },
+        );
+    }
+
+    bindings.push(binding);
+    if (requiresArtifact) {
+      artifactByPath.set(
+        acceptedRelpath,
+        Object.freeze({
+          targetPath:
+            acceptedRelpath,
+          bytes,
+          sha256,
+        }),
+      );
+    }
+  }
+
+  return Object.freeze({
+    bindings:
+      Object.freeze(bindings),
+    artifacts:
+      Object.freeze(
+        [...artifactByPath.values()],
+      ),
+  });
+}
+
 function singleCandidateSource(
   result: OfficialExportIngestionResult,
   candidate: CanonicalIngestionCandidate,
