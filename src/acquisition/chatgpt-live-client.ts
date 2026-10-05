@@ -1056,6 +1056,8 @@ export class ChatGptLiveClient {
           "chatgpt-live-web",
         producerId:
           CHATGPT_LIVE_CLIENT_VERSION,
+        unresolvedAssetSource:
+          "provider-id",
       },
     );
   }
