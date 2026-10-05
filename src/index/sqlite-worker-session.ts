@@ -327,6 +327,33 @@ export function createArchiveIndexWorkerSession(
                 request.conversationId,
               ),
           });
+        case "production-problems":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionProblems(
+                requireDatabase(),
+                {
+                  runId:
+                    request.runId,
+                  conversationIds:
+                    request.conversationIds,
+                },
+              ),
+          });
+        case "production-semantic-statuses":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionSemanticStatuses(
+                requireDatabase(),
+                request.conversationIds,
+              ),
+          });
         case "production-initial-acceptance": {
           const accepted =
             applyInitialProductionAcceptance(
