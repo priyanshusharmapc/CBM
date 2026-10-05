@@ -154,6 +154,8 @@ interface PreparedProductionAttachments {
     readonly AcceptedAttachmentIndexBinding[];
   readonly artifacts:
     readonly PreparedProductionAttachmentArtifact[];
+  readonly newAssetIds:
+    readonly string[];
 }
 
 function rawRecord(
@@ -523,6 +525,7 @@ async function prepareCandidateAttachments(
     return Object.freeze({
       bindings: Object.freeze([]),
       artifacts: Object.freeze([]),
+      newAssetIds: Object.freeze([]),
     });
   }
 
@@ -537,6 +540,8 @@ async function prepareCandidateAttachments(
   const relpathByAssetId =
     new Map<string, string>();
   const reservedPaths =
+    new Set<string>();
+  const newAssetIds =
     new Set<string>();
 
   for (
@@ -674,6 +679,9 @@ async function prepareCandidateAttachments(
             reservedPaths,
           );
         requiresArtifact = true;
+        newAssetIds.add(
+          binding.logicalIdentity.assetId,
+        );
       }
       relpathByAssetId.set(
         binding.logicalIdentity.assetId,
@@ -733,6 +741,13 @@ async function prepareCandidateAttachments(
     artifacts:
       Object.freeze(
         [...artifactByPath.values()],
+      ),
+    newAssetIds:
+      Object.freeze(
+        [...newAssetIds].sort(
+          (left, right) =>
+            left.localeCompare(right),
+        ),
       ),
   });
 }
