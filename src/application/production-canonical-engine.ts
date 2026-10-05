@@ -24,7 +24,13 @@ import {
   type ConversationTransactionPreparation,
 } from "../archive/conversation-transaction.js";
 import {
+  COLLISION_DECISION_WINDOW_MS,
   classifyCollisionRequest,
+  openCollisionDecisionWindow,
+  resolveCollisionAfterTimeout,
+  resolveCollisionManually,
+  type CollisionDecisionWindow,
+  type CollisionResolutionRecord,
 } from "../archive/collision-resolver.js";
 import {
   createAcceptedAttachmentIndexBinding,
@@ -103,12 +109,34 @@ export interface ProductionCanonicalSource {
   ): Promise<Uint8Array>;
 }
 
+export interface ProductionCollisionDecisionRequest {
+  readonly objectKind:
+    | "project"
+    | "conversation";
+  readonly displayName: string;
+  readonly window:
+    CollisionDecisionWindow;
+}
+
+export interface ProductionCollisionDecisionPort {
+  decide(
+    request:
+      ProductionCollisionDecisionRequest,
+  ): Promise<number | null>;
+}
+
 export interface ProductionCanonicalEngineOptions {
   readonly runtime:
     ProductionArchiveRuntime;
   readonly source:
     ProductionCanonicalSource | null;
   readonly now: () => string;
+  readonly nowMs?: () => number;
+  readonly sleep?: (
+    milliseconds: number,
+  ) => Promise<void>;
+  readonly collisionDecision?:
+    ProductionCollisionDecisionPort;
 }
 
 export class ProductionCanonicalEngineError
@@ -245,9 +273,219 @@ function occupiedCanonicalOwners(
   return Object.freeze(owners);
 }
 
+function defaultSleep(
+  milliseconds: number,
+): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(
+      resolve,
+      Math.max(0, milliseconds),
+    );
+  });
+}
+
+async function resolveProductionCollision(
+  input: {
+    readonly runtime:
+      ProductionArchiveRuntime;
+    readonly runId: string;
+    readonly requestedPath: string;
+    readonly incomingIdentity:
+      CanonicalIdentity;
+    readonly objectKind:
+      | "project"
+      | "conversation";
+    readonly displayName: string;
+    readonly now: () => string;
+    readonly nowMs: () => number;
+    readonly sleep:
+      (milliseconds: number) =>
+        Promise<void>;
+    readonly decisionPort:
+      ProductionCollisionDecisionPort | undefined;
+  },
+): Promise<{
+  readonly path: string;
+  readonly resolution:
+    CollisionResolutionRecord | null;
+}> {
+  const hierarchy =
+    await input.runtime.worker.client
+      .hierarchy();
+  const owners =
+    occupiedCanonicalOwners(
+      hierarchy,
+    );
+  const classification =
+    classifyCollisionRequest({
+      requestedPath:
+        input.requestedPath,
+      incomingIdentity:
+        input.incomingIdentity,
+      occupiedCanonicalPaths:
+        owners,
+    });
+  if (
+    classification.disposition !==
+    "true-collision"
+  ) {
+    return Object.freeze({
+      path:
+        input.requestedPath,
+      resolution: null,
+    });
+  }
+
+  const openedAtMs =
+    input.nowMs();
+  const window =
+    openCollisionDecisionWindow({
+      requestedPath:
+        input.requestedPath,
+      incomingIdentity:
+        input.incomingIdentity,
+      occupiedCanonicalPaths:
+        owners,
+      occupiedPaths:
+        owners.map(
+          (owner) =>
+            owner.relativePath,
+        ),
+      budget:
+        input.runtime.pathBudget,
+      openedAtMs,
+    });
+
+  let versionNumber:
+    number | null = null;
+  if (
+    input.decisionPort ===
+    undefined
+  ) {
+    await input.sleep(
+      COLLISION_DECISION_WINDOW_MS,
+    );
+  } else {
+    versionNumber =
+      await input.decisionPort
+        .decide({
+          objectKind:
+            input.objectKind,
+          displayName:
+            input.displayName,
+          window,
+        });
+  }
+
+  let decidedAtMs =
+    input.nowMs();
+  if (
+    versionNumber === null &&
+    decidedAtMs <
+      window.expiresAtMs
+  ) {
+    await input.sleep(
+      window.expiresAtMs -
+        decidedAtMs,
+    );
+    decidedAtMs =
+      Math.max(
+        input.nowMs(),
+        window.expiresAtMs,
+      );
+  }
+
+  const freshHierarchy =
+    await input.runtime.worker.client
+      .hierarchy();
+  const freshOwners =
+    occupiedCanonicalOwners(
+      freshHierarchy,
+    );
+  const freshPaths =
+    freshOwners.map(
+      (owner) =>
+        owner.relativePath,
+    );
+
+  const resolution =
+    versionNumber !== null &&
+    decidedAtMs <
+      window.expiresAtMs
+      ? resolveCollisionManually({
+          window,
+          versionNumber,
+          nowMs:
+            decidedAtMs,
+          occupiedPaths:
+            freshPaths,
+          budget:
+            input.runtime.pathBudget,
+        })
+      : resolveCollisionAfterTimeout({
+          window,
+          nowMs:
+            Math.max(
+              decidedAtMs,
+              window.expiresAtMs,
+            ),
+          occupiedPaths:
+            freshPaths,
+          budget:
+            input.runtime.pathBudget,
+        });
+
+  const collisionId =
+    identifier(
+      "collision",
+      [
+        input.runId,
+        input.incomingIdentity.kind,
+        input.incomingIdentity.id,
+        resolution.requestedPath,
+        resolution.resultingPath,
+        String(
+          resolution.decidedAtMs,
+        ),
+      ],
+    );
+  await input.runtime
+    .persistIndexMutation(
+      collisionId,
+      () =>
+        input.runtime.worker.client
+          .recordProductionCollision({
+            collisionId,
+            runId:
+              input.runId,
+            record:
+              resolution,
+            createdAt:
+              input.now(),
+          }),
+    );
+
+  return Object.freeze({
+    path:
+      resolution.resultingPath,
+    resolution,
+  });
+}
+
 async function planCandidateLocation(
   runtime: ProductionArchiveRuntime,
-  candidate: CanonicalIngestionCandidate,
+  candidate:
+    CanonicalIngestionCandidate,
+  input: {
+    readonly runId: string;
+    readonly now: () => string;
+    readonly nowMs: () => number;
+    readonly sleep:
+      (milliseconds: number) =>
+        Promise<void>;
+    readonly decisionPort:
+      ProductionCollisionDecisionPort | undefined;
+  },
 ): Promise<CandidateLocation> {
   const project =
     candidateProject(candidate);
@@ -257,7 +495,8 @@ async function planCandidateLocation(
           budget: runtime.pathBudget,
           generalConversations: [
             {
-              identity: candidate.identity,
+              identity:
+                candidate.identity,
               originalTitle:
                 candidate.displayTitle,
             },
@@ -289,33 +528,11 @@ async function planCandidateLocation(
   const conversation =
     project.projectId === null
       ? plan.generalConversations[0]
-      : plan.projects[0]?.conversations[0];
+      : plan.projects[0]
+          ?.conversations[0];
   if (conversation === undefined) {
     throw new Error(
       "path planner did not produce a conversation root",
-    );
-  }
-
-  const hierarchy =
-    await runtime.worker.client.hierarchy();
-  const owners =
-    occupiedCanonicalOwners(hierarchy);
-  const classification =
-    classifyCollisionRequest({
-      requestedPath:
-        conversation.root,
-      incomingIdentity:
-        candidate.identity,
-      occupiedCanonicalPaths:
-        owners,
-    });
-  if (
-    classification.disposition ===
-    "true-collision"
-  ) {
-    throw new ProductionCanonicalEngineError(
-      "TRUE_COLLISION",
-      "canonical conversation path is occupied by another identity; the T005 decision window must resolve it before mutation",
     );
   }
 
@@ -324,11 +541,87 @@ async function planCandidateLocation(
       ? undefined
       : plan.projects[0];
 
+  let projectRoot =
+    plannedProject?.root ??
+    null;
+  if (
+    project.projectId !== null &&
+    projectRoot !== null
+  ) {
+    projectRoot =
+      (
+        await resolveProductionCollision({
+          runtime,
+          runId:
+            input.runId,
+          requestedPath:
+            projectRoot,
+          incomingIdentity:
+            projectIdentity(
+              project.projectId,
+            ),
+          objectKind:
+            "project",
+          displayName:
+            project.projectName ??
+            project.projectId,
+          now:
+            input.now,
+          nowMs:
+            input.nowMs,
+          sleep:
+            input.sleep,
+          decisionPort:
+            input.decisionPort,
+        })
+      ).path;
+  }
+
+  let conversationRoot =
+    conversation.root;
+  if (
+    plannedProject !==
+      undefined &&
+    projectRoot !== null &&
+    projectRoot !==
+      plannedProject.root
+  ) {
+    conversationRoot =
+      projectRoot +
+      conversation.root.slice(
+        plannedProject.root.length,
+      );
+  }
+
+  conversationRoot =
+    (
+      await resolveProductionCollision({
+        runtime,
+        runId:
+          input.runId,
+        requestedPath:
+          conversationRoot,
+        incomingIdentity:
+          candidate.identity,
+        objectKind:
+          "conversation",
+        displayName:
+          candidate.displayTitle,
+        now:
+          input.now,
+        nowMs:
+          input.nowMs,
+        sleep:
+          input.sleep,
+        decisionPort:
+          input.decisionPort,
+      })
+    ).path;
+
   return Object.freeze({
-    conversationRoot:
-      conversation.root,
+    conversationRoot,
     conversationRelpath:
-      conversation.root + "/",
+      conversationRoot + "/",
     sourceScope:
       project.projectId === null
         ? "general"
@@ -338,9 +631,9 @@ async function planCandidateLocation(
     projectDisplayName:
       project.projectName,
     projectCanonicalRelpath:
-      plannedProject === undefined
+      projectRoot === null
         ? null
-        : plannedProject.root + "/",
+        : projectRoot + "/",
   });
 }
 
