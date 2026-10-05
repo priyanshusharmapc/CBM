@@ -126,7 +126,7 @@ function describeInitialWorkflowAvailability(
     );
   }
   workflowStatus(manager).textContent =
-    "Canonical local/manual workflow engine attached. Full Export, Incremental Sync, and Current Thread consume a prepared official-export/manual source because live provider acquisition remains blocked. Recovery operates on the selected local archive.";
+    "Canonical local/manual workflow engine attached. Full Export, Incremental Sync, and Current Thread consume a prepared official-export/manual source because live client restoration is in progress; prepared import remains the temporary fallback. Recovery operates on the selected local archive.";
 }
 
 function setWorkflowBusy(
@@ -365,7 +365,7 @@ export function installProductionEntrypoint(
       manager.host.dataset.cbmPreparedSource =
         "true";
       workflowStatus(manager).textContent =
-        `Prepared ${String(source.result.candidates.length)} canonical conversation candidate(s) from ${source.result.sourceRef}. Select objects if desired, then run a workflow. Live provider acquisition remains blocked.`;
+        `Prepared ${String(source.result.candidates.length)} canonical conversation candidate(s) from ${source.result.sourceRef}. Select objects if desired, then run a workflow. Live client restoration is in progress; prepared import remains the temporary fallback.`;
     },
   });
 
@@ -405,7 +405,7 @@ export function installProductionEntrypoint(
         preparedSource === null
       ) {
         throw new Error(
-          "Prepare an official-export ZIP/JSON or pasted conversations JSON before running this workflow. Live provider acquisition remains blocked.",
+          "Prepare an official-export ZIP/JSON or pasted conversations JSON before running this workflow. Live client restoration is in progress; prepared import remains the temporary fallback.",
         );
       }
 
