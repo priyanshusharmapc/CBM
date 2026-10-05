@@ -820,6 +820,8 @@ export function mountSelectionImportUi(input: {
     );
   }
   const selectedSection = section;
+  selectedSection.dataset.cbmSelectionStatus =
+    "mounted";
   const documentValue =
     input.manager.host.ownerDocument;
   let state =
@@ -1420,6 +1422,7 @@ export function mountSelectionImportUi(input: {
       destroy(): void {
         destroyed = true;
         importRequestSequence += 1;
+        delete selectedSection.dataset.cbmSelectionStatus;
         selectedSection.replaceChildren();
       },
     });
