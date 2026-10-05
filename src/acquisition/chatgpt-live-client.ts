@@ -1,0 +1,1293 @@
+import {
+  assertCentralSchedulerAdmission,
+  type CentralRequestScheduler,
+  type LiveChatGptRemoteRequestPermission,
+  type RemoteRequestExecutionContext,
+  type RemoteRequestKind,
+} from "../scheduler/request-scheduler.js";
+import {
+  normalizeProviderConversationRecord,
+} from "../ingest/official-export.js";
+import type {
+  CanonicalIngestionCandidate,
+} from "../ingest/canonical-candidate.js";
+
+export const CHATGPT_LIVE_CLIENT_VERSION =
+  "chatgpt-live-client-1" as const;
+
+const DEFAULT_PAGE_SIZE = 50;
+const DEFAULT_MAX_PAGES = 10_000;
+const DEFAULT_MAX_JSON_BYTES = 256 * 1024 * 1024;
+
+type JsonRecord = Record<string, unknown>;
+
+export interface ChatGptLiveSession {
+  readonly authenticated: true;
+  readonly accountId: string | null;
+}
+
+export interface ChatGptLiveConversationSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly updateTime: number | null;
+  readonly createTime: number | null;
+  readonly isArchived: boolean;
+  readonly isStarred: boolean;
+  readonly projectId: string | null;
+  readonly raw: JsonRecord;
+}
+
+export interface ChatGptLiveProjectSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly raw: JsonRecord;
+}
+
+export interface ChatGptLiveInventory {
+  readonly general:
+    readonly ChatGptLiveConversationSummary[];
+  readonly archived:
+    readonly ChatGptLiveConversationSummary[];
+  readonly starred:
+    readonly ChatGptLiveConversationSummary[];
+  readonly projects:
+    readonly ChatGptLiveProjectSummary[];
+  readonly projectConversations:
+    ReadonlyMap<string, readonly ChatGptLiveConversationSummary[]>;
+}
+
+export interface ChatGptLiveClientOptions {
+  readonly scheduler: CentralRequestScheduler;
+  readonly permission: LiveChatGptRemoteRequestPermission;
+  readonly fetchImpl?: typeof fetch;
+  readonly maxPages?: number;
+  readonly pageSize?: number;
+  readonly maxJsonBytes?: number;
+}
+
+export class ChatGptLiveClientError extends Error {
+  readonly code:
+    | "AUTH_REQUIRED"
+    | "HTTP_ERROR"
+    | "INVALID_JSON"
+    | "INVALID_RESPONSE"
+    | "PAGINATION_LIMIT"
+    | "PAGINATION_CYCLE"
+    | "IDENTITY_MISMATCH";
+  readonly status: number;
+  readonly retryAfter: string | null;
+  readonly path: string;
+
+  constructor(
+    code: ChatGptLiveClientError["code"],
+    message: string,
+    input: {
+      readonly status?: number;
+      readonly retryAfter?: string | null;
+      readonly path: string;
+      readonly cause?: unknown;
+    },
+  ) {
+    super(message, input.cause === undefined
+      ? undefined
+      : { cause: input.cause });
+    this.name = "ChatGptLiveClientError";
+    this.code = code;
+    this.status = input.status ?? 0;
+    this.retryAfter = input.retryAfter ?? null;
+    this.path = input.path;
+  }
+}
+
+function isRecord(
+  value: unknown,
+): value is JsonRecord {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+function optionalString(
+  value: unknown,
+): string | null {
+  return typeof value === "string" &&
+    value.trim().length > 0
+    ? value
+    : null;
+}
+
+function optionalNumber(
+  value: unknown,
+): number | null {
+  return typeof value === "number" &&
+    Number.isFinite(value)
+    ? value
+    : null;
+}
+
+function optionalBoolean(
+  value: unknown,
+): boolean {
+  return value === true;
+}
+
+function requireId(
+  value: unknown,
+  label: string,
+  path: string,
+): string {
+  const id = optionalString(value);
+  if (id === null) {
+    throw new ChatGptLiveClientError(
+      "INVALID_RESPONSE",
+      label + " is missing",
+      { path },
+    );
+  }
+  return id;
+}
+
+function conversationSummary(
+  value: unknown,
+  projectId: string | null,
+  path: string,
+): ChatGptLiveConversationSummary {
+  if (!isRecord(value)) {
+    throw new ChatGptLiveClientError(
+      "INVALID_RESPONSE",
+      "conversation list item is not an object",
+      { path },
+    );
+  }
+  const id = requireId(
+    value.id ?? value.conversation_id,
+    "conversation id",
+    path,
+  );
+  return Object.freeze({
+    id,
+    title:
+      optionalString(value.title) ??
+      "Untitled Conversation",
+    updateTime:
+      optionalNumber(value.update_time),
+    createTime:
+      optionalNumber(value.create_time),
+    isArchived:
+      optionalBoolean(value.is_archived),
+    isStarred:
+      optionalBoolean(value.is_starred),
+    projectId,
+    raw: value,
+  });
+}
+
+function projectSummary(
+  value: unknown,
+  path: string,
+): ChatGptLiveProjectSummary | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const gizmo = isRecord(value.gizmo)
+    ? value.gizmo
+    : value;
+  const id =
+    optionalString(gizmo.id) ??
+    optionalString(gizmo.gizmo_id) ??
+    optionalString(value.id);
+  if (id === null) {
+    return null;
+  }
+  const display = isRecord(gizmo.display)
+    ? gizmo.display
+    : {};
+  const name =
+    optionalString(gizmo.name) ??
+    optionalString(gizmo.title) ??
+    optionalString(display.name) ??
+    optionalString(value.name) ??
+    id;
+  return Object.freeze({
+    id,
+    name,
+    raw: value,
+  });
+}
+
+function dedupeConversations(
+  values:
+    readonly ChatGptLiveConversationSummary[],
+): readonly ChatGptLiveConversationSummary[] {
+  const map =
+    new Map<string, ChatGptLiveConversationSummary>();
+  for (const value of values) {
+    map.set(value.id, value);
+  }
+  return Object.freeze(
+    Array.from(map.values()),
+  );
+}
+
+function dedupeProjects(
+  values: readonly ChatGptLiveProjectSummary[],
+): readonly ChatGptLiveProjectSummary[] {
+  const map =
+    new Map<string, ChatGptLiveProjectSummary>();
+  for (const value of values) {
+    map.set(value.id, value);
+  }
+  return Object.freeze(
+    Array.from(map.values()),
+  );
+}
+
+function base64UrlDecode(
+  value: string,
+): string | null {
+  try {
+    const normalized =
+      value.replaceAll("-", "+")
+        .replaceAll("_", "/");
+    const padded =
+      normalized +
+      "=".repeat(
+        (4 - (normalized.length % 4)) % 4,
+      );
+    return globalThis.atob(padded);
+  } catch {
+    return null;
+  }
+}
+
+function accountIdFromToken(
+  token: string,
+): string | null {
+  const parts = token.split(".");
+  if (parts.length < 2) {
+    return null;
+  }
+  const decoded = base64UrlDecode(parts[1] ?? "");
+  if (decoded === null) {
+    return null;
+  }
+  try {
+    const payload = JSON.parse(decoded) as unknown;
+    if (!isRecord(payload)) {
+      return null;
+    }
+    const auth = isRecord(payload["https://api.openai.com/auth"])
+      ? payload["https://api.openai.com/auth"]
+      : {};
+    return (
+      optionalString(auth.chatgpt_account_id) ??
+      optionalString(auth.account_id) ??
+      optionalString(payload.chatgpt_account_id) ??
+      optionalString(payload.account_id)
+    );
+  } catch {
+    return null;
+  }
+}
+
+function projectItems(
+  response: JsonRecord,
+): readonly unknown[] {
+  const candidates = [
+    response.items,
+    response.gizmos,
+    response.data,
+  ];
+  for (const candidate of candidates) {
+    if (Array.isArray(candidate)) {
+      return candidate;
+    }
+  }
+  return Object.freeze([]);
+}
+
+export class ChatGptLiveClient {
+  readonly version =
+    CHATGPT_LIVE_CLIENT_VERSION;
+  readonly #scheduler: CentralRequestScheduler;
+  readonly #permission:
+    LiveChatGptRemoteRequestPermission;
+  readonly #fetch: typeof fetch;
+  readonly #maxPages: number;
+  readonly #pageSize: number;
+  readonly #maxJsonBytes: number;
+  #token: string | null = null;
+  #accountId: string | null = null;
+  #sequence = 0;
+
+  constructor(
+    options: ChatGptLiveClientOptions,
+  ) {
+    this.#scheduler = options.scheduler;
+    this.#permission = options.permission;
+    this.#fetch =
+      options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.#maxPages =
+      options.maxPages ?? DEFAULT_MAX_PAGES;
+    this.#pageSize =
+      options.pageSize ?? DEFAULT_PAGE_SIZE;
+    this.#maxJsonBytes =
+      options.maxJsonBytes ?? DEFAULT_MAX_JSON_BYTES;
+
+    if (
+      !Number.isSafeInteger(this.#maxPages) ||
+      this.#maxPages < 1 ||
+      !Number.isSafeInteger(this.#pageSize) ||
+      this.#pageSize < 1 ||
+      !Number.isSafeInteger(this.#maxJsonBytes) ||
+      this.#maxJsonBytes < 1
+    ) {
+      throw new TypeError(
+        "live client limits must be positive safe integers",
+      );
+    }
+  }
+
+  #requestId(
+    kind: RemoteRequestKind,
+  ): string {
+    this.#sequence += 1;
+    return (
+      this.#permission.runId +
+      ":" +
+      kind +
+      ":" +
+      String(this.#sequence)
+    );
+  }
+
+  async #scheduledFetch(
+    path: string,
+    input: RequestInit,
+    kind: RemoteRequestKind,
+  ): Promise<Response> {
+    const handle =
+      this.#scheduler.submit({
+        requestId:
+          this.#requestId(kind),
+        kind,
+        permission:
+          this.#permission,
+        execute: async (
+          context:
+            RemoteRequestExecutionContext,
+        ) => {
+          assertCentralSchedulerAdmission(
+            context,
+          );
+          const headers =
+            new Headers(input.headers);
+          return this.#fetch(path, {
+            ...input,
+            headers,
+            signal: context.signal,
+          });
+        },
+      });
+    return handle.result;
+  }
+
+  async #readJson(
+    response: Response,
+    path: string,
+  ): Promise<unknown> {
+    const declaredLength =
+      Number(
+        response.headers.get(
+          "content-length",
+        ) ?? "0",
+      );
+    if (
+      Number.isFinite(declaredLength) &&
+      declaredLength >
+        this.#maxJsonBytes
+    ) {
+      throw new ChatGptLiveClientError(
+        "INVALID_RESPONSE",
+        "response exceeds configured JSON byte limit",
+        {
+          path,
+          status: response.status,
+        },
+      );
+    }
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (cause) {
+      throw new ChatGptLiveClientError(
+        "INVALID_JSON",
+        "response body could not be read",
+        {
+          path,
+          status: response.status,
+          cause,
+        },
+      );
+    }
+    if (
+      new TextEncoder()
+        .encode(text).byteLength >
+      this.#maxJsonBytes
+    ) {
+      throw new ChatGptLiveClientError(
+        "INVALID_RESPONSE",
+        "response exceeds configured JSON byte limit",
+        {
+          path,
+          status: response.status,
+        },
+      );
+    }
+    try {
+      return JSON.parse(text);
+    } catch (cause) {
+      throw new ChatGptLiveClientError(
+        "INVALID_JSON",
+        "response is not valid JSON",
+        {
+          path,
+          status: response.status,
+          cause,
+        },
+      );
+    }
+  }
+
+  async #session(
+    force = false,
+  ): Promise<ChatGptLiveSession> {
+    if (
+      !force &&
+      this.#token !== null
+    ) {
+      return Object.freeze({
+        authenticated: true as const,
+        accountId:
+          this.#accountId,
+      });
+    }
+
+    const path = "/api/auth/session";
+    const response =
+      await this.#scheduledFetch(
+        path,
+        {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+          headers: {
+            Accept:
+              "application/json",
+          },
+        },
+        "other-provider-read",
+      );
+    if (!response.ok) {
+      throw new ChatGptLiveClientError(
+        response.status === 401
+          ? "AUTH_REQUIRED"
+          : "HTTP_ERROR",
+        "ChatGPT session request failed with HTTP " +
+          String(response.status),
+        {
+          path,
+          status: response.status,
+          retryAfter:
+            response.headers.get(
+              "retry-after",
+            ),
+        },
+      );
+    }
+    const parsed =
+      await this.#readJson(
+        response,
+        path,
+      );
+    if (!isRecord(parsed)) {
+      throw new ChatGptLiveClientError(
+        "INVALID_RESPONSE",
+        "ChatGPT session response is not an object",
+        { path },
+      );
+    }
+    const token =
+      optionalString(parsed.accessToken);
+    if (token === null) {
+      throw new ChatGptLiveClientError(
+        "AUTH_REQUIRED",
+        "signed-in ChatGPT session did not expose an access token",
+        { path },
+      );
+    }
+    this.#token = token;
+    this.#accountId =
+      accountIdFromToken(token);
+    return Object.freeze({
+      authenticated: true as const,
+      accountId:
+        this.#accountId,
+    });
+  }
+
+  async session():
+    Promise<ChatGptLiveSession> {
+    return this.#session(false);
+  }
+
+  async #request(
+    path: string,
+    input: RequestInit,
+    kind: RemoteRequestKind,
+    inputHeaders:
+      Readonly<Record<string, string>> = {},
+    retryAuth = true,
+  ): Promise<Response> {
+    await this.#session(false);
+    const headers =
+      new Headers(input.headers);
+    for (
+      const [key, value] of
+        Object.entries(inputHeaders)
+    ) {
+      headers.set(key, value);
+    }
+    headers.set(
+      "Accept",
+      headers.get("Accept") ??
+        "application/json",
+    );
+    headers.set(
+      "Authorization",
+      "Bearer " + this.#token,
+    );
+    if (
+      this.#accountId !== null
+    ) {
+      headers.set(
+        "chatgpt-account-id",
+        this.#accountId,
+      );
+    }
+
+    let response =
+      await this.#scheduledFetch(
+        path,
+        {
+          ...input,
+          credentials: "include",
+          cache: "no-store",
+          headers,
+        },
+        kind,
+      );
+
+    if (
+      retryAuth &&
+      (response.status === 401 ||
+        response.status === 403)
+    ) {
+      const previousToken =
+        this.#token;
+      this.#token = null;
+      this.#accountId = null;
+      await this.#session(true);
+      if (
+        response.status === 401 ||
+        this.#token !== previousToken
+      ) {
+        response =
+          await this.#request(
+            path,
+            input,
+            kind,
+            inputHeaders,
+            false,
+          );
+      }
+    }
+
+    if (!response.ok) {
+      throw new ChatGptLiveClientError(
+        response.status === 401
+          ? "AUTH_REQUIRED"
+          : "HTTP_ERROR",
+        "ChatGPT request failed with HTTP " +
+          String(response.status),
+        {
+          path,
+          status: response.status,
+          retryAfter:
+            response.headers.get(
+              "retry-after",
+            ),
+        },
+      );
+    }
+    return response;
+  }
+
+  async #json(
+    path: string,
+    kind: RemoteRequestKind,
+    headers:
+      Readonly<Record<string, string>> = {},
+  ): Promise<JsonRecord> {
+    const response =
+      await this.#request(
+        path,
+        { method: "GET" },
+        kind,
+        headers,
+      );
+    const parsed =
+      await this.#readJson(
+        response,
+        path,
+      );
+    if (!isRecord(parsed)) {
+      throw new ChatGptLiveClientError(
+        "INVALID_RESPONSE",
+        "ChatGPT JSON response is not an object",
+        { path },
+      );
+    }
+    return parsed;
+  }
+
+  async listGeneralConversations(
+    input: {
+      readonly archived?: boolean;
+      readonly starred?: boolean;
+    } = {},
+  ): Promise<
+    readonly ChatGptLiveConversationSummary[]
+  > {
+    const archived =
+      input.archived === true;
+    const starred =
+      input.starred === true;
+    const combined:
+      ChatGptLiveConversationSummary[] =
+      [];
+    let offset = 0;
+    let expectedTotal: number | null =
+      null;
+
+    for (
+      let page = 1;
+      page <= this.#maxPages;
+      page += 1
+    ) {
+      const params =
+        new URLSearchParams({
+          offset: String(offset),
+          limit:
+            String(this.#pageSize),
+          order: "updated",
+          is_archived:
+            String(archived),
+          is_starred:
+            String(starred),
+        });
+      const path =
+        "/backend-api/conversations?" +
+        params.toString();
+      const data =
+        await this.#json(
+          path,
+          "inventory",
+        );
+      const total =
+        optionalNumber(data.total);
+      if (
+        total !== null &&
+        total >= 0
+      ) {
+        expectedTotal =
+          Math.max(
+            expectedTotal ?? 0,
+            total,
+          );
+      }
+      const items =
+        Array.isArray(data.items)
+          ? data.items
+          : [];
+      for (const item of items) {
+        combined.push(
+          conversationSummary(
+            item,
+            null,
+            path,
+          ),
+        );
+      }
+      offset += items.length;
+      const unique =
+        dedupeConversations(
+          combined,
+        );
+      if (
+        items.length === 0 ||
+        (expectedTotal !== null &&
+          unique.length >=
+            expectedTotal) ||
+        (expectedTotal === null &&
+          items.length <
+            this.#pageSize)
+      ) {
+        return unique;
+      }
+    }
+
+    throw new ChatGptLiveClientError(
+      "PAGINATION_LIMIT",
+      "general conversation pagination exceeded safety limit",
+      {
+        path:
+          "/backend-api/conversations",
+      },
+    );
+  }
+
+  async listProjects():
+    Promise<
+      readonly ChatGptLiveProjectSummary[]
+    > {
+    const projects:
+      ChatGptLiveProjectSummary[] =
+      [];
+    const seen =
+      new Set<string>();
+    let cursor: string | null =
+      null;
+
+    for (
+      let page = 1;
+      page <= this.#maxPages;
+      page += 1
+    ) {
+      const params =
+        new URLSearchParams({
+          owned_only: "false",
+          conversations_per_gizmo:
+            "0",
+        });
+      if (cursor !== null) {
+        params.set(
+          "cursor",
+          cursor,
+        );
+      }
+      const path =
+        "/backend-api/gizmos/snorlax/sidebar?" +
+        params.toString();
+      const data =
+        await this.#json(
+          path,
+          "inventory",
+        );
+      for (
+        const item of
+          projectItems(data)
+      ) {
+        const parsed =
+          projectSummary(
+            item,
+            path,
+          );
+        if (parsed !== null) {
+          projects.push(parsed);
+        }
+      }
+      const next =
+        optionalString(data.cursor);
+      if (next === null) {
+        return dedupeProjects(
+          projects,
+        );
+      }
+      if (seen.has(next)) {
+        throw new ChatGptLiveClientError(
+          "PAGINATION_CYCLE",
+          "project pagination returned a repeated cursor",
+          { path },
+        );
+      }
+      seen.add(next);
+      cursor = next;
+    }
+
+    throw new ChatGptLiveClientError(
+      "PAGINATION_LIMIT",
+      "project pagination exceeded safety limit",
+      {
+        path:
+          "/backend-api/gizmos/snorlax/sidebar",
+      },
+    );
+  }
+
+  async listProjectConversations(
+    projectId: string,
+  ): Promise<
+    readonly ChatGptLiveConversationSummary[]
+  > {
+    if (projectId.trim().length === 0) {
+      throw new TypeError(
+        "projectId must be non-empty",
+      );
+    }
+    const conversations:
+      ChatGptLiveConversationSummary[] =
+      [];
+    const seen =
+      new Set<string>();
+    let cursor: string | null = "0";
+
+    for (
+      let page = 1;
+      page <= this.#maxPages;
+      page += 1
+    ) {
+      const params =
+        new URLSearchParams({
+          cursor:
+            cursor ?? "0",
+          limit:
+            String(this.#pageSize),
+          owned_only: "false",
+        });
+      const path =
+        "/backend-api/gizmos/" +
+        encodeURIComponent(
+          projectId,
+        ) +
+        "/conversations?" +
+        params.toString();
+      const data =
+        await this.#json(
+          path,
+          "conversation-page",
+          {
+            "chatgpt-project-id":
+              projectId,
+          },
+        );
+      const items =
+        Array.isArray(data.items)
+          ? data.items
+          : [];
+      for (const item of items) {
+        conversations.push(
+          conversationSummary(
+            item,
+            projectId,
+            path,
+          ),
+        );
+      }
+      const next =
+        optionalString(data.cursor);
+      if (next === null) {
+        return dedupeConversations(
+          conversations,
+        );
+      }
+      if (seen.has(next)) {
+        throw new ChatGptLiveClientError(
+          "PAGINATION_CYCLE",
+          "project conversation pagination returned a repeated cursor",
+          { path },
+        );
+      }
+      seen.add(next);
+      cursor = next;
+    }
+
+    throw new ChatGptLiveClientError(
+      "PAGINATION_LIMIT",
+      "project conversation pagination exceeded safety limit",
+      {
+        path:
+          "/backend-api/gizmos/" +
+          encodeURIComponent(
+            projectId,
+          ) +
+          "/conversations",
+      },
+    );
+  }
+
+  async inventory():
+    Promise<ChatGptLiveInventory> {
+    const [
+      general,
+      archived,
+      starred,
+      projects,
+    ] = await Promise.all([
+      this.listGeneralConversations(),
+      this.listGeneralConversations({
+        archived: true,
+      }),
+      this.listGeneralConversations({
+        starred: true,
+      }),
+      this.listProjects(),
+    ]);
+    const projectConversations =
+      new Map<
+        string,
+        readonly ChatGptLiveConversationSummary[]
+      >();
+    for (const project of projects) {
+      projectConversations.set(
+        project.id,
+        await this
+          .listProjectConversations(
+            project.id,
+          ),
+      );
+    }
+    return Object.freeze({
+      general,
+      archived,
+      starred,
+      projects,
+      projectConversations,
+    });
+  }
+
+  async fetchConversation(
+    conversationId: string,
+    projectId: string | null = null,
+  ): Promise<JsonRecord> {
+    if (
+      conversationId.trim().length === 0
+    ) {
+      throw new TypeError(
+        "conversationId must be non-empty",
+      );
+    }
+    const path =
+      "/backend-api/conversation/" +
+      encodeURIComponent(
+        conversationId,
+      );
+    const data =
+      await this.#json(
+        path,
+        "conversation-detail",
+        projectId === null
+          ? {}
+          : {
+              "chatgpt-project-id":
+                projectId,
+            },
+      );
+    const returnedId =
+      optionalString(data.id) ??
+      optionalString(
+        data.conversation_id,
+      );
+    if (
+      returnedId !== null &&
+      returnedId !==
+        conversationId
+    ) {
+      throw new ChatGptLiveClientError(
+        "IDENTITY_MISMATCH",
+        "conversation detail identity does not match request",
+        { path },
+      );
+    }
+    if (
+      !isRecord(data.mapping) ||
+      optionalString(
+        data.current_node,
+      ) === null
+    ) {
+      throw new ChatGptLiveClientError(
+        "INVALID_RESPONSE",
+        "conversation detail is missing mapping/current_node",
+        { path },
+      );
+    }
+    return data;
+  }
+
+  async fetchCandidate(
+    conversationId: string,
+    projectId: string | null = null,
+  ): Promise<CanonicalIngestionCandidate> {
+    const detail =
+      await this.fetchConversation(
+        conversationId,
+        projectId,
+      );
+    if (
+      projectId !== null &&
+      detail.project_id === undefined
+    ) {
+      detail.project_id =
+        projectId;
+    }
+    return normalizeProviderConversationRecord(
+      detail,
+      {
+        sourcePath:
+          "conversation/" +
+          conversationId,
+        sourceRef:
+          "chatgpt-web",
+        sourceFormat:
+          "chatgpt-live-web",
+        producerType:
+          "chatgpt-live-web",
+        producerId:
+          CHATGPT_LIVE_CLIENT_VERSION,
+      },
+    );
+  }
+
+  async downloadFile(
+    input: {
+      readonly fileId: string;
+      readonly conversationId?: string | null;
+      readonly projectId?: string | null;
+    },
+  ): Promise<Uint8Array> {
+    const fileId =
+      input.fileId.trim();
+    if (fileId.length === 0) {
+      throw new TypeError(
+        "fileId must be non-empty",
+      );
+    }
+    const candidates: string[] = [];
+    if (
+      input.conversationId !== null &&
+      input.conversationId !== undefined
+    ) {
+      candidates.push(
+        "/backend-api/files/download/" +
+          encodeURIComponent(
+            fileId,
+          ) +
+          "?conversation_id=" +
+          encodeURIComponent(
+            input.conversationId,
+          ) +
+          "&inline=false",
+      );
+    }
+    if (
+      input.projectId !== null &&
+      input.projectId !== undefined
+    ) {
+      candidates.push(
+        "/backend-api/files/download/" +
+          encodeURIComponent(
+            fileId,
+          ) +
+          "?gizmo_id=" +
+          encodeURIComponent(
+            input.projectId,
+          ) +
+          "&inline=false",
+      );
+    }
+    candidates.push(
+      "/backend-api/files/" +
+        encodeURIComponent(fileId) +
+        "/download",
+    );
+
+    let lastError:
+      ChatGptLiveClientError | null =
+      null;
+    for (const path of candidates) {
+      try {
+        const response =
+          await this.#request(
+            path,
+            { method: "GET" },
+            "attachment-file",
+            input.projectId == null
+              ? {}
+              : {
+                  "chatgpt-project-id":
+                    input.projectId,
+                },
+          );
+        const contentType =
+          response.headers.get(
+            "content-type",
+          ) ?? "";
+        if (
+          contentType.includes(
+            "application/json",
+          ) ||
+          contentType.includes(
+            "+json",
+          )
+        ) {
+          const envelope =
+            await this.#readJson(
+              response,
+              path,
+            );
+          if (
+            isRecord(envelope) &&
+            optionalString(
+              envelope.download_url,
+            ) !== null
+          ) {
+            const url =
+              String(
+                envelope.download_url,
+              );
+            const signed =
+              await this.#scheduledFetch(
+                url,
+                {
+                  method: "GET",
+                  credentials:
+                    "omit",
+                },
+                "attachment-file",
+              );
+            if (!signed.ok) {
+              throw new ChatGptLiveClientError(
+                "HTTP_ERROR",
+                "signed file download failed with HTTP " +
+                  String(
+                    signed.status,
+                  ),
+                {
+                  path: url,
+                  status:
+                    signed.status,
+                  retryAfter:
+                    signed.headers.get(
+                      "retry-after",
+                    ),
+                },
+              );
+            }
+            return new Uint8Array(
+              await signed
+                .arrayBuffer(),
+            );
+          }
+          throw new ChatGptLiveClientError(
+            "INVALID_RESPONSE",
+            "file endpoint returned JSON without download_url",
+            { path },
+          );
+        }
+        return new Uint8Array(
+          await response.arrayBuffer(),
+        );
+      } catch (error) {
+        const failure =
+          error instanceof
+          ChatGptLiveClientError
+            ? error
+            : new ChatGptLiveClientError(
+                "HTTP_ERROR",
+                String(error),
+                {
+                  path,
+                  cause: error,
+                },
+              );
+        lastError = failure;
+        if (
+          ![400, 403, 404, 405]
+            .includes(
+              failure.status,
+            )
+        ) {
+          throw failure;
+        }
+      }
+    }
+    throw (
+      lastError ??
+      new ChatGptLiveClientError(
+        "HTTP_ERROR",
+        "file download failed",
+        {
+          path:
+            candidates.join(" | "),
+        },
+      )
+    );
+  }
+
+  async downloadSandboxArtifact(
+    input: {
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly sandboxPath: string;
+      readonly projectId?: string | null;
+    },
+  ): Promise<Uint8Array> {
+    const cleanPath =
+      input.sandboxPath
+        .replace(
+          /^sandbox:/i,
+          "",
+        )
+        .trim();
+    if (
+      input.conversationId.trim().length === 0 ||
+      input.messageId.trim().length === 0 ||
+      cleanPath.length === 0
+    ) {
+      throw new TypeError(
+        "sandbox artifact metadata is incomplete",
+      );
+    }
+    const params =
+      new URLSearchParams({
+        message_id:
+          input.messageId,
+        sandbox_path:
+          cleanPath,
+      });
+    const path =
+      "/backend-api/conversation/" +
+      encodeURIComponent(
+        input.conversationId,
+      ) +
+      "/interpreter/download?" +
+      params.toString();
+    const response =
+      await this.#request(
+        path,
+        { method: "GET" },
+        "attachment-file",
+        input.projectId == null
+          ? {}
+          : {
+              "chatgpt-project-id":
+                input.projectId,
+            },
+      );
+    return new Uint8Array(
+      await response.arrayBuffer(),
+    );
+  }
+}
