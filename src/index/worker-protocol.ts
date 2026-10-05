@@ -19,7 +19,7 @@ import type {
   ProductionArchiveRunStart,
   ProductionAttachmentIndexState,
   ProductionConversationIndexState,
-  type PersistProductionCollisionResolutionInput,
+  PersistProductionCollisionResolutionInput,
 } from "./production-operations.js";
 import type {
   ProblemRecord,
