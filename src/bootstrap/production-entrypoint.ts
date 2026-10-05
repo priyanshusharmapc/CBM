@@ -1,11 +1,38 @@
 import {
+  runCurrentThread,
+  runFullExport,
+  runIncrementalSync,
+  runRecovery,
+  type ArchiveWorkflowMode,
+  type ArchiveWorkflowRunReport,
+} from "../application/archive-workflows.js";
+import {
+  createProductionCanonicalEngine,
+} from "../application/production-canonical-engine.js";
+import {
+  selectAndOpenProductionArchiveRuntime,
+  type ProductionArchiveRuntime,
+} from "../application/production-archive-runtime.js";
+import {
+  buildProductionImportInventory,
+  currentChatConversationId,
+} from "../application/production-source.js";
+import {
   LIVE_ACQUISITION_RELEASE_STATUS,
 } from "../compliance/live-acquisition.js";
 import {
   reconcileArchiveInventory,
+  type ReconciledArchiveInventory,
 } from "../domain/archive-inventory.js";
+import type {
+  DirectoryPickerHostLike,
+} from "../filesystem/file-system-access.js";
+import {
+  sha256Text,
+} from "../shared/sha256.js";
 import {
   renderNoArchiveSelected,
+  renderSelectedArchiveRuntime,
 } from "../ui/archive-visibility.js";
 import {
   installOperationalManager,
@@ -13,9 +40,11 @@ import {
 } from "../ui/operational-manager.js";
 import {
   renderNoActiveOperationalState,
+  renderWorkflowRunState,
 } from "../ui/operational-state.js";
 import {
   mountSelectionImportUi,
+  type PreparedImportSource,
   type SelectionImportUiController,
 } from "../ui/selection-import.js";
 
@@ -35,25 +64,137 @@ const CONTROLLERS = new WeakMap<
   ProductionEntrypointController
 >();
 
-function describeInitialWorkflowAvailability(
+function workflowButtons(
   manager: OperationalManagerController,
-): void {
+): readonly HTMLButtonElement[] {
   const shadow = manager.host.shadowRoot;
   if (shadow === null) {
     throw new Error(
       "production entrypoint requires manager ShadowRoot",
     );
   }
-  const status = shadow.querySelector<HTMLElement>(
-    "[data-cbm-workflow-status]",
+  return Object.freeze(
+    Array.from(
+      shadow.querySelectorAll<HTMLButtonElement>(
+        "button[data-cbm-mode]",
+      ),
+    ),
   );
+}
+
+function workflowStatus(
+  manager: OperationalManagerController,
+): HTMLElement {
+  const shadow = manager.host.shadowRoot;
+  if (shadow === null) {
+    throw new Error(
+      "production entrypoint requires manager ShadowRoot",
+    );
+  }
+  const status =
+    shadow.querySelector<HTMLElement>(
+      "[data-cbm-workflow-status]",
+    );
   if (status === null) {
     throw new Error(
       "production entrypoint workflow status slot is missing",
     );
   }
-  status.textContent =
-    "No canonical archive engine is attached yet. Full Export, Incremental Sync, Current Thread, and Recovery remain disabled. Official-export/manual source assessment is available below without enabling live provider acquisition.";
+  return status;
+}
+
+function describeInitialWorkflowAvailability(
+  manager: OperationalManagerController,
+): void {
+  for (const button of workflowButtons(manager)) {
+    button.disabled = false;
+    button.setAttribute(
+      "aria-disabled",
+      "false",
+    );
+  }
+  workflowStatus(manager).textContent =
+    "Canonical local/manual workflow engine attached. Full Export, Incremental Sync, and Current Thread consume a prepared official-export/manual source because live provider acquisition remains blocked. Recovery operates on the selected local archive.";
+}
+
+function setWorkflowBusy(
+  manager: OperationalManagerController,
+  busy: boolean,
+): void {
+  for (const button of workflowButtons(manager)) {
+    button.disabled = busy;
+    button.setAttribute(
+      "aria-disabled",
+      String(busy),
+    );
+  }
+  manager.host.dataset.cbmWorkflowBusy =
+    String(busy);
+}
+
+function runId(
+  windowValue: Window,
+  mode: ArchiveWorkflowMode,
+): string {
+  const nonce =
+    typeof windowValue.crypto?.randomUUID ===
+    "function"
+      ? windowValue.crypto
+          .randomUUID()
+          .replaceAll("-", "")
+          .slice(0, 16)
+      : Math.random()
+          .toString(36)
+          .slice(2, 18);
+  return (
+    "run-" +
+    mode +
+    "-" +
+    Date.now().toString(36) +
+    "-" +
+    nonce
+  ).slice(0, 128);
+}
+
+function finalRunStatus(
+  report: ArchiveWorkflowRunReport,
+):
+  | "COMPLETED"
+  | "PARTIAL"
+  | "FAILED" {
+  if (
+    report.summary.engineResults === 0 &&
+    report.summary.failed > 0
+  ) {
+    return "FAILED";
+  }
+  if (
+    report.summary.failed > 0 ||
+    report.summary.unavailable > 0 ||
+    report.summary.rejected > 0
+  ) {
+    return "PARTIAL";
+  }
+  return "COMPLETED";
+}
+
+function operationalPhase(
+  status:
+    | "COMPLETED"
+    | "PARTIAL"
+    | "FAILED",
+):
+  | "complete"
+  | "partial"
+  | "failed" {
+  switch (status) {
+    case "COMPLETED":
+      return "complete";
+    case "PARTIAL":
+      return "partial";
+    case "FAILED":
+      return "failed";
+  }
 }
 
 export function installProductionEntrypoint(
@@ -64,7 +205,8 @@ export function installProductionEntrypoint(
     documentValue,
     windowValue,
   );
-  const existing = CONTROLLERS.get(manager.host);
+  const existing =
+    CONTROLLERS.get(manager.host);
   if (existing !== undefined) {
     return existing;
   }
@@ -73,26 +215,451 @@ export function installProductionEntrypoint(
     PRODUCTION_ENTRYPOINT_VERSION;
   manager.host.dataset.cbmLiveAcquisition =
     LIVE_ACQUISITION_RELEASE_STATUS;
+  manager.host.dataset.cbmCanonicalEngine =
+    "production-canonical-engine-1";
 
   renderNoActiveOperationalState(manager);
-  const selection = mountSelectionImportUi({
-    manager,
-    inventory: reconcileArchiveInventory([]),
-  });
   renderNoArchiveSelected(manager);
-  describeInitialWorkflowAvailability(manager);
 
-  const controller: ProductionEntrypointController =
+  let preparedSource:
+    PreparedImportSource | null = null;
+  let inventory:
+    ReconciledArchiveInventory =
+    reconcileArchiveInventory([]);
+  let runtime:
+    ProductionArchiveRuntime | null = null;
+  let destroyed = false;
+  let running = false;
+  let selection:
+    SelectionImportUiController;
+
+  const now = (): string =>
+    new Date().toISOString();
+
+  async function refreshArchiveVisibility():
+    Promise<void> {
+    if (runtime === null) {
+      renderNoArchiveSelected(manager);
+      return;
+    }
+    const [
+      validation,
+      hierarchy,
+      inspected,
+    ] = await Promise.all([
+      runtime.worker.client.validate(),
+      runtime.worker.client.hierarchy(),
+      runtime.currentIndexBytes().then(
+        (bytes) =>
+          runtime?.worker.client.inspect(
+            bytes,
+          ),
+      ),
+    ]);
+    if (
+      destroyed ||
+      runtime === null ||
+      inspected === undefined
+    ) {
+      return;
+    }
+    renderSelectedArchiveRuntime(
+      manager,
+      {
+        archiveUuid:
+          runtime.archiveUuid,
+        validation,
+        generation:
+          inspected.state
+            ?.currentIndexGeneration ?? 0,
+        conversationCount:
+          hierarchy.filter(
+            (row) =>
+              row.node_type ===
+              "conversation",
+          ).length,
+      },
+    );
+  }
+
+  async function ensureRuntime():
+    Promise<ProductionArchiveRuntime> {
+    if (runtime !== null) {
+      return runtime;
+    }
+    const opened =
+      await selectAndOpenProductionArchiveRuntime({
+        pickerHost:
+          windowValue as unknown as DirectoryPickerHostLike,
+        windowValue,
+        navigatorValue:
+          windowValue.navigator,
+        now,
+      });
+    if (destroyed) {
+      opened.close();
+      throw new Error(
+        "production entrypoint was destroyed while archive selection was active",
+      );
+    }
+    runtime = opened;
+    manager.host.dataset.cbmArchiveAttached =
+      "true";
+    await refreshArchiveVisibility();
+    return opened;
+  }
+
+  selection = mountSelectionImportUi({
+    manager,
+    inventory,
+    async onPreparedImport(source) {
+      preparedSource = source;
+      inventory =
+        await buildProductionImportInventory(
+          source.result,
+        );
+      selection.setInventory(
+        inventory,
+      );
+      manager.host.dataset.cbmPreparedSource =
+        "true";
+      workflowStatus(manager).textContent =
+        `Prepared ${String(source.result.candidates.length)} canonical conversation candidate(s) from ${source.result.sourceRef}. Select objects if desired, then run a workflow. Live provider acquisition remains blocked.`;
+    },
+  });
+
+  async function executeMode(
+    mode: ArchiveWorkflowMode,
+  ): Promise<void> {
+    if (
+      destroyed ||
+      running
+    ) {
+      return;
+    }
+    running = true;
+    setWorkflowBusy(
+      manager,
+      true,
+    );
+
+    const id =
+      runId(
+        windowValue,
+        mode,
+      );
+    let runStarted = false;
+    let activeRuntime:
+      ProductionArchiveRuntime | null =
+      null;
+
+    try {
+      if (
+        mode !== "recovery" &&
+        preparedSource === null
+      ) {
+        throw new Error(
+          "Prepare an official-export ZIP/JSON or pasted conversations JSON before running this workflow. Live provider acquisition remains blocked.",
+        );
+      }
+
+      activeRuntime =
+        await ensureRuntime();
+      const selected =
+        selection.getProjection()
+          .selectedConversationIds;
+      const source =
+        preparedSource;
+      const engine =
+        createProductionCanonicalEngine({
+          runtime: activeRuntime,
+          source,
+          now,
+        });
+
+      renderWorkflowRunState(
+        manager,
+        {
+          runId: id,
+          mode,
+          phase: "starting",
+          detail:
+            "Opening canonical run state under the archive-wide writer lease.",
+        },
+      );
+
+      await activeRuntime.persistIndexMutation(
+        id + "-start",
+        () =>
+          activeRuntime!.worker.client
+            .startProductionRun({
+              runId: id,
+              mode,
+              startedAt: now(),
+              scopeJson:
+                JSON.stringify({
+                  mode,
+                  selectedConversationIds:
+                    selected,
+                  sourceRef:
+                    source?.result.sourceRef ??
+                    null,
+                  liveAcquisition:
+                    LIVE_ACQUISITION_RELEASE_STATUS,
+                }),
+              settingsFingerprint:
+                sha256Text(
+                  "production-entrypoint-default-settings-v1",
+                ),
+            }),
+      );
+      runStarted = true;
+
+      renderWorkflowRunState(
+        manager,
+        {
+          runId: id,
+          mode,
+          phase: "running",
+          detail:
+            "Canonical T021 object execution is active through T018 comparison, T052 coordination, T006 promotion, independent verification, and the SQLite worker.",
+        },
+      );
+
+      let report:
+        ArchiveWorkflowRunReport;
+      switch (mode) {
+        case "full-export":
+          report =
+            await runFullExport(
+              {
+                runId: id,
+                inventory,
+                ...(selected.length === 0
+                  ? {}
+                  : {
+                      selectedConversationIds:
+                        selected,
+                    }),
+              },
+              engine,
+            );
+          break;
+        case "incremental-sync":
+          report =
+            await runIncrementalSync(
+              {
+                runId: id,
+                inventory,
+                ...(selected.length === 0
+                  ? {}
+                  : {
+                      selectedConversationIds:
+                        selected,
+                    }),
+              },
+              engine,
+            );
+          break;
+        case "current-thread": {
+          const conversationId =
+            currentChatConversationId(
+              windowValue.location,
+            );
+          if (
+            conversationId === null
+          ) {
+            throw new Error(
+              "Current Thread requires a /c/<conversation-id> ChatGPT route and the same conversation in the prepared source.",
+            );
+          }
+          report =
+            await runCurrentThread(
+              {
+                runId: id,
+                inventory,
+                conversationId,
+              },
+              engine,
+            );
+          break;
+        }
+        case "recovery": {
+          const hierarchy =
+            await activeRuntime.worker.client
+              .hierarchy();
+          const conversations =
+            hierarchy
+              .filter(
+                (row) =>
+                  row.node_type ===
+                  "conversation",
+              )
+              .map((row) => ({
+                conversationId:
+                  row.canonical_id,
+                displayTitle:
+                  row.display_name,
+                scope: null,
+                projectId: null,
+                archiveRelpath:
+                  row.canonical_relpath.replace(
+                    /\/+$/,
+                    "",
+                  ),
+              }));
+          report =
+            await runRecovery(
+              {
+                runId: id,
+                conversations,
+              },
+              engine,
+            );
+          break;
+        }
+      }
+
+      const status =
+        finalRunStatus(report);
+      await activeRuntime.persistIndexMutation(
+        id + "-finish",
+        () =>
+          activeRuntime!.worker.client
+            .finishProductionRun({
+              runId: id,
+              endedAt: now(),
+              status,
+            }),
+      );
+      runStarted = false;
+
+      renderWorkflowRunState(
+        manager,
+        {
+          runId: id,
+          mode,
+          phase:
+            operationalPhase(status),
+          detail:
+            "T021 execution settled. T030 remains the sole final completion authority.",
+          selected:
+            report.summary.selected,
+          committed:
+            report.summary.committed,
+          unchanged:
+            report.summary.unchanged,
+          rejected:
+            report.summary.rejected,
+          unavailable:
+            report.summary.unavailable,
+          failed:
+            report.summary.failed,
+        },
+      );
+      workflowStatus(manager).textContent =
+        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}.`;
+      await refreshArchiveVisibility();
+    } catch (error) {
+      if (
+        runStarted &&
+        activeRuntime !== null
+      ) {
+        try {
+          await activeRuntime
+            .persistIndexMutation(
+              id + "-failed",
+              () =>
+                activeRuntime!.worker.client
+                  .finishProductionRun({
+                    runId: id,
+                    endedAt: now(),
+                    status: "FAILED",
+                  }),
+            );
+        } catch {
+          // The primary workflow failure remains authoritative.
+        }
+      }
+      const message =
+        error instanceof Error
+          ? error.message
+          : String(error);
+      renderWorkflowRunState(
+        manager,
+        {
+          runId: id,
+          mode,
+          phase: "failed",
+          detail: message,
+        },
+      );
+      workflowStatus(manager).textContent =
+        `${mode} did not complete: ${message}`;
+      if (runtime !== null) {
+        try {
+          await refreshArchiveVisibility();
+        } catch {
+          // Keep the primary workflow failure visible.
+        }
+      }
+    } finally {
+      running = false;
+      if (!destroyed) {
+        setWorkflowBusy(
+          manager,
+          false,
+        );
+      }
+    }
+  }
+
+  for (const button of workflowButtons(manager)) {
+    const mode =
+      button.dataset.cbmMode as
+        | ArchiveWorkflowMode
+        | undefined;
+    if (mode === undefined) {
+      continue;
+    }
+    button.addEventListener(
+      "click",
+      () => {
+        void executeMode(mode);
+      },
+    );
+  }
+  describeInitialWorkflowAvailability(
+    manager,
+  );
+  manager.host.dataset.cbmWorkflowActionable =
+    "true";
+
+  const controller:
+    ProductionEntrypointController =
     Object.freeze({
-      version: PRODUCTION_ENTRYPOINT_VERSION,
+      version:
+        PRODUCTION_ENTRYPOINT_VERSION,
       manager,
       selection,
       destroy(): void {
+        if (destroyed) {
+          return;
+        }
+        destroyed = true;
         selection.destroy();
-        CONTROLLERS.delete(manager.host);
+        runtime?.close();
+        runtime = null;
+        preparedSource = null;
+        CONTROLLERS.delete(
+          manager.host,
+        );
         manager.destroy();
       },
     });
-  CONTROLLERS.set(manager.host, controller);
+  CONTROLLERS.set(
+    manager.host,
+    controller,
+  );
   return controller;
 }
