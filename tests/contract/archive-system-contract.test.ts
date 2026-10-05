@@ -1453,18 +1453,21 @@ describe("T002 self-describing Archive System", () => {
     });
   });
 
-  it("publishes T026 fail-closed live-acquisition compliance and personal-account boundary", () => {
+  it("publishes T026 owner-corrected live-acquisition boundary", () => {
     expect(ARCHIVE_CONTRACT.liveAcquisition).toMatchObject({
       implementationTask: "T026",
       enabled: false,
-      releaseStatus: "IMPLEMENTATION_BLOCKED",
+      releaseStatus: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
       complianceGated: true,
       permissionMintingAvailable: false,
       currentReleaseBasisPresent: false,
-      futureEnablementRequiresExplicitPermittedBasis: true,
-      basisMustBindChosenServiceSurface: true,
-      basisMustBeAuditable: true,
-      personalChatGPTAccountQualificationAllowed: false,
+      ownerDirectiveReference:
+        "Drive:1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w",
+      userRunRequired: true,
+      ownerAuthorizationRequiredForPersonalQualification:
+        true,
+      personalChatGPTAccountQualificationAllowed: true,
+      defaultCiLiveProviderRequestsAllowed: false,
       officialExportManualSyntheticPathsRequireLiveAcquisition:
         false,
       authenticationBypassAllowed: false,
@@ -1499,16 +1502,16 @@ describe("T002 self-describing Archive System", () => {
     );
 
     expect(human?.content).toContain(
-      "current release does not implement or mint live-provider acquisition permission",
+      "owner directive restores the product's signed-in live backup capability",
     );
     expect(human?.content).toContain(
-      "Personal ChatGPT accounts are excluded from development qualification",
+      "owner explicitly authorizes it",
     );
     expect(human?.content).toContain(
-      "authentication bypass, CAPTCHA bypass, rate-limit bypass, anti-abuse bypass",
+      "Authentication bypass, CAPTCHA bypass, rate-limit bypass, anti-abuse bypass",
     );
     expect(human?.content).toContain(
-      "does not claim that ChatGPT Web, the OpenAI API, or any other service surface currently permits",
+      "Official export/manual/recovery remains a fallback",
     );
 
     const parsed = JSON.parse(machine?.content ?? "{}") as {
@@ -1527,20 +1530,28 @@ describe("T002 self-describing Archive System", () => {
         enabled?: boolean;
         permissionMintingAvailable?: boolean;
         currentReleaseBasisPresent?: boolean;
+        ownerDirectiveReference?: string;
+        userRunRequired?: boolean;
+        ownerAuthorizationRequiredForPersonalQualification?: boolean;
         personalChatGPTAccountQualificationAllowed?: boolean;
+        defaultCiLiveProviderRequestsAllowed?: boolean;
         protectiveMeasureBypassAllowed?: boolean;
-        futureEnablementRequiresExplicitPermittedBasis?: boolean;
       };
     };
     expect(schemaCatalog.liveAcquisition).toEqual({
       implementationTask: "T026",
-      releaseStatus: "IMPLEMENTATION_BLOCKED",
+      releaseStatus: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
       enabled: false,
       permissionMintingAvailable: false,
       currentReleaseBasisPresent: false,
-      personalChatGPTAccountQualificationAllowed: false,
+      ownerDirectiveReference:
+        "Drive:1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w",
+      userRunRequired: true,
+      ownerAuthorizationRequiredForPersonalQualification:
+        true,
+      personalChatGPTAccountQualificationAllowed: true,
+      defaultCiLiveProviderRequestsAllowed: false,
       protectiveMeasureBypassAllowed: false,
-      futureEnablementRequiresExplicitPermittedBasis: true,
     });
   });
 
