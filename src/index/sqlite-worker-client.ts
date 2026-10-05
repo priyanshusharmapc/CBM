@@ -346,6 +346,20 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async productionConversationAttachments(
+    conversationId: string,
+  ): Promise<
+    SuccessOf<"production-conversation-attachments">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-conversation-attachments",
+        conversationId,
+      })
+    ).result;
+  }
+
   async applyInitialProductionAcceptance(
     input: RecordInitialAcceptedRevisionInput,
     derivatives: CandidateDerivativeIndexBinding,
