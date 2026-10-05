@@ -18,6 +18,10 @@ import {
   type SemanticWorkStatus,
 } from "./semantic-work.js";
 import {
+  bindRunForensicLogArtifacts,
+  type RunForensicLogBinding,
+} from "../logging/run-log-index.js";
+import {
   readConversationLedgerMetrics,
   recordAcceptedRevisionLedger,
   recordInitialAcceptedRevisionLedger,
@@ -159,6 +163,16 @@ export function startProductionArchiveRun(
     );
   }
   return state;
+}
+
+export function bindProductionRunForensicArtifacts(
+  database: SqliteDatabasePort,
+  runId: string,
+): RunForensicLogBinding {
+  return bindRunForensicLogArtifacts(
+    database,
+    nonEmpty(runId, "runId"),
+  );
 }
 
 export function finishProductionArchiveRun(
