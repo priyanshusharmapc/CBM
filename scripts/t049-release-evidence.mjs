@@ -263,6 +263,8 @@ if (
       "no-active-run" ||
   productionEntrypoint.archiveInitialState !==
       "no-archive-selected" ||
+  productionEntrypoint.workflowModesActionable !==
+      true ||
   productionEntrypoint
       .unexpectedNetworkRequestCount !== 0
 ) {
@@ -374,6 +376,8 @@ const releaseEvidence = {
         productionEntrypoint.runtimeInitialState,
       archiveInitialState:
         productionEntrypoint.archiveInitialState,
+      workflowModesActionable:
+        productionEntrypoint.workflowModesActionable,
       unexpectedNetworkRequestCount:
         productionEntrypoint
           .unexpectedNetworkRequestCount,
