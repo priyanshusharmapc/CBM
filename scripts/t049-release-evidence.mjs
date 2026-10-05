@@ -284,6 +284,24 @@ if (
   productionEntrypoint.canonicalArchiveEvidence
       ?.attachment !==
       "General/Production entrypoint import/Attachments/attachment_note.txt" ||
+  productionEntrypoint.finalAuthorityEvidence
+      ?.t030ExecutionReportCount !== 4 ||
+  productionEntrypoint.finalAuthorityEvidence
+      ?.forensicManifestCount !== 4 ||
+  productionEntrypoint.finalAuthorityEvidence
+      ?.forensicHealthyFinalizedCount !== 4 ||
+  productionEntrypoint.finalAuthorityEvidence
+      ?.runSummaryCount !== 4 ||
+  JSON.stringify(
+    productionEntrypoint.finalAuthorityEvidence
+      ?.t030CleanCompleteModes ?? [],
+  ) !==
+      JSON.stringify([
+        "current-thread",
+        "full-export",
+        "incremental-sync",
+        "recovery",
+      ]) ||
   productionEntrypoint
       .unexpectedNetworkRequestCount !== 0
 ) {
@@ -401,6 +419,8 @@ const releaseEvidence = {
         productionEntrypoint.workflowExecution,
       canonicalArchiveEvidence:
         productionEntrypoint.canonicalArchiveEvidence,
+      finalAuthorityEvidence:
+        productionEntrypoint.finalAuthorityEvidence,
       unexpectedNetworkRequestCount:
         productionEntrypoint
           .unexpectedNetworkRequestCount,
