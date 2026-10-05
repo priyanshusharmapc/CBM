@@ -360,6 +360,38 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async productionProblems(
+    runId: string,
+    conversationIds:
+      readonly string[],
+  ): Promise<
+    SuccessOf<"production-problems">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-problems",
+        runId,
+        conversationIds,
+      })
+    ).result;
+  }
+
+  async productionSemanticStatuses(
+    conversationIds:
+      readonly string[],
+  ): Promise<
+    SuccessOf<"production-semantic-statuses">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-semantic-statuses",
+        conversationIds,
+      })
+    ).result;
+  }
+
   async applyInitialProductionAcceptance(
     input: RecordInitialAcceptedRevisionInput,
     derivatives: CandidateDerivativeIndexBinding,
