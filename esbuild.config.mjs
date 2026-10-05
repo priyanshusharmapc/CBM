@@ -79,7 +79,7 @@ const userscriptBanner = `// ==UserScript==
 // @name         ChatGPT Backup Manager
 // @namespace    https://github.com/priyanshusharmapc/ChatGPT-Backup-Manager-Script
 // @version      ${packageJson.version}
-// @description  Local-first ChatGPT backup/archive manager. Implementation in progress; live acquisition disabled.
+// @description  Local-first ChatGPT backup/archive manager. Signed-in live backup restoration in progress; export import remains a fallback.
 // @match        https://chatgpt.com/*
 // @grant        none
 // ==/UserScript==`;
