@@ -52,6 +52,9 @@ import {
   renderWorkflowRunState,
 } from "../ui/operational-state.js";
 import {
+  createProductionCollisionDecisionUi,
+} from "../ui/production-collision-decision.js";
+import {
   mountSelectionImportUi,
   type PreparedImportSource,
   type SelectionImportUiController,
@@ -253,6 +256,11 @@ export function installProductionEntrypoint(
 
   renderNoActiveOperationalState(manager);
   renderNoArchiveSelected(manager);
+  const collisionDecision =
+    createProductionCollisionDecisionUi(
+      manager,
+      windowValue,
+    );
 
   let preparedSource:
     PreparedImportSource | null = null;
@@ -443,6 +451,8 @@ export function installProductionEntrypoint(
           runtime: activeRuntime,
           source,
           now,
+          collisionDecision:
+            collisionDecision.port,
         });
 
       renderWorkflowRunState(
@@ -870,6 +880,7 @@ export function installProductionEntrypoint(
         }
         destroyed = true;
         selection.destroy();
+        collisionDecision.destroy();
         runtime?.close();
         runtime = null;
         preparedSource = null;
