@@ -292,6 +292,34 @@ if (
       ?.forensicHealthyFinalizedCount !== 4 ||
   productionEntrypoint.finalAuthorityEvidence
       ?.runSummaryCount !== 4 ||
+  productionEntrypoint.collisionQualification
+      ?.gate !== "T005_PRODUCTION_COLLISION" ||
+  productionEntrypoint.collisionQualification
+      ?.decisionWindowMs !== 10_000 ||
+  productionEntrypoint.collisionQualification
+      ?.uiDecisionWindowObserved !== true ||
+  productionEntrypoint.collisionQualification
+      ?.manual?.decisionSource !== "manual" ||
+  productionEntrypoint.collisionQualification
+      ?.manual?.resultingPath !==
+      "General/Production entrypoint import (Version 1)" ||
+  productionEntrypoint.collisionQualification
+      ?.manual?.t030Headline !==
+      "clean-complete" ||
+  productionEntrypoint.collisionQualification
+      ?.timeout?.decisionSource !== "timeout" ||
+  !Number.isFinite(
+    productionEntrypoint.collisionQualification
+      ?.timeout?.minimumObservedWaitMs,
+  ) ||
+  productionEntrypoint.collisionQualification
+      .timeout.minimumObservedWaitMs < 9_000 ||
+  productionEntrypoint.collisionQualification
+      ?.timeout?.resultingPath !==
+      "General/Production entrypoint import (Version 2)" ||
+  productionEntrypoint.collisionQualification
+      ?.timeout?.t030Headline !==
+      "clean-complete" ||
   JSON.stringify(
     productionEntrypoint.finalAuthorityEvidence
       ?.t030CleanCompleteModes ?? [],
@@ -421,6 +449,8 @@ const releaseEvidence = {
         productionEntrypoint.canonicalArchiveEvidence,
       finalAuthorityEvidence:
         productionEntrypoint.finalAuthorityEvidence,
+      collisionQualification:
+        productionEntrypoint.collisionQualification,
       unexpectedNetworkRequestCount:
         productionEntrypoint
           .unexpectedNetworkRequestCount,
