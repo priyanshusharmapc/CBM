@@ -2374,6 +2374,74 @@ export function createProductionCanonicalEngine(
         });
       }
 
+      if (
+        current.currentRawSha256 ===
+          candidate.rawSha256
+      ) {
+        if (
+          attachments.newAssetIds
+            .length > 0
+        ) {
+          throw new ProductionCanonicalEngineError(
+            "ACCEPTED_STATE_CORRUPT",
+            "an identical Raw conversation references attachment identities that are missing from the accepted attachment index",
+          );
+        }
+        const indexSha =
+          await options.runtime
+            .currentIndexSha256();
+        await persistIndexOnly(
+          options.runtime,
+          identifier(
+            "unchanged",
+            [
+              request.runId,
+              candidate.identity.id,
+            ],
+          ),
+          indexSha,
+          async () => {
+            await options.runtime.worker.client
+              .applyUnchangedProductionCheck(
+                {
+                  conversationId:
+                    candidate.identity.id,
+                  runId:
+                    request.runId,
+                  checkedAt:
+                    options.now(),
+                  classification:
+                    "identical",
+                  candidateRawSha256:
+                    candidate.rawSha256,
+                },
+              );
+          },
+        );
+        return Object.freeze({
+          conversationId:
+            candidate.identity.id,
+          terminalDisposition:
+            "UNCHANGED" as const,
+          comparisonDisposition:
+            "SKIP_IDENTICAL" as const,
+          transactionState: null,
+          outputState:
+            "PRESERVED" as const,
+          indexState:
+            "UPDATED" as const,
+          verificationState:
+            "PASS" as const,
+          archiveAuthority:
+            CANONICAL_ARCHIVE_AUTHORITY,
+          commitId: null,
+          evidenceIds:
+            Object.freeze([
+              "DETERMINISTIC_CANONICAL_RAW_HASH_MATCH",
+            ]),
+        });
+      }
+
       const accepted =
         await acceptedCandidate(
           options.runtime,
