@@ -936,6 +936,8 @@ function verificationPreparation(
     readonly baseRawSha256: string | null;
     readonly baseIndexSha256: string | null;
     readonly candidateIndexSha256: string;
+    readonly attachmentArtifacts:
+      readonly PreparedProductionAttachmentArtifact[];
   },
 ): ConversationTransactionPreparation {
   const base =
@@ -977,6 +979,18 @@ function verificationPreparation(
         expectedByteLength:
           verificationArtifact.bytes.byteLength,
       }),
+      ...input.attachmentArtifacts.map(
+        (artifact) =>
+          Object.freeze({
+            role: "other" as const,
+            targetPath:
+              artifact.targetPath,
+            candidateSha256:
+              artifact.sha256,
+            expectedByteLength:
+              artifact.bytes.byteLength,
+          }),
+      ),
     ]),
   });
 }
