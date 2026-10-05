@@ -133,6 +133,8 @@ describe("T033 structural DOCX renderer", () => {
     );
     expect(source).not.toContain("canonical-markdown");
     expect(source).not.toContain("renderCanonicalMarkdown");
+    expect(source).not.toContain("Packer.toBuffer");
+    expect(source).toContain("Packer.toArrayBuffer");
     expect(source).not.toContain("altChunk");
     expect(source).not.toContain("text/html");
     expect(STRUCTURAL_DOCX_LIBRARY_VERSION).toBe("9.8.1");
