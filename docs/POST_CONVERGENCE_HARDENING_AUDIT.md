@@ -156,3 +156,113 @@ After successful exact-main requalification:
 - Google Docs cross-reader compatibility remains NOT EXECUTED / NOT CLAIMED.
 
 This audit reduces known defect risk but does not assert that software can be proven to contain zero undiscovered bugs.
+
+
+## Extended hardening closure
+
+The first campaign in PR #121 was followed by four additional failure-first implementation passes.
+
+### H-009: local worker replacement failure escaped recovery
+
+Failure-first CI `37248922336` proved that cancellation and worker-crash callbacks could throw when replacement Worker construction failed. Queued work could then be stranded or surface unhandled rejections.
+
+Repair in PR #123:
+- replacement construction failure is contained;
+- a pool that cannot restore configured capacity fails closed;
+- every queued/running promise is settled deterministically;
+- existing workers are detached/terminated;
+- partial constructor initialization cleans up already-created workers.
+
+PR #123 corrected CI `37249048797` passed and production merge `9f8b69824c9ed4ac45b9c07ca0958094b3901ed1` passed exact-main CI `37249229518`.
+
+### H-010: failed SQLite reinitialization destroyed the last healthy database
+
+Failure-first CI `37249239451` proved that a failed replacement initialize closed the previously healthy Archive Index before the replacement was proven usable.
+
+Repair in PR #124:
+- replacement database is opened, initialized, and validated before authority switches;
+- a failed replacement is closed without disturbing the prior database;
+- transient SQLite runtime initialization failure can be retried instead of caching a rejected runtime promise forever.
+
+### H-011: SQLite worker client could hang pending requests after worker failure
+
+The same failure-first CI `37249239451` proved that the client did not subscribe to `error` or `messageerror`; pending requests could therefore remain unresolved after a worker crash or deserialization failure.
+
+Repair in PR #124:
+- subscribe to message/error/messageerror;
+- terminal worker failure rejects every pending request;
+- response type must match the request type;
+- synchronous postMessage failure settles the request;
+- post-dispose calls reject without posting;
+- dispose detaches every registered listener.
+
+PR #124 corrected CI `37249473085` passed and production merge `7177205371f8f7f968fe2c81ea9965f0e03eae55` passed exact-main CI `37249683801`.
+
+### H-012: stateful SQLite worker requests could reorder across awaits
+
+Failure-first CI `37249781357` demonstrated that an `initialize` awaiting SQLite runtime setup could be overtaken by a later `close`, allowing initialize to reopen the database after close had already reported success.
+
+Repair in PR #125:
+- all stateful worker-session requests are serialized through one operation tail;
+- arrival order is preserved across asynchronous runtime/database work and prior failures.
+
+PR #125 corrected CI `37250063975` passed and production merge `958f39e089849145d4af34c69f5e02df34926b84` passed exact-main CI `37250336677`.
+
+### H-013: legal reserved JSON keys could be lost across canonical evidence transforms
+
+Failure-first CI runs proved multiple paths treated `__proto__` as object machinery rather than literal JSON data:
+
+- `37250731716`: normalized provider JSON, archive project metadata, and official-export unknown extras;
+- `37251330076`: T031 source extras while adding baseline evidence;
+- `37251647504`: T030 deterministic durable-report canonicalization.
+
+Repair in PR #126:
+- dynamic canonical JSON fields are created as own enumerable data properties;
+- forensic/privacy dictionaries use null-prototype objects where appropriate;
+- reserved keys remain inert evidence instead of changing prototypes or disappearing;
+- nested/round-trip cases have permanent regression tests.
+
+### H-014: qualification freshness did not cover the complete maintenance surface
+
+The original T054 policy intentionally covered selected archive-critical modules. Post-convergence maintenance showed that this was too narrow for a production-hardening workflow.
+
+Repair in PR #126:
+- every runtime `src/**/*.ts` module is fingerprinted;
+- every qualification script and qualification artifact is fingerprinted;
+- CI workflow, package/lock manifests, and build/test configuration are fingerprinted;
+- unit tests enumerate these sets and fail if a future runtime/control file is omitted.
+
+PR #126 exact green head `50a34f7917422f97b4d1998ff269df935ed9e358` passed CI `37251925599`. Production merge `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74` then passed exact-main CI `37252169155`.
+
+## Final exact-main qualification
+
+Exact production source:
+`f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74`
+
+Exact-main CI:
+`37252169155` SUCCESS
+
+Final evidence:
+- strict TypeScript PASS;
+- 68 unit/contract files / 423 tests PASS;
+- Suite A 13/13 PASS;
+- semantic visual QA 3/3 PASS;
+- rendered Chromium qualification 17/17 PASS;
+- deterministic build PASS;
+- real Chromium + Violentmonkey Suite B PASS;
+- LibreOffice Writer Standard/Full Fidelity cross-reader PASS;
+- T054 support FRESH;
+- T054 release FRESH;
+- T049 exact-source evidence prepared for `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74` and verified PASS;
+- scaffold/no-network PASS;
+- T055 convergence PASS for the exact production SHA with 197/197 requirements and no recorded P0/P1 blocker;
+- independent T055 report tests 4/4 PASS;
+- final GitHub open-issue query returned zero open issues.
+
+The failed runs above remain preserved as defect evidence. No gate was weakened to obtain the green result.
+
+## Final risk statement
+
+This campaign does not claim that software can be proven to contain zero undiscovered bugs. It establishes that the known reproduced correctness defects found during this extensive post-convergence campaign were repaired, their regressions were made permanent where applicable, the complete qualification chain passed on the exact production commit, and no known unresolved P0/P1 correctness blocker remains.
+
+The product boundary remains unchanged: `PRIVATE_INTERNAL_RELEASE_READY`; public release not authorized; live automated/programmatic acquisition `IMPLEMENTATION_BLOCKED`; Chromium + Violentmonkey 2.49.0 is the only browser/manager claim; Google Docs cross-reader compatibility remains NOT EXECUTED / NOT CLAIMED.

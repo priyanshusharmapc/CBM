@@ -61,3 +61,14 @@ Run deterministic, integration, crash/recovery, Suite A, Suite B, output-fidelit
 Produce a private internal release first. Public/open-source decisions, if ever desired, are separate governance decisions.
 
 - T052 is COMPLETE through PR #99 / CI `37213082579` / merge `c650d7684f9031733a88ad643904fcda3cea7105`.
+
+
+### Post-convergence hardening closure
+
+- Failure-first production hardening completed through PRs #121, #123, #124, #125, and #126.
+- Confirmed defects in archive lease coordination, UI/persistence failure containment, local worker recovery, SQLite worker failure/order semantics, canonical reserved-key handling, and qualification freshness were repaired with permanent regression coverage.
+- Final production hardening source: `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74`.
+- Exact-main CI `37252169155`: SUCCESS across 68 unit/contract files / 423 tests, Suite A 13/13, semantic visual 3/3, rendered Chromium 17/17, real-manager Suite B, LibreOffice cross-reader, T054 support+release FRESH, T049 exact-source verification, scaffold/no-network, and T055 convergence.
+- Final open GitHub issue query: 0 open issues.
+- 57/57 task closure and 197/197 stable-requirement coverage remain unchanged.
+- No mandatory implementation or hardening task remains. Future work requires a separately governed lifecycle decision.

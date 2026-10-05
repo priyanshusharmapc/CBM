@@ -2,9 +2,9 @@
 
 Private, local-first ChatGPT backup and archive manager designed around deterministic revision safety, verified human-readable exports, portable SQLite indexing, and human/AI maintainability.
 
-> **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation in progress**.
+> **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation complete / private-internal release-ready**.
 >
-> **Revalidated 2026-10-04: 57/57 tasks are accepted-complete. T055 final convergence passed all 197 stable requirements and the complete release-evidence fixpoint. The product is private/internal release-ready; public release is not authorized.** Live automated/programmatic acquisition remains hard-disabled.
+> **Revalidated 2026-10-05: 57/57 tasks remain accepted-complete and 197/197 stable requirements remain covered after the full post-convergence hardening campaign. Exact production-main CI `37252169155` passed the complete release/convergence chain at `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74`. The product is private/internal release-ready; public release is not authorized.** Live automated/programmatic acquisition remains hard-disabled.
 
 ## What this project is
 
@@ -215,7 +215,7 @@ Specify
   -> Release
 ```
 
-Current stage: **Implementation in progress**.
+Current stage: **Implementation complete / private-internal release-ready**.
 
 Current audited state: 57/57 tasks accepted-complete. T055 passed the 197/197 requirement closure, mandatory-task fixpoint, no-P0/P1 blocker check, T049 exact-candidate release evidence, T054 release freshness, Suite A/B, rendered visual, cross-reader, privacy/security/compliance, and limitation checks. The product is PRIVATE_INTERNAL_RELEASE_READY. Public release is not authorized. Google Docs remains not executed/not claimed, and only Chromium + Violentmonkey 2.49.0 is browser/manager-qualified. Live automated/programmatic ChatGPT acquisition remains IMPLEMENTATION_BLOCKED.
 
@@ -290,4 +290,6 @@ The canonical metadata recommendation is also recorded in [.github/REPOSITORY_ME
 
 ### Post-convergence hardening
 
-After final T055 convergence, PR #121 ran an additional adversarial bug/integration campaign across concurrency, persistence, UI asynchronous error handling, selection interaction state, worker/scheduler lifecycle, and qualification-evidence freshness. Eight confirmed defects/hardening gaps were repaired. The final hardening PR head passed the complete release/convergence CI chain with 67 unit/contract files / 404 tests and 17/17 rendered Chromium cases. The frozen state remains 57/57 tasks and 197/197 stable requirements. See `docs/POST_CONVERGENCE_HARDENING_AUDIT.md`.
+After final T055 convergence, PRs #121, #123, #124, #125, and #126 ran a failure-first adversarial campaign across archive concurrency, persistence, UI asynchronous/error state, worker lifecycle, SQLite worker failure/order semantics, canonical JSON evidence preservation, and qualification-evidence freshness. Confirmed defects were reproduced in preserved red CI runs and repaired without weakening the frozen product baseline.
+
+The final production hardening merge is `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74`. Exact-main CI `37252169155` passed 68 unit/contract files / 423 tests, Suite A 13/13, semantic visual 3/3, rendered Chromium 17/17, real Chromium + Violentmonkey Suite B, LibreOffice cross-reader, T054 support+release FRESH, T049 exact-source verification, scaffold/no-network, T055 convergence, and 4/4 independent T055 report tests. T054 now fingerprints all runtime TypeScript plus qualification/CI/build control files. The frozen state remains 57/57 tasks and 197/197 stable requirements. See `docs/POST_CONVERGENCE_HARDENING_AUDIT.md`.

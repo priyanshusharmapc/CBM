@@ -1,6 +1,6 @@
 # Project Status
 
-Last reconciled: 2026-10-04
+Last reconciled: 2026-10-05
 
 ## Lifecycle
 
@@ -1069,3 +1069,24 @@ Post-checkpoint hardening PR #103 merged at `16b382738585e7a3b536bbe6bd2baeb8599
 - final PR head CI `37244094459` passed 67 unit/contract files / 404 tests, 13/13 Suite A, 3/3 semantic visual, 17/17 Chromium rendered cases, real-manager Suite B, LibreOffice cross-reader, T054 support + release FRESH, T049 release verification, scaffold/no-network, and T055 convergence;
 - task state remains 57/57; stable requirement state remains 197/197;
 - see `docs/POST_CONVERGENCE_HARDENING_AUDIT.md` for preserved failed runs and defect details.
+
+
+## Final post-convergence hardening closure
+
+The failure-first hardening campaign is complete through PRs #121, #123, #124, #125, and #126. Documentation checkpoint PR #122 captured the first campaign; this final checkpoint reconciles the later worker, SQLite, state-ordering, JSON-integrity, and qualification-freshness work.
+
+Production hardening sequence:
+
+- PR #121 merge `e62514ea30999413e4c5c91d3720ad381f6df9e1`, exact-main CI `37244257283` SUCCESS;
+- PR #123 merge `9f8b69824c9ed4ac45b9c07ca0958094b3901ed1`, exact-main CI `37249229518` SUCCESS;
+- PR #124 merge `7177205371f8f7f968fe2c81ea9965f0e03eae55`, exact-main CI `37249683801` SUCCESS;
+- PR #125 merge `958f39e089849145d4af34c69f5e02df34926b84`, exact-main CI `37250336677` SUCCESS;
+- PR #126 merge `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74`, exact-main CI `37252169155` SUCCESS.
+
+The final exact-main gate passed strict TypeScript, 68 unit/contract files / 423 tests, Suite A 13/13, semantic visual QA 3/3, rendered Chromium 17/17, real Chromium + Violentmonkey Suite B, LibreOffice Writer cross-reader qualification, T054 support and release FRESH evidence, T049 exact-source release verification, scaffold/no-network verification, T055 convergence, and 4/4 independent T055 report tests. T049 evidence and T055 convergence were bound to exact production SHA `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74`.
+
+Confirmed post-convergence defects repaired include archive-lease overlap/races, import UI async error leakage, settings migration durability, search/date UI state, worker-replacement failure handling, SQLite failed-reinitialize rollback, SQLite worker crash/messageerror settlement, stateful SQLite request ordering, reserved JSON-key preservation across canonical evidence transforms, and incomplete T054 freshness coverage.
+
+T054 now fingerprints every runtime `src/**/*.ts` module plus qualification scripts/artifacts, CI workflow, dependency manifests/lockfile, and build/test configuration so maintenance changes cannot silently reuse stale qualification evidence.
+
+The frozen product baseline is unchanged: 57/57 accepted-complete tasks, 197/197 stable requirements, 0 requirement-definition changes. Current disposition remains `PRIVATE_INTERNAL_RELEASE_READY`. Public release is not authorized. Live automated/programmatic ChatGPT acquisition remains `IMPLEMENTATION_BLOCKED`. Browser/userscript-manager support remains Chromium + Violentmonkey 2.49.0 only. Google Docs cross-reader compatibility remains NOT EXECUTED / NOT CLAIMED.

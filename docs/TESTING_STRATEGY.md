@@ -1,6 +1,6 @@
 # Testing Strategy
 
-This document describes the completed qualification system. T055 corrected CI `37238072360` passed the full chain: 67 unit/contract files / 396 tests, 13 Suite A tests, 3 semantic visual tests, 14 Chromium rendered cases, real-manager T048 Suite B, real LibreOffice Writer Standard/Full Fidelity DOCX conversion, T054 support+release FRESH evidence, T049 evidence verification, scaffold/no-network, T055 convergence PASS, and 4/4 independent T055 report tests.
+This document describes the completed qualification system. After final T055 convergence, the post-convergence hardening campaign extended the regression baseline. Exact production-main CI `37252169155` at `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74` passed the full chain: 68 unit/contract files / 423 tests, 13 Suite A tests, 3 semantic visual tests, 17 Chromium rendered cases, real-manager T048 Suite B, real LibreOffice Writer Standard/Full Fidelity DOCX conversion, T054 support+release FRESH evidence, T049 exact-source evidence verification, scaffold/no-network, T055 convergence PASS, and 4/4 independent T055 report tests.
 
 ## Test principles
 
@@ -117,3 +117,20 @@ T055 makes the final convergence gate executable: 197 unique requirements, 57 ta
 ## Post-convergence adversarial hardening
 
 PR #121 extends the regression baseline with failure injection for archive writer leases, settings persistence/migration, import UI error containment, selection search/date interactions, request-scheduler disposal, local-worker disposal, and T054 policy/critical-asset drift. The corrected PR head CI `37244094459` passed 67 unit/contract files / 404 tests, Suite A 13/13, semantic visual 3/3, rendered Chromium 17/17, real-manager Suite B, LibreOffice cross-reader, T054 support+release FRESH, T049 release verification, scaffold/no-network, and T055 convergence. Failed runs remain part of the evidence trail. See `POST_CONVERGENCE_HARDENING_AUDIT.md`.
+
+
+## Extended post-convergence failure matrix
+
+Later hardening PRs added permanent coverage for:
+
+- local Worker replacement-construction failure during cancellation and crash recovery;
+- partial local worker-pool construction cleanup;
+- failed SQLite replacement initialization preserving the last healthy database;
+- transient SQLite runtime initialization retry;
+- SQLite worker `error`/`messageerror` rejection of all pending client requests;
+- SQLite response-type mismatch and client use-after-dispose;
+- stateful SQLite worker request arrival-order serialization;
+- literal reserved JSON keys such as `__proto__` across normalized source evidence, project metadata, official-export extras, forensic logging/privacy sanitation, T031 baseline merge, and T030 durable report canonicalization;
+- machine-enforced T054 coverage for every runtime TypeScript source module and qualification/CI/build control file.
+
+Failure-first evidence is retained in CI runs `37248922336`, `37249239451`, `37249781357`, `37250731716`, `37251330076`, and `37251647504`. Final exact-main CI `37252169155` passed all gates without weakening the acceptance criteria.

@@ -61,7 +61,7 @@ Complete and CI-validated:
 - 57/57 tasks accepted-complete.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
 - All 57 tasks are accepted-complete. T055 closed through PR #119 / corrected CI `37238072360` / production merge `a035a9c3a448e22337e80742e6cdb877576f5b77`.
-- Current post-convergence production hardening merge before this documentation checkpoint: `e62514ea30999413e4c5c91d3720ad381f6df9e1`.
+- Current post-convergence production hardening merge before this documentation checkpoint: `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74`.
 - Audit record: `docs/T040_RECONCILIATION_AUDIT.md`.
 
 ## Next implementation step
@@ -78,4 +78,11 @@ Even after implementation is authorized, live automated/programmatic ChatGPT acq
 T055 passed the 197/197 stable-requirement and 57-task implementation fixpoint with no open P0/P1 blocker at merge preflight. Release state is PRIVATE_INTERNAL_RELEASE_READY only. Public release is not authorized. Live automated/programmatic acquisition remains IMPLEMENTATION_BLOCKED. Browser/userscript-manager support is limited to Chromium + Violentmonkey 2.49.0. Google Docs cross-reader compatibility is not claimed.
 
 
-Post-convergence hardening status: PR #121 repaired eight confirmed defects/hardening gaps. Corrected PR-head CI `37244094459` passed the full qualification/convergence chain, and exact production-main push CI `37244257283` passed the same complete gate for merge `e62514ea30999413e4c5c91d3720ad381f6df9e1`. The `PRIVATE_INTERNAL_RELEASE_READY` disposition is therefore retained. Stable requirements remain 197 and tasks remain 57/57.
+Post-convergence hardening status: PRs #121, #123, #124, #125, and #126 completed a failure-first hardening campaign covering archive writer coordination, UI/persistence errors, worker replacement failures, SQLite failure/order semantics, canonical reserved-key preservation, and qualification-freshness coverage. Final production merge `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74` passed exact-main CI `37252169155`: 68 unit/contract files / 423 tests, Suite A 13/13, semantic visual 3/3, rendered Chromium 17/17, real-manager Suite B, LibreOffice cross-reader, T054 support+release FRESH, T049 exact-source verification, scaffold/no-network, T055 convergence, and 4/4 independent convergence tests. The `PRIVATE_INTERNAL_RELEASE_READY` disposition is retained. Stable requirements remain 197 and tasks remain 57/57.
+
+
+## Final post-convergence verification
+
+The final hardening exact-main source is `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74`; exact-main CI `37252169155` is SUCCESS. All reproduced defects from the post-convergence campaign have targeted regression coverage. T054 now fingerprints the complete runtime TypeScript tree and qualification/CI/build control surface, preventing maintenance changes from silently inheriting stale support/release evidence.
+
+No open GitHub issues or known unresolved P0/P1 correctness blockers remain after this campaign. This is not a zero-bug guarantee. Public release remains separately governed; live automated/programmatic acquisition remains IMPLEMENTATION_BLOCKED; Google Docs cross-reader behavior remains untested/unclaimed.
