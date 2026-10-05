@@ -4,8 +4,8 @@ import {
   LIVE_ACQUISITION_ENABLED,
 } from "../shared/constants.js";
 import {
-  installOperationalManager,
-} from "../ui/operational-manager.js";
+  installProductionEntrypoint,
+} from "./production-entrypoint.js";
 
 declare const __CHATGPT_BACKUP_MANAGER_VERSION__: string;
 
@@ -43,7 +43,7 @@ function installBrowserUi(): void {
 
   const mount = (): void => {
     if (document.body !== null) {
-      installOperationalManager(document, window);
+      installProductionEntrypoint(document, window);
     }
   };
 
