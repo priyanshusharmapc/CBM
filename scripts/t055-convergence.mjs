@@ -290,8 +290,12 @@ check(
       "no-archive-selected" &&
     releaseEvidence.qualification
       .productionEntrypoint
+      .workflowModesActionable ===
+      true &&
+    releaseEvidence.qualification
+      .productionEntrypoint
       .unexpectedNetworkRequestCount === 0,
-  "built userscript production composition passed and is hash-bound to T049 exact-source evidence",
+  "built userscript production composition passed, all canonical workflow modes are actionable, and the evidence is hash-bound to T049 exact-source evidence",
 );
 
 check(
