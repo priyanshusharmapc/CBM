@@ -310,6 +310,11 @@ check(
       ?.recovery === "unchanged-1" &&
     releaseEvidence.qualification
       .productionEntrypoint
+      .canonicalArchiveEvidence
+      ?.attachment ===
+      "General/Production entrypoint import/Attachments/attachment_note.txt" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
       .unexpectedNetworkRequestCount === 0,
   "built userscript production composition passed, all canonical workflow modes are actionable, and the evidence is hash-bound to T049 exact-source evidence",
 );
