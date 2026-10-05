@@ -60,6 +60,7 @@
     "src/application/manual-resume.ts",
     "src/application/production-archive-runtime.ts",
     "src/application/production-canonical-engine.ts",
+    "src/application/production-completion.ts",
     "src/application/production-source.ts",
     "src/archive/attachment-store.ts",
     "src/archive/collision-resolver.ts",
