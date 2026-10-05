@@ -147,7 +147,7 @@ interface VerificationBindingRow {
   readonly evidence_relpath: string | null;
 }
 
-interface CandidateVerificationBundle {
+export interface CandidateVerificationBundle {
   readonly core: CoreVerificationResult;
   readonly markdown: MarkdownFidelityResult;
   readonly docx: DocxPackageResult;
@@ -195,7 +195,7 @@ function artifactByRole(
   return baselineArtifact(baseline, role);
 }
 
-function allRequiredVerificationPassed(
+export function allRequiredVerificationPassed(
   bundle: CandidateVerificationBundle,
 ): boolean {
   return (
@@ -218,7 +218,7 @@ function verificationId(
   return `verification:${conversationId}:r${String(revision)}:${verifier}`;
 }
 
-function verificationEvidenceIds(
+export function candidateVerificationEvidenceIds(
   conversationId: string,
   revision: number,
   bundle: CandidateVerificationBundle,
@@ -230,7 +230,7 @@ function verificationEvidenceIds(
   ]);
 }
 
-function makeVerificationArtifact(input: {
+export function buildDownstreamVerificationArtifact(input: {
   readonly baseline: RawNormalizedBaseline;
   readonly candidateRevision: number;
   readonly runId: string;
@@ -651,7 +651,7 @@ export function validateRegeneratedCandidateIndex(input: {
   }
 }
 
-async function runIndependentVerification(
+export async function verifyCandidateDerivatives(
   baseline: RawNormalizedBaseline,
   sourceCompleteness: CoreSourceCompletenessInput,
 ): Promise<CandidateVerificationBundle> {
@@ -722,7 +722,7 @@ export async function prepareDownstreamRegeneration(
   }
 
   const candidateRevision = (input.baseRevision ?? 0) + 1;
-  const bundle = await runIndependentVerification(
+  const bundle = await verifyCandidateDerivatives(
     baseline,
     input.sourceCompleteness,
   );
@@ -733,7 +733,7 @@ export async function prepareDownstreamRegeneration(
     );
   }
 
-  const verificationArtifact = makeVerificationArtifact({
+  const verificationArtifact = buildDownstreamVerificationArtifact({
     baseline,
     candidateRevision,
     runId: input.runId,
@@ -821,7 +821,7 @@ export async function prepareDownstreamRegeneration(
       requiredOutputsGenerated: true,
       independentVerificationPassed: true,
       completenessPassed: bundle.core.completenessPassed,
-      evidenceIds: verificationEvidenceIds(
+      evidenceIds: candidateVerificationEvidenceIds(
         baseline.conversationId,
         candidateRevision,
         bundle,
