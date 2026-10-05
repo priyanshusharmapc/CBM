@@ -50,6 +50,16 @@ describe("T049 release evidence verification", () => {
           state: string;
           fingerprint: string;
         };
+        productionEntrypoint: {
+          gate: string;
+          status: string;
+          userscriptSha256: string;
+          productionComposition: string;
+          liveAcquisitionStatus: string;
+          runtimeInitialState: string;
+          archiveInitialState: string;
+          unexpectedNetworkRequestCount: number;
+        };
         testInventory: {
           count: number;
           files: readonly string[];
@@ -89,6 +99,23 @@ describe("T049 release evidence verification", () => {
       qualification.dependencyRevalidation.fingerprint,
     ).toMatch(/^[a-f0-9]{64}$/);
     expect(
+      qualification.productionEntrypoint,
+    ).toMatchObject({
+      gate: "PRODUCTION_ENTRYPOINT",
+      status: "pass",
+      userscriptSha256:
+        exactSource.userscript.sha256,
+      productionComposition:
+        "production-entrypoint-1",
+      liveAcquisitionStatus:
+        "IMPLEMENTATION_BLOCKED",
+      runtimeInitialState:
+        "no-active-run",
+      archiveInitialState:
+        "no-archive-selected",
+      unexpectedNetworkRequestCount: 0,
+    });
+    expect(
       qualification.testInventory.count,
     ).toBeGreaterThan(60);
     expect(
@@ -98,6 +125,7 @@ describe("T049 release evidence verification", () => {
         "tests/unit/docx-package-verifier.test.ts",
         "tests/visual/t050-semantic-visual.test.ts",
         "tests/browser/t050-visual-output.spec.ts",
+        "tests/browser/production-entrypoint.spec.ts",
         "tests/unit/suite-b-matrix.test.ts",
       ]),
     );
