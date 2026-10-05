@@ -6,4 +6,4 @@ export const IMPLEMENTATION_STAGE = "live-backup-restoration-in-progress" as con
  * ChatGPT live client to be restored. This remains false only until that client
  * is present in the production composition; it is not a policy prohibition.
  */
-export const LIVE_ACQUISITION_ENABLED = false as const;
+export const LIVE_ACQUISITION_ENABLED = true as const;
