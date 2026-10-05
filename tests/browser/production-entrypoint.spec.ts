@@ -770,11 +770,135 @@ test("built userscript executes all four canonical local/manual workflow modes w
   await page.route(
     "https://chatgpt.com/**",
     async (route) => {
+      const requestUrl =
+        new URL(
+          route.request().url(),
+        );
+      const pathValue =
+        requestUrl.pathname;
+      if (
+        pathValue ===
+        "/api/auth/session"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body: JSON.stringify({
+            accessToken:
+              "mock-live-session-token",
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/conversations"
+      ) {
+        const archived =
+          requestUrl.searchParams
+            .get("is_archived") ===
+          "true";
+        const starred =
+          requestUrl.searchParams
+            .get("is_starred") ===
+          "true";
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body: JSON.stringify({
+            total:
+              archived ||
+              starred
+                ? 0
+                : 1,
+            items:
+              archived ||
+              starred
+                ? []
+                : [
+                    {
+                      id:
+                        "entrypoint-conv",
+                      title:
+                        "Production entrypoint import",
+                      create_time:
+                        1_700_000_000,
+                      update_time:
+                        1_700_000_010,
+                    },
+                  ],
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/gizmos/snorlax/sidebar"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body: JSON.stringify({
+            items: [],
+            cursor: null,
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/conversation/entrypoint-conv"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body:
+            officialExportFixture()
+              .slice(1, -1),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+          "/backend-api/files/download/asset-1" ||
+        pathValue ===
+          "/backend-api/files/asset-1/download"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "text/plain",
+          body:
+            "attachment payload",
+        });
+        return;
+      }
+      if (
+        route.request()
+          .resourceType() ===
+        "document"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "text/html",
+          body: hostHtml(),
+        });
+        return;
+      }
       await route.fulfill({
-        status: 200,
+        status: 404,
         contentType:
-          "text/html",
-        body: hostHtml(),
+          "application/json",
+        body: JSON.stringify({
+          error:
+            "unexpected mocked endpoint",
+          path: pathValue,
+        }),
       });
     },
   );
@@ -785,6 +909,8 @@ test("built userscript executes all four canonical local/manual workflow modes w
     page,
   );
 
+  const expectedLiveNetwork:
+    string[] = [];
   const unexpectedNetwork:
     string[] = [];
   page.on(
@@ -793,13 +919,39 @@ test("built userscript executes all four canonical local/manual workflow modes w
       const url =
         request.url();
       if (
-        url.startsWith(
-          "http://",
-        ) ||
-        url.startsWith(
+        !url.startsWith(
           "https://",
         )
       ) {
+        return;
+      }
+      const parsed =
+        new URL(url);
+      const expected =
+        parsed.origin ===
+          "https://chatgpt.com" &&
+        (
+          parsed.pathname ===
+            "/api/auth/session" ||
+          parsed.pathname ===
+            "/backend-api/conversations" ||
+          parsed.pathname ===
+            "/backend-api/gizmos/snorlax/sidebar" ||
+          parsed.pathname.startsWith(
+            "/backend-api/gizmos/",
+          ) ||
+          parsed.pathname.startsWith(
+            "/backend-api/conversation/",
+          ) ||
+          parsed.pathname.startsWith(
+            "/backend-api/files/",
+          )
+        );
+      if (expected) {
+        expectedLiveNetwork.push(
+          url,
+        );
+      } else {
         unexpectedNetwork.push(
           url,
         );
@@ -1620,7 +1772,40 @@ test("built userscript executes all four canonical local/manual workflow modes w
         productionComposition:
           "production-entrypoint-1",
         liveAcquisitionStatus:
-          "IMPLEMENTATION_BLOCKED",
+          "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+        expectedLiveNetworkRequestCount:
+          expectedLiveNetwork.length,
+        expectedLiveNetworkRequestClasses:
+          Array.from(
+            new Set(
+              expectedLiveNetwork.map(
+                (url) => {
+                  const parsed =
+                    new URL(url);
+                  if (
+                    parsed.pathname ===
+                    "/api/auth/session"
+                  ) {
+                    return "session";
+                  }
+                  if (
+                    parsed.pathname ===
+                    "/backend-api/conversations"
+                  ) {
+                    return "inventory";
+                  }
+                  if (
+                    parsed.pathname.includes(
+                      "/files/",
+                    )
+                  ) {
+                    return "attachment";
+                  }
+                  return "conversation-or-project";
+                },
+              ),
+            ),
+          ).sort(),
         runtimeInitialState:
           "no-active-run",
         archiveInitialState:
