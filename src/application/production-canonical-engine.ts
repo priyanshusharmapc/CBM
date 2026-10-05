@@ -2374,6 +2374,13 @@ export function createProductionCanonicalEngine(
         });
       }
 
+      const accepted =
+        await acceptedCandidate(
+          options.runtime,
+          current,
+          candidate,
+          attachments,
+        );
       if (
         current.currentRawSha256 ===
           candidate.rawSha256
@@ -2442,13 +2449,7 @@ export function createProductionCanonicalEngine(
         });
       }
 
-      const accepted =
-        await acceptedCandidate(
-          options.runtime,
-          current,
-          candidate,
-          attachments,
-        );
+
       const comparison =
         compareCanonicalCandidates({
           accepted,
