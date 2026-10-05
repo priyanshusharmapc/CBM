@@ -130,7 +130,8 @@ function collisionExportFixture(
         conversationId +
         "-assistant",
       mapping: {
-        root: {
+        [conversationId +
+        "-root"]: {
           id:
             conversationId +
             "-root",
