@@ -91,6 +91,9 @@ const COMPLETENESS_STATES =
     "UNKNOWN",
   ]);
 
+const MAX_PRODUCTION_ATTACHMENT_BYTES =
+  512 * 1024 * 1024;
+
 export interface ProductionCanonicalSource {
   readonly result:
     OfficialExportIngestionResult;
@@ -115,7 +118,9 @@ export class ProductionCanonicalEngineError
     | "SOURCE_CONVERSATION_MISSING"
     | "ACCEPTED_STATE_CORRUPT"
     | "TRUE_COLLISION"
-    | "ASSET_PIPELINE_REQUIRED";
+    | "ASSET_SOURCE_UNRESOLVED"
+    | "ASSET_TOO_LARGE"
+    | "ASSET_HASH_DRIFT";
 
   constructor(
     code: ProductionCanonicalEngineError["code"],
@@ -136,6 +141,19 @@ interface CandidateLocation {
   readonly projectId: string | null;
   readonly projectDisplayName: string | null;
   readonly projectCanonicalRelpath: string | null;
+}
+
+interface PreparedProductionAttachmentArtifact {
+  readonly targetPath: string;
+  readonly bytes: Uint8Array;
+  readonly sha256: string;
+}
+
+interface PreparedProductionAttachments {
+  readonly bindings:
+    readonly AcceptedAttachmentIndexBinding[];
+  readonly artifacts:
+    readonly PreparedProductionAttachmentArtifact[];
 }
 
 function rawRecord(
