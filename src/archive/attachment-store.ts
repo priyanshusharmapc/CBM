@@ -58,6 +58,34 @@ export interface StoreAcceptedAttachmentResult {
   readonly relationCreated: boolean;
 }
 
+export interface AcceptedAttachmentIndexBindingInput {
+  readonly conversationId: string;
+  readonly revisionNumber: number;
+  readonly providerId?: string | null;
+  readonly originalFilename: string;
+  readonly mimeType: string;
+  readonly byteSize: number;
+  readonly sha256: string;
+  readonly relpath: string;
+  readonly firstSeenAt: string;
+  readonly role?: string | null;
+  readonly sourceMessageId?: string | null;
+  readonly sourceEventPath?: string | null;
+  readonly occurrenceOrdinal: number;
+}
+
+export interface AcceptedAttachmentIndexBinding
+  extends AcceptedAttachmentIndexBindingInput {
+  readonly logicalIdentity: AttachmentLogicalIdentity;
+}
+
+export interface AppliedAttachmentIndexBinding {
+  readonly attachment: AcceptedAttachmentRecord;
+  readonly logicalIdentity: AttachmentLogicalIdentity;
+  readonly assetCreated: boolean;
+  readonly relationCreated: boolean;
+}
+
 interface AssetRow {
   readonly asset_id: string;
   readonly provider_id: string | null;
@@ -438,6 +466,206 @@ async function verifyStagedBytes(
       "staged attachment byte size does not match accepted metadata",
     );
   }
+}
+
+function indexBindingAsStoreInput(
+  binding: AcceptedAttachmentIndexBinding,
+): StoreAcceptedAttachmentInput {
+  return {
+    conversationId: binding.conversationId,
+    revisionNumber: binding.revisionNumber,
+    providerId:
+      binding.providerId ?? null,
+    originalFilename:
+      binding.originalFilename,
+    mimeType: binding.mimeType,
+    byteSize: binding.byteSize,
+    sha256: binding.sha256,
+    logicalRelpath: binding.relpath,
+    stagedPath: null,
+    physicalDeduplication: false,
+    firstSeenAt: binding.firstSeenAt,
+    role: binding.role ?? null,
+    sourceMessageId:
+      binding.sourceMessageId ?? null,
+    sourceEventPath:
+      binding.sourceEventPath ?? null,
+    occurrenceOrdinal:
+      binding.occurrenceOrdinal,
+  };
+}
+
+export async function createAcceptedAttachmentIndexBinding(
+  input: AcceptedAttachmentIndexBindingInput,
+): Promise<AcceptedAttachmentIndexBinding> {
+  const storeInput: StoreAcceptedAttachmentInput = {
+    conversationId: input.conversationId,
+    revisionNumber: input.revisionNumber,
+    providerId: input.providerId ?? null,
+    originalFilename: input.originalFilename,
+    mimeType: input.mimeType,
+    byteSize: input.byteSize,
+    sha256: input.sha256,
+    logicalRelpath: input.relpath,
+    stagedPath: null,
+    physicalDeduplication: false,
+    firstSeenAt: input.firstSeenAt,
+    role: input.role ?? null,
+    sourceMessageId:
+      input.sourceMessageId ?? null,
+    sourceEventPath:
+      input.sourceEventPath ?? null,
+    occurrenceOrdinal:
+      input.occurrenceOrdinal,
+  };
+  assertInput(storeInput);
+  const logicalIdentity =
+    await resolveLogicalIdentity(
+      storeInput,
+    );
+  return Object.freeze({
+    ...input,
+    logicalIdentity,
+  });
+}
+
+/**
+ * Candidate-index-only T009 mutation.
+ *
+ * Physical bytes are deliberately not copied here. The caller must bind the
+ * same relpath/hash/size as a T006 transaction artifact so filesystem bytes
+ * and this candidate index become authoritative only in the same promotion.
+ */
+export function applyAcceptedAttachmentIndexBinding(
+  database: SqliteDatabasePort,
+  binding: AcceptedAttachmentIndexBinding,
+): AppliedAttachmentIndexBinding {
+  const input =
+    indexBindingAsStoreInput(
+      binding,
+    );
+  assertInput(input);
+  requireRevision(
+    database,
+    input.conversationId,
+    input.revisionNumber,
+  );
+
+  const existing =
+    readAsset(
+      database,
+      binding.logicalIdentity.assetId,
+    );
+  if (existing !== undefined) {
+    if (existing.sha256 !== binding.sha256) {
+      throw new AttachmentStoreError(
+        "HASH_DRIFT",
+        "stable logical attachment identity produced different bytes in candidate index binding",
+      );
+    }
+    if (existing.relpath !== binding.relpath) {
+      throw new AttachmentStoreError(
+        "PHYSICAL_PATH_CONFLICT",
+        "stable logical attachment identity must retain its accepted archive path",
+      );
+    }
+    const relationCreated =
+      addRelationAndBump(
+        database,
+        input,
+        existing.asset_id,
+      );
+    return Object.freeze({
+      attachment:
+        asAcceptedAttachment(
+          readAsset(
+            database,
+            existing.asset_id,
+          ) ?? existing,
+        ),
+      logicalIdentity:
+        binding.logicalIdentity,
+      assetCreated: false,
+      relationCreated,
+    });
+  }
+
+  execute(
+    database,
+    "BEGIN IMMEDIATE",
+  );
+  let relationCreated = false;
+  try {
+    execute(
+      database,
+      `INSERT INTO assets(
+         asset_id,
+         provider_id,
+         fallback_identity,
+         display_name,
+         mime_type,
+         byte_size,
+         sha256,
+         relpath,
+         first_seen_at,
+         integrity_state
+       ) VALUES(
+         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'VERIFIED'
+       )`,
+      [
+        binding.logicalIdentity.assetId,
+        binding.logicalIdentity.providerId,
+        binding.logicalIdentity.fallbackIdentity,
+        binding.originalFilename,
+        binding.mimeType,
+        binding.byteSize,
+        binding.sha256,
+        binding.relpath,
+        binding.firstSeenAt,
+      ],
+    );
+    relationCreated =
+      insertRelation(
+        database,
+        input,
+        binding.logicalIdentity.assetId,
+      );
+    bumpArchiveGeneration(
+      database,
+      binding.firstSeenAt,
+    );
+    execute(database, "COMMIT");
+  } catch (error) {
+    try {
+      execute(
+        database,
+        "ROLLBACK",
+      );
+    } catch {
+      // Preserve the original candidate-index mutation failure.
+    }
+    throw error;
+  }
+
+  const stored =
+    readAsset(
+      database,
+      binding.logicalIdentity.assetId,
+    );
+  if (stored === undefined) {
+    throw new AttachmentStoreError(
+      "INVALID_INPUT",
+      "candidate attachment row was not readable after index mutation",
+    );
+  }
+  return Object.freeze({
+    attachment:
+      asAcceptedAttachment(stored),
+    logicalIdentity:
+      binding.logicalIdentity,
+    assetCreated: true,
+    relationCreated,
+  });
 }
 
 export async function storeAcceptedAttachment(
