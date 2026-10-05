@@ -760,7 +760,7 @@ async function installMockArchiveFileSystem(
   });
 }
 
-test("built userscript executes all four canonical local/manual workflow modes without provider network access", async ({
+test("built userscript executes all four canonical modes with a mocked signed-in probe and prepared fallback", async ({
   page,
 }) => {
   await page.setViewportSize({
@@ -770,6 +770,23 @@ test("built userscript executes all four canonical local/manual workflow modes w
   await page.route(
     "https://chatgpt.com/**",
     async (route) => {
+      const url =
+        route.request().url();
+      if (
+        url ===
+        "https://chatgpt.com/api/auth/session"
+      ) {
+        await route.fulfill({
+          status: 401,
+          contentType:
+            "application/json",
+          body: JSON.stringify({
+            error:
+              "mocked unsigned CI session",
+          }),
+        });
+        return;
+      }
       await route.fulfill({
         status: 200,
         contentType:
@@ -785,6 +802,8 @@ test("built userscript executes all four canonical local/manual workflow modes w
     page,
   );
 
+  const mockedSessionRequests:
+    string[] = [];
   const unexpectedNetwork:
     string[] = [];
   page.on(
@@ -792,6 +811,15 @@ test("built userscript executes all four canonical local/manual workflow modes w
     (request) => {
       const url =
         request.url();
+      if (
+        url ===
+        "https://chatgpt.com/api/auth/session"
+      ) {
+        mockedSessionRequests.push(
+          url,
+        );
+        return;
+      }
       if (
         url.startsWith(
           "http://",
@@ -1568,6 +1596,9 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "true",
     );
   expect(
+    mockedSessionRequests.length,
+  ).toBeGreaterThan(0);
+  expect(
     unexpectedNetwork,
   ).toEqual([]);
 
@@ -1745,6 +1776,8 @@ test("built userscript executes all four canonical local/manual workflow modes w
             finalAuthorityEvidence
               .summaryPaths.length,
         },
+        mockedSessionRequestCount:
+          mockedSessionRequests.length,
         unexpectedNetworkRequestCount:
           unexpectedNetwork.length,
       },
