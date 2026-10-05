@@ -13,7 +13,7 @@ export interface ScaffoldState {
   readonly name: typeof APP_NAME;
   readonly version: string;
   readonly stage: typeof IMPLEMENTATION_STAGE;
-  readonly liveAcquisitionEnabled: false;
+  readonly liveAcquisitionEnabled: boolean;
 }
 
 /**
