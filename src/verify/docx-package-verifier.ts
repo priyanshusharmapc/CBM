@@ -471,9 +471,60 @@ function resolveTarget(partName: string, target: string): string {
   return stack.join("/");
 }
 
+function mammothInput(
+  bytes: Uint8Array,
+): Parameters<
+  typeof mammoth.convertToHtml
+>[0] {
+  const copy =
+    copyUint8(bytes);
+  const bufferConstructor =
+    (
+      globalThis as typeof globalThis & {
+        Buffer?: {
+          from(
+            value: Uint8Array,
+          ): unknown;
+        };
+      }
+    ).Buffer;
+
+  if (
+    bufferConstructor !==
+    undefined
+  ) {
+    return {
+      buffer:
+        bufferConstructor.from(
+          copy,
+        ),
+    } as Parameters<
+      typeof mammoth.convertToHtml
+    >[0];
+  }
+
+  const arrayBuffer =
+    copy.buffer.slice(
+      copy.byteOffset,
+      copy.byteOffset +
+        copy.byteLength,
+    ) as ArrayBuffer;
+  return {
+    arrayBuffer,
+  } as Parameters<
+    typeof mammoth.convertToHtml
+  >[0];
+}
+
 async function readMammoth(bytes: Uint8Array): Promise<SemanticView> {
-  const htmlResult = await mammoth.convertToHtml({ buffer: Buffer.from(copyUint8(bytes)) });
-  const textResult = await mammoth.extractRawText({ buffer: Buffer.from(copyUint8(bytes)) });
+  const htmlResult =
+    await mammoth.convertToHtml(
+      mammothInput(bytes),
+    );
+  const textResult =
+    await mammoth.extractRawText(
+      mammothInput(bytes),
+    );
   const html = htmlResult.value;
   return {
     html,
