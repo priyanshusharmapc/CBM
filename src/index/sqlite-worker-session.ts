@@ -28,8 +28,10 @@ import {
   readProductionAttachmentIndexState,
   readProductionConversationAttachments,
   readProductionConversationIndexState,
+  readProductionCollisionResolutions,
   readProductionProblems,
   readProductionSemanticStatuses,
+  recordProductionCollisionResolution,
   startProductionArchiveRun,
 } from "./production-operations.js";
 import {
@@ -366,6 +368,30 @@ export function createArchiveIndexWorkerSession(
               readProductionSemanticStatuses(
                 requireDatabase(),
                 request.conversationIds,
+              ),
+          });
+        case "production-record-collision":
+          recordProductionCollisionResolution(
+            requireDatabase(),
+            request.input,
+          );
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: {
+              persisted: true as const,
+            },
+          });
+        case "production-collisions":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionCollisionResolutions(
+                requireDatabase(),
+                request.runId,
               ),
           });
         case "production-initial-acceptance": {
