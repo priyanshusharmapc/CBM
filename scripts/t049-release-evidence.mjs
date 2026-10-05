@@ -258,7 +258,7 @@ if (
   productionEntrypoint.productionComposition !==
       "production-entrypoint-1" ||
   productionEntrypoint.liveAcquisitionStatus !==
-      "IMPLEMENTATION_BLOCKED" ||
+      "LIVE_BACKUP_RESTORATION_IN_PROGRESS" ||
   productionEntrypoint.runtimeInitialState !==
       "no-active-run" ||
   productionEntrypoint.archiveInitialState !==
@@ -339,7 +339,7 @@ if (
 }
 
 const limitations = [
-  "Live automated/programmatic ChatGPT acquisition remains IMPLEMENTATION_BLOCKED; official export/manual/recovery/synthetic/local paths remain the supported acquisition inputs.",
+  "Live automated/programmatic ChatGPT acquisition remains LIVE_BACKUP_RESTORATION_IN_PROGRESS; release readiness is withheld until signed-in live backup is proven. Official export/manual/recovery remains a fallback.",
   "Browser/userscript-manager support is claimed only for Chromium + Violentmonkey 2.49.0 in this release evidence.",
   "Chromium + Tampermonkey, Edge + Violentmonkey, Edge + Tampermonkey, Firefox + Violentmonkey, and Firefox + Tampermonkey are NOT SUPPORTED for this release.",
   "Google Docs cross-reader compatibility was not executed and is not claimed.",
@@ -485,9 +485,9 @@ const releaseEvidence = {
   },
   compliance: {
     liveAcquisitionStatus:
-      "IMPLEMENTATION_BLOCKED",
+      "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
     personalAccountQualification:
-      false,
+      "owner-authorized-only",
     protectiveMeasureBypass:
       false,
   },
