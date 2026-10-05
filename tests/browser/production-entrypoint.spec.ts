@@ -263,6 +263,7 @@ test("built userscript reaches the production T043/T044/T045 composition", async
           "current-thread",
           "recovery",
         ],
+        workflowModesActionable: false,
         unexpectedNetworkRequestCount:
           unexpectedNetwork.length,
       },
