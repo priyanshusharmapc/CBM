@@ -265,6 +265,22 @@ if (
       "no-archive-selected" ||
   productionEntrypoint.workflowModesActionable !==
       true ||
+  productionEntrypoint.workflowExecution
+      ?.fullExport !== "committed-1" ||
+  productionEntrypoint.workflowExecution
+      ?.incrementalSync !== "unchanged-1" ||
+  productionEntrypoint.workflowExecution
+      ?.currentThread !== "unchanged-1" ||
+  productionEntrypoint.workflowExecution
+      ?.recovery !== "unchanged-1" ||
+  productionEntrypoint.canonicalArchiveEvidence
+      ?.index !== "Index/Archive Index.sqlite" ||
+  productionEntrypoint.canonicalArchiveEvidence
+      ?.raw !==
+      "General/Production entrypoint import/Raw Conversation.json" ||
+  productionEntrypoint.canonicalArchiveEvidence
+      ?.verification !==
+      "General/Production entrypoint import/_verification.json" ||
   productionEntrypoint
       .unexpectedNetworkRequestCount !== 0
 ) {
@@ -378,6 +394,10 @@ const releaseEvidence = {
         productionEntrypoint.archiveInitialState,
       workflowModesActionable:
         productionEntrypoint.workflowModesActionable,
+      workflowExecution:
+        productionEntrypoint.workflowExecution,
+      canonicalArchiveEvidence:
+        productionEntrypoint.canonicalArchiveEvidence,
       unexpectedNetworkRequestCount:
         productionEntrypoint
           .unexpectedNetworkRequestCount,
