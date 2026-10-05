@@ -9,6 +9,9 @@ import {
   readAcceptedAttachment,
   type AcceptedAttachmentRecord,
 } from "../archive/attachment-store.js";
+import type {
+  CollisionResolutionRecord,
+} from "../archive/collision-resolver.js";
 import {
   listProblems,
   type ProblemRecord,
@@ -58,6 +61,15 @@ export interface ProductionArchiveRunFinish {
 
 export type ProductionAttachmentIndexState =
   AcceptedAttachmentRecord;
+
+export interface PersistProductionCollisionResolutionInput {
+  readonly collisionId: string;
+  readonly runId: string;
+  readonly record:
+    CollisionResolutionRecord;
+  readonly createdAt: string;
+}
+
 
 export interface ProductionConversationIndexState {
   readonly conversationId: string;
@@ -234,6 +246,179 @@ export function finishProductionArchiveRun(
     );
   }
   return state;
+}
+
+export function recordProductionCollisionResolution(
+  database: SqliteDatabasePort,
+  input:
+    PersistProductionCollisionResolutionInput,
+): void {
+  const collisionId =
+    nonEmpty(
+      input.collisionId,
+      "collisionId",
+    );
+  const runId =
+    nonEmpty(
+      input.runId,
+      "runId",
+    );
+  const createdAt =
+    nonEmpty(
+      input.createdAt,
+      "createdAt",
+    );
+  const run =
+    queryRows<{ run_id: string }>(
+      database,
+      "SELECT run_id FROM runs WHERE run_id = ?1",
+      [runId],
+    )[0];
+  if (run === undefined) {
+    throw new Error(
+      "collision resolution requires an existing run",
+    );
+  }
+  const record =
+    input.record;
+  if (
+    record.persistenceRequired !==
+      true ||
+    record.nonOverwriting !==
+      true ||
+    record.finalResultsRequired !==
+      true ||
+    (
+      record.decisionSource !==
+        "manual" &&
+      record.decisionSource !==
+        "timeout"
+    )
+  ) {
+    throw new TypeError(
+      "production collision resolution violates the T005 durable non-overwriting contract",
+    );
+  }
+  execute(
+    database,
+    `INSERT INTO collisions(
+       collision_id,
+       run_id,
+       requested_relpath,
+       resolved_relpath,
+       decision,
+       user_response,
+       wait_ms,
+       created_at
+     ) VALUES(
+       ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+     )`,
+    [
+      collisionId,
+      runId,
+      record.requestedPath,
+      record.resultingPath,
+      record.decisionSource,
+      JSON.stringify({
+        schemaVersion: 1,
+        record,
+      }),
+      Math.max(
+        0,
+        record.decidedAtMs -
+          record.openedAtMs,
+      ),
+      createdAt,
+    ],
+  );
+  updateArchiveGeneration(
+    database,
+    createdAt,
+  );
+}
+
+export function readProductionCollisionResolutions(
+  database: SqliteDatabasePort,
+  runId: string,
+): readonly CollisionResolutionRecord[] {
+  const id =
+    nonEmpty(
+      runId,
+      "runId",
+    );
+  const rows =
+    queryRows<{
+      requested_relpath: string;
+      resolved_relpath: string | null;
+      decision: string;
+      user_response: string | null;
+    }>(
+      database,
+      `SELECT
+         requested_relpath,
+         resolved_relpath,
+         decision,
+         user_response
+       FROM collisions
+       WHERE run_id = ?1
+       ORDER BY created_at ASC, collision_id ASC`,
+      [id],
+    );
+  return Object.freeze(
+    rows.map((row) => {
+      if (
+        row.resolved_relpath ===
+          null ||
+        row.user_response ===
+          null
+      ) {
+        throw new Error(
+          "production collision evidence is incomplete",
+        );
+      }
+      const parsed =
+        JSON.parse(
+          row.user_response,
+        ) as {
+          readonly schemaVersion?: unknown;
+          readonly record?: unknown;
+        };
+      if (
+        parsed.schemaVersion !== 1 ||
+        typeof parsed.record !==
+          "object" ||
+        parsed.record === null
+      ) {
+        throw new Error(
+          "production collision evidence is corrupt",
+        );
+      }
+      const record =
+        parsed.record as
+          CollisionResolutionRecord;
+      if (
+        record.requestedPath !==
+          row.requested_relpath ||
+        record.resultingPath !==
+          row.resolved_relpath ||
+        record.decisionSource !==
+          row.decision ||
+        record.nonOverwriting !==
+          true ||
+        record.persistenceRequired !==
+          true ||
+        record.finalResultsRequired !==
+          true
+      ) {
+        throw new Error(
+          "production collision evidence does not match its indexed row",
+        );
+      }
+      return Object.freeze(
+        record,
+      );
+    }),
+  );
 }
 
 export function readProductionConversationIndexState(
