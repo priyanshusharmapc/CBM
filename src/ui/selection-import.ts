@@ -135,12 +135,28 @@ export interface ImportAssessmentProjection {
   }[];
 }
 
+export interface PreparedImportSource {
+  readonly result: OfficialExportIngestionResult;
+  readonly assessment: SourceTrustAssessment;
+  readonly projection: ImportAssessmentProjection;
+  readEntryBytes(
+    path: string,
+    maxBytes: number,
+  ): Promise<Uint8Array>;
+  close(): Promise<void>;
+}
+
 export interface SelectionImportUiController {
   readonly version: typeof SELECTION_IMPORT_UI_VERSION;
   getState(): SelectionUiState;
   getProjection(): SelectionUiProjection;
   getLastImportAssessment():
     ImportAssessmentProjection | null;
+  getPreparedImportSource():
+    PreparedImportSource | null;
+  setInventory(
+    inventory: ReconciledArchiveInventory,
+  ): void;
   setState(next: SelectionUiState): void;
   refresh(): void;
   destroy(): void;
@@ -687,7 +703,7 @@ function importProjection(
   });
 }
 
-async function ingestSource(
+async function prepareSource(
   source:
     | ReturnType<
         typeof createOfficialExportFileMapSource
@@ -697,24 +713,43 @@ async function ingestSource(
           typeof createOfficialExportZipSource
         >
       >,
-): Promise<ImportAssessmentProjection> {
+): Promise<PreparedImportSource> {
   try {
     const result =
       await ingestOfficialOpenAiExport(source);
     const assessment =
       assessOfficialExportIngestion(result);
-    return importProjection(result, assessment);
-  } finally {
+    const projection =
+      importProjection(result, assessment);
+    return Object.freeze({
+      result,
+      assessment,
+      projection,
+      readEntryBytes(
+        path: string,
+        maxBytes: number,
+      ): Promise<Uint8Array> {
+        return source.readEntryBytes(
+          path,
+          maxBytes,
+        );
+      },
+      close(): Promise<void> {
+        return source.close();
+      },
+    });
+  } catch (error) {
     await source.close();
+    throw error;
   }
 }
 
-export async function assessOfficialExportFileForUi(
+export async function prepareOfficialExportFileForUi(
   file: File,
-): Promise<ImportAssessmentProjection> {
+): Promise<PreparedImportSource> {
   const lower = file.name.toLocaleLowerCase();
   if (lower.endsWith(".zip")) {
-    return ingestSource(
+    return prepareSource(
       await createOfficialExportZipSource(
         file,
         file.name,
@@ -723,7 +758,7 @@ export async function assessOfficialExportFileForUi(
   }
   if (lower.endsWith(".json")) {
     const text = await file.text();
-    return ingestSource(
+    return prepareSource(
       createOfficialExportFileMapSource(
         { "conversations.json": text },
         {
@@ -739,11 +774,11 @@ export async function assessOfficialExportFileForUi(
   );
 }
 
-export async function assessPastedConversationsJsonForUi(
+export async function preparePastedConversationsJsonForUi(
   text: string,
   sourceRef = "manual-conversations.json",
-): Promise<ImportAssessmentProjection> {
-  return ingestSource(
+): Promise<PreparedImportSource> {
+  return prepareSource(
     createOfficialExportFileMapSource(
       { "conversations.json": text },
       {
@@ -752,6 +787,34 @@ export async function assessPastedConversationsJsonForUi(
       },
     ),
   );
+}
+
+export async function assessOfficialExportFileForUi(
+  file: File,
+): Promise<ImportAssessmentProjection> {
+  const prepared =
+    await prepareOfficialExportFileForUi(file);
+  try {
+    return prepared.projection;
+  } finally {
+    await prepared.close();
+  }
+}
+
+export async function assessPastedConversationsJsonForUi(
+  text: string,
+  sourceRef = "manual-conversations.json",
+): Promise<ImportAssessmentProjection> {
+  const prepared =
+    await preparePastedConversationsJsonForUi(
+      text,
+      sourceRef,
+    );
+  try {
+    return prepared.projection;
+  } finally {
+    await prepared.close();
+  }
 }
 
 function toggle(
@@ -804,6 +867,9 @@ export function mountSelectionImportUi(input: {
   readonly groups?:
     readonly ConversationSelectionGroup[];
   readonly initialState?: SelectionUiState;
+  readonly onPreparedImport?: (
+    source: PreparedImportSource,
+  ) => void | Promise<void>;
 }): SelectionImportUiController {
   const shadow = input.manager.host.shadowRoot;
   if (shadow === null) {
@@ -824,11 +890,15 @@ export function mountSelectionImportUi(input: {
     "mounted";
   const documentValue =
     input.manager.host.ownerDocument;
+  let inventory =
+    input.inventory;
   let state =
     input.initialState ??
     defaultSelectionUiState();
   let lastImport:
     ImportAssessmentProjection | null = null;
+  let preparedImport:
+    PreparedImportSource | null = null;
   let importError: string | null = null;
   let selectionError: string | null = null;
   let importRequestSequence = 0;
@@ -838,7 +908,7 @@ export function mountSelectionImportUi(input: {
 
   function projection(): SelectionUiProjection {
     return projectSelectionUi({
-      inventory: input.inventory,
+      inventory,
       ...(input.metadata === undefined
         ? {}
         : { metadata: input.metadata }),
@@ -858,7 +928,7 @@ export function mountSelectionImportUi(input: {
   }
 
   async function runImportAssessment(
-    task: () => Promise<ImportAssessmentProjection>,
+    task: () => Promise<PreparedImportSource>,
   ): Promise<void> {
     const requestSequence =
       importRequestSequence + 1;
@@ -870,10 +940,22 @@ export function mountSelectionImportUi(input: {
         destroyed ||
         requestSequence !== importRequestSequence
       ) {
+        await result.close();
         return;
       }
-      lastImport = result;
+      const previous = preparedImport;
+      preparedImport = result;
+      lastImport = result.projection;
       importError = null;
+      if (
+        previous !== null &&
+        previous !== result
+      ) {
+        await previous.close();
+      }
+      await input.onPreparedImport?.(
+        result,
+      );
     } catch (error) {
       if (
         destroyed ||
@@ -904,7 +986,7 @@ export function mountSelectionImportUi(input: {
 
     try {
       projectSelectionUi({
-        inventory: input.inventory,
+        inventory,
         ...(input.metadata === undefined
           ? {}
           : { metadata: input.metadata }),
@@ -1310,7 +1392,7 @@ export function mountSelectionImportUi(input: {
               "choose a ZIP or JSON export before assessment",
             );
           }
-          return assessOfficialExportFileForUi(
+          return prepareOfficialExportFileForUi(
             selected,
           );
         });
@@ -1338,7 +1420,7 @@ export function mountSelectionImportUi(input: {
       () => {
         const pasted = manual.value;
         void runImportAssessment(() =>
-          assessPastedConversationsJsonForUi(
+          preparePastedConversationsJsonForUi(
             pasted,
           ),
         );
@@ -1403,9 +1485,21 @@ export function mountSelectionImportUi(input: {
       getProjection: projection,
       getLastImportAssessment: () =>
         lastImport,
+      getPreparedImportSource: () =>
+        preparedImport,
+      setInventory(
+        nextInventory:
+          ReconciledArchiveInventory,
+      ): void {
+        inventory = nextInventory;
+        state =
+          defaultSelectionUiState();
+        selectionError = null;
+        render();
+      },
       setState(next: SelectionUiState): void {
         projectSelectionUi({
-          inventory: input.inventory,
+          inventory,
           ...(input.metadata === undefined
             ? {}
             : { metadata: input.metadata }),
@@ -1423,6 +1517,8 @@ export function mountSelectionImportUi(input: {
         destroyed = true;
         importRequestSequence += 1;
         delete selectedSection.dataset.cbmSelectionStatus;
+        void preparedImport?.close();
+        preparedImport = null;
         selectedSection.replaceChildren();
       },
     });

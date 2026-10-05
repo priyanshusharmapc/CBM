@@ -50,6 +50,59 @@ describe("T049 release evidence verification", () => {
           state: string;
           fingerprint: string;
         };
+        productionEntrypoint: {
+          gate: string;
+          status: string;
+          userscriptSha256: string;
+          productionComposition: string;
+          liveAcquisitionStatus: string;
+          runtimeInitialState: string;
+          archiveInitialState: string;
+          workflowModesActionable: boolean;
+          workflowExecution: {
+            fullExport: string;
+            incrementalSync: string;
+            currentThread: string;
+            recovery: string;
+          };
+          canonicalArchiveEvidence: {
+            index: string;
+            raw: string;
+            verification: string;
+            attachment: string;
+          };
+          finalAuthorityEvidence: {
+            t030ExecutionReportCount: number;
+            t030CleanCompleteModes:
+              readonly string[];
+            forensicManifestCount: number;
+            forensicHealthyFinalizedCount: number;
+            runSummaryCount: number;
+          };
+          collisionQualification: {
+            gate: string;
+            decisionWindowMs: number;
+            uiDecisionWindowObserved:
+              boolean;
+            manual: {
+              decisionSource: string;
+              resultingPath:
+                string | null;
+              t030Headline:
+                string | null;
+            };
+            timeout: {
+              decisionSource: string;
+              minimumObservedWaitMs:
+                number;
+              resultingPath:
+                string | null;
+              t030Headline:
+                string | null;
+            };
+          };
+          unexpectedNetworkRequestCount: number;
+        };
         testInventory: {
           count: number;
           files: readonly string[];
@@ -89,6 +142,82 @@ describe("T049 release evidence verification", () => {
       qualification.dependencyRevalidation.fingerprint,
     ).toMatch(/^[a-f0-9]{64}$/);
     expect(
+      qualification.productionEntrypoint,
+    ).toMatchObject({
+      gate: "PRODUCTION_ENTRYPOINT",
+      status: "pass",
+      userscriptSha256:
+        exactSource.userscript.sha256,
+      productionComposition:
+        "production-entrypoint-1",
+      liveAcquisitionStatus:
+        "IMPLEMENTATION_BLOCKED",
+      runtimeInitialState:
+        "no-active-run",
+      archiveInitialState:
+        "no-archive-selected",
+      workflowModesActionable: true,
+      workflowExecution: {
+        fullExport: "committed-1",
+        incrementalSync: "unchanged-1",
+        currentThread: "unchanged-1",
+        recovery: "unchanged-1",
+      },
+      canonicalArchiveEvidence: {
+        index: "Index/Archive Index.sqlite",
+        raw:
+          "General/Production entrypoint import/Raw Conversation.json",
+        verification:
+          "General/Production entrypoint import/_verification.json",
+        attachment:
+          "General/Production entrypoint import/Attachments/attachment_note.txt",
+      },
+      finalAuthorityEvidence: {
+        t030ExecutionReportCount: 4,
+        t030CleanCompleteModes: [
+          "current-thread",
+          "full-export",
+          "incremental-sync",
+          "recovery",
+        ],
+        forensicManifestCount: 4,
+        forensicHealthyFinalizedCount: 4,
+        runSummaryCount: 4,
+      },
+      collisionQualification: {
+        gate:
+          "T005_PRODUCTION_COLLISION",
+        decisionWindowMs: 10_000,
+        uiDecisionWindowObserved:
+          true,
+        manual: {
+          decisionSource:
+            "manual",
+          resultingPath:
+            "General/Production entrypoint import (Version 1)",
+          t030Headline:
+            "clean-complete",
+        },
+        timeout: {
+          decisionSource:
+            "timeout",
+          resultingPath:
+            "General/Production entrypoint import (Version 2)",
+          t030Headline:
+            "clean-complete",
+        },
+      },
+      unexpectedNetworkRequestCount: 0,
+    });
+    expect(
+      qualification.productionEntrypoint
+        .collisionQualification
+        .timeout
+        .minimumObservedWaitMs,
+    ).toBeGreaterThanOrEqual(
+      9_000,
+    );
+    expect(
       qualification.testInventory.count,
     ).toBeGreaterThan(60);
     expect(
@@ -98,6 +227,7 @@ describe("T049 release evidence verification", () => {
         "tests/unit/docx-package-verifier.test.ts",
         "tests/visual/t050-semantic-visual.test.ts",
         "tests/browser/t050-visual-output.spec.ts",
+        "tests/browser/production-entrypoint.spec.ts",
         "tests/unit/suite-b-matrix.test.ts",
       ]),
     );

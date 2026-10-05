@@ -1,0 +1,753 @@
+import {
+  execute,
+  queryRows,
+  readArchiveIndexState,
+  type ArchiveIndexState,
+  type SqliteDatabasePort,
+} from "./archive-index.js";
+import {
+  readAcceptedAttachment,
+  type AcceptedAttachmentRecord,
+} from "../archive/attachment-store.js";
+import type {
+  CollisionResolutionRecord,
+} from "../archive/collision-resolver.js";
+import {
+  listProblems,
+  type ProblemRecord,
+} from "./problem-registry.js";
+import {
+  readSemanticWorkStatus,
+  type SemanticWorkStatus,
+} from "./semantic-work.js";
+import {
+  bindRunForensicLogArtifacts,
+  type RunForensicLogBinding,
+} from "../logging/run-log-index.js";
+import {
+  readConversationLedgerMetrics,
+  recordAcceptedRevisionLedger,
+  recordInitialAcceptedRevisionLedger,
+  recordRejectedCandidate,
+  recordUnchangedConversationCheck,
+  type ConversationLedgerMetrics,
+  type RecordAcceptedRevisionLedgerInput,
+  type RecordInitialAcceptedRevisionInput,
+  type RecordRejectedCandidateInput,
+  type RecordUnchangedConversationCheckInput,
+} from "./revision-ledger.js";
+
+export const PRODUCTION_INDEX_OPERATIONS_VERSION =
+  "production-index-1" as const;
+
+export interface ProductionArchiveRunStart {
+  readonly runId: string;
+  readonly mode: string;
+  readonly startedAt: string;
+  readonly scopeJson: string;
+  readonly settingsFingerprint: string;
+}
+
+export interface ProductionArchiveRunFinish {
+  readonly runId: string;
+  readonly endedAt: string;
+  readonly status:
+    | "COMPLETED"
+    | "PARTIAL"
+    | "FAILED"
+    | "CANCELLED";
+}
+
+export type ProductionAttachmentIndexState =
+  AcceptedAttachmentRecord;
+
+export interface PersistProductionCollisionResolutionInput {
+  readonly collisionId: string;
+  readonly runId: string;
+  readonly record:
+    CollisionResolutionRecord;
+  readonly createdAt: string;
+}
+
+
+export interface ProductionConversationIndexState {
+  readonly conversationId: string;
+  readonly projectId: string | null;
+  readonly displayTitle: string;
+  readonly canonicalRelpath: string;
+  readonly sourceScope: string;
+  readonly currentRevision: number;
+  readonly currentRawSha256: string | null;
+  readonly currentNormalizedSha256: string | null;
+  readonly completenessState: string;
+  readonly status: string;
+  readonly sourceFingerprint: string | null;
+  readonly sourceClass: string | null;
+  readonly sourceObservedAt: string | null;
+  readonly rawRelpath: string | null;
+  readonly messageCount: number;
+  readonly exchangeCount: number;
+  readonly assetCount: number;
+  readonly metrics: ConversationLedgerMetrics;
+}
+
+function countValue(
+  value: number | bigint,
+): number {
+  return typeof value === "bigint"
+    ? Number(value)
+    : value;
+}
+
+function nonEmpty(
+  value: string,
+  label: string,
+): string {
+  const normalized = value.trim();
+  if (normalized.length === 0) {
+    throw new TypeError(
+      `${label} must be non-empty`,
+    );
+  }
+  return normalized;
+}
+
+function incrementArchiveGeneration(
+  database: SqliteDatabasePort,
+  updatedAt: string,
+): void {
+  execute(
+    database,
+    `UPDATE archive_state
+     SET current_index_generation =
+           current_index_generation + 1,
+         updated_at = ?1
+     WHERE id = 1`,
+    [updatedAt],
+  );
+}
+
+function currentGeneration(
+  database: SqliteDatabasePort,
+): number {
+  const state = readArchiveIndexState(database);
+  if (state === undefined) {
+    throw new Error(
+      "Archive Index state is missing",
+    );
+  }
+  return state.currentIndexGeneration;
+}
+
+export function startProductionArchiveRun(
+  database: SqliteDatabasePort,
+  input: ProductionArchiveRunStart,
+): ArchiveIndexState {
+  const runId = nonEmpty(input.runId, "runId");
+  const mode = nonEmpty(input.mode, "mode");
+  const startedAt = nonEmpty(
+    input.startedAt,
+    "startedAt",
+  );
+  nonEmpty(
+    input.settingsFingerprint,
+    "settingsFingerprint",
+  );
+  JSON.parse(input.scopeJson);
+
+  execute(
+    database,
+    `INSERT INTO runs(
+       run_id,
+       mode,
+       started_at,
+       ended_at,
+       status,
+       scope_json,
+       settings_fingerprint,
+       archive_base_generation,
+       archive_final_generation,
+       summary_relpath,
+       forensic_manifest_relpath
+     ) VALUES(
+       ?1, ?2, ?3, NULL, 'RUNNING',
+       ?4, ?5, ?6, NULL, NULL, NULL
+     )`,
+    [
+      runId,
+      mode,
+      startedAt,
+      input.scopeJson,
+      input.settingsFingerprint,
+      currentGeneration(database),
+    ],
+  );
+
+  const state = readArchiveIndexState(database);
+  if (state === undefined) {
+    throw new Error(
+      "Archive Index state disappeared after run start",
+    );
+  }
+  return state;
+}
+
+export function bindProductionRunForensicArtifacts(
+  database: SqliteDatabasePort,
+  runId: string,
+): RunForensicLogBinding {
+  return bindRunForensicLogArtifacts(
+    database,
+    nonEmpty(runId, "runId"),
+  );
+}
+
+export function finishProductionArchiveRun(
+  database: SqliteDatabasePort,
+  input: ProductionArchiveRunFinish,
+): ArchiveIndexState {
+  const runId = nonEmpty(input.runId, "runId");
+  const endedAt = nonEmpty(
+    input.endedAt,
+    "endedAt",
+  );
+  const allowed = new Set([
+    "COMPLETED",
+    "PARTIAL",
+    "FAILED",
+    "CANCELLED",
+  ]);
+  if (!allowed.has(input.status)) {
+    throw new TypeError(
+      "unsupported run finish status",
+    );
+  }
+
+  const result = queryRows<{ count: number | bigint }>(
+    database,
+    "SELECT COUNT(*) AS count FROM runs WHERE run_id = ?1",
+    [runId],
+  )[0];
+  if (
+    result === undefined ||
+    countValue(result.count) !== 1
+  ) {
+    throw new Error(
+      "cannot finish an unknown archive run",
+    );
+  }
+
+  const generation = currentGeneration(database);
+  execute(
+    database,
+    `UPDATE runs
+     SET ended_at = ?1,
+         status = ?2,
+         archive_final_generation = ?3
+     WHERE run_id = ?4`,
+    [
+      endedAt,
+      input.status,
+      generation,
+      runId,
+    ],
+  );
+
+  const state = readArchiveIndexState(database);
+  if (state === undefined) {
+    throw new Error(
+      "Archive Index state disappeared after run finish",
+    );
+  }
+  return state;
+}
+
+export function recordProductionCollisionResolution(
+  database: SqliteDatabasePort,
+  input:
+    PersistProductionCollisionResolutionInput,
+): void {
+  const collisionId =
+    nonEmpty(
+      input.collisionId,
+      "collisionId",
+    );
+  const runId =
+    nonEmpty(
+      input.runId,
+      "runId",
+    );
+  const createdAt =
+    nonEmpty(
+      input.createdAt,
+      "createdAt",
+    );
+  const run =
+    queryRows<{ run_id: string }>(
+      database,
+      "SELECT run_id FROM runs WHERE run_id = ?1",
+      [runId],
+    )[0];
+  if (run === undefined) {
+    throw new Error(
+      "collision resolution requires an existing run",
+    );
+  }
+  const record =
+    input.record;
+  if (
+    record.persistenceRequired !==
+      true ||
+    record.nonOverwriting !==
+      true ||
+    record.finalResultsRequired !==
+      true ||
+    (
+      record.decisionSource !==
+        "manual" &&
+      record.decisionSource !==
+        "timeout"
+    )
+  ) {
+    throw new TypeError(
+      "production collision resolution violates the T005 durable non-overwriting contract",
+    );
+  }
+  execute(
+    database,
+    `INSERT INTO collisions(
+       collision_id,
+       run_id,
+       requested_relpath,
+       resolved_relpath,
+       decision,
+       user_response,
+       wait_ms,
+       created_at
+     ) VALUES(
+       ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+     )`,
+    [
+      collisionId,
+      runId,
+      record.requestedPath,
+      record.resultingPath,
+      record.decisionSource,
+      JSON.stringify({
+        schemaVersion: 1,
+        record,
+      }),
+      Math.max(
+        0,
+        record.decidedAtMs -
+          record.openedAtMs,
+      ),
+      createdAt,
+    ],
+  );
+  incrementArchiveGeneration(
+    database,
+    createdAt,
+  );
+}
+
+export function readProductionCollisionResolutions(
+  database: SqliteDatabasePort,
+  runId: string,
+): readonly CollisionResolutionRecord[] {
+  const id =
+    nonEmpty(
+      runId,
+      "runId",
+    );
+  const rows =
+    queryRows<{
+      requested_relpath: string;
+      resolved_relpath: string | null;
+      decision: string;
+      user_response: string | null;
+    }>(
+      database,
+      `SELECT
+         requested_relpath,
+         resolved_relpath,
+         decision,
+         user_response
+       FROM collisions
+       WHERE run_id = ?1
+       ORDER BY created_at ASC, collision_id ASC`,
+      [id],
+    );
+  return Object.freeze(
+    rows.map((row) => {
+      if (
+        row.resolved_relpath ===
+          null ||
+        row.user_response ===
+          null
+      ) {
+        throw new Error(
+          "production collision evidence is incomplete",
+        );
+      }
+      const parsed =
+        JSON.parse(
+          row.user_response,
+        ) as {
+          readonly schemaVersion?: unknown;
+          readonly record?: unknown;
+        };
+      if (
+        parsed.schemaVersion !== 1 ||
+        typeof parsed.record !==
+          "object" ||
+        parsed.record === null
+      ) {
+        throw new Error(
+          "production collision evidence is corrupt",
+        );
+      }
+      const record =
+        parsed.record as
+          CollisionResolutionRecord;
+      if (
+        record.requestedPath !==
+          row.requested_relpath ||
+        record.resultingPath !==
+          row.resolved_relpath ||
+        record.decisionSource !==
+          row.decision ||
+        record.nonOverwriting !==
+          true ||
+        record.persistenceRequired !==
+          true ||
+        record.finalResultsRequired !==
+          true
+      ) {
+        throw new Error(
+          "production collision evidence does not match its indexed row",
+        );
+      }
+      return Object.freeze(
+        record,
+      );
+    }),
+  );
+}
+
+export function readProductionConversationIndexState(
+  database: SqliteDatabasePort,
+  conversationId: string,
+): ProductionConversationIndexState | null {
+  const id = nonEmpty(
+    conversationId,
+    "conversationId",
+  );
+  const row = queryRows<{
+    conversation_id: string;
+    project_id: string | null;
+    display_title: string;
+    canonical_relpath: string;
+    source_scope: string;
+    current_revision: number | bigint;
+    current_raw_sha256: string | null;
+    current_normalized_sha256: string | null;
+    completeness_state: string;
+    status: string;
+    source_fingerprint: string | null;
+    source_class: string | null;
+    source_observed_at: string | null;
+    raw_relpath: string | null;
+    message_count: number | bigint | null;
+    exchange_count: number | bigint | null;
+    asset_count: number | bigint | null;
+  }>(
+    database,
+    `SELECT
+       c.conversation_id,
+       c.project_id,
+       c.display_title,
+       c.canonical_relpath,
+       c.source_scope,
+       c.current_revision,
+       c.current_raw_sha256,
+       c.current_normalized_sha256,
+       c.completeness_state,
+       c.status,
+       r.source_fingerprint,
+       r.source_class,
+       r.source_observed_at,
+       r.raw_relpath,
+       r.message_count,
+       r.exchange_count,
+       r.asset_count
+     FROM conversations AS c
+     LEFT JOIN conversation_revisions AS r
+       ON r.conversation_id = c.conversation_id
+      AND r.revision_no = c.current_revision
+     WHERE c.conversation_id = ?1`,
+    [id],
+  )[0];
+
+  if (row === undefined) {
+    return null;
+  }
+
+  return Object.freeze({
+    conversationId: row.conversation_id,
+    projectId: row.project_id,
+    displayTitle: row.display_title,
+    canonicalRelpath: row.canonical_relpath,
+    sourceScope: row.source_scope,
+    currentRevision:
+      countValue(row.current_revision),
+    currentRawSha256:
+      row.current_raw_sha256,
+    currentNormalizedSha256:
+      row.current_normalized_sha256,
+    completenessState:
+      row.completeness_state,
+    status: row.status,
+    sourceFingerprint:
+      row.source_fingerprint,
+    sourceClass: row.source_class,
+    sourceObservedAt:
+      row.source_observed_at,
+    rawRelpath: row.raw_relpath,
+    messageCount:
+      row.message_count === null
+        ? 0
+        : countValue(row.message_count),
+    exchangeCount:
+      row.exchange_count === null
+        ? 0
+        : countValue(row.exchange_count),
+    assetCount:
+      row.asset_count === null
+        ? 0
+        : countValue(row.asset_count),
+    metrics:
+      readConversationLedgerMetrics(
+        database,
+        id,
+      ),
+  });
+}
+
+export function readProductionConversationAttachments(
+  database: SqliteDatabasePort,
+  conversationId: string,
+): readonly ProductionAttachmentIndexState[] {
+  const id = nonEmpty(
+    conversationId,
+    "conversationId",
+  );
+  const rows = queryRows<{
+    asset_id: string;
+    provider_id: string | null;
+    fallback_identity: string | null;
+    display_name: string | null;
+    mime_type: string | null;
+    byte_size: number | bigint | null;
+    sha256: string;
+    relpath: string;
+    first_seen_at: string | null;
+    integrity_state: string;
+  }>(
+    database,
+    `SELECT DISTINCT
+       a.asset_id,
+       a.provider_id,
+       a.fallback_identity,
+       a.display_name,
+       a.mime_type,
+       a.byte_size,
+       a.sha256,
+       a.relpath,
+       a.first_seen_at,
+       a.integrity_state
+     FROM conversation_assets AS ca
+     JOIN assets AS a
+       ON a.asset_id = ca.asset_id
+     WHERE ca.conversation_id = ?1
+     ORDER BY a.asset_id`,
+    [id],
+  );
+  return Object.freeze(
+    rows.map((row) =>
+      Object.freeze({
+        assetId: row.asset_id,
+        providerId: row.provider_id,
+        fallbackIdentity:
+          row.fallback_identity,
+        displayName:
+          row.display_name ??
+          row.asset_id,
+        mimeType:
+          row.mime_type ??
+          "application/octet-stream",
+        byteSize:
+          row.byte_size === null
+            ? 0
+            : countValue(row.byte_size),
+        sha256: row.sha256,
+        relpath: row.relpath,
+        firstSeenAt:
+          row.first_seen_at ?? "",
+        integrityState:
+          row.integrity_state,
+      }),
+    ),
+  );
+}
+
+export function readProductionProblems(
+  database: SqliteDatabasePort,
+  input: {
+    readonly runId: string;
+    readonly conversationIds:
+      readonly string[];
+  },
+): readonly ProblemRecord[] {
+  const runId = nonEmpty(
+    input.runId,
+    "runId",
+  );
+  const ids =
+    new Set(
+      input.conversationIds.map(
+        (id) =>
+          nonEmpty(
+            id,
+            "conversationId",
+          ),
+      ),
+    );
+  return Object.freeze(
+    listProblems(database).filter(
+      (problem) =>
+        (
+          problem.state !==
+            "RECOVERED" &&
+          problem.state !==
+            "USER_REVIEWED"
+        ) &&
+        (
+          problem.linkedRunId ===
+            runId ||
+          (
+            problem.linkedConversationId !==
+              null &&
+            ids.has(
+              problem.linkedConversationId,
+            )
+          )
+        ),
+    ),
+  );
+}
+
+export function readProductionSemanticStatuses(
+  database: SqliteDatabasePort,
+  conversationIds:
+    readonly string[],
+): readonly SemanticWorkStatus[] {
+  const unique =
+    Array.from(
+      new Set(
+        conversationIds.map(
+          (id) =>
+            nonEmpty(
+              id,
+              "conversationId",
+            ),
+        ),
+      ),
+    ).sort(
+      (left, right) =>
+        left.localeCompare(right),
+    );
+  return Object.freeze(
+    unique.flatMap(
+      (conversationId) => {
+        const state =
+          readProductionConversationIndexState(
+            database,
+            conversationId,
+          );
+        if (
+          state === null ||
+          state.currentRevision < 1 ||
+          state.currentRawSha256 ===
+            null ||
+          state.sourceFingerprint ===
+            null
+        ) {
+          return [];
+        }
+        return [
+          readSemanticWorkStatus(
+            database,
+            conversationId,
+          ),
+        ];
+      },
+    ),
+  );
+}
+
+export function readProductionAttachmentIndexState(
+  database: SqliteDatabasePort,
+  assetId: string,
+): ProductionAttachmentIndexState | null {
+  return readAcceptedAttachment(
+    database,
+    nonEmpty(assetId, "assetId"),
+  );
+}
+
+export function applyInitialProductionAcceptance(
+  database: SqliteDatabasePort,
+  input: RecordInitialAcceptedRevisionInput,
+): ReturnType<
+  typeof recordInitialAcceptedRevisionLedger
+> {
+  return recordInitialAcceptedRevisionLedger(
+    database,
+    input,
+  );
+}
+
+export function applyChangedProductionAcceptance(
+  database: SqliteDatabasePort,
+  input: RecordAcceptedRevisionLedgerInput,
+): ReturnType<
+  typeof recordAcceptedRevisionLedger
+> {
+  return recordAcceptedRevisionLedger(
+    database,
+    input,
+  );
+}
+
+export function applyUnchangedProductionCheck(
+  database: SqliteDatabasePort,
+  input: RecordUnchangedConversationCheckInput,
+): ConversationLedgerMetrics {
+  return recordUnchangedConversationCheck(
+    database,
+    input,
+  );
+}
+
+export function applyRejectedProductionCandidate(
+  database: SqliteDatabasePort,
+  input: RecordRejectedCandidateInput,
+): ReturnType<
+  typeof recordRejectedCandidate
+> {
+  return recordRejectedCandidate(
+    database,
+    input,
+  );
+}

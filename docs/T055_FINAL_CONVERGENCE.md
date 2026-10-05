@@ -31,7 +31,9 @@ The convergence script fails unless all of the following agree:
 - exactly one primary task for every stable requirement;
 - zero uncovered or duplicate-primary requirements;
 - all 16 explicit mandatory convergence prerequisites exist;
-- repository checkpoint shows all 56 prerequisite tasks accepted;
+- `qualification/t055-task-acceptance-snapshot.json` contains exactly the 56 prerequisite task IDs and pins the historical T055 closure plus final exact-main hardening evidence;
+- T054 release-mode freshness revalidates the unaffected prerequisite implementation against the exact current fingerprint;
+- T043/T044/T045, explicitly reopened by the production-entrypoint audit, additionally pass the hash-bound `PRODUCTION_ENTRYPOINT` revalidation gate;
 - no recorded open P0/P1 correctness blocker;
 - T049 release evidence is bound to the exact current Git HEAD;
 - T049 still requires T055 and has not self-authorized release;
@@ -45,6 +47,10 @@ The convergence script fails unless all of the following agree:
 - archive-critical dependency version/integrity/license evidence remains present;
 - repository test inventory includes both T049 and T055 release-verification tests;
 - the release process still names T055 as final authority.
+
+## Prerequisite acceptance ledger
+
+`qualification/t055-task-acceptance-snapshot.json` is a structured evidence snapshot, not a replacement for the canonical Google Drive Task Graph. It records the historically accepted 56 prerequisite identities, the exact historical T055 closure evidence, the exact-main post-convergence hardening evidence, and the three prerequisite tasks reopened by the later production-entrypoint audit. Current acceptance is a conjunction of that historical evidence, exact-source T054 freshness, and the production-entrypoint revalidation for T043/T044/T045. T055 never infers acceptance from prose in `STATUS.md`.
 
 ## Blocker ledger
 

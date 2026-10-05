@@ -137,6 +137,10 @@ const crossReader =
   await readJson(
     "test-results/cross-reader/t049/t049-cross-reader.json",
   );
+const productionEntrypoint =
+  await readJson(
+    "test-results/production-entrypoint/production-entrypoint-qualification.json",
+  );
 const scale =
   await readJson(
     "test-results/suite-a/t047-scale-report.json",
@@ -245,6 +249,94 @@ if (
     "Suite A largest qualified tier is not 10,000",
   );
 }
+if (
+  productionEntrypoint.gate !==
+      "PRODUCTION_ENTRYPOINT" ||
+  productionEntrypoint.status !== "pass" ||
+  productionEntrypoint.userscriptSha256 !==
+      userscriptEvidence.sha256 ||
+  productionEntrypoint.productionComposition !==
+      "production-entrypoint-1" ||
+  productionEntrypoint.liveAcquisitionStatus !==
+      "IMPLEMENTATION_BLOCKED" ||
+  productionEntrypoint.runtimeInitialState !==
+      "no-active-run" ||
+  productionEntrypoint.archiveInitialState !==
+      "no-archive-selected" ||
+  productionEntrypoint.workflowModesActionable !==
+      true ||
+  productionEntrypoint.workflowExecution
+      ?.fullExport !== "committed-1" ||
+  productionEntrypoint.workflowExecution
+      ?.incrementalSync !== "unchanged-1" ||
+  productionEntrypoint.workflowExecution
+      ?.currentThread !== "unchanged-1" ||
+  productionEntrypoint.workflowExecution
+      ?.recovery !== "unchanged-1" ||
+  productionEntrypoint.canonicalArchiveEvidence
+      ?.index !== "Index/Archive Index.sqlite" ||
+  productionEntrypoint.canonicalArchiveEvidence
+      ?.raw !==
+      "General/Production entrypoint import/Raw Conversation.json" ||
+  productionEntrypoint.canonicalArchiveEvidence
+      ?.verification !==
+      "General/Production entrypoint import/_verification.json" ||
+  productionEntrypoint.canonicalArchiveEvidence
+      ?.attachment !==
+      "General/Production entrypoint import/Attachments/attachment_note.txt" ||
+  productionEntrypoint.finalAuthorityEvidence
+      ?.t030ExecutionReportCount !== 4 ||
+  productionEntrypoint.finalAuthorityEvidence
+      ?.forensicManifestCount !== 4 ||
+  productionEntrypoint.finalAuthorityEvidence
+      ?.forensicHealthyFinalizedCount !== 4 ||
+  productionEntrypoint.finalAuthorityEvidence
+      ?.runSummaryCount !== 4 ||
+  productionEntrypoint.collisionQualification
+      ?.gate !== "T005_PRODUCTION_COLLISION" ||
+  productionEntrypoint.collisionQualification
+      ?.decisionWindowMs !== 10_000 ||
+  productionEntrypoint.collisionQualification
+      ?.uiDecisionWindowObserved !== true ||
+  productionEntrypoint.collisionQualification
+      ?.manual?.decisionSource !== "manual" ||
+  productionEntrypoint.collisionQualification
+      ?.manual?.resultingPath !==
+      "General/Production entrypoint import (Version 1)" ||
+  productionEntrypoint.collisionQualification
+      ?.manual?.t030Headline !==
+      "clean-complete" ||
+  productionEntrypoint.collisionQualification
+      ?.timeout?.decisionSource !== "timeout" ||
+  !Number.isFinite(
+    productionEntrypoint.collisionQualification
+      ?.timeout?.minimumObservedWaitMs,
+  ) ||
+  productionEntrypoint.collisionQualification
+      .timeout.minimumObservedWaitMs < 9_000 ||
+  productionEntrypoint.collisionQualification
+      ?.timeout?.resultingPath !==
+      "General/Production entrypoint import (Version 2)" ||
+  productionEntrypoint.collisionQualification
+      ?.timeout?.t030Headline !==
+      "clean-complete" ||
+  JSON.stringify(
+    productionEntrypoint.finalAuthorityEvidence
+      ?.t030CleanCompleteModes ?? [],
+  ) !==
+      JSON.stringify([
+        "current-thread",
+        "full-export",
+        "incremental-sync",
+        "recovery",
+      ]) ||
+  productionEntrypoint
+      .unexpectedNetworkRequestCount !== 0
+) {
+  throw new Error(
+    "production-entrypoint qualification is missing, stale, or not bound to the exact userscript",
+  );
+}
 
 const limitations = [
   "Live automated/programmatic ChatGPT acquisition remains IMPLEMENTATION_BLOCKED; official export/manual/recovery/synthetic/local paths remain the supported acquisition inputs.",
@@ -334,6 +426,35 @@ const releaseEvidence = {
         releaseFreshness
           .currentFingerprintDigest,
     },
+    productionEntrypoint: {
+      report:
+        "test-results/production-entrypoint/production-entrypoint-qualification.json",
+      gate: productionEntrypoint.gate,
+      status: productionEntrypoint.status,
+      userscriptSha256:
+        productionEntrypoint.userscriptSha256,
+      productionComposition:
+        productionEntrypoint.productionComposition,
+      liveAcquisitionStatus:
+        productionEntrypoint.liveAcquisitionStatus,
+      runtimeInitialState:
+        productionEntrypoint.runtimeInitialState,
+      archiveInitialState:
+        productionEntrypoint.archiveInitialState,
+      workflowModesActionable:
+        productionEntrypoint.workflowModesActionable,
+      workflowExecution:
+        productionEntrypoint.workflowExecution,
+      canonicalArchiveEvidence:
+        productionEntrypoint.canonicalArchiveEvidence,
+      finalAuthorityEvidence:
+        productionEntrypoint.finalAuthorityEvidence,
+      collisionQualification:
+        productionEntrypoint.collisionQualification,
+      unexpectedNetworkRequestCount:
+        productionEntrypoint
+          .unexpectedNetworkRequestCount,
+    },
     testInventory: {
       count: testFiles.length,
       files: testFiles,
@@ -353,6 +474,8 @@ const releaseEvidence = {
       "T050",
     suiteBManagerLifecycle:
       "T048",
+    productionEntrypoint:
+      "PRODUCTION_ENTRYPOINT",
   },
   forensicLogger: {
     owner: "T028",

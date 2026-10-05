@@ -1,7 +1,12 @@
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+} from "@playwright/test";
 
 function hostHtml(): string {
   return `<!doctype html>
@@ -74,8 +79,16 @@ function officialExportFixture(): string {
             author: { role: "user", metadata: {} },
             create_time: 1_700_000_000,
             content: {
-              content_type: "text",
-              parts: ["Hello"],
+              content_type: "multimodal_text",
+              parts: [
+                "Hello",
+                {
+                  content_type: "file_attachment",
+                  asset_pointer: "file-service://asset-1",
+                  name: "note.txt",
+                  mime_type: "text/plain",
+                },
+              ],
             },
           },
         },
@@ -98,140 +111,1436 @@ function officialExportFixture(): string {
   ]);
 }
 
-test("built userscript reaches the production T043/T044/T045 composition", async ({
+function collisionExportFixture(
+  conversationId: string,
+  assistantText: string,
+): string {
+  return JSON.stringify([
+    {
+      id: conversationId,
+      conversation_id:
+        conversationId,
+      title:
+        "Production entrypoint import",
+      create_time:
+        1_700_001_000,
+      update_time:
+        1_700_001_010,
+      current_node:
+        conversationId +
+        "-assistant",
+      mapping: {
+        [conversationId +
+        "-root"]: {
+          id:
+            conversationId +
+            "-root",
+          message: null,
+          parent: null,
+          children: [
+            conversationId +
+              "-user",
+          ],
+        },
+        [conversationId +
+        "-user"]: {
+          id:
+            conversationId +
+            "-user",
+          parent:
+            conversationId +
+            "-root",
+          children: [
+            conversationId +
+              "-assistant",
+          ],
+          message: {
+            id:
+              conversationId +
+              "-msg-user",
+            author: {
+              role: "user",
+              metadata: {},
+            },
+            create_time:
+              1_700_001_000,
+            content: {
+              content_type:
+                "text",
+              parts: [
+                "Collision fixture",
+              ],
+            },
+          },
+        },
+        [conversationId +
+        "-assistant"]: {
+          id:
+            conversationId +
+            "-assistant",
+          parent:
+            conversationId +
+            "-user",
+          children: [],
+          message: {
+            id:
+              conversationId +
+              "-msg-assistant",
+            author: {
+              role: "assistant",
+              metadata: {},
+            },
+            create_time:
+              1_700_001_010,
+            content: {
+              content_type:
+                "text",
+              parts: [
+                assistantText,
+              ],
+            },
+          },
+        },
+      },
+    },
+  ]);
+}
+
+function crc32(
+  bytes: Buffer,
+): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (
+      let bit = 0;
+      bit < 8;
+      bit += 1
+    ) {
+      crc =
+        (crc >>> 1) ^
+        ((crc & 1) === 0
+          ? 0
+          : 0xedb88320);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function storedZip(
+  entries: readonly {
+    readonly name: string;
+    readonly bytes: Buffer;
+  }[],
+): Buffer {
+  const localParts: Buffer[] = [];
+  const centralParts: Buffer[] = [];
+  let localOffset = 0;
+
+  for (const entry of entries) {
+    const name =
+      Buffer.from(
+        entry.name,
+        "utf8",
+      );
+    const checksum =
+      crc32(entry.bytes);
+
+    const local =
+      Buffer.alloc(30);
+    local.writeUInt32LE(
+      0x04034b50,
+      0,
+    );
+    local.writeUInt16LE(
+      20,
+      4,
+    );
+    local.writeUInt16LE(
+      0,
+      6,
+    );
+    local.writeUInt16LE(
+      0,
+      8,
+    );
+    local.writeUInt16LE(
+      0,
+      10,
+    );
+    local.writeUInt16LE(
+      0,
+      12,
+    );
+    local.writeUInt32LE(
+      checksum,
+      14,
+    );
+    local.writeUInt32LE(
+      entry.bytes.length,
+      18,
+    );
+    local.writeUInt32LE(
+      entry.bytes.length,
+      22,
+    );
+    local.writeUInt16LE(
+      name.length,
+      26,
+    );
+    local.writeUInt16LE(
+      0,
+      28,
+    );
+    localParts.push(
+      local,
+      name,
+      entry.bytes,
+    );
+
+    const central =
+      Buffer.alloc(46);
+    central.writeUInt32LE(
+      0x02014b50,
+      0,
+    );
+    central.writeUInt16LE(
+      20,
+      4,
+    );
+    central.writeUInt16LE(
+      20,
+      6,
+    );
+    central.writeUInt16LE(
+      0,
+      8,
+    );
+    central.writeUInt16LE(
+      0,
+      10,
+    );
+    central.writeUInt16LE(
+      0,
+      12,
+    );
+    central.writeUInt16LE(
+      0,
+      14,
+    );
+    central.writeUInt32LE(
+      checksum,
+      16,
+    );
+    central.writeUInt32LE(
+      entry.bytes.length,
+      20,
+    );
+    central.writeUInt32LE(
+      entry.bytes.length,
+      24,
+    );
+    central.writeUInt16LE(
+      name.length,
+      28,
+    );
+    central.writeUInt16LE(
+      0,
+      30,
+    );
+    central.writeUInt16LE(
+      0,
+      32,
+    );
+    central.writeUInt16LE(
+      0,
+      34,
+    );
+    central.writeUInt16LE(
+      0,
+      36,
+    );
+    central.writeUInt32LE(
+      0,
+      38,
+    );
+    central.writeUInt32LE(
+      localOffset,
+      42,
+    );
+    centralParts.push(
+      central,
+      name,
+    );
+
+    localOffset +=
+      local.length +
+      name.length +
+      entry.bytes.length;
+  }
+
+  const centralDirectory =
+    Buffer.concat(
+      centralParts,
+    );
+  const end =
+    Buffer.alloc(22);
+  end.writeUInt32LE(
+    0x06054b50,
+    0,
+  );
+  end.writeUInt16LE(
+    0,
+    4,
+  );
+  end.writeUInt16LE(
+    0,
+    6,
+  );
+  end.writeUInt16LE(
+    entries.length,
+    8,
+  );
+  end.writeUInt16LE(
+    entries.length,
+    10,
+  );
+  end.writeUInt32LE(
+    centralDirectory.length,
+    12,
+  );
+  end.writeUInt32LE(
+    localOffset,
+    16,
+  );
+  end.writeUInt16LE(
+    0,
+    20,
+  );
+
+  return Buffer.concat([
+    ...localParts,
+    centralDirectory,
+    end,
+  ]);
+}
+
+function officialExportZipFixture():
+  Buffer {
+  return storedZip([
+    {
+      name:
+        "conversations.json",
+      bytes:
+        Buffer.from(
+          officialExportFixture(),
+          "utf8",
+        ),
+    },
+    {
+      name:
+        "files/asset-1.txt",
+      bytes:
+        Buffer.from(
+          "attachment payload",
+          "utf8",
+        ),
+    },
+  ]);
+}
+
+async function installMockArchiveFileSystem(
+  page: Page,
+): Promise<void> {
+  await page.evaluate(() => {
+    const files =
+      new Map<string, Uint8Array>();
+    const directories =
+      new Set<string>([""]);
+
+    const normalize = (
+      prefix: string,
+      name: string,
+    ): string =>
+      prefix.length === 0
+        ? name
+        : prefix + "/" + name;
+
+    const notFound = (
+      pathValue: string,
+    ): Error => {
+      const error =
+        new Error(
+          "not found: " + pathValue,
+        );
+      error.name = "NotFoundError";
+      return error;
+    };
+
+    class MockBlob {
+      readonly bytes: Uint8Array;
+
+      constructor(bytes: Uint8Array) {
+        this.bytes = bytes.slice();
+      }
+
+      get size(): number {
+        return this.bytes.byteLength;
+      }
+
+      async arrayBuffer():
+        Promise<ArrayBuffer> {
+        return this.bytes.slice().buffer;
+      }
+
+      slice(
+        start = 0,
+        end = this.size,
+      ): MockBlob {
+        return new MockBlob(
+          this.bytes.slice(
+            start,
+            end,
+          ),
+        );
+      }
+    }
+
+    class MockWritable {
+      readonly path: string;
+      readonly chunks:
+        Uint8Array[] = [];
+      aborted = false;
+
+      constructor(pathValue: string) {
+        this.path = pathValue;
+      }
+
+      async write(
+        value: Uint8Array,
+      ): Promise<void> {
+        if (this.aborted) {
+          throw new Error(
+            "write after abort",
+          );
+        }
+        this.chunks.push(
+          new Uint8Array(value).slice(),
+        );
+      }
+
+      async close(): Promise<void> {
+        const length =
+          this.chunks.reduce(
+            (sum, chunk) =>
+              sum +
+              chunk.byteLength,
+            0,
+          );
+        const merged =
+          new Uint8Array(length);
+        let offset = 0;
+        for (const chunk of this.chunks) {
+          merged.set(
+            chunk,
+            offset,
+          );
+          offset +=
+            chunk.byteLength;
+        }
+        files.set(
+          this.path,
+          merged,
+        );
+      }
+
+      async abort(): Promise<void> {
+        this.aborted = true;
+      }
+    }
+
+    class MockFileHandle {
+      readonly kind = "file" as const;
+      readonly path: string;
+
+      constructor(pathValue: string) {
+        this.path = pathValue;
+      }
+
+      get name(): string {
+        return (
+          this.path
+            .split("/")
+            .at(-1) ?? ""
+        );
+      }
+
+      async getFile():
+        Promise<MockBlob> {
+        const bytes =
+          files.get(this.path);
+        if (bytes === undefined) {
+          throw notFound(
+            this.path,
+          );
+        }
+        return new MockBlob(
+          bytes,
+        );
+      }
+
+      async createWritable():
+        Promise<MockWritable> {
+        return new MockWritable(
+          this.path,
+        );
+      }
+    }
+
+    class MockDirectoryHandle {
+      readonly kind =
+        "directory" as const;
+      readonly prefix: string;
+
+      constructor(
+        prefix: string,
+      ) {
+        this.prefix = prefix;
+      }
+
+      get name(): string {
+        return (
+          this.prefix
+            .split("/")
+            .at(-1) ??
+          "mock-archive"
+        );
+      }
+
+      async getDirectoryHandle(
+        name: string,
+        options: {
+          readonly create?: boolean;
+        } = {},
+      ): Promise<MockDirectoryHandle> {
+        const pathValue =
+          normalize(
+            this.prefix,
+            name,
+          );
+        if (
+          !directories.has(
+            pathValue,
+          )
+        ) {
+          if (
+            options.create !==
+            true
+          ) {
+            throw notFound(
+              pathValue,
+            );
+          }
+          directories.add(
+            pathValue,
+          );
+        }
+        return new MockDirectoryHandle(
+          pathValue,
+        );
+      }
+
+      async getFileHandle(
+        name: string,
+        options: {
+          readonly create?: boolean;
+        } = {},
+      ): Promise<MockFileHandle> {
+        const pathValue =
+          normalize(
+            this.prefix,
+            name,
+          );
+        if (
+          !files.has(pathValue)
+        ) {
+          if (
+            options.create !==
+            true
+          ) {
+            throw notFound(
+              pathValue,
+            );
+          }
+          files.set(
+            pathValue,
+            new Uint8Array(),
+          );
+        }
+        return new MockFileHandle(
+          pathValue,
+        );
+      }
+
+      async removeEntry(
+        name: string,
+      ): Promise<void> {
+        const pathValue =
+          normalize(
+            this.prefix,
+            name,
+          );
+        if (
+          files.delete(
+            pathValue,
+          )
+        ) {
+          return;
+        }
+        if (
+          directories.delete(
+            pathValue,
+          )
+        ) {
+          return;
+        }
+        throw notFound(
+          pathValue,
+        );
+      }
+    }
+
+    const root =
+      new MockDirectoryHandle("");
+
+    Object.defineProperty(
+      window,
+      "showDirectoryPicker",
+      {
+        configurable: true,
+        value: async () =>
+          root,
+      },
+    );
+
+    if (
+      !(
+        "locks" in
+        navigator
+      )
+    ) {
+      Object.defineProperty(
+        navigator,
+        "locks",
+        {
+          configurable: true,
+          value: {
+            async request(
+              _name: string,
+              callback:
+                () => unknown,
+            ): Promise<unknown> {
+              return callback();
+            },
+          },
+        },
+      );
+    }
+
+    (
+      window as unknown as {
+        __cbmMockFiles:
+          Map<
+            string,
+            Uint8Array
+          >;
+      }
+    ).__cbmMockFiles =
+      files;
+  });
+}
+
+test("built userscript executes all four canonical local/manual workflow modes without provider network access", async ({
   page,
 }) => {
   await page.setViewportSize({
     width: 1440,
     height: 900,
   });
-  const unexpectedNetwork: string[] = [];
-  page.on("request", (request) => {
-    const url = request.url();
-    if (
-      url.startsWith("http://") ||
-      url.startsWith("https://")
-    ) {
-      unexpectedNetwork.push(url);
-    }
-  });
-  await page.setContent(hostHtml());
+  await page.route(
+    "https://chatgpt.com/**",
+    async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType:
+          "text/html",
+        body: hostHtml(),
+      });
+    },
+  );
+  await page.goto(
+    "https://chatgpt.com/c/entrypoint-conv",
+  );
+  await installMockArchiveFileSystem(
+    page,
+  );
+
+  const unexpectedNetwork:
+    string[] = [];
+  page.on(
+    "request",
+    (request) => {
+      const url =
+        request.url();
+      if (
+        url.startsWith(
+          "http://",
+        ) ||
+        url.startsWith(
+          "https://",
+        )
+      ) {
+        unexpectedNetwork.push(
+          url,
+        );
+      }
+    },
+  );
+
   await page.addScriptTag({
-    path: "dist/chatgpt-backup-manager.user.js",
+    path:
+      "dist/chatgpt-backup-manager.user.js",
   });
 
-  await page.waitForFunction(() => {
-    const host = document.getElementById(
-      "chatgpt-backup-manager-ui",
-    );
-    return (
-      host?.dataset.cbmProductionComposition ===
-      "production-entrypoint-1"
-    );
-  });
+  await page.waitForFunction(
+    () => {
+      const host =
+        document.getElementById(
+          "chatgpt-backup-manager-ui",
+        );
+      return (
+        host?.dataset
+          .cbmProductionComposition ===
+        "production-entrypoint-1"
+      );
+    },
+  );
 
-  const launcher = page.getByRole("button", {
-    name: "Open ChatGPT Backup Manager",
-  });
+  const launcher =
+    page.getByRole(
+      "button",
+      {
+        name:
+          "Open ChatGPT Backup Manager",
+      },
+    );
   await launcher.click();
 
-  const dialog = page.getByRole("dialog", {
-    name: "ChatGPT Backup Manager",
-  });
-  await expect(dialog).toBeVisible();
+  const dialog =
+    page.getByRole(
+      "dialog",
+      {
+        name:
+          "ChatGPT Backup Manager",
+      },
+    );
+  await expect(dialog)
+    .toBeVisible();
 
   const modeButtons =
-    dialog.locator("button[data-cbm-mode]");
-  await expect(modeButtons).toHaveCount(4);
-  await expect(
-    dialog.getByRole("button", { name: "Full Export" }),
-  ).toHaveAttribute("aria-disabled", "true");
-  await expect(
-    dialog.getByRole("button", { name: "Incremental Sync" }),
-  ).toHaveAttribute("aria-disabled", "true");
-  await expect(
-    dialog.getByRole("button", { name: "Current Thread" }),
-  ).toHaveAttribute("aria-disabled", "true");
-  await expect(
-    dialog.getByRole("button", { name: "Recovery" }),
-  ).toHaveAttribute("aria-disabled", "true");
+    dialog.locator(
+      "button[data-cbm-mode]",
+    );
+  await expect(modeButtons)
+    .toHaveCount(4);
+  for (const name of [
+    "Full Export",
+    "Incremental Sync",
+    "Current Thread",
+    "Recovery",
+  ]) {
+    await expect(
+      dialog.getByRole(
+        "button",
+        { name },
+      ),
+    ).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+  }
 
   const operational =
     dialog.locator(
       '[data-cbm-section="operational-state"]',
     );
-  await expect(operational).toHaveAttribute(
+  await expect(
+    operational,
+  ).toHaveAttribute(
     "data-cbm-runtime-status",
     "no-active-run",
-  );
-  await expect(operational).toContainText(
-    "No active run",
-  );
-  await expect(operational).not.toContainText(
-    "No canonical runtime projection is attached",
   );
 
   const selection =
     dialog.locator(
       '[data-cbm-section="selection-import"]',
     );
-  await expect(
-    selection.getByLabel("Pasted conversations JSON"),
-  ).toBeVisible();
   await selection
-    .getByLabel("Pasted conversations JSON")
-    .fill(officialExportFixture());
+    .getByLabel(
+      "Choose official ChatGPT export ZIP or conversations JSON",
+    )
+    .setInputFiles({
+      name:
+        "chatgpt-export.zip",
+      mimeType:
+        "application/zip",
+      buffer:
+        officialExportZipFixture(),
+    });
   await selection
-    .getByRole("button", {
-      name: "Assess pasted conversations JSON",
-    })
+    .getByRole(
+      "button",
+      {
+        name:
+          "Assess selected export",
+      },
+    )
     .click();
   await expect(
-    selection.locator(".source-diagnostics strong"),
-  ).toContainText("trust structured-complete");
+    selection.locator(
+      ".source-diagnostics strong",
+    ),
+  ).toContainText(
+    "trust structured-complete",
+  );
   await expect(
-    selection.locator(".source-diagnostics strong"),
-  ).toContainText("completeness COMPLETE");
+    selection.locator(
+      ".source-diagnostics strong",
+    ),
+  ).toContainText(
+    "completeness COMPLETE",
+  );
+  await expect(
+    selection.locator(
+      ".source-diagnostics strong",
+    ),
+  ).toContainText(
+    "assets 1",
+  );
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-prepared-source",
+    "true",
+  );
+
+  const status =
+    dialog.locator(
+      "[data-cbm-workflow-status]",
+    );
+
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Full Export",
+      },
+    )
+    .click();
+  await expect(status)
+    .toContainText(
+      "full-export settled: committed 1",
+      { timeout: 30_000 },
+    );
+  await expect(
+    operational,
+  ).toHaveAttribute(
+    "data-cbm-runtime-status",
+    "complete",
+  );
+
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name:
+          "Incremental Sync",
+      },
+    )
+    .click();
+  await expect(status)
+    .toContainText(
+      "incremental-sync settled: committed 0, unchanged 1",
+      { timeout: 30_000 },
+    );
+
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name:
+          "Current Thread",
+      },
+    )
+    .click();
+  await expect(status)
+    .toContainText(
+      "current-thread settled: committed 0, unchanged 1",
+      { timeout: 30_000 },
+    );
+
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Recovery",
+      },
+    )
+    .click();
+  await expect(status)
+    .toContainText(
+      "recovery settled: committed 0, unchanged 1",
+      { timeout: 30_000 },
+    );
 
   const archive =
     dialog.locator(
       '[data-cbm-section="archive-visibility"]',
     );
-  await expect(archive).toHaveAttribute(
-    "data-cbm-archive-status",
-    "no-archive-selected",
-  );
-  await expect(archive).toContainText(
-    "No archive selected",
-  );
-  await expect(archive).not.toContainText(
-    "No canonical Archive Index/reader/report projection is attached",
+  await expect(archive)
+    .toHaveAttribute(
+      "data-cbm-archive-status",
+      "selected-valid",
+    );
+  await expect(archive)
+    .toContainText(
+      "Indexed conversations",
+    );
+  await expect(archive)
+    .toContainText("1");
+
+  const archivePaths =
+    await page.evaluate(
+      () =>
+        Array.from(
+          (
+            window as unknown as {
+              __cbmMockFiles:
+                Map<
+                  string,
+                  Uint8Array
+                >;
+            }
+          ).__cbmMockFiles.keys(),
+        ).sort(),
+    );
+  expect(archivePaths).toEqual(
+    expect.arrayContaining([
+      "Index/Archive Index.sqlite",
+      "General/Production entrypoint import/Raw Conversation.json",
+      "General/Production entrypoint import/Normalized Conversation.json",
+      "General/Production entrypoint import/Conversation.md",
+      "General/Production entrypoint import/Conversation.docx",
+      "General/Production entrypoint import/Conversation - Full Fidelity.md",
+      "General/Production entrypoint import/Conversation - Full Fidelity.docx",
+      "General/Production entrypoint import/_verification.json",
+      "General/Production entrypoint import/Attachments/attachment_note.txt",
+    ]),
   );
 
-  const host = page.locator(
-    "#chatgpt-backup-manager-ui",
-  );
-  await expect(host).toHaveAttribute(
-    "data-cbm-live-acquisition",
-    "IMPLEMENTATION_BLOCKED",
-  );
-  expect(unexpectedNetwork).toEqual([]);
+  const finalAuthorityEvidence =
+    await page.evaluate(() => {
+      const files =
+        (
+          window as unknown as {
+            __cbmMockFiles:
+              Map<
+                string,
+                Uint8Array
+              >;
+          }
+        ).__cbmMockFiles;
+      const decoder =
+        new TextDecoder();
+      const reportEntries =
+        Array.from(
+          files.entries(),
+        ).filter(
+          ([path]) =>
+            path.endsWith(
+              "/execution-report.json",
+            ),
+        );
+      const manifestEntries =
+        Array.from(
+          files.entries(),
+        ).filter(
+          ([path]) =>
+            path.endsWith(
+              "/run-manifest.json",
+            ),
+        );
+      const summaryPaths =
+        Array.from(
+          files.keys(),
+        ).filter(
+          (path) =>
+            path.endsWith(
+              "/Run Summary.md",
+            ),
+        );
+      return {
+        reports:
+          reportEntries.map(
+            ([path, bytes]) => {
+              const parsed =
+                JSON.parse(
+                  decoder.decode(
+                    bytes,
+                  ),
+                ) as {
+                  authority: string;
+                  persisted: boolean;
+                  headline: string;
+                  mode: string;
+                  cleanComplete: boolean;
+                  blockingReasons:
+                    readonly string[];
+                };
+              return {
+                path,
+                ...parsed,
+              };
+            },
+          ),
+        manifests:
+          manifestEntries.map(
+            ([path, bytes]) => {
+              const parsed =
+                JSON.parse(
+                  decoder.decode(
+                    bytes,
+                  ),
+                ) as {
+                  state: string;
+                  loggerHealth: string;
+                  loss: {
+                    total: number;
+                  };
+                  finalFlush:
+                    | {
+                        sequenceReconciled:
+                          boolean;
+                        durableCountReconciled:
+                          boolean;
+                        indexCountReconciled:
+                          boolean;
+                        integrityContinuityReconciled:
+                          boolean;
+                      }
+                    | null;
+                };
+              return {
+                path,
+                ...parsed,
+              };
+            },
+          ),
+        summaryPaths,
+      };
+    });
 
-  const candidatePath = path.join(
-    process.cwd(),
-    "dist/chatgpt-backup-manager.user.js",
+  expect(
+    finalAuthorityEvidence.reports,
+  ).toHaveLength(4);
+  expect(
+    new Set(
+      finalAuthorityEvidence.reports.map(
+        (report) =>
+          report.mode,
+      ),
+    ),
+  ).toEqual(
+    new Set([
+      "full-export",
+      "incremental-sync",
+      "current-thread",
+      "recovery",
+    ]),
   );
-  const candidateBytes = await readFile(candidatePath);
-  const userscriptSha256 = createHash("sha256")
-    .update(candidateBytes)
-    .digest("hex");
-  const evidenceDirectory = path.join(
-    process.cwd(),
-    "test-results/production-entrypoint",
-  );
-  await mkdir(evidenceDirectory, {
-    recursive: true,
+  for (
+    const report of
+      finalAuthorityEvidence.reports
+  ) {
+    expect(report).toMatchObject({
+      authority: "T030",
+      persisted: true,
+      headline:
+        "clean-complete",
+      cleanComplete: true,
+      blockingReasons: [],
+    });
+  }
+  expect(
+    finalAuthorityEvidence.manifests,
+  ).toHaveLength(4);
+  for (
+    const manifest of
+      finalAuthorityEvidence.manifests
+  ) {
+    expect(manifest).toMatchObject({
+      state: "FINALIZED",
+      loggerHealth: "HEALTHY",
+      loss: { total: 0 },
+    });
+    expect(
+      manifest.finalFlush,
+    ).toMatchObject({
+      sequenceReconciled: true,
+      durableCountReconciled: true,
+      indexCountReconciled: true,
+      integrityContinuityReconciled: true,
+    });
+  }
+  expect(
+    finalAuthorityEvidence.summaryPaths,
+  ).toHaveLength(4);
+
+  const importInput =
+    selection.getByLabel(
+      "Choose official ChatGPT export ZIP or conversations JSON",
+    );
+  const assessImport =
+    selection.getByRole(
+      "button",
+      {
+        name:
+          "Assess selected export",
+      },
+    );
+
+  await importInput.setInputFiles({
+    name:
+      "collision-manual.json",
+    mimeType:
+      "application/json",
+    buffer:
+      Buffer.from(
+        collisionExportFixture(
+          "entrypoint-collision-manual",
+          "Manual collision choice",
+        ),
+        "utf8",
+      ),
   });
+  await assessImport.click();
+  await expect(
+    selection.locator(
+      ".source-diagnostics strong",
+    ),
+  ).toContainText(
+    "trust structured-complete",
+  );
+
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Full Export",
+      },
+    )
+    .click();
+
+  const collisionDialog =
+    page.getByRole(
+      "alertdialog",
+      {
+        name:
+          "Archive path collision",
+      },
+    );
+  await expect(
+    collisionDialog,
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    collisionDialog.locator(
+      ".cbm-collision-countdown",
+    ),
+  ).toContainText(
+    "Automatic safe version in",
+  );
+  await collisionDialog
+    .getByRole(
+      "button",
+      {
+        name:
+          /Use Version 1:/,
+      },
+    )
+    .click();
+  await expect(status)
+    .toContainText(
+      "full-export settled: committed 1",
+      { timeout: 30_000 },
+    );
+  await expect(status)
+    .toContainText(
+      "T030 clean-complete",
+    );
+  await expect(
+    collisionDialog,
+  ).toBeHidden();
+
+  await importInput.setInputFiles({
+    name:
+      "collision-timeout.json",
+    mimeType:
+      "application/json",
+    buffer:
+      Buffer.from(
+        collisionExportFixture(
+          "entrypoint-collision-timeout",
+          "Automatic collision choice",
+        ),
+        "utf8",
+      ),
+  });
+  await assessImport.click();
+  await expect(
+    selection.locator(
+      ".source-diagnostics strong",
+    ),
+  ).toContainText(
+    "trust structured-complete",
+  );
+
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Full Export",
+      },
+    )
+    .click();
+  await expect(
+    collisionDialog,
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+  const automaticStartedAt =
+    Date.now();
+  await expect(
+    collisionDialog.locator(
+      ".cbm-collision-countdown",
+    ),
+  ).toContainText(
+    "Automatic safe version in",
+  );
+  await expect(status)
+    .toContainText(
+      "full-export settled: committed 1",
+      { timeout: 35_000 },
+    );
+  const automaticElapsedMs =
+    Date.now() -
+    automaticStartedAt;
+  expect(
+    automaticElapsedMs,
+  ).toBeGreaterThanOrEqual(
+    9_000,
+  );
+  await expect(status)
+    .toContainText(
+      "T030 clean-complete",
+    );
+  await expect(
+    collisionDialog,
+  ).toBeHidden();
+
+  await expect(archive)
+    .toContainText("3");
+
+  const collisionEvidence =
+    await page.evaluate(() => {
+      const files =
+        (
+          window as unknown as {
+            __cbmMockFiles:
+              Map<
+                string,
+                Uint8Array
+              >;
+          }
+        ).__cbmMockFiles;
+      const decoder =
+        new TextDecoder();
+      const reports =
+        Array.from(
+          files.entries(),
+        )
+          .filter(
+            ([path]) =>
+              path.endsWith(
+                "/execution-report.json",
+              ),
+          )
+          .map(
+            ([path, bytes]) => ({
+              path,
+              report:
+                JSON.parse(
+                  decoder.decode(
+                    bytes,
+                  ),
+                ) as {
+                  authority: string;
+                  persisted: boolean;
+                  headline: string;
+                  mode: string;
+                  cleanComplete: boolean;
+                  blockingReasons:
+                    readonly string[];
+                  collisions: {
+                    unresolvedCollisionCount:
+                      number;
+                    collisionCount:
+                      number | null;
+                    manuallyResolvedCount:
+                      number | null;
+                    automaticallyVersionedCount:
+                      number | null;
+                    exactResultingPaths:
+                      readonly string[] | null;
+                  };
+                },
+            }),
+          )
+          .filter(
+            (item) =>
+              item.report
+                .collisions
+                .collisionCount ===
+              1,
+          );
+      return {
+        reports,
+        archivePaths:
+          Array.from(
+            files.keys(),
+          ).sort(),
+      };
+    });
+
+  expect(
+    collisionEvidence.reports,
+  ).toHaveLength(2);
+  const manualCollision =
+    collisionEvidence.reports.find(
+      (item) =>
+        item.report.collisions
+          .manuallyResolvedCount ===
+        1,
+    );
+  const automaticCollision =
+    collisionEvidence.reports.find(
+      (item) =>
+        item.report.collisions
+          .automaticallyVersionedCount ===
+        1,
+    );
+  expect(
+    manualCollision?.report,
+  ).toMatchObject({
+    authority: "T030",
+    persisted: true,
+    headline: "clean-complete",
+    mode: "full-export",
+    cleanComplete: true,
+    blockingReasons: [],
+    collisions: {
+      unresolvedCollisionCount: 0,
+      collisionCount: 1,
+      manuallyResolvedCount: 1,
+      automaticallyVersionedCount: 0,
+      exactResultingPaths: [
+        "General/Production entrypoint import (Version 1)",
+      ],
+    },
+  });
+  expect(
+    automaticCollision?.report,
+  ).toMatchObject({
+    authority: "T030",
+    persisted: true,
+    headline: "clean-complete",
+    mode: "full-export",
+    cleanComplete: true,
+    blockingReasons: [],
+    collisions: {
+      unresolvedCollisionCount: 0,
+      collisionCount: 1,
+      manuallyResolvedCount: 0,
+      automaticallyVersionedCount: 1,
+      exactResultingPaths: [
+        "General/Production entrypoint import (Version 2)",
+      ],
+    },
+  });
+  expect(
+    collisionEvidence.archivePaths,
+  ).toEqual(
+    expect.arrayContaining([
+      "General/Production entrypoint import (Version 1)/Raw Conversation.json",
+      "General/Production entrypoint import (Version 2)/Raw Conversation.json",
+    ]),
+  );
+
+  const host =
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    );
+  await expect(host)
+    .toHaveAttribute(
+      "data-cbm-live-acquisition",
+      "IMPLEMENTATION_BLOCKED",
+    );
+  await expect(host)
+    .toHaveAttribute(
+      "data-cbm-workflow-actionable",
+      "true",
+    );
+  expect(
+    unexpectedNetwork,
+  ).toEqual([]);
+
+  const candidatePath =
+    path.join(
+      process.cwd(),
+      "dist/chatgpt-backup-manager.user.js",
+    );
+  const candidateBytes =
+    await readFile(
+      candidatePath,
+    );
+  const userscriptSha256 =
+    createHash("sha256")
+      .update(candidateBytes)
+      .digest("hex");
+  const evidenceDirectory =
+    path.join(
+      process.cwd(),
+      "test-results/production-entrypoint",
+    );
+  await mkdir(
+    evidenceDirectory,
+    {
+      recursive: true,
+    },
+  );
   await writeFile(
     path.join(
       evidenceDirectory,
@@ -240,7 +1549,8 @@ test("built userscript reaches the production T043/T044/T045 composition", async
     JSON.stringify(
       {
         schemaVersion: 1,
-        gate: "PRODUCTION_ENTRYPOINT",
+        gate:
+          "PRODUCTION_ENTRYPOINT",
         status: "pass",
         candidateUserscript:
           "dist/chatgpt-backup-manager.user.js",
@@ -254,15 +1564,133 @@ test("built userscript reaches the production T043/T044/T045 composition", async
         archiveInitialState:
           "no-archive-selected",
         manualImportAssessment: {
-          trustClass: "structured-complete",
-          completenessState: "COMPLETE",
+          trustClass:
+            "structured-complete",
+          completenessState:
+            "COMPLETE",
         },
-        workflowModesInitiallyDisabled: [
-          "full-export",
-          "incremental-sync",
-          "current-thread",
-          "recovery",
-        ],
+        workflowModesInitiallyDisabled:
+          [],
+        workflowModesActionable:
+          true,
+        workflowExecution: {
+          fullExport:
+            "committed-1",
+          incrementalSync:
+            "unchanged-1",
+          currentThread:
+            "unchanged-1",
+          recovery:
+            "unchanged-1",
+        },
+        canonicalArchiveEvidence: {
+          index:
+            "Index/Archive Index.sqlite",
+          raw:
+            "General/Production entrypoint import/Raw Conversation.json",
+          verification:
+            "General/Production entrypoint import/_verification.json",
+          attachment:
+            "General/Production entrypoint import/Attachments/attachment_note.txt",
+        },
+        collisionQualification: {
+          gate:
+            "T005_PRODUCTION_COLLISION",
+          decisionWindowMs:
+            10_000,
+          uiDecisionWindowObserved:
+            true,
+          manual: {
+            decisionSource:
+              "manual",
+            resultingPath:
+              manualCollision
+                ?.report
+                .collisions
+                .exactResultingPaths
+                ?.[0] ??
+              null,
+            t030Headline:
+              manualCollision
+                ?.report
+                .headline ??
+              null,
+          },
+          timeout: {
+            decisionSource:
+              "timeout",
+            minimumObservedWaitMs:
+              automaticElapsedMs,
+            resultingPath:
+              automaticCollision
+                ?.report
+                .collisions
+                .exactResultingPaths
+                ?.[0] ??
+              null,
+            t030Headline:
+              automaticCollision
+                ?.report
+                .headline ??
+              null,
+          },
+        },
+        finalAuthorityEvidence: {
+          t030ExecutionReportCount:
+            finalAuthorityEvidence
+              .reports.length,
+          t030CleanCompleteModes:
+            finalAuthorityEvidence
+              .reports
+              .filter(
+                (report) =>
+                  report.authority ===
+                    "T030" &&
+                  report.persisted ===
+                    true &&
+                  report.cleanComplete ===
+                    true &&
+                  report.headline ===
+                    "clean-complete" &&
+                  report.blockingReasons
+                    .length === 0,
+              )
+              .map(
+                (report) =>
+                  report.mode,
+              )
+              .sort(),
+          forensicManifestCount:
+            finalAuthorityEvidence
+              .manifests.length,
+          forensicHealthyFinalizedCount:
+            finalAuthorityEvidence
+              .manifests
+              .filter(
+                (manifest) =>
+                  manifest.state ===
+                    "FINALIZED" &&
+                  manifest.loggerHealth ===
+                    "HEALTHY" &&
+                  manifest.loss.total ===
+                    0 &&
+                  manifest.finalFlush
+                    ?.sequenceReconciled ===
+                    true &&
+                  manifest.finalFlush
+                    ?.durableCountReconciled ===
+                    true &&
+                  manifest.finalFlush
+                    ?.indexCountReconciled ===
+                    true &&
+                  manifest.finalFlush
+                    ?.integrityContinuityReconciled ===
+                    true,
+              ).length,
+          runSummaryCount:
+            finalAuthorityEvidence
+              .summaryPaths.length,
+        },
         unexpectedNetworkRequestCount:
           unexpectedNetwork.length,
       },

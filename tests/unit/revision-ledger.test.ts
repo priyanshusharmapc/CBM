@@ -12,6 +12,7 @@ import {
   readConversationLedgerMetrics,
   readRejectedCandidateLedgerEntry,
   recordAcceptedRevisionLedger,
+  recordInitialAcceptedRevisionLedger,
   recordRejectedCandidate,
   recordUnchangedConversationCheck,
 } from "../../src/index/revision-ledger.js";
@@ -161,6 +162,121 @@ async function seededDatabase(
 }
 
 describe("T007 revision/increment/repair/rejection ledgers", () => {
+  it("records a first accepted revision without fabricating an increment baseline", async () => {
+    const runtime = await sqlite();
+    const database = openTransientSqliteDatabase(runtime);
+    try {
+      initializeArchiveIndex(database, {
+        archiveUuid: "archive-initial-ledger-test",
+        now: "2026-10-05T05:10:00.000Z",
+      });
+      execute(
+        database,
+        `INSERT INTO runs(
+           run_id, mode, started_at, ended_at, status,
+           scope_json, settings_fingerprint,
+           archive_base_generation, archive_final_generation,
+           summary_relpath, forensic_manifest_relpath
+         ) VALUES(
+           'run-initial', 'full-export',
+           '2026-10-05T05:10:00.000Z', NULL, 'RUNNING',
+           '{}', 'settings-initial', 0, NULL, NULL, NULL
+         )`,
+      );
+
+      const entry =
+        recordInitialAcceptedRevisionLedger(
+          database,
+          {
+            changeId: "change-initial",
+            commitId: "commit-initial",
+            conversationId: "conversation-initial",
+            runId: "run-initial",
+            displayTitle: "Initial Conversation",
+            canonicalRelpath:
+              "General/Initial Conversation/",
+            sourceScope: "general",
+            projectId: null,
+            projectDisplayName: null,
+            projectCanonicalRelpath: null,
+            acceptedAt:
+              "2026-10-05T05:11:00.000Z",
+            observedAt:
+              "2026-10-05T05:10:30.000Z",
+            transactionStartedAt:
+              "2026-10-05T05:10:45.000Z",
+            rawRelpath:
+              "General/Initial Conversation/Raw Conversation.json",
+            currentRawSha256: RAW_1,
+            sourceFingerprint: RAW_1,
+            sourceClass: "structured-complete",
+            completenessState: "COMPLETE",
+            counts: {
+              messageCount: 2,
+              exchangeCount: 1,
+              assetCount: 0,
+            },
+            baseIndexSha256: INDEX_1,
+          },
+        );
+
+      expect(entry).toMatchObject({
+        changeType: "ACCEPTED_INITIAL",
+        revisionNumber: 1,
+        oldHash: null,
+        newHash: RAW_1,
+        transactionState: "COMMITTED",
+        metrics: {
+          syncCheckCount: 1,
+          acceptedRevisionNumber: 1,
+          incrementCount: 0,
+          repairCount: 0,
+          rejectedCandidateCount: 0,
+        },
+      });
+      expect(
+        readConversationLedgerMetrics(
+          database,
+          "conversation-initial",
+        ),
+      ).toEqual(entry.metrics);
+      expect(
+        queryRows<{
+          current_revision: number;
+          increment_count: number;
+        }>(
+          database,
+          `SELECT current_revision, increment_count
+           FROM conversations
+           WHERE conversation_id = 'conversation-initial'`,
+        ),
+      ).toEqual([
+        {
+          current_revision: 1,
+          increment_count: 0,
+        },
+      ]);
+      expect(
+        queryRows<{
+          state: string;
+          candidate_revision: number;
+        }>(
+          database,
+          `SELECT state, candidate_revision
+           FROM transactions
+           WHERE commit_id = 'commit-initial'`,
+        ),
+      ).toEqual([
+        {
+          state: "COMMITTED",
+          candidate_revision: 1,
+        },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("counts an unchanged check without advancing revision or increment metrics", async () => {
     const runtime = await sqlite();
     const database = await seededDatabase(runtime);

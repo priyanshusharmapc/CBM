@@ -12,8 +12,8 @@ Last reconciled: 2026-10-05
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **RECONCILIATION REOPENED. Historical T055 closure exists, but the independent production-entrypoint audit found that T043/T044/T045 are not wired through the shipped userscript and T055 does not prove that reachability. Current remediation state: `IMPLEMENTATION_INTEGRATION_REQUIRED`.** |
-| Release | **Not release-ready while production-entrypoint integration is under remediation; public release not authorized.** |
+| Implement | **Complete after production-entrypoint reconciliation. The shipped userscript now composes the canonical runtime/import/index projections and executes the supported local/manual workflows through one production path.** |
+| Release | **PRIVATE_INTERNAL_RELEASE_READY subject to exact-current-HEAD release/convergence gates. Public release is not authorized.** |
 
 ## Stable requirement baseline
 
@@ -23,13 +23,13 @@ Last reconciled: 2026-10-05
 - Product requirement changes during Clarify: **0**
 - Product requirement changes during Plan: **0**
 
-## Production-entrypoint remediation
+## Production-entrypoint reconciliation
 
-An independent post-convergence audit found a release-classification defect rather than a change to the frozen product baseline. The checked-in T043, T044, and T045 modules exist and have component/browser-harness coverage, but `src/bootstrap/index.ts` currently installs only the T042 operational-manager shell. The T046 qualification harness manually mounts the missing projections, so that evidence does not prove shipped userscript reachability.
+The independent post-convergence audit correctly identified a release-classification defect without changing the frozen product baseline. PR #131 repaired that gap by composing the canonical runtime/import/index state through the actual built userscript, routing Full Export, Incremental Sync, Current Thread, and Recovery through the production engine, qualifying manual and ten-second timeout collision decisions, and making production-entrypoint evidence mandatory for release/convergence claims.
 
-Historical ledger fact: **57/57 tasks are accepted-complete.** That sentence records the prior acceptance ledger only and is not current release-readiness proof. Acceptance for T043, T044, T045, and T055 is now **reconciliation-required** until the actual built userscript mounts canonical runtime/import/index state, supported local/manual workflows execute through one production composition, and strengthened convergence evidence passes on the exact final source.
+The repaired PR merge candidate passed CI `37290863073`: 70 unit/contract files / 428 tests, Suite A 13/13, semantic visual 3/3, rendered browser qualification 18/18 including the built production entrypoint, real Chromium + Violentmonkey Suite B, LibreOffice cross-reader, T054 support + release FRESH, T049 exact-source evidence, T001 scaffold/no-network verification, T055 convergence, and 5/5 independent T055 report tests.
 
-The 197 stable `REQ-*` identities and the 57-task graph remain unchanged. Live automated/programmatic ChatGPT acquisition remains `IMPLEMENTATION_BLOCKED` and must not be enabled as part of this repair.
+The 197 stable `REQ-*` identities and the 57-task graph remain unchanged. Live automated/programmatic ChatGPT acquisition remains `IMPLEMENTATION_BLOCKED`; public release remains unauthorized.
 
 ## Completed reviewer gate
 
@@ -115,7 +115,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Complete the production-entrypoint remediation: compose T043/T044/T045 through the real bootstrap, make the canonical workflow controls truthful and actionable for supported local/manual paths, add built-userscript production-entrypoint qualification, strengthen T055 so reachability is mandatory evidence, then rerun T054/T049/T055 on the exact repaired source. Do not restore a release-ready disposition before those gates pass. Live automated/programmatic acquisition remains IMPLEMENTATION_BLOCKED.
+No mandatory implementation task remains. Preserve exact-current-HEAD release evidence whenever runtime, build, CI, qualification, or critical dependency surfaces change. Public release, additional browser/userscript-manager support, Google Docs compatibility, or live automated/programmatic ChatGPT acquisition each require a separate explicit decision and fresh qualification.
 
 ## T040 evidence
 

@@ -81,6 +81,42 @@ export interface AcceptedRevisionLedgerEntry {
   readonly details: AcceptedRevisionLedgerDetails;
 }
 
+export interface InitialAcceptedRevisionLedgerEntry {
+  readonly changeId: string;
+  readonly commitId: string;
+  readonly conversationId: string;
+  readonly changeType: "ACCEPTED_INITIAL";
+  readonly oldHash: null;
+  readonly newHash: string;
+  readonly createdAt: string;
+  readonly transactionState: "COMMITTED";
+  readonly revisionNumber: 1;
+  readonly metrics: ConversationLedgerMetrics;
+}
+
+export interface RecordInitialAcceptedRevisionInput {
+  readonly changeId: string;
+  readonly commitId: string;
+  readonly conversationId: string;
+  readonly runId: string;
+  readonly displayTitle: string;
+  readonly canonicalRelpath: string;
+  readonly sourceScope: string;
+  readonly projectId: string | null;
+  readonly projectDisplayName: string | null;
+  readonly projectCanonicalRelpath: string | null;
+  readonly acceptedAt: string;
+  readonly observedAt: string | null;
+  readonly transactionStartedAt: string;
+  readonly rawRelpath: string;
+  readonly currentRawSha256: string;
+  readonly sourceFingerprint: string;
+  readonly sourceClass: string;
+  readonly completenessState: string;
+  readonly counts: ConversationStructuralCounts;
+  readonly baseIndexSha256: string | null;
+}
+
 export interface RejectedCandidateLedgerEntry {
   readonly rejectionId: string;
   readonly conversationId: string;
@@ -497,6 +533,329 @@ export function recordUnchangedConversationCheck(
       database,
       input.conversationId,
     );
+  });
+}
+
+export function recordInitialAcceptedRevisionLedger(
+  database: SqliteDatabasePort,
+  input: RecordInitialAcceptedRevisionInput,
+): InitialAcceptedRevisionLedgerEntry {
+  assertCommitId(input.changeId, "changeId");
+  assertCommitId(input.commitId, "commitId");
+  assertCommonIdentity(
+    input.conversationId,
+    input.runId,
+    "initial",
+  );
+  assertNonEmpty(input.displayTitle, "displayTitle");
+  assertNonEmpty(
+    input.canonicalRelpath,
+    "canonicalRelpath",
+  );
+  assertNonEmpty(input.sourceScope, "sourceScope");
+  if (input.projectId === null) {
+    if (
+      input.projectDisplayName !== null ||
+      input.projectCanonicalRelpath !== null
+    ) {
+      throw new RevisionLedgerError(
+        "INVALID_INPUT",
+        "project display/path require projectId",
+      );
+    }
+  } else {
+    assertNonEmpty(input.projectId, "projectId");
+    if (
+      input.projectDisplayName === null ||
+      input.projectCanonicalRelpath === null
+    ) {
+      throw new RevisionLedgerError(
+        "INVALID_INPUT",
+        "projectId requires project display name and canonical path",
+      );
+    }
+    assertNonEmpty(
+      input.projectDisplayName,
+      "projectDisplayName",
+    );
+    assertNonEmpty(
+      input.projectCanonicalRelpath,
+      "projectCanonicalRelpath",
+    );
+  }
+  assertNonEmpty(input.acceptedAt, "acceptedAt");
+  assertNonEmpty(
+    input.transactionStartedAt,
+    "transactionStartedAt",
+  );
+  assertNonEmpty(input.rawRelpath, "rawRelpath");
+  assertNonEmpty(
+    input.sourceFingerprint,
+    "sourceFingerprint",
+  );
+  assertNonEmpty(input.sourceClass, "sourceClass");
+  assertNonEmpty(
+    input.completenessState,
+    "completenessState",
+  );
+  if (input.observedAt !== null) {
+    assertNonEmpty(input.observedAt, "observedAt");
+  }
+  assertSha256(
+    input.currentRawSha256,
+    "currentRawSha256",
+  );
+  assertSha256(
+    input.baseIndexSha256,
+    "baseIndexSha256",
+  );
+  assertCounts(input.counts);
+  requireRun(database, input.runId);
+
+  const existing = queryRows<{ count: number | bigint }>(
+    database,
+    "SELECT COUNT(*) AS count FROM conversations WHERE conversation_id = ?1",
+    [input.conversationId],
+  )[0];
+  if (
+    existing !== undefined &&
+    toNumber(existing.count) !== 0
+  ) {
+    throw new RevisionLedgerError(
+      "BASE_STATE_MISMATCH",
+      "initial acceptance requires an absent canonical conversation",
+    );
+  }
+
+  const metrics: ConversationLedgerMetrics =
+    Object.freeze({
+      syncCheckCount: 1,
+      acceptedRevisionNumber: 1,
+      incrementCount: 0,
+      repairCount: 0,
+      rejectedCandidateCount: 0,
+    });
+
+  return withImmediateTransaction(database, () => {
+    if (input.projectId !== null) {
+      execute(
+        database,
+        `INSERT INTO projects(
+           project_id,
+           display_name,
+           canonical_relpath,
+           source_scope,
+           source_fingerprint,
+           first_seen_at,
+           last_seen_at,
+           status
+         ) VALUES(
+           ?1, ?2, ?3, 'projects', NULL,
+           ?4, ?4, 'ACTIVE'
+         )
+         ON CONFLICT(project_id) DO UPDATE SET
+           display_name = excluded.display_name,
+           last_seen_at = excluded.last_seen_at,
+           status = 'ACTIVE'`,
+        [
+          input.projectId,
+          input.projectDisplayName,
+          input.projectCanonicalRelpath,
+          input.acceptedAt,
+        ],
+      );
+    }
+
+    execute(
+      database,
+      `INSERT INTO conversations(
+         conversation_id,
+         project_id,
+         display_title,
+         canonical_relpath,
+         source_scope,
+         current_revision,
+         current_raw_sha256,
+         current_normalized_sha256,
+         completeness_state,
+         status,
+         first_archived_at,
+         last_checked_at,
+         last_accepted_at,
+         sync_check_count,
+         increment_count,
+         repair_count,
+         rejected_candidate_count
+       ) VALUES(
+         ?1, ?2, ?3, ?4, ?5, 1, ?6, NULL, ?7,
+         'ACCEPTED', ?8, ?9, ?8, 1, 0, 0, 0
+       )`,
+      [
+        input.conversationId,
+        input.projectId,
+        input.displayTitle,
+        input.canonicalRelpath,
+        input.sourceScope,
+        input.currentRawSha256,
+        input.completenessState,
+        input.acceptedAt,
+        input.observedAt ?? input.acceptedAt,
+      ],
+    );
+
+    execute(
+      database,
+      `INSERT INTO conversation_revisions(
+         conversation_id,
+         revision_no,
+         accepted_at,
+         source_observed_at,
+         raw_relpath,
+         raw_sha256,
+         source_fingerprint,
+         source_class,
+         completeness_state,
+         message_count,
+         exchange_count,
+         asset_count,
+         previous_raw_sha256,
+         acceptance_class,
+         acceptance_reason,
+         run_id,
+         is_current
+       ) VALUES(
+         ?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+         ?9, ?10, ?11, NULL, 'initial',
+         'initial archive', ?12, 1
+       )`,
+      [
+        input.conversationId,
+        input.acceptedAt,
+        input.observedAt,
+        input.rawRelpath,
+        input.currentRawSha256,
+        input.sourceFingerprint,
+        input.sourceClass,
+        input.completenessState,
+        input.counts.messageCount,
+        input.counts.exchangeCount,
+        input.counts.assetCount,
+        input.runId,
+      ],
+    );
+
+    execute(
+      database,
+      `INSERT INTO transactions(
+         commit_id,
+         conversation_id,
+         run_id,
+         base_revision,
+         candidate_revision,
+         state,
+         stage_relpath,
+         base_raw_sha256,
+         candidate_raw_sha256,
+         base_index_sha256,
+         candidate_index_sha256,
+         started_at,
+         committed_at,
+         recovered_at,
+         recovery_action
+       ) VALUES(
+         ?1, ?2, ?3, NULL, 1, 'COMMITTED', ?4, NULL,
+         ?5, ?6, NULL, ?7, ?8, NULL, NULL
+       )`,
+      [
+        input.commitId,
+        input.conversationId,
+        input.runId,
+        "_transactions/" + input.commitId + "/",
+        input.currentRawSha256,
+        input.baseIndexSha256,
+        input.transactionStartedAt,
+        input.acceptedAt,
+      ],
+    );
+
+    const details = JSON.stringify({
+      schemaVersion: REVISION_LEDGER_SCHEMA_VERSION,
+      outcome: "accepted-initial",
+      runId: input.runId,
+      acceptedAt: input.acceptedAt,
+      observedAt: input.observedAt,
+      completenessState: input.completenessState,
+      current: {
+        revisionNumber: 1,
+        rawSha256: input.currentRawSha256,
+        rawRelpath: input.rawRelpath,
+        counts: input.counts,
+      },
+      metrics,
+    });
+    execute(
+      database,
+      `INSERT INTO change_ledger(
+         change_id,
+         commit_id,
+         entity_type,
+         entity_id,
+         change_type,
+         old_hash,
+         new_hash,
+         old_relpath,
+         new_relpath,
+         details_json,
+         created_at
+       ) VALUES(
+         ?1, ?2, 'conversation', ?3, 'ACCEPTED_INITIAL',
+         NULL, ?4, NULL, ?5, ?6, ?7
+       )`,
+      [
+        input.changeId,
+        input.commitId,
+        input.conversationId,
+        input.currentRawSha256,
+        input.rawRelpath,
+        details,
+        input.acceptedAt,
+      ],
+    );
+
+    upsertRunItem(database, {
+      runId: input.runId,
+      conversationId: input.conversationId,
+      status: "ACCEPTED_NEW",
+      classification: "NEW_OBJECT",
+      errorCode: null,
+      commitId: input.commitId,
+    });
+    updateArchiveGeneration(
+      database,
+      input.acceptedAt,
+      input.commitId,
+    );
+    registerAcceptedSemanticRevision(database, {
+      conversationId: input.conversationId,
+      acceptedRevision: 1,
+      sourceFingerprint: input.sourceFingerprint,
+      detectedAt: input.acceptedAt,
+      reason:
+        "initial accepted revision requires R0-R4 derivation",
+    });
+
+    return Object.freeze({
+      changeId: input.changeId,
+      commitId: input.commitId,
+      conversationId: input.conversationId,
+      changeType: "ACCEPTED_INITIAL" as const,
+      oldHash: null,
+      newHash: input.currentRawSha256,
+      createdAt: input.acceptedAt,
+      transactionState: "COMMITTED" as const,
+      revisionNumber: 1 as const,
+      metrics,
+    });
   });
 }
 

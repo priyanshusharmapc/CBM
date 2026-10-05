@@ -1,6 +1,8 @@
 import {
   assertArchiveIndexValid,
   initializeArchiveIndex,
+  readArchiveIndexState,
+  validateArchiveIndex,
   type SqliteDatabasePort,
 } from "./archive-index.js";
 import {
@@ -10,6 +12,28 @@ import {
 import {
   rebuildDeterministicArchiveIndex,
 } from "./rebuild.js";
+import {
+  applyCandidateDerivativeIndexBinding,
+} from "../application/downstream-regeneration.js";
+import {
+  applyAcceptedAttachmentIndexBinding,
+} from "../archive/attachment-store.js";
+import {
+  applyChangedProductionAcceptance,
+  applyInitialProductionAcceptance,
+  bindProductionRunForensicArtifacts,
+  applyRejectedProductionCandidate,
+  applyUnchangedProductionCheck,
+  finishProductionArchiveRun,
+  readProductionAttachmentIndexState,
+  readProductionConversationAttachments,
+  readProductionConversationIndexState,
+  readProductionCollisionResolutions,
+  readProductionProblems,
+  readProductionSemanticStatuses,
+  recordProductionCollisionResolution,
+  startProductionArchiveRun,
+} from "./production-operations.js";
 import {
   exportSqliteDatabase,
   openTransientSqliteDatabase,
@@ -125,6 +149,35 @@ export function createArchiveIndexWorkerSession(
   ): Promise<ArchiveIndexWorkerDispatch> {
     try {
       switch (request.type) {
+        case "inspect": {
+          const sqlite = await runtime();
+          const inspected =
+            openTransientSqliteDatabase(
+              sqlite,
+              new Uint8Array(
+                request.databaseBytes,
+              ),
+            );
+          try {
+            return success({
+              id: request.id,
+              ok: true,
+              type: request.type,
+              result: {
+                state:
+                  readArchiveIndexState(
+                    inspected,
+                  ) ?? null,
+                validation:
+                  validateArchiveIndex(
+                    inspected,
+                  ),
+              },
+            });
+          } finally {
+            inspected.close();
+          }
+        }
         case "initialize": {
           const sqlite = await runtime();
           let replacement:
@@ -223,6 +276,218 @@ export function createArchiveIndexWorkerSession(
             },
             [databaseBytes],
           );
+        }
+        case "production-start-run":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              startProductionArchiveRun(
+                requireDatabase(),
+                request.input,
+              ),
+          });
+        case "production-finish-run":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              finishProductionArchiveRun(
+                requireDatabase(),
+                request.input,
+              ),
+          });
+        case "production-bind-forensic-log":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              bindProductionRunForensicArtifacts(
+                requireDatabase(),
+                request.runId,
+              ),
+          });
+        case "production-conversation-state":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionConversationIndexState(
+                requireDatabase(),
+                request.conversationId,
+              ),
+          });
+        case "production-attachment-state":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionAttachmentIndexState(
+                requireDatabase(),
+                request.assetId,
+              ),
+          });
+        case "production-conversation-attachments":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionConversationAttachments(
+                requireDatabase(),
+                request.conversationId,
+              ),
+          });
+        case "production-problems":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionProblems(
+                requireDatabase(),
+                {
+                  runId:
+                    request.runId,
+                  conversationIds:
+                    request.conversationIds,
+                },
+              ),
+          });
+        case "production-semantic-statuses":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionSemanticStatuses(
+                requireDatabase(),
+                request.conversationIds,
+              ),
+          });
+        case "production-record-collision":
+          recordProductionCollisionResolution(
+            requireDatabase(),
+            request.input,
+          );
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: {
+              persisted: true as const,
+            },
+          });
+        case "production-collisions":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionCollisionResolutions(
+                requireDatabase(),
+                request.runId,
+              ),
+          });
+        case "production-initial-acceptance": {
+          const accepted =
+            applyInitialProductionAcceptance(
+              requireDatabase(),
+              request.input,
+            );
+          applyCandidateDerivativeIndexBinding(
+            requireDatabase(),
+            request.derivatives,
+          );
+          for (const attachment of request.attachments) {
+            applyAcceptedAttachmentIndexBinding(
+              requireDatabase(),
+              attachment,
+            );
+          }
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: {
+              revisionNumber:
+                accepted.revisionNumber,
+              transactionState:
+                accepted.transactionState,
+            },
+          });
+        }
+        case "production-changed-acceptance": {
+          const accepted =
+            applyChangedProductionAcceptance(
+              requireDatabase(),
+              request.input,
+            );
+          applyCandidateDerivativeIndexBinding(
+            requireDatabase(),
+            request.derivatives,
+          );
+          for (const attachment of request.attachments) {
+            applyAcceptedAttachmentIndexBinding(
+              requireDatabase(),
+              attachment,
+            );
+          }
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: {
+              revisionNumber:
+                accepted.details.current
+                  .revisionNumber,
+              transactionState:
+                accepted.transactionState,
+            },
+          });
+        }
+        case "production-unchanged": {
+          const metrics =
+            applyUnchangedProductionCheck(
+              requireDatabase(),
+              request.input,
+            );
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: {
+              acceptedRevisionNumber:
+                metrics.acceptedRevisionNumber,
+              syncCheckCount:
+                metrics.syncCheckCount,
+            },
+          });
+        }
+        case "production-rejected": {
+          const rejected =
+            applyRejectedProductionCandidate(
+              requireDatabase(),
+              request.input,
+            );
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: {
+              acceptedRevisionNumber:
+                rejected.details.metrics
+                  .acceptedRevisionNumber,
+              rejectedCandidateCount:
+                rejected.details.metrics
+                  .rejectedCandidateCount,
+            },
+          });
         }
         case "close":
           database?.close();

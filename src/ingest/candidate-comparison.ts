@@ -773,11 +773,7 @@ function candidateFullyEquivalent(
     accepted.displayTitle === candidate.displayTitle &&
     assets.addedKeys.length === 0 &&
     assets.missingKeys.length === 0 &&
-    assets.conflictingKeys.length === 0 &&
-    jsonEquivalent(
-      accepted.assetReferences,
-      candidate.assetReferences,
-    )
+    assets.conflictingKeys.length === 0
   );
 }
 

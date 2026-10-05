@@ -55,6 +55,7 @@ function check(id, condition, detail) {
 
 const [
   closure,
+  taskAcceptance,
   blockers,
   releaseEvidence,
   releaseFreshness,
@@ -62,6 +63,9 @@ const [
 ] = await Promise.all([
   readJson(
     "qualification/t055-requirement-closure-snapshot.json",
+  ),
+  readJson(
+    "qualification/t055-task-acceptance-snapshot.json",
   ),
   readJson(
     "qualification/t055-release-blockers.json",
@@ -77,20 +81,14 @@ const [
   ),
 ]);
 
-const [statusText, releaseProcessText] =
-  await Promise.all([
-    readFile(
-      path.join(root, "STATUS.md"),
-      "utf8",
+const releaseProcessText =
+  await readFile(
+    path.join(
+      root,
+      "docs/RELEASE_PROCESS.md",
     ),
-    readFile(
-      path.join(
-        root,
-        "docs/RELEASE_PROCESS.md",
-      ),
-      "utf8",
-    ),
-  ]);
+    "utf8",
+  );
 
 const head = gitRevision();
 
@@ -176,19 +174,110 @@ check(
   "Drive authority IDs and revisions are pinned in the evidence snapshot",
 );
 
-const acceptedMatch =
-  statusText.match(
-    /\b(\d+)\/57 tasks are accepted-complete\b/,
+const finalTask =
+  closure.finalTask;
+const prerequisiteTaskIds =
+  taskIds.filter(
+    (id) => id !== finalTask,
   );
-const acceptedCount =
-  acceptedMatch === null
-    ? null
-    : Number(acceptedMatch[1]);
 check(
-  "prerequisite-task-closure",
-  acceptedCount === 56 ||
-    acceptedCount === 57,
-  `STATUS acceptedCount=${String(acceptedCount)}; T055 requires all 56 prerequisites`,
+  "prerequisite-task-graph-closure",
+  finalTask === "T055" &&
+    closure.expectedAcceptedBeforeT055 === 56 &&
+    prerequisiteTaskIds.length === 56 &&
+    new Set(prerequisiteTaskIds).size === 56,
+  `finalTask=${String(finalTask)} prerequisiteTasks=${String(prerequisiteTaskIds.length)} expectedBeforeT055=${String(closure.expectedAcceptedBeforeT055)}`,
+);
+
+const historicalAccepted =
+  Array.isArray(
+    taskAcceptance
+      .historicallyAcceptedPrerequisiteTaskIds,
+  )
+    ? taskAcceptance
+        .historicallyAcceptedPrerequisiteTaskIds
+    : [];
+const historicalAcceptedSet =
+  new Set(historicalAccepted);
+const reopenedTasks =
+  Array.isArray(
+    taskAcceptance
+      .reopenedByProductionEntrypointAudit,
+  )
+    ? taskAcceptance
+        .reopenedByProductionEntrypointAudit
+    : [];
+const reopenedSet =
+  new Set(reopenedTasks);
+const prerequisiteSet =
+  new Set(prerequisiteTaskIds);
+const historicalMismatch =
+  prerequisiteTaskIds.filter(
+    (id) =>
+      !historicalAcceptedSet.has(id),
+  );
+const extraHistorical =
+  historicalAccepted.filter(
+    (id) => !prerequisiteSet.has(id),
+  );
+
+check(
+  "structured-historical-task-acceptance",
+  taskAcceptance.schemaVersion === 1 &&
+    taskAcceptance.task === "T055" &&
+    taskAcceptance.canonicalTaskGraph
+      ?.documentId ===
+      closure.canonicalSources.taskGraph
+        .documentId &&
+    taskAcceptance.canonicalTaskGraph
+      ?.revisionId ===
+      closure.canonicalSources.taskGraph
+        .revisionId &&
+    historicalAccepted.length === 56 &&
+    historicalAcceptedSet.size === 56 &&
+    historicalMismatch.length === 0 &&
+    extraHistorical.length === 0 &&
+    taskAcceptance.historicalClosure
+      ?.pullRequest === 119 &&
+    taskAcceptance.historicalClosure
+      ?.correctedHeadSha ===
+      "093f7cc85f26a58cff0d1d7ff12ea17113c90277" &&
+    taskAcceptance.historicalClosure
+      ?.mergeCommitSha ===
+      "a035a9c3a448e22337e80742e6cdb877576f5b77" &&
+    taskAcceptance.historicalClosure
+      ?.correctedCiRunId ===
+      37238072360 &&
+    taskAcceptance.historicalClosure
+      ?.correctedCiVerifyJobId ===
+      111541082610 &&
+    taskAcceptance.historicalClosure
+      ?.conclusion === "success" &&
+    taskAcceptance.finalHistoricalHardening
+      ?.exactMainCommitSha ===
+      "f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74" &&
+    taskAcceptance.finalHistoricalHardening
+      ?.exactMainCiRunId ===
+      37252169155 &&
+    taskAcceptance.finalHistoricalHardening
+      ?.exactMainVerifyJobId ===
+      111581866693 &&
+    taskAcceptance.finalHistoricalHardening
+      ?.conclusion === "success",
+  `historicallyAccepted=${String(historicalAccepted.length)} missing=${historicalMismatch.join(",") || "none"} extra=${extraHistorical.join(",") || "none"}`,
+);
+
+check(
+  "production-audit-reopened-task-set",
+  reopenedTasks.length === 3 &&
+    reopenedSet.size === 3 &&
+    reopenedSet.has("T043") &&
+    reopenedSet.has("T044") &&
+    reopenedSet.has("T045") &&
+    [...reopenedSet].every(
+      (id) => prerequisiteSet.has(id),
+    ),
+  `reopened=${reopenedTasks.join(",") || "none"}`,
 );
 
 const missingMandatory =
@@ -243,12 +332,188 @@ check(
     releaseFreshness
       .releaseOrSupportClaimAllowed ===
       true &&
+    Array.isArray(
+      releaseFreshness.requiredGates,
+    ) &&
+    releaseFreshness.requiredGates.includes(
+      "PRODUCTION_ENTRYPOINT",
+    ) &&
+    Array.isArray(
+      releaseFreshness.freshPassedGates,
+    ) &&
+    releaseFreshness.freshPassedGates.includes(
+      "PRODUCTION_ENTRYPOINT",
+    ) &&
     releaseEvidence.qualification
       ?.dependencyRevalidation
       ?.fingerprint ===
       releaseFreshness
         .currentFingerprintDigest,
-  `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)}`,
+  `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)} productionEntrypointFresh=${String(releaseFreshness.freshPassedGates?.includes?.("PRODUCTION_ENTRYPOINT") ?? false)}`,
+);
+
+const productionEntrypointAccepted =
+  releaseEvidence.qualification
+    ?.productionEntrypoint
+    ?.gate ===
+    "PRODUCTION_ENTRYPOINT" &&
+  releaseEvidence.qualification
+    .productionEntrypoint
+    .status === "pass" &&
+  releaseEvidence.qualification
+    .productionEntrypoint
+    .workflowModesActionable === true;
+
+check(
+  "current-prerequisite-task-acceptance",
+  historicalAcceptedSet.size === 56 &&
+    reopenedSet.size === 3 &&
+    releaseFreshness.state === "FRESH" &&
+    releaseFreshness
+      .releaseOrSupportClaimAllowed ===
+      true &&
+    productionEntrypointAccepted,
+  `historical=56/56 unaffectedRevalidatedBy=T054 reopened=T043,T044,T045 productionEntrypoint=${String(productionEntrypointAccepted)}`,
+);
+
+check(
+  "production-entrypoint-qualified",
+  releaseEvidence.qualification
+      ?.productionEntrypoint
+      ?.gate ===
+      "PRODUCTION_ENTRYPOINT" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .status === "pass" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .userscriptSha256 ===
+      releaseEvidence.exactSource
+        ?.userscript
+        ?.sha256 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .productionComposition ===
+      "production-entrypoint-1" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .liveAcquisitionStatus ===
+      "IMPLEMENTATION_BLOCKED" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .runtimeInitialState ===
+      "no-active-run" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .archiveInitialState ===
+      "no-archive-selected" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .workflowModesActionable ===
+      true &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .workflowExecution
+      ?.fullExport === "committed-1" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .workflowExecution
+      ?.incrementalSync === "unchanged-1" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .workflowExecution
+      ?.currentThread === "unchanged-1" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .workflowExecution
+      ?.recovery === "unchanged-1" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .canonicalArchiveEvidence
+      ?.attachment ===
+      "General/Production entrypoint import/Attachments/attachment_note.txt" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .finalAuthorityEvidence
+      ?.t030ExecutionReportCount === 4 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .finalAuthorityEvidence
+      ?.forensicManifestCount === 4 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .finalAuthorityEvidence
+      ?.forensicHealthyFinalizedCount === 4 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .finalAuthorityEvidence
+      ?.runSummaryCount === 4 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.gate ===
+      "T005_PRODUCTION_COLLISION" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.decisionWindowMs ===
+      10_000 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.uiDecisionWindowObserved ===
+      true &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.manual?.decisionSource ===
+      "manual" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.manual?.resultingPath ===
+      "General/Production entrypoint import (Version 1)" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.manual?.t030Headline ===
+      "clean-complete" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.timeout?.decisionSource ===
+      "timeout" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.timeout?.minimumObservedWaitMs >=
+      9_000 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.timeout?.resultingPath ===
+      "General/Production entrypoint import (Version 2)" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.timeout?.t030Headline ===
+      "clean-complete" &&
+    JSON.stringify(
+      releaseEvidence.qualification
+        .productionEntrypoint
+        .finalAuthorityEvidence
+        ?.t030CleanCompleteModes ?? [],
+    ) ===
+      JSON.stringify([
+        "current-thread",
+        "full-export",
+        "incremental-sync",
+        "recovery",
+      ]) &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .unexpectedNetworkRequestCount === 0,
+  "built userscript production composition passed, all canonical workflow modes are actionable, T028/T030 final authority is persisted and healthy for all four modes, and the evidence is hash-bound to T049 exact-source evidence",
 );
 
 check(
@@ -396,6 +661,12 @@ check(
         (item) =>
           item ===
           "tests/release/t055-convergence.test.ts",
+      ) &&
+    releaseEvidence.qualification
+      .testInventory.files.some(
+        (item) =>
+          item ===
+          "tests/browser/production-entrypoint.spec.ts",
       ),
   `testFiles=${String(releaseEvidence.qualification?.testInventory?.count)}`,
 );
@@ -443,8 +714,10 @@ const report = {
   exactGitRevision: head,
   requirementCount: 197,
   taskCount: 57,
-  acceptedPrerequisiteTaskCount:
-    acceptedCount,
+  prerequisiteTaskCount:
+    prerequisiteTaskIds.length,
+  prerequisiteClosureBasis:
+    "canonical task graph + structured historical acceptance snapshot + exact-source T054 freshness + hash-bound production-entrypoint revalidation; STATUS prose is not convergence evidence",
   stableRequirementChanges: 0,
   checks,
   failedCheckIds:
@@ -493,6 +766,6 @@ if (failed.length > 0) {
   process.exitCode = 1;
 } else {
   process.stdout.write(
-    `T055 convergence PASS for ${head}: 197/197 requirements, 56 prerequisite tasks, exact release evidence, no recorded P0/P1 blocker.\n`,
+    `T055 convergence PASS for ${head}: 197/197 requirements, 56 prerequisite tasks, hash-bound production-entrypoint evidence, exact release evidence, no recorded P0/P1 blocker.\n`,
   );
 }

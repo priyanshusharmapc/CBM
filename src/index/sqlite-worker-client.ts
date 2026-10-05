@@ -3,6 +3,22 @@ import type {
   ArchiveIndexWorkerResponse,
   ArchiveIndexWorkerSuccess,
 } from "./worker-protocol.js";
+import type {
+  CandidateDerivativeIndexBinding,
+} from "../application/downstream-regeneration.js";
+import type {
+  AcceptedAttachmentIndexBinding,
+} from "../archive/attachment-store.js";
+import type {
+  RecordAcceptedRevisionLedgerInput,
+  RecordInitialAcceptedRevisionInput,
+  RecordRejectedCandidateInput,
+  RecordUnchangedConversationCheckInput,
+} from "./revision-ledger.js";
+import type {
+  ProductionArchiveRunFinish,
+  ProductionArchiveRunStart,
+} from "./production-operations.js";
 import type { ArchiveIndexRebuildSnapshot } from "./rebuild.js";
 
 export interface ArchiveIndexWorkerTransport {
@@ -250,6 +266,238 @@ export class ArchiveIndexWorkerClient {
       })
     ).result;
     return new Uint8Array(result.databaseBytes);
+  }
+
+  async inspect(
+    databaseBytes: Uint8Array,
+  ): Promise<
+    SuccessOf<"inspect">["result"]
+  > {
+    const copy = databaseBytes.slice();
+    const buffer = copy.buffer.slice(
+      copy.byteOffset,
+      copy.byteOffset + copy.byteLength,
+    ) as ArrayBuffer;
+    return (
+      await this.#send(
+        {
+          id: this.#id(),
+          type: "inspect",
+          databaseBytes: buffer,
+        },
+        [buffer],
+      )
+    ).result;
+  }
+
+  async startProductionRun(
+    input: ProductionArchiveRunStart,
+  ): Promise<
+    SuccessOf<"production-start-run">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-start-run",
+        input,
+      })
+    ).result;
+  }
+
+  async finishProductionRun(
+    input: ProductionArchiveRunFinish,
+  ): Promise<
+    SuccessOf<"production-finish-run">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-finish-run",
+        input,
+      })
+    ).result;
+  }
+
+  async bindProductionRunForensicLog(
+    runId: string,
+  ): Promise<
+    SuccessOf<"production-bind-forensic-log">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-bind-forensic-log",
+        runId,
+      })
+    ).result;
+  }
+
+  async productionConversationState(
+    conversationId: string,
+  ): Promise<
+    SuccessOf<"production-conversation-state">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-conversation-state",
+        conversationId,
+      })
+    ).result;
+  }
+
+  async productionAttachmentState(
+    assetId: string,
+  ): Promise<
+    SuccessOf<"production-attachment-state">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-attachment-state",
+        assetId,
+      })
+    ).result;
+  }
+
+  async productionConversationAttachments(
+    conversationId: string,
+  ): Promise<
+    SuccessOf<"production-conversation-attachments">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-conversation-attachments",
+        conversationId,
+      })
+    ).result;
+  }
+
+  async productionProblems(
+    runId: string,
+    conversationIds:
+      readonly string[],
+  ): Promise<
+    SuccessOf<"production-problems">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-problems",
+        runId,
+        conversationIds,
+      })
+    ).result;
+  }
+
+  async productionSemanticStatuses(
+    conversationIds:
+      readonly string[],
+  ): Promise<
+    SuccessOf<"production-semantic-statuses">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-semantic-statuses",
+        conversationIds,
+      })
+    ).result;
+  }
+
+  async recordProductionCollision(
+    input: import("./production-operations.js").PersistProductionCollisionResolutionInput,
+  ): Promise<
+    SuccessOf<"production-record-collision">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-record-collision",
+        input,
+      })
+    ).result;
+  }
+
+  async productionCollisions(
+    runId: string,
+  ): Promise<
+    SuccessOf<"production-collisions">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-collisions",
+        runId,
+      })
+    ).result;
+  }
+
+  async applyInitialProductionAcceptance(
+    input: RecordInitialAcceptedRevisionInput,
+    derivatives: CandidateDerivativeIndexBinding,
+    attachments:
+      readonly AcceptedAttachmentIndexBinding[] = [],
+  ): Promise<
+    SuccessOf<"production-initial-acceptance">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-initial-acceptance",
+        input,
+        derivatives,
+        attachments,
+      })
+    ).result;
+  }
+
+  async applyChangedProductionAcceptance(
+    input: RecordAcceptedRevisionLedgerInput,
+    derivatives: CandidateDerivativeIndexBinding,
+    attachments:
+      readonly AcceptedAttachmentIndexBinding[] = [],
+  ): Promise<
+    SuccessOf<"production-changed-acceptance">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-changed-acceptance",
+        input,
+        derivatives,
+        attachments,
+      })
+    ).result;
+  }
+
+  async applyUnchangedProductionCheck(
+    input: RecordUnchangedConversationCheckInput,
+  ): Promise<
+    SuccessOf<"production-unchanged">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-unchanged",
+        input,
+      })
+    ).result;
+  }
+
+  async applyRejectedProductionCandidate(
+    input: RecordRejectedCandidateInput,
+  ): Promise<
+    SuccessOf<"production-rejected">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-rejected",
+        input,
+      })
+    ).result;
   }
 
   async close(): Promise<void> {

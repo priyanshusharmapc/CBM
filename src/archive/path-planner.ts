@@ -461,6 +461,25 @@ function planLeaf(
   });
 }
 
+export function planConversationAttachmentPath(input: {
+  readonly conversationRoot: string;
+  readonly originalFilename: string;
+  readonly budget: ArchivePathBudget;
+}): PlannedFilePath {
+  const root =
+    input.conversationRoot.replace(/\/+$/, "");
+  assertArchiveRelativePathFits(
+    root,
+    input.budget,
+  );
+  return planLeaf(
+    joinRelative(root, "Attachments"),
+    input.originalFilename,
+    CONVERSATION_ATTACHMENT_PREFIX,
+    input.budget,
+  );
+}
+
 function planConversationBelow(
   parentSegments: readonly string[],
   input: ConversationPathInput,
