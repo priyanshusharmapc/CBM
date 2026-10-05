@@ -95,6 +95,7 @@ export function createArchiveIndexWorkerSession(
 } {
   let runtimePromise: Promise<SqliteRuntimePort> | undefined;
   let database: SqliteDatabasePort | undefined;
+  let operationTail: Promise<void> = Promise.resolve();
 
   async function runtime(): Promise<SqliteRuntimePort> {
     if (runtimePromise === undefined) {
@@ -119,7 +120,7 @@ export function createArchiveIndexWorkerSession(
     return database;
   }
 
-  async function handle(
+  async function execute(
     request: ArchiveIndexWorkerRequest,
   ): Promise<ArchiveIndexWorkerDispatch> {
     try {
@@ -239,6 +240,19 @@ export function createArchiveIndexWorkerSession(
         transfer: [],
       });
     }
+  }
+
+  function handle(
+    request: ArchiveIndexWorkerRequest,
+  ): Promise<ArchiveIndexWorkerDispatch> {
+    const operation = operationTail.then(
+      () => execute(request),
+    );
+    operationTail = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return operation;
   }
 
   return Object.freeze({

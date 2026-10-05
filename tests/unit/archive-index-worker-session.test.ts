@@ -178,4 +178,56 @@ describe("T011 SQLite dedicated-worker session protocol", () => {
     session.close();
   });
 
+
+  it("preserves worker message order when initialize is awaiting runtime and close arrives next", async () => {
+    let releaseRuntime!: () => void;
+    const runtimeGate = new Promise<void>((resolve) => {
+      releaseRuntime = resolve;
+    });
+
+    const session = createArchiveIndexWorkerSession(
+      async () => {
+        await runtimeGate;
+        return runtime();
+      },
+    );
+
+    const initialize = session.handle({
+      id: "ordered-init",
+      type: "initialize",
+      archiveUuid: "archive-ordered",
+      now: "2026-10-05T01:05:00.000Z",
+    });
+    const close = session.handle({
+      id: "ordered-close",
+      type: "close",
+    });
+
+    releaseRuntime();
+
+    await expect(initialize).resolves.toMatchObject({
+      response: {
+        ok: true,
+        type: "initialize",
+      },
+    });
+    await expect(close).resolves.toMatchObject({
+      response: {
+        ok: true,
+        type: "close",
+      },
+    });
+
+    const validate = await session.handle({
+      id: "ordered-validate",
+      type: "validate",
+    });
+    expect(validate.response).toMatchObject({
+      ok: false,
+      type: "validate",
+    });
+
+    session.close();
+  });
+
 });
