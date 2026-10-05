@@ -847,6 +847,31 @@ test("built userscript executes all four canonical local/manual workflow modes w
   await expect(dialog)
     .toBeVisible();
 
+  const closeLauncher =
+    page.getByRole(
+      "button",
+      {
+        name:
+          "Close ChatGPT Backup Manager",
+      },
+    );
+  await expect(closeLauncher)
+    .toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  await closeLauncher.click();
+  await expect(dialog)
+    .toBeHidden();
+  await expect(launcher)
+    .toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+  await launcher.click();
+  await expect(dialog)
+    .toBeVisible();
+
   const modeButtons =
     dialog.locator(
       "button[data-cbm-mode]",
