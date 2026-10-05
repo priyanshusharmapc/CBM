@@ -113,6 +113,21 @@ function nonEmpty(
   return normalized;
 }
 
+function incrementArchiveGeneration(
+  database: SqliteDatabasePort,
+  updatedAt: string,
+): void {
+  execute(
+    database,
+    `UPDATE archive_state
+     SET current_index_generation =
+           current_index_generation + 1,
+         updated_at = ?1
+     WHERE id = 1`,
+    [updatedAt],
+  );
+}
+
 function currentGeneration(
   database: SqliteDatabasePort,
 ): number {
@@ -331,7 +346,7 @@ export function recordProductionCollisionResolution(
       createdAt,
     ],
   );
-  updateArchiveGeneration(
+  incrementArchiveGeneration(
     database,
     createdAt,
   );
