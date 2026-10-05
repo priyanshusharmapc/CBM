@@ -651,18 +651,17 @@ export const ARCHIVE_CONTRACT = {
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE
         .permissionMintingAvailable,
     currentReleaseBasisPresent: false,
-    futureEnablementRequiresExplicitPermittedBasis:
+    ownerDirectiveReference:
+      "Drive:1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w",
+    userRunRequired:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE.userRunRequired,
+    ownerAuthorizationRequiredForPersonalQualification:
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE
-        .futureEnablementRequiresExplicitPermittedBasis,
-    basisMustBindChosenServiceSurface:
-      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
-        .basisMustBindChosenServiceSurface,
-    basisMustBeAuditable:
-      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
-        .basisMustBeAuditable,
+        .ownerAuthorizationRequiredForPersonalQualification,
     personalChatGPTAccountQualificationAllowed:
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE
         .personalChatGPTAccountQualificationAllowed,
+    defaultCiLiveProviderRequestsAllowed: false,
     officialExportManualSyntheticPathsRequireLiveAcquisition:
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE
         .officialExportManualSyntheticPathsRequireLiveAcquisition,
