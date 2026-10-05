@@ -411,7 +411,9 @@ function sanitizeValue(
   const source = value as Readonly<
     Record<string, ForensicJsonValue>
   >;
-  const output: Record<string, ForensicJsonValue> = {};
+  const output = Object.create(
+    null,
+  ) as Record<string, ForensicJsonValue>;
   for (const key of Object.keys(source).sort((left, right) =>
     left.localeCompare(right),
   )) {

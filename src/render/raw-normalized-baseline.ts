@@ -576,7 +576,16 @@ function withBaselineExtras(
       ) {
         const value = existing[key];
         if (value !== undefined) {
-          preserved[key] = value;
+          Object.defineProperty(
+            preserved,
+            key,
+            {
+              value,
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            },
+          );
         }
       }
     }

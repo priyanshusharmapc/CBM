@@ -663,4 +663,64 @@ describe("T028 forensic logging core", () => {
       runStatus: "COMPLETED",
     });
   });
+
+  it("persists reserved JSON keys as evidence without prototype mutation or silent loss", async () => {
+    const { filesystem } = harness();
+    const logger = await openForensicLogger(filesystem, {
+      runId: "run-reserved-keys",
+      attemptId: "attempt-1",
+      attemptReason: "reserved-key-fixture",
+      startedAt: "2026-10-05T01:10:00.000Z",
+      segmentMaxBytes: 8192,
+      eventMaxBytes: 4096,
+      clock: new FakeClock(),
+    });
+
+    const dangerous = JSON.parse(
+      '{"__proto__":{"polluted":"forensic"},"constructor":"literal","safe":9}',
+    );
+    const result = await logger.record({
+      category: "processing",
+      eventType: "processing.reserved-keys",
+      occurredAt: "2026-10-05T01:10:01.000Z",
+      data: dangerous,
+    });
+
+    expect(result.state).toBe("INDEXED");
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        result.event?.data ?? {},
+        "__proto__",
+      ),
+    ).toBe(true);
+    expect(
+      Object.getPrototypeOf(
+        result.event?.data ?? {},
+      ),
+    ).not.toMatchObject({
+      polluted: "forensic",
+    });
+
+    await logger.pauseForResume(
+      "2026-10-05T01:10:02.000Z",
+    );
+    const persisted = (
+      await events(filesystem, "run-reserved-keys")
+    ).find(
+      (event) =>
+        event.eventType ===
+        "processing.reserved-keys",
+    );
+    expect(persisted).toBeDefined();
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        persisted?.data ?? {},
+        "__proto__",
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(persisted?.data)).toContain(
+      '"__proto__":{"polluted":"forensic"}',
+    );
+  });
+
 });

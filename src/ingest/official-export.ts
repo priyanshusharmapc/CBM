@@ -587,7 +587,12 @@ function cloneUnknownExtras(
     if (value === undefined) {
       continue;
     }
-    extras[key] = asJsonValue(value);
+    Object.defineProperty(extras, key, {
+      value: asJsonValue(value),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
   return Object.keys(extras).length === 0
     ? null

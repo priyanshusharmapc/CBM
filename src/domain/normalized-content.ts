@@ -576,7 +576,12 @@ function cloneJsonInternal(
           "source evidence cannot contain undefined values",
         );
       }
-      target[key] = cloneJsonInternal(entry, seen);
+      Object.defineProperty(target, key, {
+        value: cloneJsonInternal(entry, seen),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
     return Object.freeze(target);
   } finally {

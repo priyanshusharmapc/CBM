@@ -1,5 +1,6 @@
 import {
   readFile,
+  readdir,
 } from "node:fs/promises";
 import path from "node:path";
 
@@ -76,6 +77,78 @@ const policy = {
     "src/render/docx-renderer.ts",
   ],
 };
+
+
+async function listSourceTypeScript(
+  absoluteDirectory: string,
+  relativeDirectory = "src",
+): Promise<string[]> {
+  const entries = await readdir(
+    absoluteDirectory,
+    { withFileTypes: true },
+  );
+  const paths: string[] = [];
+
+  for (const entry of entries) {
+    const absolute = path.join(
+      absoluteDirectory,
+      entry.name,
+    );
+    const relative = path.posix.join(
+      relativeDirectory,
+      entry.name,
+    );
+    if (entry.isDirectory()) {
+      paths.push(
+        ...(await listSourceTypeScript(
+          absolute,
+          relative,
+        )),
+      );
+      continue;
+    }
+    if (entry.isFile() && entry.name.endsWith(".ts")) {
+      paths.push(relative);
+    }
+  }
+
+  return paths.sort();
+}
+
+
+async function listFilesRecursively(
+  absoluteDirectory: string,
+  relativeDirectory: string,
+): Promise<string[]> {
+  const entries = await readdir(
+    absoluteDirectory,
+    { withFileTypes: true },
+  );
+  const paths: string[] = [];
+
+  for (const entry of entries) {
+    const absolute = path.join(
+      absoluteDirectory,
+      entry.name,
+    );
+    const relative = path.posix.join(
+      relativeDirectory,
+      entry.name,
+    );
+    if (entry.isDirectory()) {
+      paths.push(
+        ...(await listFilesRecursively(
+          absolute,
+          relative,
+        )),
+      );
+    } else if (entry.isFile()) {
+      paths.push(relative);
+    }
+  }
+
+  return paths.sort();
+}
 
 describe("T054 dependency-change revalidation gate", () => {
   it("marks archive-critical dependency version drift stale until support gates rerun", () => {
@@ -343,8 +416,88 @@ describe("T054 dependency-change revalidation gate", () => {
         "src/index/sqlite-worker-session.ts",
         "src/index/sqlite-worker-entry.ts",
         "src/index/worker-protocol.ts",
+        "src/domain/archive-inventory.ts",
+        "src/domain/normalized-content.ts",
+        "src/ingest/official-export.ts",
       ]),
     );
+  });
+
+
+  it("fingerprints every TypeScript runtime source module so maintenance code changes cannot reuse stale qualification", async () => {
+    const repositoryPolicy = JSON.parse(
+      await readFile(
+        path.join(
+          process.cwd(),
+          "qualification/revalidation-policy.json",
+        ),
+        "utf8",
+      ),
+    ) as {
+      criticalAssets: string[];
+    };
+    const sourcePaths = await listSourceTypeScript(
+      path.join(process.cwd(), "src"),
+    );
+
+    const missing = sourcePaths.filter(
+      (sourcePath) =>
+        !repositoryPolicy.criticalAssets.includes(
+          sourcePath,
+        ),
+    );
+
+    expect(sourcePaths.length).toBeGreaterThan(0);
+    expect(missing).toEqual([]);
+  });
+
+
+  it("fingerprints every qualification script, policy artifact, CI workflow, and build/test config", async () => {
+    const repositoryPolicy = JSON.parse(
+      await readFile(
+        path.join(
+          process.cwd(),
+          "qualification/revalidation-policy.json",
+        ),
+        "utf8",
+      ),
+    ) as {
+      criticalAssets: string[];
+    };
+
+    const controlPaths = [
+      ...(await listFilesRecursively(
+        path.join(process.cwd(), "scripts"),
+        "scripts",
+      )),
+      ...(await listFilesRecursively(
+        path.join(process.cwd(), "qualification"),
+        "qualification",
+      )),
+      ...(await listFilesRecursively(
+        path.join(
+          process.cwd(),
+          ".github/workflows",
+        ),
+        ".github/workflows",
+      )),
+      "esbuild.config.mjs",
+      "package.json",
+      "package-lock.json",
+      "playwright.config.ts",
+      "tsconfig.json",
+      "vitest.config.ts",
+    ].sort();
+
+    const missing = controlPaths.filter(
+      (controlPath) =>
+        !repositoryPolicy.criticalAssets.includes(
+          controlPath,
+        ),
+    );
+
+    expect(controlPaths.length).toBeGreaterThan(0);
+    expect(missing).toEqual([]);
   });
 
 });

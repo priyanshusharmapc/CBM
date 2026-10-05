@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   NormalizedContentError,
+  cloneNormalizedJson,
   normalizeAssetCategory,
   normalizeProviderExposedConversation,
   normalizeProviderExposedMessage,
@@ -661,4 +662,42 @@ describe("T015 typed normalized rich-content model", () => {
       ),
     ).toThrowError(NormalizedContentError);
   });
+
+  it("preserves reserved provider JSON keys as inert normalized data", () => {
+    const source = JSON.parse(
+      '{"__proto__":{"provider":"kept"},"constructor":"literal","nested":{"__proto__":{"deep":true}}}',
+    );
+    const cloned = cloneNormalizedJson(source) as Readonly<
+      Record<string, unknown>
+    >;
+
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        cloned,
+        "__proto__",
+      ),
+    ).toBe(true);
+    expect(cloned["__proto__"]).toEqual({
+      provider: "kept",
+    });
+    expect(
+      Object.getPrototypeOf(cloned),
+    ).not.toMatchObject({
+      provider: "kept",
+    });
+
+    const nested = cloned.nested as Readonly<
+      Record<string, unknown>
+    >;
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        nested,
+        "__proto__",
+      ),
+    ).toBe(true);
+    expect(JSON.stringify(cloned)).toContain(
+      '"__proto__":{"provider":"kept"}',
+    );
+  });
+
 });

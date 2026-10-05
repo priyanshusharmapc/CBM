@@ -492,4 +492,62 @@ describe("T016 official OpenAI export ingestion", () => {
 
     await source.close();
   });
+
+  it("preserves reserved unknown top-level export keys in normalized source extras", async () => {
+    const conversation = conversationFixture({
+      id: "conversation-reserved-extra",
+      title: "Reserved Extra",
+      userText: "user",
+      assistantText: "assistant",
+    });
+    Object.defineProperty(
+      conversation,
+      "__proto__",
+      {
+        value: {
+          providerReserved: "kept",
+        },
+        enumerable: true,
+        configurable: true,
+      },
+    );
+
+    const source = createOfficialExportFileMapSource({
+      "conversations.json": JSON.stringify([
+        conversation,
+      ]),
+    });
+    const result = await ingestOfficialOpenAiExport(
+      source,
+    );
+    const candidate = result.candidates[0];
+    expect(candidate).toBeDefined();
+
+    const sourceExtras =
+      candidate?.normalized.sourceExtras as Readonly<
+        Record<string, unknown>
+      >;
+    const topLevelExtras =
+      sourceExtras.topLevelExtras as Readonly<
+        Record<string, unknown>
+      >;
+
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        topLevelExtras,
+        "__proto__",
+      ),
+    ).toBe(true);
+    expect(topLevelExtras["__proto__"]).toEqual({
+      providerReserved: "kept",
+    });
+    expect(
+      Object.getPrototypeOf(topLevelExtras),
+    ).not.toMatchObject({
+      providerReserved: "kept",
+    });
+
+    await source.close();
+  });
+
 });

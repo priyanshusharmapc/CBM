@@ -7,6 +7,7 @@ import {
 } from "../../src/archive/conversation-transaction.js";
 import {
   normalizeProviderExposedConversation,
+  type NormalizedJsonObject,
   type NormalizedJsonValue,
 } from "../../src/domain/normalized-content.js";
 import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system-access.js";
@@ -105,7 +106,12 @@ function mappingFixture(): {
   };
 }
 
-function normalizedFor(conversationId: string) {
+function normalizedFor(
+  conversationId: string,
+  sourceExtras: NormalizedJsonObject = {
+    producerNote: "kept",
+  },
+) {
   return normalizeProviderExposedConversation({
     conversationId,
     messages: [
@@ -143,7 +149,7 @@ function normalizedFor(conversationId: string) {
         ],
       },
     ],
-    sourceExtras: { producerNote: "kept" },
+    sourceExtras,
   });
 }
 
@@ -552,4 +558,42 @@ describe("T031 raw/normalized output baseline", () => {
     ).toBe("conv-branch");
     expect(staged.state).not.toBe("VERIFIED");
   });
+
+  it("preserves reserved normalized source-extra keys while adding baseline evidence", async () => {
+    const sourceExtras = JSON.parse(
+      '{"__proto__":{"provider":"kept-through-baseline"},"constructor":"literal","producerNote":"kept"}',
+    ) as NormalizedJsonObject;
+
+    const baseline = await buildRawNormalizedBaseline({
+      raw: {
+        authority: "canonical-object",
+        value: asJson(mappingFixture()),
+      },
+      normalized: normalizedFor(
+        "conv-branch",
+        sourceExtras,
+      ),
+    });
+
+    const reopened = reopenNormalizedBaseline(
+      artifact(baseline, "normalized").bytes,
+    );
+    const extras = reopened.sourceExtras as Readonly<
+      Record<string, unknown>
+    >;
+
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        extras,
+        "__proto__",
+      ),
+    ).toBe(true);
+    expect(extras["__proto__"]).toEqual({
+      provider: "kept-through-baseline",
+    });
+    expect(JSON.stringify(extras)).toContain(
+      '"__proto__":{"provider":"kept-through-baseline"}',
+    );
+  });
+
 });

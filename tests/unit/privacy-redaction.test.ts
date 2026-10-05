@@ -288,4 +288,35 @@ describe("T029 privacy redaction core", () => {
     expect(first).not.toBe(other);
     expect(first).not.toContain("conversation-secret-123");
   });
+
+  it("preserves reserved JSON keys as inert data without changing object prototypes", () => {
+    const source = JSON.parse(
+      '{"__proto__":{"polluted":"evidence"},"constructor":"literal","safe":7}',
+    );
+
+    const result = sanitizeForensicJson(source);
+    const sanitized = result.value as Readonly<
+      Record<string, unknown>
+    >;
+
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        sanitized,
+        "__proto__",
+      ),
+    ).toBe(true);
+    expect(
+      Object.getPrototypeOf(sanitized),
+    ).not.toMatchObject({
+      polluted: "evidence",
+    });
+    expect(sanitized["__proto__"]).toEqual({
+      polluted: "evidence",
+    });
+    expect(sanitized.constructor).toBe("literal");
+    expect(JSON.stringify(sanitized)).toContain(
+      '"__proto__":{"polluted":"evidence"}',
+    );
+  });
+
 });

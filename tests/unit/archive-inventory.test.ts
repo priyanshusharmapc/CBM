@@ -294,4 +294,45 @@ describe("T014 supported archive scope and inventory model", () => {
       ]),
     ).toThrowError(ArchiveInventoryError);
   });
+
+  it("preserves reserved project metadata keys without mutating metadata prototypes", () => {
+    const project = projectIdentity(
+      "project-reserved-metadata",
+    );
+    const metadata = JSON.parse(
+      '{"__proto__":{"provider":"metadata"},"constructor":"literal","safe":1}',
+    );
+
+    const inventory = reconcileArchiveInventory([
+      {
+        kind: "project",
+        identity: project,
+        displayName: "Reserved Metadata",
+        metadata,
+      },
+    ]);
+
+    const snapshot =
+      inventory.projects[0]?.metadataSnapshots[0];
+    expect(snapshot).toBeDefined();
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        snapshot ?? {},
+        "__proto__",
+      ),
+    ).toBe(true);
+    expect(
+      (snapshot as Readonly<Record<string, unknown>>)[
+        "__proto__"
+      ],
+    ).toEqual({
+      provider: "metadata",
+    });
+    expect(
+      Object.getPrototypeOf(snapshot),
+    ).not.toMatchObject({
+      provider: "metadata",
+    });
+  });
+
 });

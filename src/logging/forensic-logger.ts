@@ -362,7 +362,9 @@ function cloneJsonValue(
   const objectValue = value as Readonly<
     Record<string, ForensicJsonValue>
   >;
-  const result: Record<string, ForensicJsonValue> = {};
+  const result = Object.create(
+    null,
+  ) as Record<string, ForensicJsonValue>;
   for (const key of Object.keys(objectValue).sort((a, b) =>
     a.localeCompare(b),
   )) {

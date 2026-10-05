@@ -600,7 +600,12 @@ function sortValue(value: unknown): unknown {
       .sort((left, right) => left[0].localeCompare(right[0]));
     const sorted: Record<string, unknown> = {};
     for (const [key, inner] of entries) {
-      sorted[key] = sortValue(inner);
+      Object.defineProperty(sorted, key, {
+        value: sortValue(inner),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
     return sorted;
   }

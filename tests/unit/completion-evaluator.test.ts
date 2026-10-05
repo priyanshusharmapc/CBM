@@ -650,4 +650,44 @@ describe("T030 completion module boundary", () => {
     expect(source).not.toContain("docx-preview");
     expect(source).not.toContain("unified");
   });
+
+  it("preserves reserved enumerable JSON keys in durable execution-report canonicalization", async () => {
+    const report = {
+      ...evaluateCompletion(baseInput()),
+    };
+    Object.defineProperty(
+      report,
+      "__proto__",
+      {
+        value: {
+          forwardCompatibleEvidence: "kept",
+        },
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      },
+    );
+
+    const memory = new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+
+    await persistExecutionReport(
+      filesystem,
+      report,
+    );
+
+    const bytes = memory.getFile(
+      "_logs/run-t030/execution-report.json",
+    );
+    expect(bytes).toBeDefined();
+    const text = new TextDecoder().decode(bytes);
+    expect(text).toContain(
+      '"__proto__": {',
+    );
+    expect(text).toContain(
+      '"forwardCompatibleEvidence": "kept"',
+    );
+  });
+
 });
