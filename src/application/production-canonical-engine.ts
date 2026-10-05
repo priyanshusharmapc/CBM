@@ -41,11 +41,12 @@ import {
   type CandidateComparisonResult,
 } from "../ingest/candidate-comparison.js";
 import {
-  createCanonicalIngestionCandidate,
   type CanonicalIngestionCandidate,
 } from "../ingest/canonical-candidate.js";
-import type {
-  OfficialExportIngestionResult,
+import {
+  createOfficialExportFileMapSource,
+  ingestOfficialOpenAiExport,
+  type OfficialExportIngestionResult,
 } from "../ingest/official-export.js";
 import {
   assessOfficialExportIngestion,
@@ -56,7 +57,6 @@ import {
   baselineArtifact,
   buildRawNormalizedBaseline,
   createBaselineTransactionPreparation,
-  reopenNormalizedBaseline,
   reopenRawBaseline,
   type RawNormalizedBaseline,
 } from "../render/raw-normalized-baseline.js";
@@ -419,28 +419,59 @@ async function acceptedCandidate(
     );
   }
 
-  return createCanonicalIngestionCandidate({
-    conversationId:
-      state.conversationId,
-    displayTitle:
-      state.displayTitle,
-    rawSource:
-      reopenRawBaseline(rawBytes),
-    normalized:
-      reopenNormalizedBaseline(
-        normalizedBytes,
-      ),
-    producerType:
-      "accepted-archive",
-    producerId:
-      "production-canonical-engine",
-    sourceRef:
-      state.rawRelpath,
-    observedAt:
-      state.sourceObservedAt,
-    sourceFingerprint:
-      state.sourceFingerprint,
-  });
+  const raw =
+    reopenRawBaseline(rawBytes);
+  const source =
+    createOfficialExportFileMapSource(
+      {
+        "conversations.json":
+          JSON.stringify([raw]),
+      },
+      {
+        kind: "conversations-json",
+        sourceRef:
+          "accepted:" +
+          state.rawRelpath,
+      },
+    );
+  try {
+    const ingestion =
+      await ingestOfficialOpenAiExport(
+        source,
+      );
+    const candidate =
+      ingestion.candidates.find(
+        (item) =>
+          item.identity.id ===
+          state.conversationId,
+      );
+    if (candidate === undefined) {
+      throw new ProductionCanonicalEngineError(
+        "ACCEPTED_STATE_CORRUPT",
+        "accepted Raw could not be reconstructed through the T016 canonical ingestion path",
+      );
+    }
+    if (
+      candidate.rawSha256 !==
+      state.currentRawSha256
+    ) {
+      throw new ProductionCanonicalEngineError(
+        "ACCEPTED_STATE_CORRUPT",
+        "T016 reconstruction of accepted Raw produced a different canonical hash",
+      );
+    }
+    return Object.freeze({
+      ...candidate,
+      sourceFingerprint:
+        state.sourceFingerprint,
+      sourceRef:
+        state.rawRelpath,
+      observedAt:
+        state.sourceObservedAt,
+    });
+  } finally {
+    await source.close();
+  }
 }
 
 function acceptedSource(
