@@ -8,7 +8,7 @@ import {
 } from "../../src/shared/constants.js";
 
 describe("T001 scaffold", () => {
-  it("exposes the expected inert implementation stage", () => {
+  it("exposes the live-backup restoration implementation stage", () => {
     const state = getScaffoldState();
 
     expect(state.name).toBe(APP_NAME);
@@ -18,7 +18,10 @@ describe("T001 scaffold", () => {
     expect(Object.isFrozen(state)).toBe(true);
   });
 
-  it("does not authorize live acquisition", () => {
+  it("keeps the implementation flag false only until the live client lands", () => {
+    expect(IMPLEMENTATION_STAGE).toBe(
+      "live-backup-restoration-in-progress",
+    );
     expect(LIVE_ACQUISITION_ENABLED).toBe(false);
   });
 });
