@@ -116,8 +116,8 @@ describe("T048 Suite B support-matrix contract", () => {
     expect(matrix.candidateUserscript).toBe(
       "dist/chatgpt-backup-manager.user.js",
     );
-    expect(buildSource).toContain(
-      'outfile: "dist/chatgpt-backup-manager.user.js"',
+    expect(buildSource).toMatch(
+      /outfile:\s*["']dist\/chatgpt-backup-manager\.user\.js["']/,
     );
     expect(buildSource).toContain(
       "// @name         ChatGPT Backup Manager",
