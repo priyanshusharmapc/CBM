@@ -22,6 +22,17 @@ import type {
   OfficialExportAssetCatalogEntry,
   OfficialExportIngestionResult,
 } from "../ingest/official-export.js";
+import type {
+  CanonicalIngestionCandidate,
+  CanonicalIngestionDiagnostic,
+} from "../ingest/canonical-candidate.js";
+import {
+  DEFAULT_RETRY_POLICY,
+  RetryCoordinator,
+} from "../scheduler/retry-policy.js";
+import {
+  SYSTEM_REQUEST_TIMING_PORT,
+} from "../scheduler/request-timing.js";
 import {
   sha256Text,
 } from "../shared/sha256.js";
@@ -220,7 +231,12 @@ export async function prepareProductionLiveSource(
       (value) =>
         value.length > 0,
     );
-  const candidates = [];
+  const candidates:
+    CanonicalIngestionCandidate[] =
+    [];
+  const diagnostics:
+    CanonicalIngestionDiagnostic[] =
+    [];
   const assetContext =
     new Map<
       string,
@@ -232,20 +248,60 @@ export async function prepareProductionLiveSource(
       }
     >();
 
-  for (const id of uniqueIds) {
-    const projectId =
-      projectByConversation.get(
-        id,
-      ) ?? null;
-    const candidate =
-      await input.client
-        .fetchCandidate(
+  const retry =
+    await new RetryCoordinator(
+      DEFAULT_RETRY_POLICY,
+      SYSTEM_REQUEST_TIMING_PORT,
+    ).runBatch(
+      uniqueIds.map((id) => {
+        const projectId =
+          projectByConversation.get(
+            id,
+          ) ?? null;
+        return Object.freeze({
           id,
-          projectId,
-        );
+          execute: async () =>
+            input.client
+              .fetchCandidate(
+                id,
+                projectId,
+              ),
+        });
+      }),
+    );
+
+  for (const item of retry.results) {
+    if (
+      item.state !==
+        "SUCCEEDED" ||
+      item.value === null
+    ) {
+      diagnostics.push({
+        code:
+          item.state === "DEFERRED"
+            ? "LIVE_CONVERSATION_DEFERRED"
+            : "LIVE_CONVERSATION_FETCH_FAILED",
+        severity: "warning",
+        detail:
+          "live conversation " +
+          item.id +
+          " was not available after " +
+          String(item.attempts) +
+          " bounded attempt(s); existing accepted archive state must be preserved",
+        sourcePath: item.id,
+      });
+      continue;
+    }
+
+    const candidate =
+      item.value;
     candidates.push(
       candidate,
     );
+    const projectId =
+      projectByConversation.get(
+        item.id,
+      ) ?? null;
     for (
       const reference of
         candidate.assetReferences
@@ -259,7 +315,8 @@ export async function prepareProductionLiveSource(
       assetContext.set(
         reference.providerId,
         {
-          conversationId: id,
+          conversationId:
+            item.id,
           projectId,
         },
       );
@@ -324,7 +381,9 @@ export async function prepareProductionLiveSource(
           assetCatalog,
         ),
       diagnostics:
-        Object.freeze([]),
+        Object.freeze(
+          diagnostics,
+        ),
     });
 
   const assessment =
