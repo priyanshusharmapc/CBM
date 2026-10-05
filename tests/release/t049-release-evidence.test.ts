@@ -101,6 +101,9 @@ describe("T049 release evidence verification", () => {
                 string | null;
             };
           };
+          expectedLiveNetworkRequestCount: number;
+          expectedLiveNetworkRequestClasses:
+            readonly string[];
           unexpectedNetworkRequestCount: number;
         };
         testInventory: {
@@ -207,8 +210,20 @@ describe("T049 release evidence verification", () => {
             "clean-complete",
         },
       },
+      expectedLiveNetworkRequestCount:
+        expect.any(Number),
+      expectedLiveNetworkRequestClasses:
+        expect.arrayContaining([
+          "session",
+          "inventory",
+          "conversation-or-project",
+        ]),
       unexpectedNetworkRequestCount: 0,
     });
+    expect(
+      qualification.productionEntrypoint
+        .expectedLiveNetworkRequestCount,
+    ).toBeGreaterThan(0);
     expect(
       qualification.productionEntrypoint
         .collisionQualification
