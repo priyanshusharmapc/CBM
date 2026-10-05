@@ -796,6 +796,17 @@ function identifier(
   );
 }
 
+function assetReferenceKey(
+  reference:
+    CanonicalIngestionCandidate["assetReferences"][number],
+): string {
+  return reference.providerId === null
+    ? "pointer:" +
+        reference.sourcePointer
+    : "provider:" +
+        reference.providerId;
+}
+
 async function acceptedCandidate(
   runtime: ProductionArchiveRuntime,
   state: NonNullable<
@@ -805,6 +816,10 @@ async function acceptedCandidate(
       >
     >
   >,
+  observedCandidate:
+    CanonicalIngestionCandidate,
+  attachments:
+    PreparedProductionAttachments,
 ): Promise<CanonicalIngestionCandidate> {
   if (
     state.rawRelpath === null ||
@@ -872,20 +887,20 @@ async function acceptedCandidate(
       await ingestOfficialOpenAiExport(
         source,
       );
-    const candidate =
+    const reconstructed =
       ingestion.candidates.find(
         (item) =>
           item.identity.id ===
           state.conversationId,
       );
-    if (candidate === undefined) {
+    if (reconstructed === undefined) {
       throw new ProductionCanonicalEngineError(
         "ACCEPTED_STATE_CORRUPT",
         "accepted Raw could not be reconstructed through the T016 canonical ingestion path",
       );
     }
     if (
-      candidate.rawSha256 !==
+      reconstructed.rawSha256 !==
       state.currentRawSha256
     ) {
       throw new ProductionCanonicalEngineError(
@@ -893,8 +908,77 @@ async function acceptedCandidate(
         "T016 reconstruction of accepted Raw produced a different canonical hash",
       );
     }
+    const newAssetIds =
+      new Set(
+        attachments.newAssetIds,
+      );
+    if (
+      observedCandidate.rawSha256 ===
+        state.currentRawSha256 &&
+      newAssetIds.size > 0
+    ) {
+      throw new ProductionCanonicalEngineError(
+        "ACCEPTED_STATE_CORRUPT",
+        "an identical Raw conversation references attachment identities that are missing from the accepted attachment index",
+      );
+    }
+
+    const observedByKey =
+      new Map<
+        string,
+        {
+          readonly reference:
+            CanonicalIngestionCandidate["assetReferences"][number];
+          readonly binding:
+            AcceptedAttachmentIndexBinding | undefined;
+        }
+      >();
+    observedCandidate.assetReferences.forEach(
+      (reference, index) => {
+        observedByKey.set(
+          assetReferenceKey(reference),
+          {
+            reference,
+            binding:
+              attachments.bindings[
+                index
+              ],
+          },
+        );
+      },
+    );
+
+    const acceptedReferences =
+      reconstructed.assetReferences.map(
+        (reference) => {
+          const observed =
+            observedByKey.get(
+              assetReferenceKey(
+                reference,
+              ),
+            );
+          if (
+            observed === undefined ||
+            observed.binding ===
+              undefined ||
+            newAssetIds.has(
+              observed.binding
+                .logicalIdentity
+                .assetId,
+            )
+          ) {
+            return reference;
+          }
+          return observed.reference;
+        },
+      );
+
     return Object.freeze({
-      ...candidate,
+      ...reconstructed,
+      assetReferences:
+        Object.freeze(
+          acceptedReferences,
+        ),
       sourceFingerprint:
         state.sourceFingerprint,
       sourceRef:
