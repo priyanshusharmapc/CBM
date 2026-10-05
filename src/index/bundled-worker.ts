@@ -34,10 +34,16 @@ function decodeWorkerSource(
 export function createBundledArchiveIndexWorker(
   windowValue: Window,
 ): BundledArchiveIndexWorker {
+  const host =
+    windowValue as unknown as {
+      readonly Worker: typeof Worker;
+      readonly Blob: typeof Blob;
+      readonly URL: typeof URL;
+    };
   if (
-    typeof windowValue.Worker !== "function" ||
-    typeof windowValue.Blob !== "function" ||
-    typeof windowValue.URL?.createObjectURL !==
+    typeof host.Worker !== "function" ||
+    typeof host.Blob !== "function" ||
+    typeof host.URL?.createObjectURL !==
       "function"
   ) {
     throw new Error(
@@ -49,13 +55,13 @@ export function createBundledArchiveIndexWorker(
     __CBM_SQLITE_INDEX_WORKER_BASE64__,
   );
   const blobUrl =
-    windowValue.URL.createObjectURL(
-      new windowValue.Blob(
+    host.URL.createObjectURL(
+      new host.Blob(
         [workerSource],
         { type: "text/javascript" },
       ),
     );
-  const worker = new windowValue.Worker(
+  const worker = new host.Worker(
     blobUrl,
     { type: "module" },
   );
@@ -74,7 +80,7 @@ export function createBundledArchiveIndexWorker(
       disposed = true;
       client.dispose();
       worker.terminate();
-      windowValue.URL.revokeObjectURL(
+      host.URL.revokeObjectURL(
         blobUrl,
       );
     },
