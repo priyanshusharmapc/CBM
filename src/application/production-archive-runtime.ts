@@ -1,0 +1,475 @@
+import {
+  buildArchiveSystemArtifacts,
+  REQUIRED_ARCHIVE_SYSTEM_PATHS,
+} from "../interop/archive-system/index.js";
+import {
+  createArchiveMutationCoordinator,
+  createBrowserExclusiveLockPort,
+  type AcceptedBaseSnapshot,
+  type ArchiveMutationCoordinator,
+} from "../archive/mutation-coordinator.js";
+import {
+  FileSystemAccessArchiveAdapter,
+  qualifyWritableDirectory,
+  selectArchiveDirectory,
+  type ArchiveDirectoryHandleLike,
+  type DirectoryPickerHostLike,
+} from "../filesystem/file-system-access.js";
+import {
+  cleanupSafeReplaceEvidence,
+  inspectSafeReplace,
+  promoteStagedReplacement,
+  safeReplacePaths,
+  stageReplacement,
+} from "../filesystem/safe-replace.js";
+import {
+  readCanonicalArchiveIndexBytes,
+} from "../index/archive-index-file.js";
+import {
+  createBundledArchiveIndexWorker,
+  type BundledArchiveIndexWorker,
+} from "../index/bundled-worker.js";
+import {
+  CANONICAL_ARCHIVE_INDEX_PATH,
+} from "../index/schema.js";
+import {
+  sha256Bytes,
+} from "../shared/sha256.js";
+import type {
+  ArchivePathBudget,
+} from "../archive/path-planner.js";
+
+export const PRODUCTION_ARCHIVE_RUNTIME_VERSION =
+  "production-runtime-1" as const;
+
+export const PORTABLE_PRODUCTION_PATH_BUDGET:
+  ArchivePathBudget = Object.freeze({
+    archiveRootAbsoluteLength: 0,
+    maxAbsolutePathLength: 220,
+    maxSegmentLength: 96,
+    collisionSuffixReserve: 20,
+  });
+
+export class ProductionArchiveRuntimeError
+  extends Error {
+  readonly code:
+    | "DIRECTORY_NOT_QUALIFIED"
+    | "INDEX_INVALID"
+    | "INDEX_MISSING"
+    | "ARCHIVE_SYSTEM_INCOMPLETE"
+    | "INDEX_REPLACEMENT_RECOVERY_REQUIRED";
+
+  constructor(
+    code: ProductionArchiveRuntimeError["code"],
+    message: string,
+  ) {
+    super(message);
+    this.name =
+      "ProductionArchiveRuntimeError";
+    this.code = code;
+  }
+}
+
+export interface ProductionArchiveRuntime {
+  readonly version:
+    typeof PRODUCTION_ARCHIVE_RUNTIME_VERSION;
+  readonly filesystem:
+    FileSystemAccessArchiveAdapter;
+  readonly rootHandle:
+    ArchiveDirectoryHandleLike;
+  readonly worker:
+    BundledArchiveIndexWorker;
+  readonly archiveUuid: string;
+  readonly ownerId: string;
+  readonly pathBudget:
+    ArchivePathBudget;
+  currentIndexBytes(): Promise<Uint8Array>;
+  currentIndexSha256(): Promise<string>;
+  replaceCanonicalIndex(
+    bytes: Uint8Array,
+  ): Promise<void>;
+  reloadWorkerFromCanonicalIndex():
+    Promise<void>;
+  createCoordinator(
+    runOrCommitId: string,
+    observeAcceptedBase:
+      () => Promise<AcceptedBaseSnapshot>,
+  ): ArchiveMutationCoordinator;
+  close(): void;
+}
+
+export interface OpenProductionArchiveRuntimeInput {
+  readonly rootHandle:
+    ArchiveDirectoryHandleLike;
+  readonly windowValue: Window;
+  readonly navigatorValue: Navigator;
+  readonly now: () => string;
+  readonly idFactory?: () => string;
+  readonly pathBudget?:
+    ArchivePathBudget;
+  readonly qualifyWritable?: boolean;
+}
+
+function randomId(
+  prefix: string,
+  inputFactory?: () => string,
+): string {
+  const raw =
+    inputFactory?.() ??
+    crypto.randomUUID();
+  const normalized = raw
+    .replaceAll(
+      /[^A-Za-z0-9._-]/g,
+      "-",
+    )
+    .slice(0, 96);
+  return `${prefix}-${normalized}`;
+}
+
+async function assertStableIndexReplaceState(
+  filesystem: FileSystemAccessArchiveAdapter,
+): Promise<void> {
+  const inspection =
+    await inspectSafeReplace(
+      filesystem,
+      safeReplacePaths(
+        CANONICAL_ARCHIVE_INDEX_PATH,
+      ),
+    );
+  if (
+    inspection.state !== "empty" &&
+    inspection.state !== "stable-target"
+  ) {
+    throw new ProductionArchiveRuntimeError(
+      "INDEX_REPLACEMENT_RECOVERY_REQUIRED",
+      `canonical Archive Index replacement residue is ${inspection.state}; Recovery must reconcile it before ordinary mutation`,
+    );
+  }
+}
+
+async function replaceCanonicalIndex(
+  filesystem: FileSystemAccessArchiveAdapter,
+  bytes: Uint8Array,
+): Promise<void> {
+  await assertStableIndexReplaceState(
+    filesystem,
+  );
+  const paths = safeReplacePaths(
+    CANONICAL_ARCHIVE_INDEX_PATH,
+  );
+  await filesystem.ensureDirectory("Index");
+  await stageReplacement(
+    filesystem,
+    paths,
+    [bytes],
+  );
+  await promoteStagedReplacement(
+    filesystem,
+    paths,
+  );
+  if (
+    !(await filesystem.fileExists(
+      CANONICAL_ARCHIVE_INDEX_PATH,
+    ))
+  ) {
+    throw new ProductionArchiveRuntimeError(
+      "INDEX_INVALID",
+      "canonical Archive Index disappeared after promotion",
+    );
+  }
+  const readback =
+    await filesystem.readAllBytes(
+      CANONICAL_ARCHIVE_INDEX_PATH,
+      { maxBytes: 512 * 1024 * 1024 },
+    );
+  if (
+    sha256Bytes(readback) !==
+    sha256Bytes(bytes)
+  ) {
+    throw new ProductionArchiveRuntimeError(
+      "INDEX_INVALID",
+      "canonical Archive Index readback hash differs after promotion",
+    );
+  }
+  await cleanupSafeReplaceEvidence(
+    filesystem,
+    paths,
+    {
+      removeStaged: true,
+      removePrevious: true,
+    },
+  );
+}
+
+async function writeArchiveSystemIfNew(
+  filesystem: FileSystemAccessArchiveAdapter,
+): Promise<void> {
+  for (
+    const artifact of
+      buildArchiveSystemArtifacts()
+  ) {
+    if (
+      await filesystem.fileExists(
+        artifact.path,
+      )
+    ) {
+      continue;
+    }
+    await filesystem.writeBytes(
+      artifact.path,
+      new TextEncoder().encode(
+        artifact.content,
+      ),
+    );
+  }
+}
+
+async function assertArchiveSystemComplete(
+  filesystem: FileSystemAccessArchiveAdapter,
+): Promise<void> {
+  const missing: string[] = [];
+  for (
+    const path of
+      REQUIRED_ARCHIVE_SYSTEM_PATHS
+  ) {
+    if (!(await filesystem.fileExists(path))) {
+      missing.push(path);
+    }
+  }
+  if (missing.length > 0) {
+    throw new ProductionArchiveRuntimeError(
+      "ARCHIVE_SYSTEM_INCOMPLETE",
+      "existing archive is missing required Archive System artifacts: " +
+        missing.join(", "),
+    );
+  }
+}
+
+export async function openProductionArchiveRuntime(
+  input: OpenProductionArchiveRuntimeInput,
+): Promise<ProductionArchiveRuntime> {
+  const filesystem =
+    new FileSystemAccessArchiveAdapter(
+      input.rootHandle,
+    );
+  if (input.qualifyWritable !== false) {
+    const qualification =
+      await qualifyWritableDirectory(
+        filesystem,
+        randomId(
+          "probe",
+          input.idFactory,
+        ).slice(0, 64),
+      );
+    if (!qualification.qualified) {
+      throw new ProductionArchiveRuntimeError(
+        "DIRECTORY_NOT_QUALIFIED",
+        qualification.reason,
+      );
+    }
+  }
+
+  const worker =
+    createBundledArchiveIndexWorker(
+      input.windowValue,
+    );
+  const now = input.now;
+  const ownerId = randomId(
+    "browser",
+    input.idFactory,
+  );
+  let archiveUuid: string;
+
+  try {
+    const existing =
+      await readCanonicalArchiveIndexBytes(
+        filesystem,
+      );
+    if (existing === undefined) {
+      archiveUuid = randomId(
+        "archive",
+        input.idFactory,
+      );
+      await worker.client.initialize(
+        archiveUuid,
+        now(),
+      );
+      await writeArchiveSystemIfNew(
+        filesystem,
+      );
+      await replaceCanonicalIndex(
+        filesystem,
+        await worker.client.exportDatabase(),
+      );
+    } else {
+      const inspected =
+        await worker.client.inspect(
+          existing,
+        );
+      if (
+        !inspected.validation.valid ||
+        inspected.state === null
+      ) {
+        throw new ProductionArchiveRuntimeError(
+          "INDEX_INVALID",
+          "selected archive contains an invalid or uninitialized canonical Archive Index",
+        );
+      }
+      archiveUuid =
+        inspected.state.archiveUuid;
+      await assertArchiveSystemComplete(
+        filesystem,
+      );
+      await worker.client.initialize(
+        archiveUuid,
+        now(),
+        existing,
+      );
+    }
+  } catch (error) {
+    worker.dispose();
+    throw error;
+  }
+
+  let closed = false;
+  const runtime:
+    ProductionArchiveRuntime =
+    Object.freeze({
+      version:
+        PRODUCTION_ARCHIVE_RUNTIME_VERSION,
+      filesystem,
+      rootHandle:
+        input.rootHandle,
+      worker,
+      archiveUuid,
+      ownerId,
+      pathBudget:
+        input.pathBudget ??
+        PORTABLE_PRODUCTION_PATH_BUDGET,
+
+      async currentIndexBytes():
+        Promise<Uint8Array> {
+        const bytes =
+          await readCanonicalArchiveIndexBytes(
+            filesystem,
+          );
+        if (bytes === undefined) {
+          throw new ProductionArchiveRuntimeError(
+            "INDEX_MISSING",
+            "canonical Archive Index is missing",
+          );
+        }
+        return bytes;
+      },
+
+      async currentIndexSha256():
+        Promise<string> {
+        return sha256Bytes(
+          await runtime.currentIndexBytes(),
+        );
+      },
+
+      async replaceCanonicalIndex(
+        bytes: Uint8Array,
+      ): Promise<void> {
+        await replaceCanonicalIndex(
+          filesystem,
+          bytes,
+        );
+      },
+
+      async reloadWorkerFromCanonicalIndex():
+        Promise<void> {
+        const bytes =
+          await runtime.currentIndexBytes();
+        const inspected =
+          await worker.client.inspect(
+            bytes,
+          );
+        if (
+          !inspected.validation.valid ||
+          inspected.state === null ||
+          inspected.state.archiveUuid !==
+            archiveUuid
+        ) {
+          throw new ProductionArchiveRuntimeError(
+            "INDEX_INVALID",
+            "canonical Archive Index cannot reinitialize the production worker",
+          );
+        }
+        await worker.client.initialize(
+          archiveUuid,
+          now(),
+          bytes,
+        );
+      },
+
+      createCoordinator(
+        runOrCommitId: string,
+        observeAcceptedBase:
+          () => Promise<AcceptedBaseSnapshot>,
+      ): ArchiveMutationCoordinator {
+        return createArchiveMutationCoordinator({
+          filesystem,
+          archiveUuid,
+          ownerKind: "browser",
+          ownerId,
+          runOrCommitId,
+          lockPort:
+            createBrowserExclusiveLockPort(
+              input.navigatorValue,
+            ),
+          observeAcceptedBase,
+          now,
+        });
+      },
+
+      close(): void {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        worker.dispose();
+      },
+    });
+
+  return runtime;
+}
+
+export async function selectAndOpenProductionArchiveRuntime(
+  input: Omit<
+    OpenProductionArchiveRuntimeInput,
+    "rootHandle"
+  > & {
+    readonly pickerHost:
+      DirectoryPickerHostLike;
+  },
+): Promise<ProductionArchiveRuntime> {
+  const rootHandle =
+    await selectArchiveDirectory(
+      input.pickerHost,
+    );
+  return openProductionArchiveRuntime({
+    rootHandle,
+    windowValue: input.windowValue,
+    navigatorValue:
+      input.navigatorValue,
+    now: input.now,
+    ...(input.idFactory === undefined
+      ? {}
+      : {
+          idFactory: input.idFactory,
+        }),
+    ...(input.pathBudget === undefined
+      ? {}
+      : {
+          pathBudget: input.pathBudget,
+        }),
+    ...(input.qualifyWritable === undefined
+      ? {}
+      : {
+          qualifyWritable:
+            input.qualifyWritable,
+        }),
+  });
+}
