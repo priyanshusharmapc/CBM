@@ -6,6 +6,10 @@ import {
   type SqliteDatabasePort,
 } from "./archive-index.js";
 import {
+  readAcceptedAttachment,
+  type AcceptedAttachmentRecord,
+} from "../archive/attachment-store.js";
+import {
   readConversationLedgerMetrics,
   recordAcceptedRevisionLedger,
   recordInitialAcceptedRevisionLedger,
@@ -38,6 +42,9 @@ export interface ProductionArchiveRunFinish {
     | "FAILED"
     | "CANCELLED";
 }
+
+export type ProductionAttachmentIndexState =
+  AcceptedAttachmentRecord;
 
 export interface ProductionConversationIndexState {
   readonly conversationId: string;
@@ -303,6 +310,16 @@ export function readProductionConversationIndexState(
         id,
       ),
   });
+}
+
+export function readProductionAttachmentIndexState(
+  database: SqliteDatabasePort,
+  assetId: string,
+): ProductionAttachmentIndexState | null {
+  return readAcceptedAttachment(
+    database,
+    nonEmpty(assetId, "assetId"),
+  );
 }
 
 export function applyInitialProductionAcceptance(
