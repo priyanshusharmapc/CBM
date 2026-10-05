@@ -45,7 +45,7 @@ describe("T055 final convergence report", () => {
     expect(
       report.prerequisiteClosureBasis,
     ).toBe(
-      "canonical structured task graph + exact-source release evidence; STATUS prose is not convergence evidence",
+      "canonical task graph + structured historical acceptance snapshot + exact-source T054 freshness + hash-bound production-entrypoint revalidation; STATUS prose is not convergence evidence",
     );
     expect(
       report.stableRequirementChanges,
@@ -85,6 +85,18 @@ describe("T055 final convergence report", () => {
       expect.arrayContaining([
         expect.objectContaining({
           id: "prerequisite-task-graph-closure",
+          pass: true,
+        }),
+        expect.objectContaining({
+          id: "structured-historical-task-acceptance",
+          pass: true,
+        }),
+        expect.objectContaining({
+          id: "production-audit-reopened-task-set",
+          pass: true,
+        }),
+        expect.objectContaining({
+          id: "current-prerequisite-task-acceptance",
           pass: true,
         }),
         expect.objectContaining({
