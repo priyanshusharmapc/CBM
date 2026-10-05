@@ -107,6 +107,34 @@ describe("T055 final convergence report", () => {
     );
   });
 
+  it("withholds READY while the owner-authorized exact-build live gate is pending", async () => {
+    const report =
+      await readJson(
+        "test-results/convergence/t055/t055-convergence.json",
+      );
+    const gate =
+      report.ownerLiveQualification as {
+        status: string;
+        exactSourceMatched: boolean;
+        readinessGateSatisfied: boolean;
+        evidencePath: string;
+      };
+
+    expect(gate).toEqual({
+      status:
+        "PENDING_OWNER_QUALIFICATION",
+      exactSourceMatched: false,
+      readinessGateSatisfied: false,
+      evidencePath:
+        "qualification/owner-live-qualification.json",
+    });
+    expect(
+      report.releaseDecision,
+    ).toBe(
+      "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+    );
+  });
+
   it("retains the exact support and compliance limitations instead of broadening the release claim", async () => {
     const report =
       await readJson(
@@ -127,7 +155,7 @@ describe("T055 final convergence report", () => {
     expect(limitations).toEqual(
       expect.arrayContaining([
         expect.stringMatching(
-          /live automated\/programmatic ChatGPT acquisition remains LIVE_BACKUP_RESTORATION_IN_PROGRESS/i,
+          /signed-in ChatGPT acquisition is implemented.*owner-authorized exact-build live qualification passes/i,
         ),
         expect.stringMatching(
           /Google Docs.*not executed.*not claimed/i,
