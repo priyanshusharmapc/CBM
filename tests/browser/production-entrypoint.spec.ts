@@ -872,6 +872,43 @@ test("built userscript executes all four canonical local/manual workflow modes w
   await expect(dialog)
     .toBeVisible();
 
+  await expect(
+    dialog.locator(
+      ".statusbar .status-pill",
+    ),
+  ).toHaveCount(3);
+  await expect(
+    dialog.getByText(
+      "Signed-in ChatGPT primary",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText(
+      "Local canonical authority",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  const shellLayout =
+    await dialog.evaluate(
+      (element) => ({
+        clientWidth:
+          element.clientWidth,
+        scrollWidth:
+          element.scrollWidth,
+        clientHeight:
+          element.clientHeight,
+      }),
+    );
+  expect(
+    shellLayout.scrollWidth,
+  ).toBeLessThanOrEqual(
+    shellLayout.clientWidth,
+  );
+  expect(
+    shellLayout.clientHeight,
+  ).toBeGreaterThan(500);
+
   const modeButtons =
     dialog.locator(
       "button[data-cbm-mode]",
