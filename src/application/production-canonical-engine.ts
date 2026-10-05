@@ -2303,6 +2303,39 @@ export function createProductionCanonicalEngine(
             Object.freeze([
               ...preliminaryVerification
                 .core.evidenceIds,
+              `T038:${preliminaryVerification.core.disposition}`,
+              ...preliminaryVerification.core.checks
+                .filter(
+                  (check) =>
+                    check.disposition !==
+                    "pass",
+                )
+                .map(
+                  (check) =>
+                    `T038:${check.disposition}:${check.id}`,
+                ),
+              `T039:${preliminaryVerification.markdown.disposition}`,
+              ...preliminaryVerification.markdown.checks
+                .filter(
+                  (check) =>
+                    check.disposition !==
+                    "pass",
+                )
+                .map(
+                  (check) =>
+                    `T039:${check.disposition}:${check.id}`,
+                ),
+              `T040:${preliminaryVerification.docx.disposition}`,
+              ...preliminaryVerification.docx.checks
+                .filter(
+                  (check) =>
+                    check.disposition !==
+                    "pass",
+                )
+                .map(
+                  (check) =>
+                    `T040:${check.disposition}:${check.id}`,
+                ),
               "source-not-eligible-for-ordinary-acceptance",
             ]),
         });
