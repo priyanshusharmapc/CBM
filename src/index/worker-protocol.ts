@@ -26,6 +26,9 @@ import type {
 import type {
   SemanticWorkStatus,
 } from "./semantic-work.js";
+import type {
+  RunForensicLogBinding,
+} from "../logging/run-log-index.js";
 import type { ArchiveIndexProjectionBundle, ArchiveHierarchyRow } from "./projections.js";
 import type { ArchiveIndexRebuildSnapshot } from "./rebuild.js";
 
@@ -72,6 +75,11 @@ export type ArchiveIndexWorkerRequest =
       readonly id: string;
       readonly type: "production-finish-run";
       readonly input: ProductionArchiveRunFinish;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-bind-forensic-log";
+      readonly runId: string;
     }
   | {
       readonly id: string;
@@ -197,6 +205,13 @@ export type ArchiveIndexWorkerSuccess =
       readonly ok: true;
       readonly type: "production-finish-run";
       readonly result: ArchiveIndexState;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-bind-forensic-log";
+      readonly result:
+        RunForensicLogBinding;
     }
   | {
       readonly id: string;
