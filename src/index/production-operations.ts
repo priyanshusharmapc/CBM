@@ -10,6 +10,14 @@ import {
   type AcceptedAttachmentRecord,
 } from "../archive/attachment-store.js";
 import {
+  listProblems,
+  type ProblemRecord,
+} from "./problem-registry.js";
+import {
+  readSemanticWorkStatus,
+  type SemanticWorkStatus,
+} from "./semantic-work.js";
+import {
   readConversationLedgerMetrics,
   recordAcceptedRevisionLedger,
   recordInitialAcceptedRevisionLedger,
@@ -375,6 +383,83 @@ export function readProductionConversationAttachments(
         integrityState:
           row.integrity_state,
       }),
+    ),
+  );
+}
+
+export function readProductionProblems(
+  database: SqliteDatabasePort,
+  input: {
+    readonly runId: string;
+    readonly conversationIds:
+      readonly string[];
+  },
+): readonly ProblemRecord[] {
+  const runId = nonEmpty(
+    input.runId,
+    "runId",
+  );
+  const ids =
+    new Set(
+      input.conversationIds.map(
+        (id) =>
+          nonEmpty(
+            id,
+            "conversationId",
+          ),
+      ),
+    );
+  return Object.freeze(
+    listProblems(database).filter(
+      (problem) =>
+        (
+          problem.state !==
+            "RECOVERED" &&
+          problem.state !==
+            "USER_REVIEWED"
+        ) &&
+        (
+          problem.linkedRunId ===
+            runId ||
+          (
+            problem.linkedConversationId !==
+              null &&
+            ids.has(
+              problem.linkedConversationId,
+            )
+          )
+        ),
+    ),
+  );
+}
+
+export function readProductionSemanticStatuses(
+  database: SqliteDatabasePort,
+  conversationIds:
+    readonly string[],
+): readonly SemanticWorkStatus[] {
+  const unique =
+    Array.from(
+      new Set(
+        conversationIds.map(
+          (id) =>
+            nonEmpty(
+              id,
+              "conversationId",
+            ),
+        ),
+      ),
+    ).sort(
+      (left, right) =>
+        left.localeCompare(right),
+    );
+  return Object.freeze(
+    unique.map(
+      (conversationId) =>
+        readSemanticWorkStatus(
+          database,
+          conversationId,
+        ),
     ),
   );
 }
