@@ -404,6 +404,74 @@ export function renderNoArchiveSelected(
   );
 }
 
+export function renderSelectedArchiveRuntime(
+  manager: OperationalManagerController,
+  input: {
+    readonly archiveUuid: string;
+    readonly validation: ArchiveIndexValidation;
+    readonly generation: number;
+    readonly conversationCount: number;
+  },
+): void {
+  const shadow = manager.host.shadowRoot;
+  if (shadow === null) {
+    throw new Error(
+      "T045 requires the T042 manager ShadowRoot",
+    );
+  }
+  const section =
+    shadow.querySelector<HTMLElement>(
+      '[data-cbm-section="archive-visibility"]',
+    );
+  if (section === null) {
+    throw new Error(
+      "T045 archive visibility slot is missing",
+    );
+  }
+  const documentValue =
+    manager.host.ownerDocument;
+  section.dataset.cbmArchiveStatus =
+    input.validation.valid
+      ? "selected-valid"
+      : "selected-invalid";
+  section.replaceChildren();
+
+  const heading =
+    documentValue.createElement("h2");
+  heading.textContent =
+    "Archive visibility";
+  section.append(
+    heading,
+    textRow(
+      documentValue,
+      "Archive",
+      input.archiveUuid,
+    ),
+    textRow(
+      documentValue,
+      "Index health",
+      [
+        input.validation.valid
+          ? "valid"
+          : "invalid",
+        `quick_check ${input.validation.quickCheck}`,
+        `foreign-key issues ${String(input.validation.foreignKeyIssueCount)}`,
+        `generation ${String(input.generation)}`,
+      ].join(" · "),
+    ),
+    textRow(
+      documentValue,
+      "Indexed conversations",
+      String(input.conversationCount),
+    ),
+    textRow(
+      documentValue,
+      "Authority",
+      "Canonical files and Index/Archive Index.sqlite remain authority. This card is only a live projection.",
+    ),
+  );
+}
+
 export function renderArchiveVisibility(
   manager: OperationalManagerController,
   projection: ArchiveVisibilityProjection,
