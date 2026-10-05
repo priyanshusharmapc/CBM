@@ -102,6 +102,16 @@ test("built userscript reaches the production T043/T044/T045 composition", async
     width: 1440,
     height: 900,
   });
+  const unexpectedNetwork: string[] = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (
+      url.startsWith("http://") ||
+      url.startsWith("https://")
+    ) {
+      unexpectedNetwork.push(url);
+    }
+  });
   await page.setContent(hostHtml());
   await page.addScriptTag({
     path: "dist/chatgpt-backup-manager.user.js",
@@ -202,4 +212,5 @@ test("built userscript reaches the production T043/T044/T045 composition", async
     "data-cbm-live-acquisition",
     "IMPLEMENTATION_BLOCKED",
   );
+  expect(unexpectedNetwork).toEqual([]);
 });
