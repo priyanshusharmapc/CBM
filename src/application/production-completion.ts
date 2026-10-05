@@ -619,35 +619,57 @@ export async function finalizeProductionCompletion(
   input: ProductionCompletionInput,
 ): Promise<ProductionCompletionResult> {
   const selectedObjects:
-    CompletionEvaluationInput["selectedObjects"] =
-    [];
-  const sourceContent:
-    CompletionEvaluationInput["sourceContent"] =
-    [];
-  const assets:
-    CompletionEvaluationInput["assets"] =
-    [];
-  const outputs:
-    CompletionEvaluationInput["outputs"] =
-    [];
-  const verifiers:
-    CompletionEvaluationInput["verifiers"] =
-    [];
-  const markdownFidelityEvidence:
-    NonNullable<
+    Array<
       CompletionEvaluationInput[
-        "markdownFidelityEvidence"
-      ]
+        "selectedObjects"
+      ][number]
+    > = [];
+  const sourceContent:
+    Array<
+      CompletionEvaluationInput[
+        "sourceContent"
+      ][number]
+    > = [];
+  const assets:
+    Array<
+      CompletionEvaluationInput[
+        "assets"
+      ][number]
+    > = [];
+  const outputs:
+    Array<
+      CompletionEvaluationInput[
+        "outputs"
+      ][number]
+    > = [];
+  const verifiers:
+    Array<
+      CompletionEvaluationInput[
+        "verifiers"
+      ][number]
+    > = [];
+  const markdownFidelityEvidence:
+    Array<
+      NonNullable<
+        CompletionEvaluationInput[
+          "markdownFidelityEvidence"
+        ]
+      >[number]
     > = [];
   const docxPackageEvidence:
-    NonNullable<
-      CompletionEvaluationInput[
-        "docxPackageEvidence"
-      ]
+    Array<
+      NonNullable<
+        CompletionEvaluationInput[
+          "docxPackageEvidence"
+        ]
+      >[number]
     > = [];
   const transactions:
-    CompletionEvaluationInput["transactions"] =
-    [];
+    Array<
+      CompletionEvaluationInput[
+        "transactions"
+      ][number]
+    > = [];
   const conversationIds:
     string[] = [];
   const attachmentIds =
