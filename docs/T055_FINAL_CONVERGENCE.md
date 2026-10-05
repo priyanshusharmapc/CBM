@@ -1,3 +1,5 @@
+> **OWNER OVERRIDE, 2026-10-05:** Drive directive `1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w` supersedes any rule below that required the live client to remain absent. Historical green T055 evidence remains audit evidence, but it cannot authorize READY while signed-in chatgpt.com backup is missing. Current disposition is `LIVE_BACKUP_RESTORATION_IN_PROGRESS`.
+
 # T055 Final Implementation Convergence
 
 T055 is the final implementation fixpoint and the only task allowed to convert the T049 evidence state from `QUALIFIED_FOR_T055_CONVERGENCE_ONLY` into a private/internal release-readiness decision.
@@ -42,8 +44,8 @@ The convergence script fails unless all of the following agree:
 - Suite A largest qualified tier remains 10,000;
 - T038/T039/T040/T041 independent verifier chain remains present;
 - T028 forensic logging and T029 privacy ownership remain present;
-- live automated/programmatic acquisition remains IMPLEMENTATION_BLOCKED;
-- personal-account qualification and protective-measure bypass remain forbidden;
+- live automated/programmatic acquisition remains LIVE_BACKUP_RESTORATION_IN_PROGRESS;
+- personal-account qualification is allowed only with explicit owner authorization; protective-measure bypass remains forbidden;
 - archive-critical dependency version/integrity/license evidence remains present;
 - repository test inventory includes both T049 and T055 release-verification tests;
 - the release process still names T055 as final authority.
@@ -65,14 +67,14 @@ T055 writes:
 
 A passing report may state:
 
-`PRIVATE_INTERNAL_RELEASE_READY`
+`LIVE_BACKUP_RESTORATION_IN_PROGRESS`
 
 It may **not** authorize a public release or invent a public version number.
 
 ## Boundaries retained after PASS
 
-- live automated/programmatic ChatGPT acquisition remains blocked;
-- official export/manual/recovery/synthetic/local input paths remain the supported acquisition paths;
+- signed-in live ChatGPT backup is a mandatory readiness prerequisite and is currently being restored;
+- official export/manual/recovery input remains a fallback while the signed-in live path is restored;
 - only Chromium + Violentmonkey 2.49.0 is browser/userscript-manager qualified;
 - other Suite B matrix rows remain not supported;
 - Google Docs cross-reader behavior remains not executed/not claimed;
