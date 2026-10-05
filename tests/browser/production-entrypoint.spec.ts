@@ -111,6 +111,100 @@ function officialExportFixture(): string {
   ]);
 }
 
+function collisionExportFixture(
+  conversationId: string,
+  assistantText: string,
+): string {
+  return JSON.stringify([
+    {
+      id: conversationId,
+      conversation_id:
+        conversationId,
+      title:
+        "Production entrypoint import",
+      create_time:
+        1_700_001_000,
+      update_time:
+        1_700_001_010,
+      current_node:
+        conversationId +
+        "-assistant",
+      mapping: {
+        root: {
+          id:
+            conversationId +
+            "-root",
+          message: null,
+          parent: null,
+          children: [
+            conversationId +
+              "-user",
+          ],
+        },
+        [conversationId +
+        "-user"]: {
+          id:
+            conversationId +
+            "-user",
+          parent:
+            conversationId +
+            "-root",
+          children: [
+            conversationId +
+              "-assistant",
+          ],
+          message: {
+            id:
+              conversationId +
+              "-msg-user",
+            author: {
+              role: "user",
+              metadata: {},
+            },
+            create_time:
+              1_700_001_000,
+            content: {
+              content_type:
+                "text",
+              parts: [
+                "Collision fixture",
+              ],
+            },
+          },
+        },
+        [conversationId +
+        "-assistant"]: {
+          id:
+            conversationId +
+            "-assistant",
+          parent:
+            conversationId +
+            "-user",
+          children: [],
+          message: {
+            id:
+              conversationId +
+              "-msg-assistant",
+            author: {
+              role: "assistant",
+              metadata: {},
+            },
+            create_time:
+              1_700_001_010,
+            content: {
+              content_type:
+                "text",
+              parts: [
+                assistantText,
+              ],
+            },
+          },
+        },
+      },
+    },
+  ]);
+}
+
 function crc32(
   bytes: Buffer,
 ): number {
@@ -1113,6 +1207,297 @@ test("built userscript executes all four canonical local/manual workflow modes w
     finalAuthorityEvidence.summaryPaths,
   ).toHaveLength(4);
 
+  const importInput =
+    selection.getByLabel(
+      "Choose official ChatGPT export ZIP or conversations JSON",
+    );
+  const assessImport =
+    selection.getByRole(
+      "button",
+      {
+        name:
+          "Assess selected export",
+      },
+    );
+
+  await importInput.setInputFiles({
+    name:
+      "collision-manual.json",
+    mimeType:
+      "application/json",
+    buffer:
+      Buffer.from(
+        collisionExportFixture(
+          "entrypoint-collision-manual",
+          "Manual collision choice",
+        ),
+        "utf8",
+      ),
+  });
+  await assessImport.click();
+  await expect(
+    selection.locator(
+      ".source-diagnostics strong",
+    ),
+  ).toContainText(
+    "trust structured-complete",
+  );
+
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Full Export",
+      },
+    )
+    .click();
+
+  const collisionDialog =
+    page.getByRole(
+      "alertdialog",
+      {
+        name:
+          "Archive path collision",
+      },
+    );
+  await expect(
+    collisionDialog,
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    collisionDialog.locator(
+      ".cbm-collision-countdown",
+    ),
+  ).toContainText(
+    "Automatic safe version in",
+  );
+  await collisionDialog
+    .getByRole(
+      "button",
+      {
+        name:
+          /Use Version 1:/,
+      },
+    )
+    .click();
+  await expect(status)
+    .toContainText(
+      "full-export settled: committed 1",
+      { timeout: 30_000 },
+    );
+  await expect(status)
+    .toContainText(
+      "T030 clean-complete",
+    );
+  await expect(
+    collisionDialog,
+  ).toBeHidden();
+
+  await importInput.setInputFiles({
+    name:
+      "collision-timeout.json",
+    mimeType:
+      "application/json",
+    buffer:
+      Buffer.from(
+        collisionExportFixture(
+          "entrypoint-collision-timeout",
+          "Automatic collision choice",
+        ),
+        "utf8",
+      ),
+  });
+  await assessImport.click();
+  await expect(
+    selection.locator(
+      ".source-diagnostics strong",
+    ),
+  ).toContainText(
+    "trust structured-complete",
+  );
+
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Full Export",
+      },
+    )
+    .click();
+  await expect(
+    collisionDialog,
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+  const automaticStartedAt =
+    Date.now();
+  await expect(
+    collisionDialog.locator(
+      ".cbm-collision-countdown",
+    ),
+  ).toContainText(
+    "Automatic safe version in",
+  );
+  await expect(status)
+    .toContainText(
+      "full-export settled: committed 1",
+      { timeout: 35_000 },
+    );
+  const automaticElapsedMs =
+    Date.now() -
+    automaticStartedAt;
+  expect(
+    automaticElapsedMs,
+  ).toBeGreaterThanOrEqual(
+    9_000,
+  );
+  await expect(status)
+    .toContainText(
+      "T030 clean-complete",
+    );
+  await expect(
+    collisionDialog,
+  ).toBeHidden();
+
+  await expect(archive)
+    .toContainText("3");
+
+  const collisionEvidence =
+    await page.evaluate(() => {
+      const files =
+        (
+          window as unknown as {
+            __cbmMockFiles:
+              Map<
+                string,
+                Uint8Array
+              >;
+          }
+        ).__cbmMockFiles;
+      const decoder =
+        new TextDecoder();
+      const reports =
+        Array.from(
+          files.entries(),
+        )
+          .filter(
+            ([path]) =>
+              path.endsWith(
+                "/execution-report.json",
+              ),
+          )
+          .map(
+            ([path, bytes]) => ({
+              path,
+              report:
+                JSON.parse(
+                  decoder.decode(
+                    bytes,
+                  ),
+                ) as {
+                  authority: string;
+                  persisted: boolean;
+                  headline: string;
+                  mode: string;
+                  cleanComplete: boolean;
+                  blockingReasons:
+                    readonly string[];
+                  collisions: {
+                    unresolvedCollisionCount:
+                      number;
+                    collisionCount:
+                      number | null;
+                    manuallyResolvedCount:
+                      number | null;
+                    automaticallyVersionedCount:
+                      number | null;
+                    exactResultingPaths:
+                      readonly string[] | null;
+                  };
+                },
+            }),
+          )
+          .filter(
+            (item) =>
+              item.report
+                .collisions
+                .collisionCount ===
+              1,
+          );
+      return {
+        reports,
+        archivePaths:
+          Array.from(
+            files.keys(),
+          ).sort(),
+      };
+    });
+
+  expect(
+    collisionEvidence.reports,
+  ).toHaveLength(2);
+  const manualCollision =
+    collisionEvidence.reports.find(
+      (item) =>
+        item.report.collisions
+          .manuallyResolvedCount ===
+        1,
+    );
+  const automaticCollision =
+    collisionEvidence.reports.find(
+      (item) =>
+        item.report.collisions
+          .automaticallyVersionedCount ===
+        1,
+    );
+  expect(
+    manualCollision?.report,
+  ).toMatchObject({
+    authority: "T030",
+    persisted: true,
+    headline: "clean-complete",
+    mode: "full-export",
+    cleanComplete: true,
+    blockingReasons: [],
+    collisions: {
+      unresolvedCollisionCount: 0,
+      collisionCount: 1,
+      manuallyResolvedCount: 1,
+      automaticallyVersionedCount: 0,
+      exactResultingPaths: [
+        "General/Production entrypoint import (Version 1)",
+      ],
+    },
+  });
+  expect(
+    automaticCollision?.report,
+  ).toMatchObject({
+    authority: "T030",
+    persisted: true,
+    headline: "clean-complete",
+    mode: "full-export",
+    cleanComplete: true,
+    blockingReasons: [],
+    collisions: {
+      unresolvedCollisionCount: 0,
+      collisionCount: 1,
+      manuallyResolvedCount: 0,
+      automaticallyVersionedCount: 1,
+      exactResultingPaths: [
+        "General/Production entrypoint import (Version 2)",
+      ],
+    },
+  });
+  expect(
+    collisionEvidence.archivePaths,
+  ).toEqual(
+    expect.arrayContaining([
+      "General/Production entrypoint import (Version 1)/Raw Conversation.json",
+      "General/Production entrypoint import (Version 2)/Raw Conversation.json",
+    ]),
+  );
+
   const host =
     page.locator(
       "#chatgpt-backup-manager-ui",
@@ -1206,6 +1591,48 @@ test("built userscript executes all four canonical local/manual workflow modes w
             "General/Production entrypoint import/_verification.json",
           attachment:
             "General/Production entrypoint import/Attachments/attachment_note.txt",
+        },
+        collisionQualification: {
+          gate:
+            "T005_PRODUCTION_COLLISION",
+          decisionWindowMs:
+            10_000,
+          uiDecisionWindowObserved:
+            true,
+          manual: {
+            decisionSource:
+              "manual",
+            resultingPath:
+              manualCollision
+                ?.report
+                .collisions
+                .exactResultingPaths
+                ?.[0] ??
+              null,
+            t030Headline:
+              manualCollision
+                ?.report
+                .headline ??
+              null,
+          },
+          timeout: {
+            decisionSource:
+              "timeout",
+            minimumObservedWaitMs:
+              automaticElapsedMs,
+            resultingPath:
+              automaticCollision
+                ?.report
+                .collisions
+                .exactResultingPaths
+                ?.[0] ??
+              null,
+            t030Headline:
+              automaticCollision
+                ?.report
+                .headline ??
+              null,
+          },
         },
         finalAuthorityEvidence: {
           t030ExecutionReportCount:
