@@ -1059,6 +1059,8 @@ async function commitAcceptedCandidate(input: {
     >;
   readonly verification:
     CandidateVerificationBundle;
+  readonly attachments:
+    PreparedProductionAttachments;
   readonly current:
     Awaited<
       ReturnType<
@@ -1261,6 +1263,7 @@ async function commitAcceptedCandidate(input: {
                     base.baseIndexSha256,
                 },
                 derivatives,
+                input.attachments.bindings,
               );
           } else {
             const comparison =
@@ -1326,6 +1329,7 @@ async function commitAcceptedCandidate(input: {
                     base.baseIndexSha256,
                 },
                 derivatives,
+                input.attachments.bindings,
               );
           }
 
@@ -1354,6 +1358,8 @@ async function commitAcceptedCandidate(input: {
                   sha256Bytes(
                     candidateIndexBytes,
                   ),
+                attachmentArtifacts:
+                  input.attachments.artifacts,
               },
             );
 
@@ -1387,6 +1393,15 @@ async function commitAcceptedCandidate(input: {
                 [verificationArtifact.bytes] as
                   readonly Uint8Array[],
             },
+            ...input.attachments.artifacts.map(
+              (artifact) => ({
+                targetPath:
+                  artifact.targetPath,
+                chunks:
+                  [artifact.bytes] as
+                    readonly Uint8Array[],
+              }),
+            ),
           ];
           await stageConversationTransactionArtifacts(
             input.runtime.filesystem,
