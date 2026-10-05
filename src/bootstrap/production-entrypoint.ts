@@ -534,6 +534,17 @@ export function installProductionEntrypoint(
       );
       runStarted = false;
 
+      const firstEngineFailure =
+        report.objectExecutions.find(
+          (execution) =>
+            execution.kind ===
+            "engine-failure",
+        );
+      const failureDetail =
+        firstEngineFailure?.kind ===
+        "engine-failure"
+          ? ` First engine failure: ${firstEngineFailure.errorName}: ${firstEngineFailure.errorMessage}`
+          : "";
       renderWorkflowRunState(
         manager,
         {
@@ -542,7 +553,8 @@ export function installProductionEntrypoint(
           phase:
             operationalPhase(status),
           detail:
-            "T021 execution settled. T030 remains the sole final completion authority.",
+            "T021 execution settled. T030 remains the sole final completion authority." +
+            failureDetail,
           selected:
             report.summary.selected,
           committed:
@@ -558,7 +570,7 @@ export function installProductionEntrypoint(
         },
       );
       workflowStatus(manager).textContent =
-        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}.`;
+        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}.${failureDetail}`;
       await refreshArchiveVisibility();
     } catch (error) {
       if (
