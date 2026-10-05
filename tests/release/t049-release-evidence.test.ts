@@ -58,6 +58,7 @@ describe("T049 release evidence verification", () => {
           liveAcquisitionStatus: string;
           runtimeInitialState: string;
           archiveInitialState: string;
+          workflowModesActionable: boolean;
           unexpectedNetworkRequestCount: number;
         };
         testInventory: {
@@ -113,6 +114,7 @@ describe("T049 release evidence verification", () => {
         "no-active-run",
       archiveInitialState:
         "no-archive-selected",
+      workflowModesActionable: true,
       unexpectedNetworkRequestCount: 0,
     });
     expect(
