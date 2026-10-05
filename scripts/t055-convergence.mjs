@@ -60,6 +60,7 @@ const [
   releaseEvidence,
   releaseFreshness,
   suiteB,
+  ownerLiveQualification,
 ] = await Promise.all([
   readJson(
     "qualification/t055-requirement-closure-snapshot.json",
@@ -78,6 +79,9 @@ const [
   ),
   readJson(
     "test-results/suite-b/t048-suite-b-matrix.json",
+  ),
+  readJson(
+    "qualification/owner-live-qualification.json",
   ),
 ]);
 
@@ -510,6 +514,31 @@ check(
         "incremental-sync",
         "recovery",
       ]) &&
+    Number.isSafeInteger(
+      releaseEvidence.qualification
+        .productionEntrypoint
+        .expectedLiveNetworkRequestCount,
+    ) &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .expectedLiveNetworkRequestCount > 0 &&
+    Array.isArray(
+      releaseEvidence.qualification
+        .productionEntrypoint
+        .expectedLiveNetworkRequestClasses,
+    ) &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .expectedLiveNetworkRequestClasses
+      .includes("session") &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .expectedLiveNetworkRequestClasses
+      .includes("inventory") &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .expectedLiveNetworkRequestClasses
+      .includes("conversation-or-project") &&
     releaseEvidence.qualification
       .productionEntrypoint
       .unexpectedNetworkRequestCount === 0,
@@ -671,6 +700,51 @@ check(
   `testFiles=${String(releaseEvidence.qualification?.testInventory?.count)}`,
 );
 
+const ownerLiveQualificationRecordSafe =
+  ownerLiveQualification.schemaVersion === 1 &&
+  ownerLiveQualification.gate ===
+    "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP" &&
+  [
+    "PENDING_OWNER_QUALIFICATION",
+    "PASS",
+    "FAIL",
+  ].includes(
+    ownerLiveQualification.status,
+  ) &&
+  ownerLiveQualification.credentialsPersisted ===
+    false &&
+  ownerLiveQualification
+    .conversationBodiesPersistedInEvidence ===
+    false &&
+  ownerLiveQualification
+    .protectiveMeasureBypass ===
+    false;
+
+check(
+  "owner-live-qualification-record-safe",
+  ownerLiveQualificationRecordSafe,
+  "owner live qualification record must be sanitized, bypass-free, and explicitly statused",
+);
+
+const ownerLiveQualificationPassed =
+  ownerLiveQualificationRecordSafe &&
+  ownerLiveQualification.status ===
+    "PASS" &&
+  ownerLiveQualification.exactSource
+    ?.gitRevision === head &&
+  ownerLiveQualification.exactSource
+    ?.userscriptSha256 ===
+    releaseEvidence.exactSource
+      ?.userscript?.sha256 &&
+  ownerLiveQualification.runModes
+    ?.currentThread === "PASS" &&
+  ownerLiveQualification.runModes
+    ?.incrementalSync === "PASS" &&
+  ownerLiveQualification.runModes
+    ?.fullExport === "PASS" &&
+  ownerLiveQualification.successState ===
+    "PASS";
+
 check(
   "release-process-t055-authority",
   releaseProcessText.includes(
@@ -707,9 +781,11 @@ const report = {
       ? "PASS"
       : "FAIL",
   releaseDecision:
-    failed.length === 0
-      ? "LIVE_BACKUP_RESTORATION_IN_PROGRESS"
-      : "NOT_RELEASE_READY",
+    failed.length !== 0
+      ? "NOT_RELEASE_READY"
+      : ownerLiveQualificationPassed
+        ? "PRIVATE_INTERNAL_RELEASE_READY"
+        : "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
   publicReleaseAuthorized: false,
   exactGitRevision: head,
   requirementCount: 197,
@@ -730,6 +806,16 @@ const report = {
   liveAcquisitionStatus:
     releaseEvidence.compliance
       .liveAcquisitionStatus,
+  ownerLiveQualification: {
+    status:
+      ownerLiveQualification.status,
+    exactSourceMatched:
+      ownerLiveQualificationPassed,
+    readinessGateSatisfied:
+      ownerLiveQualificationPassed,
+    evidencePath:
+      "qualification/owner-live-qualification.json",
+  },
   canonicalSources:
     closure.canonicalSources,
 };
@@ -766,6 +852,6 @@ if (failed.length > 0) {
   process.exitCode = 1;
 } else {
   process.stdout.write(
-    `T055 convergence PASS for ${head}: 197/197 requirements, 56 prerequisite tasks, hash-bound production-entrypoint evidence, exact release evidence, no recorded P0/P1 blocker.\n`,
+    `T055 convergence PASS for ${head}: automated convergence is green; owner live qualification=${String(ownerLiveQualification.status)}; releaseDecision=${String(report.releaseDecision)}.\n`,
   );
 }
