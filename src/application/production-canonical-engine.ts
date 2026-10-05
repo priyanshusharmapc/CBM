@@ -27,7 +27,12 @@ import {
   classifyCollisionRequest,
 } from "../archive/collision-resolver.js";
 import {
+  createAcceptedAttachmentIndexBinding,
+  type AcceptedAttachmentIndexBinding,
+} from "../archive/attachment-store.js";
+import {
   planArchiveLayout,
+  planConversationAttachmentPath,
   type PlannedCanonicalPathOwner,
 } from "../archive/path-planner.js";
 import {
