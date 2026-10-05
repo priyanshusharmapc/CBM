@@ -54,7 +54,7 @@ Mandatory T049 evidence includes:
 - exact Git/userscript/package/lock hashes;
 - archive/settings schema versions;
 - Suite A, Suite B, visual and cross-reader qualification;
-- built-userscript `PRODUCTION_ENTRYPOINT` qualification, hash-bound to the exact userscript artifact, proving the shipped composition reaches T043/T044/T045 and executes all four T021 workflow modes through the canonical engine against a local archive: first Full Export commit, identical Incremental Sync, Current Thread, and Recovery, with no live-provider network activity;
+- built-userscript `PRODUCTION_ENTRYPOINT` qualification, hash-bound to the exact userscript artifact, proving the shipped composition reaches T043/T044/T045, exercises expected mocked signed-in ChatGPT session/inventory/detail/asset traffic, rejects unrelated network traffic, and executes all four T021 workflow modes through the canonical engine against a local archive;
 - T054 **release-mode** FRESH state including `PRODUCTION_ENTRYPOINT`;
 - dependency/license inventory;
 - logger/privacy/compliance status;
@@ -63,5 +63,7 @@ Mandatory T049 evidence includes:
 DOCX compatibility evidence includes the existing independent T040 package/Mammoth/docx-preview verification plus real LibreOffice Writer headless conversion of both Standard and Full Fidelity adversarial documents. Google Docs compatibility is not claimed unless a real import/view run is executed.
 
 T049's decision is only `QUALIFIED_FOR_T055_CONVERGENCE_ONLY`. T055 remains mandatory before any release-ready claim.
+
+T055 additionally consumes `qualification/owner-live-qualification.json`. Automated convergence may pass while this record is `PENDING_OWNER_QUALIFICATION`, but READY must remain withheld. `PRIVATE_INTERNAL_RELEASE_READY` is eligible only when sanitized owner-authorized evidence is `PASS`, all three live modes are `PASS`, and both the exact Git revision and built userscript SHA-256 match T049. Credentials, cookies, conversation bodies, and bypass evidence must never be persisted in this record.
 
 T055 must consume structured closure and exact-source qualification evidence. It must not infer implementation closure from prose in `STATUS.md` or any other self-declared status sentence. Production-entrypoint evidence is a mandatory convergence input and must match the exact userscript SHA-256 carried by T049.
