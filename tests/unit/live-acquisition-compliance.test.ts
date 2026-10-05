@@ -11,6 +11,7 @@ import {
 } from "../../src/compliance/live-acquisition.js";
 import {
   assertRemoteRequestPermission,
+  createLiveChatGptRemoteRequestPermission,
   createSyntheticRemoteRequestPermission,
 } from "../../src/scheduler/request-scheduler.js";
 
@@ -43,9 +44,9 @@ describe("T026 owner-corrected live-acquisition boundary", () => {
     expect(CURRENT_LIVE_ACQUISITION_RELEASE_GATE).toEqual({
       schemaVersion: 2,
       releaseStatus: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
-      implementationEnabled: false,
+      implementationEnabled: true,
       complianceBasis: null,
-      permissionMintingAvailable: false,
+      permissionMintingAvailable: true,
       personalChatGPTAccountQualificationAllowed: true,
       ownerAuthorizationRequiredForPersonalQualification: true,
       officialExportManualSyntheticPathsRequireLiveAcquisition: false,
@@ -53,10 +54,10 @@ describe("T026 owner-corrected live-acquisition boundary", () => {
       protectiveMeasureBypassAllowed: false,
     });
     expect(currentReleaseLiveAcquisitionDecision("chatgpt-web")).toEqual({
-      status: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+      status: "LIVE_CLIENT_AVAILABLE",
       requestedSurface: "chatgpt-web",
-      reasons: ["IMPLEMENTATION_NOT_YET_PRESENT"],
-      permissionMintingAvailable: false,
+      reasons: [],
+      permissionMintingAvailable: true,
     });
   });
 
@@ -101,13 +102,20 @@ describe("T026 owner-corrected live-acquisition boundary", () => {
     }
   });
 
-  it("keeps default CI scheduler qualification synthetic-only until the live adapter PR lands", () => {
+  it("keeps default CI synthetic while allowing only branded foreground live permission", () => {
     const synthetic = createSyntheticRemoteRequestPermission("t026-synthetic-fixture");
     expect(() => assertRemoteRequestPermission(synthetic)).not.toThrow();
+    const live = createLiveChatGptRemoteRequestPermission({
+      runId: "run-t026-live",
+      origin: "foreground-user",
+    });
+    expect(() => assertRemoteRequestPermission(live)).not.toThrow();
     expect(() => assertRemoteRequestPermission({
-      kind: "live-provider",
+      kind: "live-chatgpt-web",
+      runId: "forged",
       liveProviderAcquisition: true,
-      serviceSurface: "chatgpt-web",
+      serviceSurface: "signed-in-chatgpt-web",
+      explicitForegroundUserAction: true,
     })).toThrowError();
   });
 });
