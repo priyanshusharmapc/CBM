@@ -45,7 +45,7 @@ await build({
   logLevel: "info",
 });
 
-const sqliteWorkerSource =
+const sqliteWorkerSourceRaw =
   await readFile(
     new URL(
       "./dist/sqlite-index-worker.js",
@@ -53,6 +53,22 @@ const sqliteWorkerSource =
     ),
     "utf8",
   );
+const sqliteWorkerSource =
+  sqliteWorkerSourceRaw.replaceAll(
+    "import.meta.url",
+    JSON.stringify(
+      "https://chatgpt.com/__chatgpt_backup_manager__/sqlite-index-worker.js",
+    ),
+  );
+if (
+  sqliteWorkerSource.includes(
+    "import.meta.url",
+  )
+) {
+  throw new Error(
+    "SQLite worker bundle retained an unpatched import.meta.url",
+  );
+}
 const sqliteWorkerBase64 =
   Buffer.from(
     sqliteWorkerSource,
