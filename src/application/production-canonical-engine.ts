@@ -13,6 +13,7 @@ import {
   candidateVerificationEvidenceIds,
   createCandidateDerivativeIndexBinding,
   verifyCandidateDerivatives,
+  type CandidateVerificationBundle,
 } from "./downstream-regeneration.js";
 import {
   markConversationTransactionVerified,
@@ -593,6 +594,8 @@ async function commitAcceptedCandidate(input: {
     ReturnType<
       typeof assessOfficialExportIngestion
     >;
+  readonly verification:
+    CandidateVerificationBundle;
   readonly current:
     Awaited<
       ReturnType<
@@ -607,18 +610,7 @@ async function commitAcceptedCandidate(input: {
     (input.current?.currentRevision ?? 0) +
     1;
   const verification =
-    await verifyCandidateDerivatives(
-      input.baseline,
-      {
-        completenessState:
-          input.sourceAssessment
-            .completenessState,
-        trustClass:
-          input.sourceAssessment
-            .trustClass,
-        paginationProof: null,
-      },
-    );
+    input.verification;
   if (
     !allRequiredVerificationPassed(
       verification,
@@ -646,22 +638,6 @@ async function commitAcceptedCandidate(input: {
         ]),
     });
   }
-
-  const verifiedAssessment =
-    assessOfficialExportIngestion(
-      singleCandidateSource(
-        input.sourceAssessment
-          .sourceKind === undefined
-          ? (() => {
-              throw new Error(
-                "unreachable source assessment shape",
-              );
-            })()
-          : ({} as never),
-        input.candidate,
-      ),
-    );
-  void verifiedAssessment;
 
   const verifiedAt = input.now();
   const evidenceIds =
@@ -1373,6 +1349,8 @@ export function createProductionCanonicalEngine(
           location,
           baseline,
           sourceAssessment,
+          verification:
+            preliminaryVerification,
           current,
           comparison: null,
           now: options.now,
@@ -1548,6 +1526,8 @@ export function createProductionCanonicalEngine(
         location,
         baseline,
         sourceAssessment,
+        verification:
+          preliminaryVerification,
         current,
         comparison,
         now: options.now,
