@@ -18,7 +18,6 @@ import {
 } from "./problem-registry.js";
 import {
   readSemanticWorkStatus,
-  SemanticWorkError,
   type SemanticWorkStatus,
 } from "./semantic-work.js";
 import {
@@ -669,63 +668,29 @@ export function readProductionSemanticStatuses(
         left.localeCompare(right),
     );
   return Object.freeze(
-    unique.map(
+    unique.flatMap(
       (conversationId) => {
-        try {
-          return readSemanticWorkStatus(
+        const state =
+          readProductionConversationIndexState(
             database,
             conversationId,
           );
-        } catch (error) {
-          if (
-            !(
-              error instanceof
-                SemanticWorkError
-            ) ||
-            error.code !==
-              "REVISION_NOT_FOUND"
-          ) {
-            throw error;
-          }
-          const state =
-            readProductionConversationIndexState(
-              database,
-              conversationId,
-            );
-          if (
-            state === null ||
-            state.currentRevision < 1 ||
-            state.currentRawSha256 ===
-              null ||
-            state.sourceFingerprint ===
-              null
-          ) {
-            throw error;
-          }
-          return Object.freeze({
-            conversationId,
-            currentAcceptedRevision:
-              state.currentRevision,
-            currentSourceFingerprint:
-              state.sourceFingerprint,
-            currentRawSha256:
-              state.currentRawSha256,
-            latestDerivedAcceptedRevision:
-              null,
-            latestSemanticRevision:
-              null,
-            semanticLagIncrements:
-              state.currentRevision,
-            workState:
-              "MISSING" as const,
-            queueState:
-              "MISSING" as const,
-            failureCode: null,
-            claimedBy: null,
-            leaseExpiresAt: null,
-            currentSemantic: null,
-          });
+        if (
+          state === null ||
+          state.currentRevision < 1 ||
+          state.currentRawSha256 ===
+            null ||
+          state.sourceFingerprint ===
+            null
+        ) {
+          return [];
         }
+        return [
+          readSemanticWorkStatus(
+            database,
+            conversationId,
+          ),
+        ];
       },
     ),
   );
