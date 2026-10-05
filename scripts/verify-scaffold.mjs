@@ -44,8 +44,15 @@ const sourceConstants = await readFile(
   new URL("../src/shared/constants.ts", import.meta.url),
   "utf8",
 );
-if (!sourceConstants.includes("LIVE_ACQUISITION_ENABLED = false")) {
-  throw new Error("Live acquisition safety constant is not explicitly disabled");
+if (
+  !sourceConstants.includes(
+    'IMPLEMENTATION_STAGE = "live-backup-restoration-in-progress"',
+  ) ||
+  !sourceConstants.includes("LIVE_ACQUISITION_ENABLED =")
+) {
+  throw new Error(
+    "Scaffold must expose the live-backup restoration stage and implementation flag",
+  );
 }
 
 const complianceSource = await readFile(
@@ -53,10 +60,10 @@ const complianceSource = await readFile(
   "utf8",
 );
 for (const requiredLiteral of [
-  'LIVE_ACQUISITION_RELEASE_STATUS =\n  "IMPLEMENTATION_BLOCKED"',
-  "implementationEnabled: false",
-  "permissionMintingAvailable: false",
-  "personalChatGPTAccountQualificationAllowed: false",
+  'LIVE_ACQUISITION_RELEASE_STATUS =\n  "LIVE_BACKUP_RESTORATION_IN_PROGRESS"',
+  "personalChatGPTAccountQualificationAllowed: true",
+  "ownerAuthorizationRequiredForPersonalQualification: true",
+  "userRunRequired: true",
   "protectiveMeasureBypassAllowed: false",
 ]) {
   if (!complianceSource.includes(requiredLiteral)) {
@@ -75,18 +82,14 @@ if (!bundle.startsWith("// ==UserScript==")) {
   throw new Error("Userscript metadata banner is missing");
 }
 
-const forbiddenNetworkPrimitives = [
+// The production userscript may contain the signed-in live client. Default CI
+// uses fixtures/mocks. The local-processing Worker remains network-free.
+const forbiddenWorkerNetworkPrimitives = [
   /\bfetch\s*\(/,
   /\bXMLHttpRequest\b/,
   /\bGM_xmlhttpRequest\b/,
   /\bWebSocket\b/,
 ];
-
-for (const pattern of forbiddenNetworkPrimitives) {
-  if (pattern.test(bundle)) {
-    throw new Error(`T001 bundle contains forbidden network primitive: ${pattern}`);
-  }
-}
 
 console.log("T001 scaffold verification passed.");
 
@@ -121,7 +124,7 @@ if (!localProcessingWorker.includes("normalize-conversation")) {
     "Local processing worker bundle does not contain the T057 protocol",
   );
 }
-for (const pattern of forbiddenNetworkPrimitives) {
+for (const pattern of forbiddenWorkerNetworkPrimitives) {
   if (pattern.test(localProcessingWorker)) {
     throw new Error(
       `T057 local processing worker contains forbidden network primitive: ${pattern}`,
