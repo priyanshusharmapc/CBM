@@ -318,6 +318,20 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async bindProductionRunForensicLog(
+    runId: string,
+  ): Promise<
+    SuccessOf<"production-bind-forensic-log">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-bind-forensic-log",
+        runId,
+      })
+    ).result;
+  }
+
   async productionConversationState(
     conversationId: string,
   ): Promise<
