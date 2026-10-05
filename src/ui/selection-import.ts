@@ -154,6 +154,9 @@ export interface SelectionImportUiController {
     ImportAssessmentProjection | null;
   getPreparedImportSource():
     PreparedImportSource | null;
+  setInventory(
+    inventory: ReconciledArchiveInventory,
+  ): void;
   setState(next: SelectionUiState): void;
   refresh(): void;
   destroy(): void;
@@ -887,6 +890,8 @@ export function mountSelectionImportUi(input: {
     "mounted";
   const documentValue =
     input.manager.host.ownerDocument;
+  let inventory =
+    input.inventory;
   let state =
     input.initialState ??
     defaultSelectionUiState();
@@ -903,7 +908,7 @@ export function mountSelectionImportUi(input: {
 
   function projection(): SelectionUiProjection {
     return projectSelectionUi({
-      inventory: input.inventory,
+      inventory,
       ...(input.metadata === undefined
         ? {}
         : { metadata: input.metadata }),
@@ -981,7 +986,7 @@ export function mountSelectionImportUi(input: {
 
     try {
       projectSelectionUi({
-        inventory: input.inventory,
+        inventory,
         ...(input.metadata === undefined
           ? {}
           : { metadata: input.metadata }),
@@ -1482,9 +1487,19 @@ export function mountSelectionImportUi(input: {
         lastImport,
       getPreparedImportSource: () =>
         preparedImport,
+      setInventory(
+        nextInventory:
+          ReconciledArchiveInventory,
+      ): void {
+        inventory = nextInventory;
+        state =
+          defaultSelectionUiState();
+        selectionError = null;
+        render();
+      },
       setState(next: SelectionUiState): void {
         projectSelectionUi({
-          inventory: input.inventory,
+          inventory,
           ...(input.metadata === undefined
             ? {}
             : { metadata: input.metadata }),
