@@ -350,6 +350,60 @@ function textRow(
   return row;
 }
 
+export function renderNoArchiveSelected(
+  manager: OperationalManagerController,
+): void {
+  const shadow = manager.host.shadowRoot;
+  if (shadow === null) {
+    throw new Error(
+      "T045 requires the T042 manager ShadowRoot",
+    );
+  }
+  const section =
+    shadow.querySelector<HTMLElement>(
+      '[data-cbm-section="archive-visibility"]',
+    );
+  if (section === null) {
+    throw new Error(
+      "T045 archive visibility slot is missing",
+    );
+  }
+
+  const documentValue = manager.host.ownerDocument;
+  section.dataset.cbmArchiveStatus =
+    "no-archive-selected";
+  section.replaceChildren();
+
+  const heading =
+    documentValue.createElement("h2");
+  heading.textContent = "Archive visibility";
+  const message =
+    documentValue.createElement("p");
+  message.className = "projection-note";
+  message.textContent =
+    "No archive selected. SQLite/index health, revision state, semantic work, reader/share state, and durable run reports remain unclaimed until a canonical local archive is attached.";
+
+  section.append(
+    heading,
+    message,
+    textRow(
+      documentValue,
+      "Standard",
+      "human-readable selected-path transcript",
+    ),
+    textRow(
+      documentValue,
+      "Full Fidelity",
+      "human-readable selected-path transcript plus supported auxiliary/full-fidelity evidence",
+    ),
+    textRow(
+      documentValue,
+      "Authority",
+      "Raw remains source authority; rendered outputs are derivatives",
+    ),
+  );
+}
+
 export function renderArchiveVisibility(
   manager: OperationalManagerController,
   projection: ArchiveVisibilityProjection,
@@ -371,6 +425,7 @@ export function renderArchiveVisibility(
   }
   const section = queriedSection;
   const documentValue = manager.host.ownerDocument;
+  section.dataset.cbmArchiveStatus = "projected";
   section.replaceChildren();
 
   const heading = documentValue.createElement("h2");
