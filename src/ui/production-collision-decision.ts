@@ -111,6 +111,8 @@ export function createProductionCollisionDecisionUi(
       "production collision UI requires the manager ShadowRoot",
     );
   }
+  const shadowRoot =
+    shadow;
   const documentValue =
     manager.host.ownerDocument;
   let activeCleanup:
@@ -295,7 +297,7 @@ export function createProductionCollisionDecisionUi(
           actions,
         );
         overlay.append(dialog);
-        shadow.append(overlay);
+        shadowRoot.append(overlay);
 
         refreshCountdown();
         intervalId =
