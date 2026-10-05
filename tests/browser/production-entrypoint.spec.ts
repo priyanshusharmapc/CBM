@@ -1612,7 +1612,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
         productionComposition:
           "production-entrypoint-1",
         liveAcquisitionStatus:
-          "IMPLEMENTATION_BLOCKED",
+          "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
         runtimeInitialState:
           "no-active-run",
         archiveInitialState:
