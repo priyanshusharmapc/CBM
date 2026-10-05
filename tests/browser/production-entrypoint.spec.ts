@@ -847,20 +847,12 @@ test("built userscript executes all four canonical local/manual workflow modes w
   await expect(dialog)
     .toBeVisible();
 
-  const closeLauncher =
-    page.getByRole(
-      "button",
-      {
-        name:
-          "Close ChatGPT Backup Manager",
-      },
-    );
-  await expect(closeLauncher)
+  await expect(launcher)
     .toHaveAttribute(
       "aria-expanded",
       "true",
     );
-  await closeLauncher.click();
+  await launcher.click();
   await expect(dialog)
     .toBeHidden();
   await expect(launcher)
@@ -1568,7 +1560,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
   await expect(host)
     .toHaveAttribute(
       "data-cbm-live-acquisition",
-      "IMPLEMENTATION_BLOCKED",
+      "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
     );
   await expect(host)
     .toHaveAttribute(
