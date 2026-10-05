@@ -196,6 +196,9 @@ describe("T007 revision/increment/repair/rejection ledgers", () => {
             canonicalRelpath:
               "General/Initial Conversation/",
             sourceScope: "general",
+            projectId: null,
+            projectDisplayName: null,
+            projectCanonicalRelpath: null,
             acceptedAt:
               "2026-10-05T05:11:00.000Z",
             observedAt:
