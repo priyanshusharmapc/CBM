@@ -463,8 +463,7 @@ export function installProductionEntrypoint(
             .startProductionRun({
               runId: id,
               mode,
-              startedAt:
-                runStartedAt,
+              startedAt,
               scopeJson:
                 JSON.stringify({
                   mode,
