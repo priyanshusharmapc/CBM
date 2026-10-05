@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 function hostHtml(): string {
@@ -213,4 +216,59 @@ test("built userscript reaches the production T043/T044/T045 composition", async
     "IMPLEMENTATION_BLOCKED",
   );
   expect(unexpectedNetwork).toEqual([]);
+
+  const candidatePath = path.join(
+    process.cwd(),
+    "dist/chatgpt-backup-manager.user.js",
+  );
+  const candidateBytes = await readFile(candidatePath);
+  const userscriptSha256 = createHash("sha256")
+    .update(candidateBytes)
+    .digest("hex");
+  const evidenceDirectory = path.join(
+    process.cwd(),
+    "test-results/production-entrypoint",
+  );
+  await mkdir(evidenceDirectory, {
+    recursive: true,
+  });
+  await writeFile(
+    path.join(
+      evidenceDirectory,
+      "production-entrypoint-qualification.json",
+    ),
+    JSON.stringify(
+      {
+        schemaVersion: 1,
+        gate: "PRODUCTION_ENTRYPOINT",
+        status: "pass",
+        candidateUserscript:
+          "dist/chatgpt-backup-manager.user.js",
+        userscriptSha256,
+        productionComposition:
+          "production-entrypoint-1",
+        liveAcquisitionStatus:
+          "IMPLEMENTATION_BLOCKED",
+        runtimeInitialState:
+          "no-active-run",
+        archiveInitialState:
+          "no-archive-selected",
+        manualImportAssessment: {
+          trustClass: "structured-complete",
+          completenessState: "COMPLETE",
+        },
+        workflowModesInitiallyDisabled: [
+          "full-export",
+          "incremental-sync",
+          "current-thread",
+          "recovery",
+        ],
+        unexpectedNetworkRequestCount:
+          unexpectedNetwork.length,
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf8",
+  );
 });
