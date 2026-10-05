@@ -3,13 +3,15 @@
   "policyId": "t054-archive-critical-revalidation",
   "supportClaimRequiredGates": [
     "T046",
-    "T047"
+    "T047",
+    "PRODUCTION_ENTRYPOINT"
   ],
   "releaseClaimRequiredGates": [
     "T046",
     "T047",
     "T048",
-    "T050"
+    "T050",
+    "PRODUCTION_ENTRYPOINT"
   ],
   "criticalDependencies": [
     "@sqlite.org/sqlite-wasm",
