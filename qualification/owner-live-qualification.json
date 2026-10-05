@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "gate": "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP",
+  "status": "PENDING_OWNER_QUALIFICATION",
+  "exactSource": {
+    "gitRevision": null,
+    "userscriptSha256": null
+  },
+  "runModes": {
+    "currentThread": "PENDING",
+    "incrementalSync": "PENDING",
+    "fullExport": "PENDING"
+  },
+  "successState": null,
+  "canonicalCounts": null,
+  "archiveVerification": null,
+  "httpStatusClassSummary": null,
+  "credentialsPersisted": false,
+  "conversationBodiesPersistedInEvidence": false,
+  "protectiveMeasureBypass": false,
+  "notes": "Owner will perform the personal signed-in qualification separately. Replace only with sanitized evidence from the exact built userscript."
+}
