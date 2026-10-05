@@ -1793,15 +1793,6 @@ export function createProductionCanonicalEngine(
         );
       }
 
-      if (
-        candidate.assetReferences.length > 0
-      ) {
-        throw new ProductionCanonicalEngineError(
-          "ASSET_PIPELINE_REQUIRED",
-          "the candidate references attachment/source bytes; production attachment persistence must complete before this object can be accepted",
-        );
-      }
-
       const current =
         await options.runtime.worker.client
           .productionConversationState(
@@ -1922,6 +1913,21 @@ export function createProductionCanonicalEngine(
         });
       }
 
+      const attachments =
+        await prepareCandidateAttachments({
+          runtime:
+            options.runtime,
+          source:
+            options.source,
+          candidate,
+          conversationRoot:
+            location.conversationRoot,
+          revisionNumber:
+            candidateRevision,
+          firstSeenAt:
+            options.now(),
+        });
+
       if (current === null) {
         return commitAcceptedCandidate({
           request,
@@ -1933,6 +1939,7 @@ export function createProductionCanonicalEngine(
           sourceAssessment,
           verification:
             preliminaryVerification,
+          attachments,
           current,
           comparison: null,
           now: options.now,
@@ -1943,6 +1950,8 @@ export function createProductionCanonicalEngine(
         await acceptedCandidate(
           options.runtime,
           current,
+          candidate,
+          attachments,
         );
       const comparison =
         compareCanonicalCandidates({
@@ -2110,6 +2119,7 @@ export function createProductionCanonicalEngine(
         sourceAssessment,
         verification:
           preliminaryVerification,
+        attachments,
         current,
         comparison,
         now: options.now,
