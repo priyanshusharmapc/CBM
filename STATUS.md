@@ -1,6 +1,6 @@
 # Project Status
 
-Last reconciled: 2026-10-05
+Last reconciled: 2026-10-06
 
 ## Lifecycle
 
@@ -12,7 +12,7 @@ Last reconciled: 2026-10-05
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **LIVE_BACKUP_RESTORATION_IN_PROGRESS. The live signed-in ChatGPT client and PS-grade UI/UX are mandatory reopened work.** |
+| Implement | **OWNER-DIRECTIVE IMPLEMENTATION PRESENT. Signed-in live client, live-first workflow wiring, PS-grade UI/UX, mocked acceptance, and exact-build readiness controls are implemented on the remediation stack.** |
 | Release | **NOT READY. READY is forbidden until signed-in chatgpt.com Full Export, Incremental Sync, and Current Thread work without a privacy-export ZIP and pass the restored acceptance gates.** |
 
 ## Stable requirement baseline
@@ -50,7 +50,7 @@ This GitHub repository is now designated as the **canonical implementation repos
 
 The 2026-10-04 post-T040 integrity audit reopened T033, T038, T040, and T030. All four have now been repaired in PRs #80-#83 and revalidated. The combined repaired implementation checkpoint before this documentation reconciliation is `120aa2c47f360f24cb9af273f08de893888d21bf`. See `docs/T040_RECONCILIATION_AUDIT.md`.
 
-T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added the self-describing Archive System contract generator. T003 added canonical identities. T004 added archive path planning. T005 added safe collision resolution. T056 added the capability-gated filesystem adapter and verified safe-replace/recovery evidence. T011 added the canonical SQLite Archive Index and rebuild path. T006 added guarded per-conversation transaction promotion and recovery. T007 adds distinct sync/revision/increment/repair/rejection accounting plus reconstructable accepted and rejected candidate evidence. The current bundle remains free of provider acquisition and network behavior.
+T001 established strict TypeScript/ES2022 source, exact dependency pinning and lockfile, deterministic esbuild userscript packaging, Vitest unit tests, scaffold verification, and GitHub Actions CI. T002 added the self-describing Archive System contract generator. T003 added canonical identities. T004 added archive path planning. T005 added safe collision resolution. T056 added the capability-gated filesystem adapter and verified safe-replace/recovery evidence. T011 added the canonical SQLite Archive Index and rebuild path. T006 added guarded per-conversation transaction promotion and recovery. T007 adds distinct sync/revision/increment/repair/rejection accounting plus reconstructable accepted and rejected candidate evidence. The owner-directive remediation now adds provider acquisition behind the existing central scheduler while the local-processing Worker remains network-free.
 
 ## Canonical governance workspace
 
@@ -74,7 +74,7 @@ Drive directive `1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w` is the active pro
 - dependency versions are save-exact pinned and locked;
 - reviewed esbuild install script is explicitly allowed;
 - GitHub Actions bootstrap verification run #3 passed typecheck, unit tests, build, scaffold verification, and lockfile commit;
-- live acquisition remains explicitly disabled.
+- historical T001 checkpoint: live acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T002 evidence
 
@@ -112,10 +112,10 @@ Drive directive `1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w` is the active pro
 - General/Project conversation hierarchy, Project Attachments, Project Sources, conversation Attachments/Revisions, attachment prefixes, exact-original-name metadata, path budgeting, collision suffix headroom, and pending distinct-identity collision detection are covered;
 - initial CI run 37131480097 failed only because new Markdown backticks were not escaped inside a TypeScript template literal;
 - corrected code CI run 37131574706 passed;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## Next action
-Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle, PS live-client port, live-default workflow wiring, PS-grade UI/UX, live-path acceptance gates, and final hygiene. Do not claim READY before signed-in backup works without a privacy-export ZIP.
+Finish exact-head green validation and sequential squash integration of the owner-directive PR stack, reconcile GitHub and Drive control surfaces to the resulting main SHA, and remove only verified merged stale branches. The owner-authorized personal signed-in exact-build qualification remains intentionally pending and is the final READY gate.
 
 ## T040 evidence
 
@@ -139,7 +139,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - T040 repair COMPLETE: PR #82, merged `709b9f2234d9272026be5fa7938de38c92724520`, CI `37205056543` success; ordinary assistant prose now receives independent Mammoth and docx-preview coverage;
 - T037 is now unblocked because T038, T039, and T040 are complete, but it was not started;
 - T037 and T041 are not complete;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T039 evidence
 
@@ -159,7 +159,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - T039 is COMPLETE;
 - T039 did not implement T040;
 - T037 and T041 are not complete;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T030 evidence
 
@@ -184,7 +184,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - T030 repair COMPLETE: PR #83, merged `120aa2c47f360f24cb9af273f08de893888d21bf`, corrected CI `37205309726` success; missing/incomplete T039 or T040 evidence now blocks clean-complete as incomplete verification;
 - T030 did not implement T039 or T040;
 - T037 and T041 are not complete;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T038 evidence
 
@@ -209,7 +209,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - T038 did not implement T039 or T040;
 - T038 did not implement T030;
 - T037 and T041 are not complete;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T036 evidence
 
@@ -230,7 +230,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - PR-head CI run `37196541296`, verify job `111419518610`, passed strict typecheck, 52 test files, 321 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T036 is COMPLETE;
 - T036 did not complete T037, T038, T041, or T030;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T035 evidence
 
@@ -250,7 +250,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - PR-head CI run `37195760283`, verify job `111417160083`, passed strict typecheck, 51 test files, 318 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T035 is COMPLETE;
 - T035 did not complete T036, T038, or T040;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T034 evidence
 
@@ -270,7 +270,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - PR-head CI run `37195222238`, verify job `111415573641`, passed strict typecheck, 50 test files, 312 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T034 is COMPLETE;
 - T034 did not complete T035, T038, or T040;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T033 evidence
 
@@ -291,7 +291,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - PR-head CI run `37194410312`, verify job `111413166319`, passed strict typecheck, 49 test files, 309 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T033 repair COMPLETE: PR #80, merged `ee4353c339093a8cb20361e3888ee5d3a6c4dab8`, corrected CI `37204847039` success; valid supplementary Unicode is preserved and deterministic global shims no longer span an async await;
 - T033 did not complete T034, T038, or T040;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T032 evidence
 
@@ -314,7 +314,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - PR-head CI run `37193653902`, verify job `111410897543`, passed strict typecheck, 48 test files, 306 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T032 is COMPLETE;
 - T032 did not complete T033 or T038;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T031 evidence
 
@@ -335,7 +335,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - no failed CI runs were produced for this implementation head;
 - PR-head CI run `37192725504`, verify job `111408138588`, passed strict typecheck, 47 test files, 301 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T031 is COMPLETE;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T056 evidence
 
@@ -350,7 +350,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - safe replacement stages .next evidence, verifies a .prev prior snapshot before destructive overwrite, verifies promotion/recovery copies, and leaves cleanup to the higher transaction/verifier layer;
 - initial PR-head CI run 37136079586, verify job 111240770799, failed three strict typecheck defects and was preserved as evidence;
 - repaired PR-head CI run 37136206776, verify job 111241134317, passed pinned install, strict typecheck, all unit/contract tests, deterministic build, and scaffold/no-network verification;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T005 evidence
 
@@ -365,7 +365,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - first CI run 37133169553 failed exact optional-property typing and was repaired;
 - second CI run 37133228832 passed new T005 tests but exposed a stale T004 global-stage assertion and was repaired;
 - final CI run 37133333088, verify job 111232685410, passed install, typecheck, all tests, build, and scaffold verification;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T011 and T006 evidence
 
@@ -750,14 +750,14 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - pull request: #53;
 - merged main: `8574b410ecf97dcffc2f2d061a95aec00dbfbf50`;
 - primary requirements: REQ-API-008, REQ-SEC-002, REQ-TEST-005;
-- current release status is `IMPLEMENTATION_BLOCKED` for live automated/programmatic acquisition;
-- no current compliance basis exists and no live-provider permission-minting path exists;
+- historical T026 checkpoint status was `IMPLEMENTATION_BLOCKED`; this was superseded by the 2026-10-05 owner directive and is not current policy;
+- historical T026 checkpoint had no live-provider permission-minting path; the owner-directive implementation now provides an explicit foreground-user, run-bound live permission while retaining the no-bypass boundary;
 - future reconsideration requires an explicit agreement/authorization evidence reference, exact service surface, exact permitted mechanism, explicit automated-acquisition permission, reviewer, review timestamp, and auditability;
-- personal ChatGPT accounts are excluded from development qualification;
+- historical T026 excluded personal accounts; current policy permits only explicitly owner-authorized personal-session qualification; default CI remains mocked/fixture-only;
 - authentication, CAPTCHA, rate-limit, anti-abuse, and other protective-measure bypass are forbidden;
 - official-export/manual/recovery/synthetic/local processing paths remain usable without live acquisition;
 - T025 now solely owns Retry-After/global cooldown/retry budgets, repairing stale pre-T025 contract wording;
-- scaffold verification still rejects network primitives and now also verifies the fail-closed T026 compliance source literals;
+- historical T026 scaffold rejected main-bundle network primitives; current scaffold permits the production live client while keeping default CI mocked and the local-processing Worker network-free;
 - preserved failed CI run `37176388039`, verify job `111359753819`, exposed a strict TypeScript cast defect in the bypass checker;
 - final repaired PR-head CI run `37176427376`, verify job `111359873954`, passed strict typecheck, 42 test files, 270 tests, deterministic userscript/SQLite/local-worker builds, and scaffold/no-network verification;
 - T026 is COMPLETE.
@@ -823,7 +823,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - prior readable files and Archive Index remain authoritative through `INDEX_STAGED`; T006 promotion publishes the complete replacement set atomically;
 - retained historical revision stores prior Raw evidence without retaining historical rendered derivatives by default;
 - stable requirement changes: 0;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T041 evidence
 
@@ -843,7 +843,7 @@ Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle
 - T041 itself declares completionAuthority=false, evidenceAuthority=false, upgradesCanonicalCompleteness=false;
 - optional success never upgrades canonical completeness;
 - stable requirement changes: 0;
-- live automated/programmatic acquisition remains disabled.
+- historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
 ## T042 evidence
 
@@ -1059,9 +1059,9 @@ Post-checkpoint hardening PR #103 merged at `16b382738585e7a3b536bbe6bd2baeb8599
 - final pre-merge live GitHub issue query: 0 open issues;
 - production merge: `a035a9c3a448e22337e80742e6cdb877576f5b77`;
 - CI is pull-request scoped, so the exact green run is bound to the PR test-merge candidate/tree; no separate push-to-main run exists. The production merge contains the accepted PR tree.
-- decision: PRIVATE_INTERNAL_RELEASE_READY;
+- historical decision at that checkpoint: `PRIVATE_INTERNAL_RELEASE_READY`; **superseded by the owner directive and not a current readiness claim**;
 - public release authorized: false;
-- live automated/programmatic ChatGPT acquisition: IMPLEMENTATION_BLOCKED;
+- historical live-acquisition state at that checkpoint: `IMPLEMENTATION_BLOCKED`; **superseded by the owner directive**;
 - supported browser/userscript-manager pair: Chromium + Violentmonkey 2.49.0 only;
 - Google Docs cross-reader compatibility: NOT EXECUTED / NOT CLAIMED;
 - stable requirement changes: 0.
@@ -1097,4 +1097,4 @@ Confirmed post-convergence defects repaired include archive-lease overlap/races,
 
 T054 now fingerprints every runtime `src/**/*.ts` module plus qualification scripts/artifacts, CI workflow, dependency manifests/lockfile, and build/test configuration so maintenance changes cannot silently reuse stale qualification evidence.
 
-The frozen product baseline is unchanged: 197/197 stable requirements, 0 requirement-definition changes, and the historical task ledger reached 57/57 accepted-complete before the later production-entrypoint audit. Current disposition is `IMPLEMENTATION_INTEGRATION_REQUIRED`; T043/T044/T045/T055 acceptance is under reconciliation and `PRIVATE_INTERNAL_RELEASE_READY` is not a current claim. Public release is not authorized. Live automated/programmatic ChatGPT acquisition remains `IMPLEMENTATION_BLOCKED`. Browser/userscript-manager evidence remains scoped to Chromium + Violentmonkey 2.49.0 only. Google Docs cross-reader compatibility remains NOT EXECUTED / NOT CLAIMED.
+The frozen product baseline is unchanged: 197/197 stable requirements, 0 requirement-definition changes, and the historical task ledger reached 57/57 accepted-complete before the later production-entrypoint audit. Current disposition is `LIVE_BACKUP_RESTORATION_IN_PROGRESS`: the owner-directive stack implements the signed-in live client, live-first workflows, PS-grade UI/UX, mocked live acceptance, and an exact-build owner qualification gate. Public release is not authorized and `PRIVATE_INTERNAL_RELEASE_READY` is not a current claim until that owner gate passes. Browser/userscript-manager evidence remains scoped to Chromium + Violentmonkey 2.49.0 only. Google Docs cross-reader compatibility remains NOT EXECUTED / NOT CLAIMED.
