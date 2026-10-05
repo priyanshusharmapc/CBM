@@ -137,10 +137,10 @@ describe("T002 self-describing Archive System", () => {
     ).toBe(true);
     expect(ARCHIVE_CONTRACT.liveAcquisition).toEqual({
       implementationTask: "T026",
-      enabled: false,
+      enabled: true,
       releaseStatus: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
       complianceGated: true,
-      permissionMintingAvailable: false,
+      permissionMintingAvailable: true,
       currentReleaseBasisPresent: false,
       ownerDirectiveReference:
         "Drive:1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w",
@@ -1456,10 +1456,10 @@ describe("T002 self-describing Archive System", () => {
   it("publishes T026 owner-corrected live-acquisition boundary", () => {
     expect(ARCHIVE_CONTRACT.liveAcquisition).toMatchObject({
       implementationTask: "T026",
-      enabled: false,
+      enabled: true,
       releaseStatus: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
       complianceGated: true,
-      permissionMintingAvailable: false,
+      permissionMintingAvailable: true,
       currentReleaseBasisPresent: false,
       ownerDirectiveReference:
         "Drive:1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w",
@@ -1541,8 +1541,8 @@ describe("T002 self-describing Archive System", () => {
     expect(schemaCatalog.liveAcquisition).toEqual({
       implementationTask: "T026",
       releaseStatus: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
-      enabled: false,
-      permissionMintingAvailable: false,
+      enabled: true,
+      permissionMintingAvailable: true,
       currentReleaseBasisPresent: false,
       ownerDirectiveReference:
         "Drive:1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w",
