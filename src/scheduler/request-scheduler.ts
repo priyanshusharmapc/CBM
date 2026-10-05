@@ -48,8 +48,18 @@ export interface SyntheticRemoteRequestPermission {
   readonly liveProviderAcquisition: false;
 }
 
+export interface LiveChatGptRemoteRequestPermission {
+  readonly [REMOTE_REQUEST_PERMISSION_BRAND]: true;
+  readonly kind: "live-chatgpt-web";
+  readonly runId: string;
+  readonly serviceSurface: "signed-in-chatgpt-web";
+  readonly explicitForegroundUserAction: true;
+  readonly liveProviderAcquisition: true;
+}
+
 export type RemoteRequestPermission =
-  SyntheticRemoteRequestPermission;
+  | SyntheticRemoteRequestPermission
+  | LiveChatGptRemoteRequestPermission;
 
 export interface RemoteRequestExecutionContext {
   readonly [CENTRAL_SCHEDULER_ADMISSION_BRAND]: true;
@@ -249,6 +259,28 @@ export function createSyntheticRemoteRequestPermission(
   });
 }
 
+export function createLiveChatGptRemoteRequestPermission(
+  input: {
+    readonly runId: string;
+    readonly origin: "foreground-user";
+  },
+): LiveChatGptRemoteRequestPermission {
+  if (input.origin !== "foreground-user") {
+    throw new RemoteRequestSchedulerError(
+      "INVALID_PERMISSION",
+      "live ChatGPT permission requires an explicit foreground user action",
+    );
+  }
+  return Object.freeze({
+    [REMOTE_REQUEST_PERMISSION_BRAND]: true as const,
+    kind: "live-chatgpt-web" as const,
+    runId: nonEmpty(input.runId, "requestId"),
+    serviceSurface: "signed-in-chatgpt-web" as const,
+    explicitForegroundUserAction: true as const,
+    liveProviderAcquisition: true as const,
+  });
+}
+
 export function assertRemoteRequestPermission(
   permission: unknown,
 ): asserts permission is RemoteRequestPermission {
@@ -260,17 +292,36 @@ export function assertRemoteRequestPermission(
     ) ||
     (permission as RemoteRequestPermission)[
       REMOTE_REQUEST_PERMISSION_BRAND
-    ] !== true ||
-    (permission as RemoteRequestPermission).kind !==
-      "synthetic-fixture" ||
-    (permission as RemoteRequestPermission)
-      .liveProviderAcquisition !== false
+    ] !== true
   ) {
     throw new RemoteRequestSchedulerError(
       "INVALID_PERMISSION",
       "remote request lacks a valid scheduler permission",
     );
   }
+
+  const candidate = permission as RemoteRequestPermission;
+  if (
+    candidate.kind === "synthetic-fixture" &&
+    candidate.liveProviderAcquisition === false &&
+    candidate.fixtureId.trim().length > 0
+  ) {
+    return;
+  }
+  if (
+    candidate.kind === "live-chatgpt-web" &&
+    candidate.liveProviderAcquisition === true &&
+    candidate.runId.trim().length > 0 &&
+    candidate.serviceSurface === "signed-in-chatgpt-web" &&
+    candidate.explicitForegroundUserAction === true
+  ) {
+    return;
+  }
+
+  throw new RemoteRequestSchedulerError(
+    "INVALID_PERMISSION",
+    "remote request lacks a valid scheduler permission",
+  );
 }
 
 export function assertCentralSchedulerAdmission(
@@ -569,11 +620,12 @@ export class CentralRequestScheduler {
   #validateBeforeAdmission(job: InternalJob): void {
     assertRemoteRequestPermission(job.permission);
     if (
-      job.permission.liveProviderAcquisition !== false
+      job.permission.kind === "live-chatgpt-web" &&
+      job.permission.liveProviderAcquisition !== true
     ) {
       throw new RemoteRequestSchedulerError(
         "LIVE_ACQUISITION_DISABLED",
-        "live provider acquisition permission is not available in the current baseline",
+        "live provider acquisition permission is invalid",
       );
     }
 
