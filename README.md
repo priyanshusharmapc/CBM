@@ -2,9 +2,9 @@
 
 Private, local-first ChatGPT backup and archive manager designed around deterministic revision safety, verified human-readable exports, portable SQLite indexing, and human/AI maintainability.
 
-> **Lifecycle status:** Specify complete -> Clarify complete -> Plan independently audited complete -> Checklist complete -> Tasks complete -> Analyze complete -> **Implementation complete / private-internal release-ready**.
+> **Lifecycle status:** `LIVE_BACKUP_RESTORATION_IN_PROGRESS` under owner directive `1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w`.
 >
-> **Revalidated 2026-10-05: 57/57 tasks remain accepted-complete and 197/197 stable requirements remain covered. PR #131 repaired the post-convergence production-entrypoint reachability gap and strengthened T055 so release readiness requires the built userscript production path. Its repaired merge candidate passed the complete chain in CI `37290863073`. Release authority remains exact-current-HEAD evidence, not this prose. Public release is not authorized.** Live automated/programmatic acquisition remains hard-disabled.
+> Historical convergence and production-entrypoint evidence remain valid audit evidence, but they do not authorize a READY claim. Signed-in `chatgpt.com` Full Export, Incremental Sync, and Current Thread must work without a privacy-export ZIP before release readiness can be reconsidered. Export import remains a fallback.
 
 ## What this project is
 
@@ -121,7 +121,7 @@ Present now:
 - deterministic esbuild userscript bundling;
 - Vitest unit-test harness;
 - GitHub Actions CI using `npm ci`;
-- T001 scaffold verification that rejects network primitives and requires live acquisition to remain disabled;
+- T001 scaffold verification that permits the production userscript live client while keeping fixture-only CI and the local-processing Worker network-free;
 - T002 `interop/archive-system/` self-describing Archive System generator, extended by T013 to 23 versioned human/machine artifacts including the external-harness protocol and schema;
 - fresh-harness contract tests proving archive authority, deterministic/semantic ownership, R0-R4 work state, safe-write rules, source lineage, and live-acquisition disablement can be recovered without chat context;
 - T003 canonical Project/conversation/Project Source identity types, producer-neutral identity equality, path-reorganization classification, and browser-local-state non-authority tests;
@@ -150,13 +150,13 @@ Present now:
 - T027 establishes one versioned settings authority with visible effective controls, persistence/reload, migration/reset, immutable safety controls, and explicit runtime consumers for every exposed setting.
 - T024 enforces scheduler-native start-to-start pacing, deterministic injected jitter, bounded adaptive slowdown, settings-bound phase timeouts, and finite caller timeout while retaining the physical provider slot until executor settlement.
 - T025 implements Retry-After parsing, global 429 cooldown, bounded immediate/deferred retry budgets, and unrelated-work continuation.
-- T026 hard-blocks live automated/programmatic acquisition in the current release, requires a future service-surface-specific auditable permitted basis before implementation could be reconsidered, forbids protective-measure bypass, and excludes personal ChatGPT accounts from qualification.
+- Historical T026 overreach is superseded by the owner directive: user-initiated signed-in live backup must be restored; owner-authorized personal-session qualification is allowed; protective-measure bypass remains forbidden.
 - T028 implements archive-visible forensic NDJSON, a concise Run Summary front, immutable run-attempt history, explicit loss accounting/logger health, 64 MiB segment rotation with SHA/range continuity, quiescent final reconciliation, and the T029 payload-transform hook.
 - T029 enforces mandatory final privacy scrubbing before forensic persistence, summarizes routine bodies by size/SHA-256, builds a content-free Compatibility/Troubleshooting Bundle with keyed pseudonyms/coarse environment and endpoint shapes, and keeps share-copy redaction derived, review-required, and non-canonical.
 - T031 writes source-faithful Raw JSON and deterministic Normalized JSON with complete branch/tree evidence and SHA-256 record metadata, and emits no HTML.
 - T032 writes deterministic `Conversation.md` and `Conversation - Full Fidelity.md` with a project-owned serializer. T033 writes `Conversation.docx` and `Conversation - Full Fidelity.docx` with direct structural OOXML via docx@9.8.1, not HTML and not an HTML conversion. T034 applies one shared active-path projection to both Markdown and DOCX, with message and exchange numbers, a full Prompt Index that is not truncated, and source timestamps only when present. Absent timestamps are not fabricated. T035 applies one shared event projection for Deep Research and full-fidelity events across Markdown and DOCX. Standard and Full Fidelity both carry Deep Research report structure; Full Fidelity adds activity regions and auxiliary events in source order; standard keeps the T032 auxiliary suppression. No HTML, no fabricated timestamps, no private chain-of-thought, and no T040 verifier are included. T036 writes a derived, non-canonical share copy from accepted Markdown through T029 and a read-only offline reader. Redaction is heuristic and incomplete. Neither output is archive authority or a completeness upgrade. No live acquisition and no T037 regeneration are included. T038 reopens the canonical bytes, recomputes SHA-256, and ignores producer verificationStatus. It does not import render modules and does not implement T039, T040, or T030. T030 is the only final completion authority. Axes stay separate. Pending, retry, partial, missing-asset, and logger-failed runs cannot become clean complete. Output presence does not claim T039 Markdown fidelity or T040 DOCX package verification. T039 is complete. It uses an independent remark parse and does not import the Markdown producer. T039 can be supplied to T030 as evidence. T030 does not parse Markdown, and absence of that evidence still does not claim T039 success. T040 is complete. It inspects OOXML packages with zip.js, semantic text and tables with mammoth, and rendered text with docx-preview, and does not import the structural DOCX producer. LibreOffice and Google Docs were not executed and are not claimed. T040 can be supplied to T030 as evidence. T030 does not inspect DOCX packages, and absence of that evidence still does not claim T040 success. T037 is COMPLETE and the production engine requires independently verified downstream regeneration before accepted replacement promotion.
 
-The current built userscript is actionable for the supported local/manual, user-supplied paths: Full Export, Incremental Sync, Current Thread, and Recovery all execute through one canonical production composition. Live automated/programmatic ChatGPT acquisition remains IMPLEMENTATION_BLOCKED and no provider-network acquisition path is enabled.
+The current built userscript still lacks the signed-in provider client. Local/manual workflows remain as fallback evidence while live backup restoration is in progress. This repository must not be described as release-ready until the signed-in path is implemented and proven.
 
 ## Implementation shape
 
@@ -215,9 +215,9 @@ Specify
   -> Release
 ```
 
-Current stage: **Implementation complete / private-internal release-ready**.
+Current stage: **LIVE_BACKUP_RESTORATION_IN_PROGRESS**.
 
-Current audited state: 57/57 tasks accepted-complete. Strengthened T055 requires hash-bound built-userscript production-entrypoint evidence in addition to the 197/197 requirement closure, mandatory-task fixpoint, no-P0/P1 blocker check, T049 exact-candidate release evidence, T054 release freshness, Suite A/B, rendered visual, cross-reader, privacy/security/compliance, and limitation checks. The product is PRIVATE_INTERNAL_RELEASE_READY when those exact-current-HEAD gates pass. Public release is not authorized. Google Docs remains not executed/not claimed, and only Chromium + Violentmonkey 2.49.0 is browser/manager-qualified. Live automated/programmatic ChatGPT acquisition remains IMPLEMENTATION_BLOCKED.
+Historical task accounting remains 57/57 with 197/197 stable requirement IDs. The owner directive reopened product readiness because the live signed-in backup client and PS-grade UI/UX are mandatory product behavior. T055 must withhold READY until that path is implemented and qualified. Public release is not authorized.
 
 See [docs/DEVELOPMENT_LIFECYCLE.md](docs/DEVELOPMENT_LIFECYCLE.md).
 
@@ -249,9 +249,10 @@ This software is intended to handle highly sensitive conversation archives.
 Core rules include:
 
 - no secrets committed to Git;
-- no personal ChatGPT account used for destructive qualification;
-- no bypass of rate limits or protective measures;
-- no live automated/programmatic extraction unless the exact service surface has a documented permitted basis;
+- no destructive qualification against a personal ChatGPT account;
+- owner-authorized personal-session qualification is allowed when explicitly requested;
+- no bypass of authentication, CAPTCHA, rate limits, anti-abuse, or other protective measures;
+- no silent background provider acquisition without an explicit user Run or Resume action;
 - no troubleshooting bundle that silently contains conversation bodies, credentials, signed URLs, or private absolute paths.
 
 See [SECURITY.md](SECURITY.md) and [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md).
