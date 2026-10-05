@@ -404,6 +404,8 @@ export function installProductionEntrypoint(
       activeRuntime =
         await ensureRuntime();
       runStartedAt = now();
+      const startedAt =
+        runStartedAt;
       forensicLogger =
         await openForensicLogger(
           activeRuntime.filesystem,
@@ -413,7 +415,7 @@ export function installProductionEntrypoint(
               "attempt-1",
             attemptReason: mode,
             startedAt:
-              runStartedAt,
+              startedAt,
           },
         );
       await forensicLogger.record({
@@ -655,7 +657,7 @@ export function installProductionEntrypoint(
             activeRuntime,
           workflow: report,
           startedAt:
-            runStartedAt,
+            startedAt,
           endedAt:
             workflowEndedAt,
           sourceFallback:
@@ -728,7 +730,7 @@ export function installProductionEntrypoint(
         completion.semanticStatuses.filter(
           (item) =>
             item.workState !==
-            "current",
+            "CURRENT",
         ).length;
       workflowStatus(manager).textContent =
         `${mode} settled: T030 ${completion.report.headline}; committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}; semantic non-current ${String(semanticPending)}. ${completion.artifact.path}.${failureDetail}`;
