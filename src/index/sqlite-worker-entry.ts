@@ -9,6 +9,8 @@ import type {
   ArchiveIndexWorkerResponse,
 } from "./worker-protocol.js";
 
+declare const __CBM_SQLITE_WASM_BASE64__: string;
+
 interface DedicatedWorkerScopeLike {
   onmessage:
     | ((event: MessageEvent<ArchiveIndexWorkerRequest>) => void)
@@ -19,12 +21,34 @@ interface DedicatedWorkerScopeLike {
   ): void;
 }
 
+function decodeBase64Bytes(
+  value: string,
+): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (
+    let index = 0;
+    index < binary.length;
+    index += 1
+  ) {
+    bytes[index] =
+      binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
 const scope =
   globalThis as unknown as DedicatedWorkerScopeLike;
 
+const wasmBinary = decodeBase64Bytes(
+  __CBM_SQLITE_WASM_BASE64__,
+);
+
 const session = createArchiveIndexWorkerSession(
   async () =>
-    (await sqlite3InitModule()) as unknown as SqliteRuntimePort,
+    (await sqlite3InitModule({
+      wasmBinary,
+    })) as unknown as SqliteRuntimePort,
 );
 
 scope.onmessage = (event): void => {
