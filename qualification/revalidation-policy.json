@@ -38,6 +38,7 @@
     "qualification/suite-b-matrix.json",
     "qualification/t055-release-blockers.json",
     "qualification/t055-requirement-closure-snapshot.json",
+    "qualification/t055-task-acceptance-snapshot.json",
     "scripts/clean.mjs",
     "scripts/qualification-revalidation-core.d.mts",
     "scripts/qualification-revalidation-core.mjs",
