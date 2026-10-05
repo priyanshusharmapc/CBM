@@ -12,8 +12,8 @@ Last reconciled: 2026-10-05
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **Complete. 57/57 tasks are accepted-complete. T055 final convergence passed the complete 197-requirement fixpoint.** |
-| Release | **Private/internal release-ready; public release not authorized** |
+| Implement | **RECONCILIATION REOPENED. Historical T055 closure exists, but the independent production-entrypoint audit found that T043/T044/T045 are not wired through the shipped userscript and T055 does not prove that reachability. Current remediation state: `IMPLEMENTATION_INTEGRATION_REQUIRED`.** |
+| Release | **Not release-ready while production-entrypoint integration is under remediation; public release not authorized.** |
 
 ## Stable requirement baseline
 
@@ -22,6 +22,14 @@ Last reconciled: 2026-10-05
 - Duplicate stable definitions: **0**
 - Product requirement changes during Clarify: **0**
 - Product requirement changes during Plan: **0**
+
+## Production-entrypoint remediation
+
+An independent post-convergence audit found a release-classification defect rather than a change to the frozen product baseline. The checked-in T043, T044, and T045 modules exist and have component/browser-harness coverage, but `src/bootstrap/index.ts` currently installs only the T042 operational-manager shell. The T046 qualification harness manually mounts the missing projections, so that evidence does not prove shipped userscript reachability.
+
+Historical ledger fact: **57/57 tasks are accepted-complete.** That sentence records the prior acceptance ledger only and is not current release-readiness proof. Acceptance for T043, T044, T045, and T055 is now **reconciliation-required** until the actual built userscript mounts canonical runtime/import/index state, supported local/manual workflows execute through one production composition, and strengthened convergence evidence passes on the exact final source.
+
+The 197 stable `REQ-*` identities and the 57-task graph remain unchanged. Live automated/programmatic ChatGPT acquisition remains `IMPLEMENTATION_BLOCKED` and must not be enabled as part of this repair.
 
 ## Completed reviewer gate
 
@@ -107,7 +115,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-Implementation convergence is complete. No mandatory implementation task remains. Any future public release, new browser/userscript-manager support, Google Docs compatibility claim, or live automated/programmatic acquisition requires a separate explicit decision and requalification. Live automated/programmatic acquisition remains IMPLEMENTATION_BLOCKED.
+Complete the production-entrypoint remediation: compose T043/T044/T045 through the real bootstrap, make the canonical workflow controls truthful and actionable for supported local/manual paths, add built-userscript production-entrypoint qualification, strengthen T055 so reachability is mandatory evidence, then rerun T054/T049/T055 on the exact repaired source. Do not restore a release-ready disposition before those gates pass. Live automated/programmatic acquisition remains IMPLEMENTATION_BLOCKED.
 
 ## T040 evidence
 
@@ -1089,4 +1097,4 @@ Confirmed post-convergence defects repaired include archive-lease overlap/races,
 
 T054 now fingerprints every runtime `src/**/*.ts` module plus qualification scripts/artifacts, CI workflow, dependency manifests/lockfile, and build/test configuration so maintenance changes cannot silently reuse stale qualification evidence.
 
-The frozen product baseline is unchanged: 57/57 accepted-complete tasks, 197/197 stable requirements, 0 requirement-definition changes. Current disposition remains `PRIVATE_INTERNAL_RELEASE_READY`. Public release is not authorized. Live automated/programmatic ChatGPT acquisition remains `IMPLEMENTATION_BLOCKED`. Browser/userscript-manager support remains Chromium + Violentmonkey 2.49.0 only. Google Docs cross-reader compatibility remains NOT EXECUTED / NOT CLAIMED.
+The frozen product baseline is unchanged: 197/197 stable requirements, 0 requirement-definition changes, and the historical task ledger reached 57/57 accepted-complete before the later production-entrypoint audit. Current disposition is `IMPLEMENTATION_INTEGRATION_REQUIRED`; T043/T044/T045/T055 acceptance is under reconciliation and `PRIVATE_INTERNAL_RELEASE_READY` is not a current claim. Public release is not authorized. Live automated/programmatic ChatGPT acquisition remains `IMPLEMENTATION_BLOCKED`. Browser/userscript-manager evidence remains scoped to Chromium + Violentmonkey 2.49.0 only. Google Docs cross-reader compatibility remains NOT EXECUTED / NOT CLAIMED.

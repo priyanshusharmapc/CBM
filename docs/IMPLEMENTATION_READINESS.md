@@ -2,9 +2,9 @@
 
 ## Current verdict
 
-**IMPLEMENTATION COMPLETE / PRIVATE-INTERNAL RELEASE READY**
+**IMPLEMENTATION INTEGRATION REQUIRED / RELEASE READINESS WITHDRAWN PENDING REQUALIFICATION**
 
-The complete pre-implementation lifecycle passed. A 2026-10-04 post-T040 integrity audit reopened T033, T038, T040, and T030; all four repairs are now merged and revalidated through PRs #80-#83.
+The complete pre-implementation lifecycle passed. A 2026-10-04 post-T040 integrity audit reopened T033, T038, T040, and T030; all four repairs were merged and revalidated through PRs #80-#83. A subsequent independent audit found a different production-integration gap: the shipped bootstrap installs the T042 shell but does not wire the existing T043/T044/T045 projections, while the T046 harness mounts those modules manually. Historical T055 therefore overstates shipped-product reachability.
 
 ## Completed prerequisites
 
@@ -58,7 +58,7 @@ Complete and CI-validated:
 
 ## Current audited implementation state
 
-- 57/57 tasks accepted-complete.
+- Historical ledger: 57/57 tasks accepted-complete before the later production-entrypoint audit. Current acceptance reconciliation is reopened for T043, T044, T045, and T055.
 - T033, T038, T040, and T030 are restored to accepted-complete after targeted repairs and full CI.
 - All 57 tasks are accepted-complete. T055 closed through PR #119 / corrected CI `37238072360` / production merge `a035a9c3a448e22337e80742e6cdb877576f5b77`.
 - Current post-convergence production hardening merge before this documentation checkpoint: `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74`.
@@ -66,7 +66,7 @@ Complete and CI-validated:
 
 ## Next implementation step
 
-Primary next: none for mandatory implementation. A separate maintainer decision is required for any public release or support-scope expansion.
+Primary next: repair the production bootstrap/runtime composition, add built-userscript production-entrypoint qualification, strengthen T055 to require production reachability, and rerun exact-source release gates.
 
 ## Separate capability gate
 
@@ -75,10 +75,10 @@ Even after implementation is authorized, live automated/programmatic ChatGPT acq
 
 ## Final convergence verdict
 
-T055 passed the 197/197 stable-requirement and 57-task implementation fixpoint with no open P0/P1 blocker at merge preflight. Release state is PRIVATE_INTERNAL_RELEASE_READY only. Public release is not authorized. Live automated/programmatic acquisition remains IMPLEMENTATION_BLOCKED. Browser/userscript-manager support is limited to Chromium + Violentmonkey 2.49.0. Google Docs cross-reader compatibility is not claimed.
+Historical T055 passed the 197/197 stable-requirement and 57-task ledger fixpoint, but it did not independently prove production-entrypoint reachability for T043/T044/T045. Current release state is NOT RELEASE READY while integration remediation is active. Public release is not authorized. Live automated/programmatic acquisition remains IMPLEMENTATION_BLOCKED. Existing browser/userscript-manager evidence is limited to Chromium + Violentmonkey 2.49.0. Google Docs cross-reader compatibility is not claimed.
 
 
-Post-convergence hardening status: PRs #121, #123, #124, #125, and #126 completed a failure-first hardening campaign covering archive writer coordination, UI/persistence errors, worker replacement failures, SQLite failure/order semantics, canonical reserved-key preservation, and qualification-freshness coverage. Final production merge `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74` passed exact-main CI `37252169155`: 68 unit/contract files / 423 tests, Suite A 13/13, semantic visual 3/3, rendered Chromium 17/17, real-manager Suite B, LibreOffice cross-reader, T054 support+release FRESH, T049 exact-source verification, scaffold/no-network, T055 convergence, and 4/4 independent convergence tests. The `PRIVATE_INTERNAL_RELEASE_READY` disposition is retained. Stable requirements remain 197 and tasks remain 57/57.
+Post-convergence hardening status: PRs #121, #123, #124, #125, and #126 completed a failure-first hardening campaign covering archive writer coordination, UI/persistence errors, worker replacement failures, SQLite failure/order semantics, canonical reserved-key preservation, and qualification-freshness coverage. Final production merge `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74` passed exact-main CI `37252169155`: 68 unit/contract files / 423 tests, Suite A 13/13, semantic visual 3/3, rendered Chromium 17/17, real-manager Suite B, LibreOffice cross-reader, T054 support+release FRESH, T049 exact-source verification, scaffold/no-network, T055 convergence, and 4/4 independent convergence tests. The post-convergence hardening evidence remains valid, but the `PRIVATE_INTERNAL_RELEASE_READY` disposition is withdrawn during production-entrypoint remediation. Stable requirement identities remain 197 and the task graph remains 57 tasks; acceptance for T043/T044/T045/T055 is under reconciliation.
 
 
 ## Final post-convergence verification
