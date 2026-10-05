@@ -59,6 +59,17 @@ describe("T049 release evidence verification", () => {
           runtimeInitialState: string;
           archiveInitialState: string;
           workflowModesActionable: boolean;
+          workflowExecution: {
+            fullExport: string;
+            incrementalSync: string;
+            currentThread: string;
+            recovery: string;
+          };
+          canonicalArchiveEvidence: {
+            index: string;
+            raw: string;
+            verification: string;
+          };
           unexpectedNetworkRequestCount: number;
         };
         testInventory: {
@@ -115,6 +126,19 @@ describe("T049 release evidence verification", () => {
       archiveInitialState:
         "no-archive-selected",
       workflowModesActionable: true,
+      workflowExecution: {
+        fullExport: "committed-1",
+        incrementalSync: "unchanged-1",
+        currentThread: "unchanged-1",
+        recovery: "unchanged-1",
+      },
+      canonicalArchiveEvidence: {
+        index: "Index/Archive Index.sqlite",
+        raw:
+          "General/Production entrypoint import/Raw Conversation.json",
+        verification:
+          "General/Production entrypoint import/_verification.json",
+      },
       unexpectedNetworkRequestCount: 0,
     });
     expect(
