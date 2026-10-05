@@ -488,13 +488,29 @@ export function installOperationalManager(
     updatePanelViewport();
   }
 
+  function updateLauncherState(): void {
+    launcher.setAttribute(
+      "aria-expanded",
+      String(open),
+    );
+    launcher.setAttribute(
+      "aria-label",
+      open
+        ? "Close ChatGPT Backup Manager"
+        : "Open ChatGPT Backup Manager",
+    );
+    launcher.title = open
+      ? "Close ChatGPT Backup Manager"
+      : "ChatGPT Backup Manager";
+  }
+
   function openManager(): void {
     if (destroyed || open) {
       return;
     }
     open = true;
     panel.hidden = false;
-    launcher.setAttribute("aria-expanded", "true");
+    updateLauncherState();
     updatePanelViewport();
     closeButton.focus({ preventScroll: true });
   }
@@ -505,11 +521,23 @@ export function installOperationalManager(
     }
     open = false;
     panel.hidden = true;
-    launcher.setAttribute("aria-expanded", "false");
+    updateLauncherState();
     launcher.focus({ preventScroll: true });
   }
 
-  launcher.addEventListener("click", openManager);
+  function toggleManager(): void {
+    if (destroyed) {
+      return;
+    }
+    if (open) {
+      closeManager();
+    } else {
+      openManager();
+    }
+  }
+
+  updateLauncherState();
+  launcher.addEventListener("click", toggleManager);
   closeButton.addEventListener("click", closeManager);
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -560,7 +588,7 @@ export function installOperationalManager(
       observer.disconnect();
       documentValue.removeEventListener("keydown", onKeyDown);
       windowValue.removeEventListener("resize", onResize);
-      launcher.removeEventListener("click", openManager);
+      launcher.removeEventListener("click", toggleManager);
       closeButton.removeEventListener("click", closeManager);
       CONTROLLERS.delete(host);
       host.remove();
