@@ -20,6 +20,12 @@ import type {
   ProductionAttachmentIndexState,
   ProductionConversationIndexState,
 } from "./production-operations.js";
+import type {
+  ProblemRecord,
+} from "./problem-registry.js";
+import type {
+  SemanticWorkStatus,
+} from "./semantic-work.js";
 import type { ArchiveIndexProjectionBundle, ArchiveHierarchyRow } from "./projections.js";
 import type { ArchiveIndexRebuildSnapshot } from "./rebuild.js";
 
@@ -81,6 +87,19 @@ export type ArchiveIndexWorkerRequest =
       readonly id: string;
       readonly type: "production-conversation-attachments";
       readonly conversationId: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-problems";
+      readonly runId: string;
+      readonly conversationIds:
+        readonly string[];
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-semantic-statuses";
+      readonly conversationIds:
+        readonly string[];
     }
   | {
       readonly id: string;
@@ -199,6 +218,20 @@ export type ArchiveIndexWorkerSuccess =
       readonly type: "production-conversation-attachments";
       readonly result:
         readonly ProductionAttachmentIndexState[];
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-problems";
+      readonly result:
+        readonly ProblemRecord[];
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-semantic-statuses";
+      readonly result:
+        readonly SemanticWorkStatus[];
     }
   | {
       readonly id: string;
