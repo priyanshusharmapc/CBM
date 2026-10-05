@@ -32,7 +32,7 @@ describe("T055 final convergence report", () => {
 
     expect(report.status).toBe("PASS");
     expect(report.releaseDecision).toBe(
-      "PRIVATE_INTERNAL_RELEASE_READY",
+      "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
     );
     expect(
       report.publicReleaseAuthorized,
@@ -120,14 +120,14 @@ describe("T055 final convergence report", () => {
     ]);
     expect(
       report.liveAcquisitionStatus,
-    ).toBe("IMPLEMENTATION_BLOCKED");
+    ).toBe("LIVE_BACKUP_RESTORATION_IN_PROGRESS");
 
     const limitations =
       report.knownLimitations as string[];
     expect(limitations).toEqual(
       expect.arrayContaining([
         expect.stringMatching(
-          /live automated\/programmatic ChatGPT acquisition remains IMPLEMENTATION_BLOCKED/i,
+          /live automated\/programmatic ChatGPT acquisition remains LIVE_BACKUP_RESTORATION_IN_PROGRESS/i,
         ),
         expect.stringMatching(
           /Google Docs.*not executed.*not claimed/i,
