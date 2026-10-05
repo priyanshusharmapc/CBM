@@ -1,0 +1,496 @@
+import {
+  type ChatGptLiveClient,
+  type ChatGptLiveConversationSummary,
+  type ChatGptLiveInventory,
+} from "../acquisition/chatgpt-live-client.js";
+import {
+  attachmentLogicalIdentity,
+} from "../domain/attachment-identity.js";
+import {
+  reconcileArchiveInventory,
+  type ArchiveInventoryObservation,
+  type ReconciledArchiveInventory,
+} from "../domain/archive-inventory.js";
+import {
+  conversationIdentity,
+  projectIdentity,
+} from "../domain/identity.js";
+import {
+  assessOfficialExportIngestion,
+} from "../ingest/source-trust.js";
+import type {
+  OfficialExportAssetCatalogEntry,
+  OfficialExportIngestionResult,
+} from "../ingest/official-export.js";
+import {
+  sha256Text,
+} from "../shared/sha256.js";
+import type {
+  PreparedImportSource,
+} from "../ui/selection-import.js";
+
+export const PRODUCTION_LIVE_SOURCE_VERSION =
+  "production-live-source-1" as const;
+
+function uniqueConversationSummaries(
+  inventory: ChatGptLiveInventory,
+): readonly ChatGptLiveConversationSummary[] {
+  const byId =
+    new Map<string, ChatGptLiveConversationSummary>();
+  for (
+    const item of [
+      ...inventory.general,
+      ...inventory.archived,
+      ...inventory.starred,
+      ...Array.from(
+        inventory.projectConversations.values(),
+      ).flat(),
+    ]
+  ) {
+    const existing =
+      byId.get(item.id);
+    byId.set(
+      item.id,
+      existing === undefined
+        ? item
+        : Object.freeze({
+            ...existing,
+            isArchived:
+              existing.isArchived ||
+              item.isArchived,
+            isStarred:
+              existing.isStarred ||
+              item.isStarred,
+            projectId:
+              existing.projectId ??
+              item.projectId,
+          }),
+    );
+  }
+  return Object.freeze(
+    Array.from(byId.values()),
+  );
+}
+
+export async function buildProductionLiveInventory(
+  input: ChatGptLiveInventory,
+): Promise<ReconciledArchiveInventory> {
+  const observations:
+    ArchiveInventoryObservation[] = [];
+
+  for (const project of input.projects) {
+    observations.push({
+      kind: "project",
+      identity:
+        projectIdentity(
+          project.id,
+        ),
+      displayName:
+        project.name,
+      metadata: {
+        source:
+          "chatgpt-live-web",
+      },
+    });
+  }
+
+  for (
+    const conversation of
+      uniqueConversationSummaries(
+        input,
+      )
+  ) {
+    const identity =
+      conversationIdentity(
+        conversation.id,
+      );
+    const project =
+      conversation.projectId === null
+        ? null
+        : projectIdentity(
+            conversation.projectId,
+          );
+    observations.push({
+      kind: "conversation",
+      identity,
+      displayTitle:
+        conversation.title,
+      scope:
+        project === null
+          ? "general"
+          : "projects",
+      ...(project === null
+        ? {}
+        : {
+            projectIdentity:
+              project,
+          }),
+    });
+    if (
+      conversation.isArchived
+    ) {
+      observations.push({
+        kind: "conversation",
+        identity,
+        displayTitle:
+          conversation.title,
+        scope: "archived",
+        ...(project === null
+          ? {}
+          : {
+              projectIdentity:
+                project,
+            }),
+      });
+    }
+    if (
+      conversation.isStarred
+    ) {
+      observations.push({
+        kind: "conversation",
+        identity,
+        displayTitle:
+          conversation.title,
+        scope: "starred",
+        ...(project === null
+          ? {}
+          : {
+              projectIdentity:
+                project,
+            }),
+      });
+    }
+  }
+
+  return reconcileArchiveInventory(
+    observations,
+  );
+}
+
+function projectContextByConversation(
+  inventory: ChatGptLiveInventory,
+): ReadonlyMap<string, string> {
+  const map =
+    new Map<string, string>();
+  for (
+    const [
+      projectId,
+      conversations,
+    ] of
+      inventory.projectConversations
+  ) {
+    for (
+      const conversation of
+        conversations
+    ) {
+      map.set(
+        conversation.id,
+        projectId,
+      );
+    }
+  }
+  return map;
+}
+
+export async function prepareProductionLiveSource(
+  input: {
+    readonly client:
+      ChatGptLiveClient;
+    readonly inventory:
+      ChatGptLiveInventory | null;
+    readonly conversationIds:
+      readonly string[];
+  },
+): Promise<PreparedImportSource> {
+  const projectByConversation =
+    input.inventory === null
+      ? new Map<string, string>()
+      : projectContextByConversation(
+          input.inventory,
+        );
+  const uniqueIds =
+    Array.from(
+      new Set(
+        input.conversationIds.map(
+          (value) =>
+            value.trim(),
+        ),
+      ),
+    ).filter(
+      (value) =>
+        value.length > 0,
+    );
+  const candidates = [];
+  const assetContext =
+    new Map<
+      string,
+      {
+        readonly conversationId:
+          string;
+        readonly projectId:
+          string | null;
+      }
+    >();
+
+  for (const id of uniqueIds) {
+    const projectId =
+      projectByConversation.get(
+        id,
+      ) ?? null;
+    const candidate =
+      await input.client
+        .fetchCandidate(
+          id,
+          projectId,
+        );
+    candidates.push(
+      candidate,
+    );
+    for (
+      const reference of
+        candidate.assetReferences
+    ) {
+      if (
+        reference.providerId ===
+        null
+      ) {
+        continue;
+      }
+      assetContext.set(
+        reference.providerId,
+        {
+          conversationId: id,
+          projectId,
+        },
+      );
+    }
+  }
+
+  const assetCatalog:
+    OfficialExportAssetCatalogEntry[] =
+    Array.from(
+      assetContext.keys(),
+    )
+      .sort(
+        (left, right) =>
+          left.localeCompare(
+            right,
+          ),
+      )
+      .map((path) =>
+        Object.freeze({
+          path,
+          uncompressedSize:
+            null,
+          compressedSize: null,
+        }),
+      );
+
+  const sourceFingerprint =
+    sha256Text(
+      candidates
+        .map(
+          (candidate) =>
+            candidate.rawSha256,
+        )
+        .sort(
+          (left, right) =>
+            left.localeCompare(
+              right,
+            ),
+        )
+        .join("\n"),
+    );
+
+  const result:
+    OfficialExportIngestionResult =
+    Object.freeze({
+      sourceKind:
+        "conversations-json",
+      sourceRef:
+        "chatgpt-web:signed-in-session",
+      sourceSha256:
+        sourceFingerprint,
+      conversationShardPaths:
+        Object.freeze([
+          "live-provider",
+        ]),
+      candidates:
+        Object.freeze(
+          candidates,
+        ),
+      assetCatalog:
+        Object.freeze(
+          assetCatalog,
+        ),
+      diagnostics:
+        Object.freeze([]),
+    });
+
+  const assessment =
+    assessOfficialExportIngestion(
+      result,
+    );
+  const projection =
+    Object.freeze({
+      sourceKind:
+        "chatgpt-live-web",
+      sourceRef:
+        result.sourceRef,
+      candidateCount:
+        result.candidates.length,
+      assetCount:
+        result.assetCatalog.length,
+      trustClass:
+        assessment.trustClass,
+      completenessState:
+        assessment.completenessState,
+      authorityClass:
+        assessment.authorityClass,
+      eligibleForOrdinaryAcceptance:
+        assessment.eligibleForOrdinaryAcceptance,
+      verifiedCompleteClaimAllowed:
+        assessment.verifiedCompleteClaimAllowed,
+      diagnostics:
+        Object.freeze(
+          assessment.diagnostics.map(
+            (diagnostic) =>
+              Object.freeze({
+                code:
+                  diagnostic.code,
+                severity:
+                  diagnostic.severity,
+                detail:
+                  diagnostic.detail,
+              }),
+          ),
+        ),
+    });
+
+  return Object.freeze({
+    result,
+    assessment,
+    projection,
+    async readEntryBytes(
+      path: string,
+      maxBytes: number,
+    ): Promise<Uint8Array> {
+      const context =
+        assetContext.get(path);
+      if (
+        context === undefined
+      ) {
+        throw new Error(
+          "live asset context is unavailable for " +
+            path,
+        );
+      }
+      const bytes =
+        await input.client
+          .downloadFile({
+            fileId: path,
+            conversationId:
+              context.conversationId,
+            projectId:
+              context.projectId,
+          });
+      if (
+        bytes.byteLength >
+        maxBytes
+      ) {
+        throw new Error(
+          "live asset exceeds configured production byte guard",
+        );
+      }
+      return bytes;
+    },
+    async close():
+      Promise<void> {},
+  });
+}
+
+export async function buildLiveInventoryFromPreparedSource(
+  source: PreparedImportSource,
+): Promise<ReconciledArchiveInventory> {
+  const observations:
+    ArchiveInventoryObservation[] =
+    [];
+  for (
+    const candidate of
+      source.result.candidates
+  ) {
+    const raw =
+      candidate.rawSource;
+    const rawRecord =
+      typeof raw === "object" &&
+      raw !== null &&
+      !Array.isArray(raw)
+        ? raw as Readonly<
+            Record<string, unknown>
+          >
+        : {};
+    const projectId =
+      typeof rawRecord.project_id ===
+        "string" &&
+      rawRecord.project_id.trim()
+        .length > 0
+        ? rawRecord.project_id
+        : null;
+    const identity =
+      conversationIdentity(
+        candidate.identity.id,
+      );
+    const project =
+      projectId === null
+        ? null
+        : projectIdentity(
+            projectId,
+          );
+    observations.push({
+      kind: "conversation",
+      identity,
+      displayTitle:
+        candidate.displayTitle,
+      scope:
+        project === null
+          ? "general"
+          : "projects",
+      ...(project === null
+        ? {}
+        : {
+            projectIdentity:
+              project,
+          }),
+    });
+    for (
+      const reference of
+        candidate.assetReferences
+    ) {
+      if (
+        reference.providerId ===
+        null
+      ) {
+        continue;
+      }
+      observations.push({
+        kind:
+          "conversation-attachment",
+        identity:
+          await attachmentLogicalIdentity({
+            providerId:
+              reference.providerId,
+          }),
+        conversationIdentity:
+          identity,
+        displayName:
+          reference.displayName ??
+          reference.providerId,
+        mimeType:
+          reference.mimeType,
+      });
+    }
+  }
+  return reconcileArchiveInventory(
+    observations,
+  );
+}
