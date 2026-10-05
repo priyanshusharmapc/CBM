@@ -1418,6 +1418,8 @@ export function normalizeProviderConversationRecord(
     readonly sourceFormat: string;
     readonly producerType: string;
     readonly producerId: string;
+    readonly unresolvedAssetSource?:
+      "leave-null" | "provider-id";
   },
 ): CanonicalIngestionCandidate {
   const diagnostics: CanonicalIngestionDiagnostic[] = [];
@@ -1464,6 +1466,21 @@ export function normalizeProviderConversationRecord(
       }),
     });
 
+  const resolvedAssetReferences =
+    input.unresolvedAssetSource ===
+    "provider-id"
+      ? assetReferences.map(
+          (reference) =>
+            Object.freeze({
+              ...reference,
+              sourceEntryPath:
+                reference
+                  .sourceEntryPath ??
+                reference.providerId,
+            }),
+        )
+      : assetReferences;
+
   return createCanonicalIngestionCandidate({
     conversationId,
     displayTitle,
@@ -1476,7 +1493,8 @@ export function normalizeProviderConversationRecord(
     observedAt:
       epochSecondsToIso(conversation.update_time) ??
       epochSecondsToIso(conversation.create_time),
-    assetReferences,
+    assetReferences:
+      resolvedAssetReferences,
     diagnostics,
   });
 }
