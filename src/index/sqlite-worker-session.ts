@@ -21,6 +21,7 @@ import {
 import {
   applyChangedProductionAcceptance,
   applyInitialProductionAcceptance,
+  bindProductionRunForensicArtifacts,
   applyRejectedProductionCandidate,
   applyUnchangedProductionCheck,
   finishProductionArchiveRun,
@@ -292,6 +293,17 @@ export function createArchiveIndexWorkerSession(
               finishProductionArchiveRun(
                 requireDatabase(),
                 request.input,
+              ),
+          });
+        case "production-bind-forensic-log":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              bindProductionRunForensicArtifacts(
+                requireDatabase(),
+                request.runId,
               ),
           });
         case "production-conversation-state":
