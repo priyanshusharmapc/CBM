@@ -63,6 +63,7 @@
     "src/archive/path-planner.ts",
     "src/archive/revision-retention.ts",
     "src/bootstrap/index.ts",
+    "src/bootstrap/production-entrypoint.ts",
     "src/compliance/index.ts",
     "src/compliance/live-acquisition.ts",
     "src/domain/archive-inventory.ts",
