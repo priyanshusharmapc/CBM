@@ -757,7 +757,7 @@ export function installProductionEntrypoint(
             conversationId === null
           ) {
             throw new Error(
-              "Current Thread requires a /c/<conversation-id> ChatGPT route and the same conversation in the prepared source.",
+              "Current Thread requires a /c/<conversation-id> ChatGPT route.",
             );
           }
           report =
