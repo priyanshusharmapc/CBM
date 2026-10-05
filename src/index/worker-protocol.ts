@@ -6,6 +6,9 @@ import type {
   CandidateDerivativeIndexBinding,
 } from "../application/downstream-regeneration.js";
 import type {
+  AcceptedAttachmentIndexBinding,
+} from "../archive/attachment-store.js";
+import type {
   RecordAcceptedRevisionLedgerInput,
   RecordInitialAcceptedRevisionInput,
   RecordRejectedCandidateInput,
@@ -14,6 +17,7 @@ import type {
 import type {
   ProductionArchiveRunFinish,
   ProductionArchiveRunStart,
+  ProductionAttachmentIndexState,
   ProductionConversationIndexState,
 } from "./production-operations.js";
 import type { ArchiveIndexProjectionBundle, ArchiveHierarchyRow } from "./projections.js";
@@ -70,15 +74,24 @@ export type ArchiveIndexWorkerRequest =
     }
   | {
       readonly id: string;
+      readonly type: "production-attachment-state";
+      readonly assetId: string;
+    }
+  | {
+      readonly id: string;
       readonly type: "production-initial-acceptance";
       readonly input: RecordInitialAcceptedRevisionInput;
       readonly derivatives: CandidateDerivativeIndexBinding;
+      readonly attachments:
+        readonly AcceptedAttachmentIndexBinding[];
     }
   | {
       readonly id: string;
       readonly type: "production-changed-acceptance";
       readonly input: RecordAcceptedRevisionLedgerInput;
       readonly derivatives: CandidateDerivativeIndexBinding;
+      readonly attachments:
+        readonly AcceptedAttachmentIndexBinding[];
     }
   | {
       readonly id: string;
@@ -167,6 +180,13 @@ export type ArchiveIndexWorkerSuccess =
       readonly type: "production-conversation-state";
       readonly result:
         ProductionConversationIndexState | null;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-attachment-state";
+      readonly result:
+        ProductionAttachmentIndexState | null;
     }
   | {
       readonly id: string;
