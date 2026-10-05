@@ -639,10 +639,10 @@ export interface ArchiveContractMachineView {
   };
   readonly liveAcquisition: {
     readonly implementationTask: "T026";
-    readonly enabled: false;
+    readonly enabled: true;
     readonly releaseStatus: "LIVE_BACKUP_RESTORATION_IN_PROGRESS";
     readonly complianceGated: true;
-    readonly permissionMintingAvailable: false;
+    readonly permissionMintingAvailable: true;
     readonly currentReleaseBasisPresent: false;
     readonly ownerDirectiveReference: string;
     readonly userRunRequired: true;
