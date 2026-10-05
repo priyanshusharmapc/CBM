@@ -151,7 +151,7 @@ describe("T049 release evidence verification", () => {
       productionComposition:
         "production-entrypoint-1",
       liveAcquisitionStatus:
-        "IMPLEMENTATION_BLOCKED",
+        "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
       runtimeInitialState:
         "no-active-run",
       archiveInitialState:
