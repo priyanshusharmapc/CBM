@@ -581,15 +581,6 @@ export function installProductionEntrypoint(
       string | null = null;
 
     try {
-      if (
-        mode !== "recovery" &&
-        preparedSource === null
-      ) {
-        throw new Error(
-          "Prepare an official-export ZIP/JSON or pasted conversations JSON before running this workflow. Live client restoration is in progress; prepared import remains the temporary fallback.",
-        );
-      }
-
       activeRuntime =
         await ensureRuntime();
       runStartedAt = now();
@@ -615,18 +606,53 @@ export function installProductionEntrypoint(
           runStartedAt,
         severity: "info",
         message:
-          "Production local/manual workflow started.",
+          "Production live-first workflow started.",
         data: Object.freeze({
           mode,
           liveAcquisition:
             LIVE_ACQUISITION_RELEASE_STATUS,
         }),
       });
+
+      const resolvedSource =
+        await resolveLiveFirstSource(
+          mode,
+          id,
+        );
+      inventory =
+        resolvedSource.inventory;
+      const source =
+        resolvedSource.source;
       const selected =
         selection.getProjection()
           .selectedConversationIds;
-      const source =
-        preparedSource;
+      manager.host.dataset
+        .cbmRunSource =
+        resolvedSource.sourceMode;
+      await forensicLogger.record({
+        category: "source",
+        eventType:
+          "source.production-resolved",
+        occurredAt: now(),
+        severity: "info",
+        message:
+          resolvedSource.sourceMode ===
+          "live"
+            ? "Signed-in ChatGPT source resolved."
+            : resolvedSource.sourceMode ===
+                "prepared-fallback"
+              ? "Prepared import fallback resolved after live acquisition was unavailable."
+              : "Recovery is operating on local archive state.",
+        data: Object.freeze({
+          mode,
+          sourceMode:
+            resolvedSource.sourceMode,
+          sourceRef:
+            source?.result.sourceRef ??
+            null,
+        }),
+      });
+
       const engine =
         createProductionCanonicalEngine({
           runtime: activeRuntime,
@@ -665,6 +691,8 @@ export function installProductionEntrypoint(
                     null,
                   liveAcquisition:
                     LIVE_ACQUISITION_RELEASE_STATUS,
+                  sourceMode:
+                    resolvedSource.sourceMode,
                 }),
               settingsFingerprint:
                 sha256Text(
@@ -1079,6 +1107,7 @@ export function installProductionEntrypoint(
         collisionDecision.destroy();
         runtime?.close();
         runtime = null;
+        requestScheduler.dispose();
         preparedSource = null;
         CONTROLLERS.delete(
           manager.host,
