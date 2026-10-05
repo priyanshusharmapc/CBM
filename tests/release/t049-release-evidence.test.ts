@@ -69,6 +69,7 @@ describe("T049 release evidence verification", () => {
             index: string;
             raw: string;
             verification: string;
+            attachment: string;
           };
           unexpectedNetworkRequestCount: number;
         };
@@ -138,6 +139,8 @@ describe("T049 release evidence verification", () => {
           "General/Production entrypoint import/Raw Conversation.json",
         verification:
           "General/Production entrypoint import/_verification.json",
+        attachment:
+          "General/Production entrypoint import/Attachments/attachment_note.txt",
       },
       unexpectedNetworkRequestCount: 0,
     });
