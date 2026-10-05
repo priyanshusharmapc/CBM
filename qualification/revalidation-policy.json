@@ -138,6 +138,7 @@
     "src/ui/archive-visibility.ts",
     "src/ui/operational-manager.ts",
     "src/ui/operational-state.ts",
+    "src/ui/production-collision-decision.ts",
     "src/ui/selection-import.ts",
     "src/verify/core-source-output-verifier.ts",
     "src/verify/docx-package-verifier.ts",
