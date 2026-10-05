@@ -1,7 +1,11 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+} from "@playwright/test";
 
 function hostHtml(): string {
   return `<!doctype html>
@@ -99,9 +103,7 @@ function officialExportFixture(): string {
 }
 
 async function installMockArchiveFileSystem(
-  page: Parameters<typeof test>[0] extends never
-    ? never
-    : any,
+  page: Page,
 ): Promise<void> {
   await page.evaluate(() => {
     const files =
