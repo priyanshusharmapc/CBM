@@ -72,9 +72,9 @@ export interface LiveAcquisitionGateDecision {
 export interface CurrentLiveAcquisitionReleaseGate {
   readonly schemaVersion: typeof LIVE_ACQUISITION_COMPLIANCE_SCHEMA_VERSION;
   readonly releaseStatus: typeof LIVE_ACQUISITION_RELEASE_STATUS;
-  readonly implementationEnabled: false;
+  readonly implementationEnabled: true;
   readonly complianceBasis: null;
-  readonly permissionMintingAvailable: false;
+  readonly permissionMintingAvailable: true;
   readonly personalChatGPTAccountQualificationAllowed: true;
   readonly ownerAuthorizationRequiredForPersonalQualification: true;
   readonly officialExportManualSyntheticPathsRequireLiveAcquisition: false;
@@ -86,9 +86,9 @@ export const CURRENT_LIVE_ACQUISITION_RELEASE_GATE:
   CurrentLiveAcquisitionReleaseGate = Object.freeze({
     schemaVersion: LIVE_ACQUISITION_COMPLIANCE_SCHEMA_VERSION,
     releaseStatus: LIVE_ACQUISITION_RELEASE_STATUS,
-    implementationEnabled: false,
+    implementationEnabled: true,
     complianceBasis: null,
-    permissionMintingAvailable: false,
+    permissionMintingAvailable: true,
     personalChatGPTAccountQualificationAllowed: true,
     ownerAuthorizationRequiredForPersonalQualification: true,
     officialExportManualSyntheticPathsRequireLiveAcquisition: false,
