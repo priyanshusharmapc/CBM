@@ -115,7 +115,7 @@ describe("T002 self-describing Archive System", () => {
       "FAILED",
       "BLOCKED",
     ]);
-    expect(harness.liveAcquisitionEnabled).toBe(false);
+    expect(harness.liveAcquisitionEnabled).toBe(true);
     expect(harness.requiredArchiveSystemPaths).toHaveLength(REQUIRED_ARCHIVE_SYSTEM_PATHS.length);
   });
 
