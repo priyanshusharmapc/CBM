@@ -330,6 +330,25 @@ if (
         "incremental-sync",
         "recovery",
       ]) ||
+  !Number.isSafeInteger(
+    productionEntrypoint
+      .expectedLiveNetworkRequestCount,
+  ) ||
+  productionEntrypoint
+      .expectedLiveNetworkRequestCount <= 0 ||
+  !Array.isArray(
+    productionEntrypoint
+      .expectedLiveNetworkRequestClasses,
+  ) ||
+  !productionEntrypoint
+      .expectedLiveNetworkRequestClasses
+      .includes("session") ||
+  !productionEntrypoint
+      .expectedLiveNetworkRequestClasses
+      .includes("inventory") ||
+  !productionEntrypoint
+      .expectedLiveNetworkRequestClasses
+      .includes("conversation-or-project") ||
   productionEntrypoint
       .unexpectedNetworkRequestCount !== 0
 ) {
@@ -339,7 +358,7 @@ if (
 }
 
 const limitations = [
-  "Live automated/programmatic ChatGPT acquisition remains LIVE_BACKUP_RESTORATION_IN_PROGRESS; release readiness is withheld until signed-in live backup is proven. Official export/manual/recovery remains a fallback.",
+  "Signed-in ChatGPT acquisition is implemented and exercised with mocked provider traffic, but release readiness remains withheld until the owner-authorized exact-build live qualification passes. Official export/manual input remains fallback and Recovery remains local-first.",
   "Browser/userscript-manager support is claimed only for Chromium + Violentmonkey 2.49.0 in this release evidence.",
   "Chromium + Tampermonkey, Edge + Violentmonkey, Edge + Tampermonkey, Firefox + Violentmonkey, and Firefox + Tampermonkey are NOT SUPPORTED for this release.",
   "Google Docs cross-reader compatibility was not executed and is not claimed.",
@@ -451,6 +470,12 @@ const releaseEvidence = {
         productionEntrypoint.finalAuthorityEvidence,
       collisionQualification:
         productionEntrypoint.collisionQualification,
+      expectedLiveNetworkRequestCount:
+        productionEntrypoint
+          .expectedLiveNetworkRequestCount,
+      expectedLiveNetworkRequestClasses:
+        productionEntrypoint
+          .expectedLiveNetworkRequestClasses,
       unexpectedNetworkRequestCount:
         productionEntrypoint
           .unexpectedNetworkRequestCount,
