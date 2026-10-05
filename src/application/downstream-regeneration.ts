@@ -284,6 +284,105 @@ export function buildDownstreamVerificationArtifact(input: {
   });
 }
 
+export interface CandidateDerivativeIndexOutputBinding {
+  readonly outputKind:
+    | "normalized"
+    | "standard-markdown"
+    | "standard-docx"
+    | "full-fidelity-markdown"
+    | "full-fidelity-docx";
+  readonly relativePath: string;
+  readonly sha256: string;
+  readonly byteLength: number;
+}
+
+export interface CandidateDerivativeIndexVerificationBinding {
+  readonly verifier: "T038" | "T039" | "T040";
+  readonly scope:
+    | "core-source-output"
+    | "markdown-fidelity"
+    | "docx-package-fidelity";
+  readonly checks: readonly unknown[];
+}
+
+export interface CandidateDerivativeIndexBinding {
+  readonly conversationId: string;
+  readonly candidateRevision: number;
+  readonly runId: string;
+  readonly verifiedAt: string;
+  readonly verificationArtifactPath: string;
+  readonly candidateRawSha256: string;
+  readonly normalizedSha256: string;
+  readonly outputs:
+    readonly CandidateDerivativeIndexOutputBinding[];
+  readonly verifications:
+    readonly CandidateDerivativeIndexVerificationBinding[];
+}
+
+export function createCandidateDerivativeIndexBinding(input: {
+  readonly baseline: RawNormalizedBaseline;
+  readonly candidateRevision: number;
+  readonly runId: string;
+  readonly verifiedAt: string;
+  readonly conversationRoot: string;
+  readonly bundle: CandidateVerificationBundle;
+}): CandidateDerivativeIndexBinding {
+  const raw = artifactByRole(input.baseline, "raw");
+  const normalized =
+    artifactByRole(input.baseline, "normalized");
+  const outputKinds = [
+    ["normalized", "normalized"],
+    ["standard-markdown", "standard-markdown"],
+    ["standard-docx", "standard-docx"],
+    ["full-fidelity-markdown", "full-fidelity-markdown"],
+    ["full-fidelity-docx", "full-fidelity-docx"],
+  ] as const;
+  const outputs = outputKinds.map(
+    ([outputKind, role]) => {
+      const artifact = artifactByRole(
+        input.baseline,
+        role,
+      );
+      return Object.freeze({
+        outputKind,
+        relativePath: artifact.relativePath,
+        sha256: artifact.sha256,
+        byteLength: artifact.bytes.byteLength,
+      });
+    },
+  );
+  return Object.freeze({
+    conversationId: input.baseline.conversationId,
+    candidateRevision: input.candidateRevision,
+    runId: input.runId,
+    verifiedAt: input.verifiedAt,
+    verificationArtifactPath: joinConversationPath(
+      input.conversationRoot,
+      DOWNSTREAM_VERIFICATION_FILENAME,
+    ),
+    candidateRawSha256: raw.sha256,
+    normalizedSha256: normalized.sha256,
+    outputs: Object.freeze(outputs),
+    verifications: Object.freeze([
+      Object.freeze({
+        verifier: "T038" as const,
+        scope: "core-source-output" as const,
+        checks: input.bundle.core.checks,
+      }),
+      Object.freeze({
+        verifier: "T039" as const,
+        scope: "markdown-fidelity" as const,
+        checks: input.bundle.markdown.checks,
+      }),
+      Object.freeze({
+        verifier: "T040" as const,
+        scope: "docx-package-fidelity" as const,
+        checks: input.bundle.docx.checks,
+      }),
+    ]),
+  });
+}
+
 function withImmediateTransaction<T>(
   database: SqliteDatabasePort,
   operation: () => T,
@@ -579,6 +678,204 @@ function validateCandidateDerivativeBindings(
   }
 }
 
+export function applyCandidateDerivativeIndexBinding(
+  database: SqliteDatabasePort,
+  binding: CandidateDerivativeIndexBinding,
+): void {
+  assertCandidateAcceptedRawBinding(
+    database,
+    binding.conversationId,
+    binding.candidateRevision,
+    binding.candidateRawSha256,
+  );
+
+  withImmediateTransaction(database, () => {
+    execute(
+      database,
+      `UPDATE conversations
+       SET current_normalized_sha256 = ?1
+       WHERE conversation_id = ?2
+         AND current_revision = ?3`,
+      [
+        binding.normalizedSha256,
+        binding.conversationId,
+        binding.candidateRevision,
+      ],
+    );
+
+    execute(
+      database,
+      `DELETE FROM conversation_outputs
+       WHERE conversation_id = ?1
+         AND revision_no = ?2`,
+      [
+        binding.conversationId,
+        binding.candidateRevision,
+      ],
+    );
+    for (const output of binding.outputs) {
+      execute(
+        database,
+        `INSERT INTO conversation_outputs(
+           conversation_id, revision_no, output_kind,
+           relpath, sha256, byte_size,
+           verifier_state, verified_at
+         ) VALUES(
+           ?1, ?2, ?3, ?4, ?5, ?6, 'PASS', ?7
+         )`,
+        [
+          binding.conversationId,
+          binding.candidateRevision,
+          output.outputKind,
+          output.relativePath,
+          output.sha256,
+          output.byteLength,
+          binding.verifiedAt,
+        ],
+      );
+    }
+
+    execute(
+      database,
+      `DELETE FROM verification_results
+       WHERE conversation_id = ?1
+         AND revision_no = ?2
+         AND verifier IN ('T038', 'T039', 'T040')`,
+      [
+        binding.conversationId,
+        binding.candidateRevision,
+      ],
+    );
+    for (const verification of binding.verifications) {
+      execute(
+        database,
+        `INSERT INTO verification_results(
+           verification_id, run_id, conversation_id,
+           revision_no, verifier, scope, state,
+           checks_json, evidence_relpath, created_at
+         ) VALUES(
+           ?1, ?2, ?3, ?4, ?5, ?6, 'PASS',
+           ?7, ?8, ?9
+         )`,
+        [
+          verificationId(
+            binding.conversationId,
+            binding.candidateRevision,
+            verification.verifier,
+          ),
+          binding.runId,
+          binding.conversationId,
+          binding.candidateRevision,
+          verification.verifier,
+          verification.scope,
+          JSON.stringify(verification.checks),
+          binding.verificationArtifactPath,
+          binding.verifiedAt,
+        ],
+      );
+    }
+  });
+
+  const current = queryRows<CurrentConversationBindingRow>(
+    database,
+    `SELECT
+       c.current_revision,
+       c.current_raw_sha256,
+       c.current_normalized_sha256,
+       r.raw_sha256 AS revision_raw_sha256
+     FROM conversations AS c
+     JOIN conversation_revisions AS r
+       ON r.conversation_id = c.conversation_id
+      AND r.revision_no = c.current_revision
+     WHERE c.conversation_id = ?1`,
+    [binding.conversationId],
+  )[0];
+  if (
+    current === undefined ||
+    numberValue(current.current_revision) !==
+      binding.candidateRevision ||
+    current.current_raw_sha256 !==
+      binding.candidateRawSha256 ||
+    current.revision_raw_sha256 !==
+      binding.candidateRawSha256 ||
+    current.current_normalized_sha256 !==
+      binding.normalizedSha256
+  ) {
+    throw new DownstreamRegenerationError(
+      "CANDIDATE_INDEX_BINDING_MISMATCH",
+      "candidate Archive Index current Raw/Normalized binding is stale",
+    );
+  }
+
+  const outputs = queryRows<OutputBindingRow>(
+    database,
+    `SELECT output_kind, sha256, verifier_state, revision_no
+     FROM conversation_outputs
+     WHERE conversation_id = ?1
+       AND revision_no = ?2
+     ORDER BY output_kind`,
+    [
+      binding.conversationId,
+      binding.candidateRevision,
+    ],
+  );
+  const byKind = new Map(
+    outputs.map((row) => [row.output_kind, row]),
+  );
+  for (const expected of binding.outputs) {
+    const actual = byKind.get(expected.outputKind);
+    if (
+      actual === undefined ||
+      numberValue(actual.revision_no) !==
+        binding.candidateRevision ||
+      actual.sha256 !== expected.sha256 ||
+      actual.verifier_state !== "PASS"
+    ) {
+      throw new DownstreamRegenerationError(
+        "CANDIDATE_INDEX_OUTPUT_MISMATCH",
+        `candidate Archive Index output binding is stale: ${expected.outputKind}`,
+      );
+    }
+  }
+  if (outputs.length !== binding.outputs.length) {
+    throw new DownstreamRegenerationError(
+      "CANDIDATE_INDEX_OUTPUT_MISMATCH",
+      "candidate Archive Index contains an unexpected current output binding set",
+    );
+  }
+
+  const verification = queryRows<VerificationBindingRow>(
+    database,
+    `SELECT verifier, state, revision_no, evidence_relpath
+     FROM verification_results
+     WHERE conversation_id = ?1
+       AND revision_no = ?2
+       AND verifier IN ('T038', 'T039', 'T040')
+     ORDER BY verifier`,
+    [
+      binding.conversationId,
+      binding.candidateRevision,
+    ],
+  );
+  if (
+    verification.length !== binding.verifications.length ||
+    verification.some(
+      (row) =>
+        row.state !== "PASS" ||
+        row.revision_no === null ||
+        numberValue(row.revision_no) !==
+          binding.candidateRevision ||
+        row.evidence_relpath !==
+          binding.verificationArtifactPath,
+    )
+  ) {
+    throw new DownstreamRegenerationError(
+      "CANDIDATE_INDEX_OUTPUT_MISMATCH",
+      "candidate Archive Index verification evidence is incomplete or stale",
+    );
+  }
+}
+
 export function regenerateCandidateIndexBindings(input: {
   readonly sqlite: SqliteRuntimePort;
   readonly candidateIndexBytesBeforeDerivatives: Uint8Array;
@@ -589,37 +886,22 @@ export function regenerateCandidateIndexBindings(input: {
   readonly conversationRoot: string;
   readonly bundle: CandidateVerificationBundle;
 }): Uint8Array {
-  const raw = artifactByRole(input.baseline, "raw");
   const database = openTransientSqliteDatabase(
     input.sqlite,
     input.candidateIndexBytesBeforeDerivatives,
   );
   try {
-    assertCandidateAcceptedRawBinding(
+    applyCandidateDerivativeIndexBinding(
       database,
-      input.baseline.conversationId,
-      input.candidateRevision,
-      raw.sha256,
-    );
-    const verificationArtifactPath = joinConversationPath(
-      input.conversationRoot,
-      DOWNSTREAM_VERIFICATION_FILENAME,
-    );
-    withImmediateTransaction(database, () => {
-      writeCandidateDerivativeBindings(database, {
+      createCandidateDerivativeIndexBinding({
         baseline: input.baseline,
         candidateRevision: input.candidateRevision,
         runId: input.runId,
         verifiedAt: input.verifiedAt,
-        verificationArtifactPath,
+        conversationRoot: input.conversationRoot,
         bundle: input.bundle,
-      });
-    });
-    validateCandidateDerivativeBindings(database, {
-      baseline: input.baseline,
-      candidateRevision: input.candidateRevision,
-      verificationArtifactPath,
-    });
+      }),
+    );
     return exportSqliteDatabase(input.sqlite, database);
   } finally {
     database.close();
