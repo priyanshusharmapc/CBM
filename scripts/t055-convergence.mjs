@@ -55,6 +55,7 @@ function check(id, condition, detail) {
 
 const [
   closure,
+  taskAcceptance,
   blockers,
   releaseEvidence,
   releaseFreshness,
@@ -62,6 +63,9 @@ const [
 ] = await Promise.all([
   readJson(
     "qualification/t055-requirement-closure-snapshot.json",
+  ),
+  readJson(
+    "qualification/t055-task-acceptance-snapshot.json",
   ),
   readJson(
     "qualification/t055-release-blockers.json",
@@ -185,6 +189,97 @@ check(
   `finalTask=${String(finalTask)} prerequisiteTasks=${String(prerequisiteTaskIds.length)} expectedBeforeT055=${String(closure.expectedAcceptedBeforeT055)}`,
 );
 
+const historicalAccepted =
+  Array.isArray(
+    taskAcceptance
+      .historicallyAcceptedPrerequisiteTaskIds,
+  )
+    ? taskAcceptance
+        .historicallyAcceptedPrerequisiteTaskIds
+    : [];
+const historicalAcceptedSet =
+  new Set(historicalAccepted);
+const reopenedTasks =
+  Array.isArray(
+    taskAcceptance
+      .reopenedByProductionEntrypointAudit,
+  )
+    ? taskAcceptance
+        .reopenedByProductionEntrypointAudit
+    : [];
+const reopenedSet =
+  new Set(reopenedTasks);
+const prerequisiteSet =
+  new Set(prerequisiteTaskIds);
+const historicalMismatch =
+  prerequisiteTaskIds.filter(
+    (id) =>
+      !historicalAcceptedSet.has(id),
+  );
+const extraHistorical =
+  historicalAccepted.filter(
+    (id) => !prerequisiteSet.has(id),
+  );
+
+check(
+  "structured-historical-task-acceptance",
+  taskAcceptance.schemaVersion === 1 &&
+    taskAcceptance.task === "T055" &&
+    taskAcceptance.canonicalTaskGraph
+      ?.documentId ===
+      closure.canonicalSources.taskGraph
+        .documentId &&
+    taskAcceptance.canonicalTaskGraph
+      ?.revisionId ===
+      closure.canonicalSources.taskGraph
+        .revisionId &&
+    historicalAccepted.length === 56 &&
+    historicalAcceptedSet.size === 56 &&
+    historicalMismatch.length === 0 &&
+    extraHistorical.length === 0 &&
+    taskAcceptance.historicalClosure
+      ?.pullRequest === 119 &&
+    taskAcceptance.historicalClosure
+      ?.correctedHeadSha ===
+      "093f7cc85f26a58cff0d1d7ff12ea17113c90277" &&
+    taskAcceptance.historicalClosure
+      ?.mergeCommitSha ===
+      "a035a9c3a448e22337e80742e6cdb877576f5b77" &&
+    taskAcceptance.historicalClosure
+      ?.correctedCiRunId ===
+      37238072360 &&
+    taskAcceptance.historicalClosure
+      ?.correctedCiVerifyJobId ===
+      111541082610 &&
+    taskAcceptance.historicalClosure
+      ?.conclusion === "success" &&
+    taskAcceptance.finalHistoricalHardening
+      ?.exactMainCommitSha ===
+      "f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74" &&
+    taskAcceptance.finalHistoricalHardening
+      ?.exactMainCiRunId ===
+      37252169155 &&
+    taskAcceptance.finalHistoricalHardening
+      ?.exactMainVerifyJobId ===
+      111581866693 &&
+    taskAcceptance.finalHistoricalHardening
+      ?.conclusion === "success",
+  `historicallyAccepted=${String(historicalAccepted.length)} missing=${historicalMismatch.join(",") || "none"} extra=${extraHistorical.join(",") || "none"}`,
+);
+
+check(
+  "production-audit-reopened-task-set",
+  reopenedTasks.length === 3 &&
+    reopenedSet.size === 3 &&
+    reopenedSet.has("T043") &&
+    reopenedSet.has("T044") &&
+    reopenedSet.has("T045") &&
+    [...reopenedSet].every(
+      (id) => prerequisiteSet.has(id),
+    ),
+  `reopened=${reopenedTasks.join(",") || "none"}`,
+);
+
 const missingMandatory =
   closure.mandatoryConvergencePrerequisites.filter(
     (task) => !taskSet.has(task),
@@ -255,6 +350,30 @@ check(
       releaseFreshness
         .currentFingerprintDigest,
   `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)} productionEntrypointFresh=${String(releaseFreshness.freshPassedGates?.includes?.("PRODUCTION_ENTRYPOINT") ?? false)}`,
+);
+
+const productionEntrypointAccepted =
+  releaseEvidence.qualification
+    ?.productionEntrypoint
+    ?.gate ===
+    "PRODUCTION_ENTRYPOINT" &&
+  releaseEvidence.qualification
+    .productionEntrypoint
+    .status === "pass" &&
+  releaseEvidence.qualification
+    .productionEntrypoint
+    .workflowModesActionable === true;
+
+check(
+  "current-prerequisite-task-acceptance",
+  historicalAcceptedSet.size === 56 &&
+    reopenedSet.size === 3 &&
+    releaseFreshness.state === "FRESH" &&
+    releaseFreshness
+      .releaseOrSupportClaimAllowed ===
+      true &&
+    productionEntrypointAccepted,
+  `historical=56/56 unaffectedRevalidatedBy=T054 reopened=T043,T044,T045 productionEntrypoint=${String(productionEntrypointAccepted)}`,
 );
 
 check(
@@ -520,7 +639,7 @@ const report = {
   prerequisiteTaskCount:
     prerequisiteTaskIds.length,
   prerequisiteClosureBasis:
-    "canonical structured task graph + exact-source release evidence; STATUS prose is not convergence evidence",
+    "canonical task graph + structured historical acceptance snapshot + exact-source T054 freshness + hash-bound production-entrypoint revalidation; STATUS prose is not convergence evidence",
   stableRequirementChanges: 0,
   checks,
   failedCheckIds:
