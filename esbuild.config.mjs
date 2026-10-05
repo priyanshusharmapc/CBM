@@ -1,10 +1,63 @@
-import { copyFile, readFile } from "node:fs/promises";
+import {
+  copyFile,
+  readFile,
+} from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const packageJson = JSON.parse(
-  await readFile(new URL("./package.json", import.meta.url), "utf8"),
+  await readFile(
+    new URL("./package.json", import.meta.url),
+    "utf8",
+  ),
 );
+
+const sqliteWasmUrl = import.meta.resolve(
+  "@sqlite.org/sqlite-wasm/sqlite3.wasm",
+);
+const sqliteWasmPath =
+  fileURLToPath(sqliteWasmUrl);
+const sqliteWasmBytes =
+  await readFile(sqliteWasmPath);
+const sqliteWasmBase64 =
+  Buffer.from(sqliteWasmBytes).toString(
+    "base64",
+  );
+
+await build({
+  entryPoints: [
+    "src/index/sqlite-worker-entry.ts",
+  ],
+  outfile: "dist/sqlite-index-worker.js",
+  bundle: true,
+  platform: "browser",
+  format: "esm",
+  target: ["es2022"],
+  charset: "utf8",
+  legalComments: "none",
+  sourcemap: false,
+  minify: false,
+  treeShaking: true,
+  define: {
+    __CBM_SQLITE_WASM_BASE64__:
+      JSON.stringify(sqliteWasmBase64),
+  },
+  logLevel: "info",
+});
+
+const sqliteWorkerSource =
+  await readFile(
+    new URL(
+      "./dist/sqlite-index-worker.js",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+const sqliteWorkerBase64 =
+  Buffer.from(
+    sqliteWorkerSource,
+    "utf8",
+  ).toString("base64");
 
 const userscriptBanner = `// ==UserScript==
 // @name         ChatGPT Backup Manager
@@ -17,7 +70,8 @@ const userscriptBanner = `// ==UserScript==
 
 await build({
   entryPoints: ["src/bootstrap/index.ts"],
-  outfile: "dist/chatgpt-backup-manager.user.js",
+  outfile:
+    "dist/chatgpt-backup-manager.user.js",
   bundle: true,
   platform: "browser",
   format: "iife",
@@ -29,14 +83,20 @@ await build({
   treeShaking: true,
   banner: { js: userscriptBanner },
   define: {
-    __CHATGPT_BACKUP_MANAGER_VERSION__: JSON.stringify(packageJson.version),
+    __CHATGPT_BACKUP_MANAGER_VERSION__:
+      JSON.stringify(packageJson.version),
+    __CBM_SQLITE_INDEX_WORKER_BASE64__:
+      JSON.stringify(sqliteWorkerBase64),
   },
   logLevel: "info",
 });
 
 await build({
-  entryPoints: ["src/index/sqlite-worker-entry.ts"],
-  outfile: "dist/sqlite-index-worker.js",
+  entryPoints: [
+    "src/workers/local-processing-worker-entry.ts",
+  ],
+  outfile:
+    "dist/local-processing-worker.js",
   bundle: true,
   platform: "browser",
   format: "esm",
@@ -49,25 +109,10 @@ await build({
   logLevel: "info",
 });
 
-await build({
-  entryPoints: ["src/workers/local-processing-worker-entry.ts"],
-  outfile: "dist/local-processing-worker.js",
-  bundle: true,
-  platform: "browser",
-  format: "esm",
-  target: ["es2022"],
-  charset: "utf8",
-  legalComments: "none",
-  sourcemap: false,
-  minify: false,
-  treeShaking: true,
-  logLevel: "info",
-});
-
-const sqliteWasmUrl = import.meta.resolve(
-  "@sqlite.org/sqlite-wasm/sqlite3.wasm",
-);
 await copyFile(
-  fileURLToPath(sqliteWasmUrl),
-  new URL("./dist/sqlite3.wasm", import.meta.url),
+  sqliteWasmPath,
+  new URL(
+    "./dist/sqlite3.wasm",
+    import.meta.url,
+  ),
 );
