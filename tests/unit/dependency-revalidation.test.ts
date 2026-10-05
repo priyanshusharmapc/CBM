@@ -333,6 +333,16 @@ describe("T054 dependency-change revalidation gate", () => {
         "src/logging/forensic-logger.ts",
         "src/security/privacy-redaction.ts",
         "src/ui/selection-import.ts",
+        "src/index/archive-index.ts",
+        "src/index/archive-index-file.ts",
+        "src/index/rebuild.ts",
+        "src/index/schema.ts",
+        "src/index/projections.ts",
+        "src/index/sqlite-runtime.ts",
+        "src/index/sqlite-worker-client.ts",
+        "src/index/sqlite-worker-session.ts",
+        "src/index/sqlite-worker-entry.ts",
+        "src/index/worker-protocol.ts",
       ]),
     );
   });

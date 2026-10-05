@@ -97,8 +97,17 @@ export function createArchiveIndexWorkerSession(
   let database: SqliteDatabasePort | undefined;
 
   async function runtime(): Promise<SqliteRuntimePort> {
-    runtimePromise ??= initializeRuntime();
-    return runtimePromise;
+    if (runtimePromise === undefined) {
+      runtimePromise = initializeRuntime();
+    }
+    try {
+      return await runtimePromise;
+    } catch (error) {
+      // A transient WASM/runtime initialization failure must not poison
+      // the session forever. The next initialize/export attempt may retry.
+      runtimePromise = undefined;
+      throw error;
+    }
   }
 
   function requireDatabase(): SqliteDatabasePort {
@@ -116,24 +125,47 @@ export function createArchiveIndexWorkerSession(
     try {
       switch (request.type) {
         case "initialize": {
-          database?.close();
           const sqlite = await runtime();
-          database = openTransientSqliteDatabase(
-            sqlite,
-            request.databaseBytes === undefined
-              ? undefined
-              : new Uint8Array(request.databaseBytes),
-          );
-          initializeArchiveIndex(database, {
-            archiveUuid: request.archiveUuid,
-            now: request.now,
-          });
-          return success({
-            id: request.id,
-            ok: true,
-            type: request.type,
-            result: assertArchiveIndexValid(database),
-          });
+          let replacement:
+            SqliteDatabasePort | undefined;
+
+          try {
+            replacement = openTransientSqliteDatabase(
+              sqlite,
+              request.databaseBytes === undefined
+                ? undefined
+                : new Uint8Array(request.databaseBytes),
+            );
+            initializeArchiveIndex(replacement, {
+              archiveUuid: request.archiveUuid,
+              now: request.now,
+            });
+            const validation =
+              assertArchiveIndexValid(replacement);
+
+            const previous = database;
+            if (previous !== undefined) {
+              try {
+                previous.close();
+              } catch (error) {
+                replacement.close();
+                throw error;
+              }
+            }
+
+            database = replacement;
+            replacement = undefined;
+
+            return success({
+              id: request.id,
+              ok: true,
+              type: request.type,
+              result: validation,
+            });
+          } catch (error) {
+            replacement?.close();
+            throw error;
+          }
         }
         case "validate":
           return success({

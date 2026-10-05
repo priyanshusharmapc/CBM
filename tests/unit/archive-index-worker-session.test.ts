@@ -68,4 +68,114 @@ describe("T011 SQLite dedicated-worker session protocol", () => {
 
     session.close();
   });
+
+  it("preserves the last healthy database when replacement initialization fails", async () => {
+    const session = createArchiveIndexWorkerSession(runtime);
+
+    const initialized = await session.handle({
+      id: "init-stable",
+      type: "initialize",
+      archiveUuid: "archive-stable",
+      now: "2026-10-05T00:00:00.000Z",
+    });
+    expect(initialized.response).toMatchObject({
+      ok: true,
+      type: "initialize",
+      result: { valid: true },
+    });
+
+    const before = await session.handle({
+      id: "export-before-failed-reinit",
+      type: "export",
+    });
+    if (
+      !before.response.ok ||
+      before.response.type !== "export"
+    ) {
+      throw new Error("expected healthy export before failed reinitialize");
+    }
+    const beforeBytes = new Uint8Array(
+      before.response.result.databaseBytes,
+    );
+
+    const failed = await session.handle({
+      id: "init-invalid",
+      type: "initialize",
+      archiveUuid: "archive-invalid",
+      now: "2026-10-05T00:01:00.000Z",
+      databaseBytes: new Uint8Array([
+        1, 2, 3, 4, 5, 6, 7, 8,
+      ]).buffer,
+    });
+    expect(failed.response.ok).toBe(false);
+
+    const validated = await session.handle({
+      id: "validate-after-failed-reinit",
+      type: "validate",
+    });
+    expect(validated.response).toMatchObject({
+      ok: true,
+      type: "validate",
+      result: { valid: true },
+    });
+
+    const after = await session.handle({
+      id: "export-after-failed-reinit",
+      type: "export",
+    });
+    if (
+      !after.response.ok ||
+      after.response.type !== "export"
+    ) {
+      throw new Error("expected healthy export after failed reinitialize");
+    }
+    expect(
+      new Uint8Array(after.response.result.databaseBytes),
+    ).toEqual(beforeBytes);
+
+    session.close();
+  });
+
+
+  it("retries a transient SQLite runtime initialization failure instead of caching the rejected promise", async () => {
+    let attempts = 0;
+    const session = createArchiveIndexWorkerSession(
+      async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error(
+            "synthetic transient SQLite runtime init failure",
+          );
+        }
+        return runtime();
+      },
+    );
+
+    const first = await session.handle({
+      id: "init-transient-failure",
+      type: "initialize",
+      archiveUuid: "archive-runtime-retry",
+      now: "2026-10-05T00:02:00.000Z",
+    });
+    expect(first.response).toMatchObject({
+      ok: false,
+      type: "initialize",
+    });
+
+    const second = await session.handle({
+      id: "init-transient-retry",
+      type: "initialize",
+      archiveUuid: "archive-runtime-retry",
+      now: "2026-10-05T00:03:00.000Z",
+    });
+    expect(second.response).toMatchObject({
+      ok: true,
+      type: "initialize",
+      result: { valid: true },
+    });
+    expect(attempts).toBe(2);
+
+    session.close();
+  });
+
 });
