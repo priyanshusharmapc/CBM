@@ -1,10 +1,10 @@
 # ChatGPT Backup Manager
 
-Private, local-first ChatGPT backup and archive manager designed around deterministic revision safety, verified human-readable exports, portable SQLite indexing, and human/AI maintainability.
+Private, live-first ChatGPT backup and archive manager with local canonical storage, deterministic revision safety, verified human-readable outputs, portable SQLite indexing, and human/AI maintainability.
 
 > **Lifecycle status:** `LIVE_BACKUP_RESTORATION_IN_PROGRESS` under owner directive `1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w`.
 >
-> Historical convergence and production-entrypoint evidence remain valid audit evidence, but they do not authorize a READY claim. Signed-in `chatgpt.com` Full Export, Incremental Sync, and Current Thread must work without a privacy-export ZIP before release readiness can be reconsidered. Export import remains a fallback.
+> Historical convergence and production-entrypoint evidence remain valid audit evidence, but they do not authorize a READY claim. The owner-directive stack implements signed-in `chatgpt.com` Full Export, Incremental Sync, and Current Thread with export import retained as fallback. Release readiness remains withheld until the owner-authorized exact-build signed-in qualification passes.
 
 ## What this project is
 
