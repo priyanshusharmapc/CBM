@@ -122,6 +122,12 @@ export interface ProductionCompletionResult {
         typeof persistExecutionReport
       >
     >;
+  readonly semanticStatuses:
+    Awaited<
+      ReturnType<
+        ProductionArchiveRuntime["worker"]["client"]["productionSemanticStatuses"]
+      >
+    >;
 }
 
 interface VerifiedConversation {
@@ -889,6 +895,32 @@ export async function finalizeProductionCompletion(
   filesystemIssueCount +=
     system.issueCount;
 
+  const scopedConversationIds =
+    Object.freeze(
+      Array.from(
+        new Set(
+          conversationIds,
+        ),
+      ).sort(
+        (left, right) =>
+          left.localeCompare(right),
+      ),
+    );
+  const [
+    problems,
+    semanticStatuses,
+  ] = await Promise.all([
+    input.runtime.worker.client
+      .productionProblems(
+        input.workflow.runId,
+        scopedConversationIds,
+      ),
+    input.runtime.worker.client
+      .productionSemanticStatuses(
+        scopedConversationIds,
+      ),
+  ]);
+
   const collisionFailure =
     input.workflow.objectExecutions
       .some(
@@ -955,8 +987,7 @@ export async function finalizeProductionCompletion(
             input.workflow.runId,
           ),
       },
-      problems:
-        Object.freeze([]),
+      problems,
       indexValidation,
       indexState:
         inspected.state,
@@ -1008,5 +1039,6 @@ export async function finalizeProductionCompletion(
     report:
       artifact.report,
     artifact,
+    semanticStatuses,
   });
 }
