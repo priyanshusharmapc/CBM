@@ -3,6 +3,19 @@ import type {
   ArchiveIndexWorkerResponse,
   ArchiveIndexWorkerSuccess,
 } from "./worker-protocol.js";
+import type {
+  CandidateDerivativeIndexBinding,
+} from "../application/downstream-regeneration.js";
+import type {
+  RecordAcceptedRevisionLedgerInput,
+  RecordInitialAcceptedRevisionInput,
+  RecordRejectedCandidateInput,
+  RecordUnchangedConversationCheckInput,
+} from "./revision-ledger.js";
+import type {
+  ProductionArchiveRunFinish,
+  ProductionArchiveRunStart,
+} from "./production-operations.js";
 import type { ArchiveIndexRebuildSnapshot } from "./rebuild.js";
 
 export interface ArchiveIndexWorkerTransport {
@@ -250,6 +263,130 @@ export class ArchiveIndexWorkerClient {
       })
     ).result;
     return new Uint8Array(result.databaseBytes);
+  }
+
+  async inspect(
+    databaseBytes: Uint8Array,
+  ): Promise<
+    SuccessOf<"inspect">["result"]
+  > {
+    const copy = databaseBytes.slice();
+    const buffer = copy.buffer.slice(
+      copy.byteOffset,
+      copy.byteOffset + copy.byteLength,
+    ) as ArrayBuffer;
+    return (
+      await this.#send(
+        {
+          id: this.#id(),
+          type: "inspect",
+          databaseBytes: buffer,
+        },
+        [buffer],
+      )
+    ).result;
+  }
+
+  async startProductionRun(
+    input: ProductionArchiveRunStart,
+  ): Promise<
+    SuccessOf<"production-start-run">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-start-run",
+        input,
+      })
+    ).result;
+  }
+
+  async finishProductionRun(
+    input: ProductionArchiveRunFinish,
+  ): Promise<
+    SuccessOf<"production-finish-run">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-finish-run",
+        input,
+      })
+    ).result;
+  }
+
+  async productionConversationState(
+    conversationId: string,
+  ): Promise<
+    SuccessOf<"production-conversation-state">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-conversation-state",
+        conversationId,
+      })
+    ).result;
+  }
+
+  async applyInitialProductionAcceptance(
+    input: RecordInitialAcceptedRevisionInput,
+    derivatives: CandidateDerivativeIndexBinding,
+  ): Promise<
+    SuccessOf<"production-initial-acceptance">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-initial-acceptance",
+        input,
+        derivatives,
+      })
+    ).result;
+  }
+
+  async applyChangedProductionAcceptance(
+    input: RecordAcceptedRevisionLedgerInput,
+    derivatives: CandidateDerivativeIndexBinding,
+  ): Promise<
+    SuccessOf<"production-changed-acceptance">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-changed-acceptance",
+        input,
+        derivatives,
+      })
+    ).result;
+  }
+
+  async applyUnchangedProductionCheck(
+    input: RecordUnchangedConversationCheckInput,
+  ): Promise<
+    SuccessOf<"production-unchanged">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-unchanged",
+        input,
+      })
+    ).result;
+  }
+
+  async applyRejectedProductionCandidate(
+    input: RecordRejectedCandidateInput,
+  ): Promise<
+    SuccessOf<"production-rejected">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-rejected",
+        input,
+      })
+    ).result;
   }
 
   async close(): Promise<void> {
