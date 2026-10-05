@@ -19,7 +19,7 @@ The product must restore user-initiated signed-in backup from `chatgpt.com`. Off
 
 ## Implementation state
 
-At this policy-correction checkpoint the live adapter is not yet present in the production composition, so `LIVE_ACQUISITION_ENABLED` remains false as a temporary implementation fact. It is not a permanent prohibition. The active lifecycle state is `LIVE_BACKUP_RESTORATION_IN_PROGRESS`.
+At the original policy-correction checkpoint the live adapter was not yet present. ADR-0037 now records the implemented scheduler-bound signed-in client and live-first production composition. `LIVE_ACQUISITION_ENABLED` is therefore true as an implementation-availability fact, while the active lifecycle remains `LIVE_BACKUP_RESTORATION_IN_PROGRESS` until owner exact-build signed-in qualification passes.
 
 The central request scheduler's concurrency, pacing, timeout, Retry-After, cancellation, and cooldown protections remain applicable to the live client. The local-processing Worker remains network-free.
 
