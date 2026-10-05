@@ -79,6 +79,11 @@ export type ArchiveIndexWorkerRequest =
     }
   | {
       readonly id: string;
+      readonly type: "production-conversation-attachments";
+      readonly conversationId: string;
+    }
+  | {
+      readonly id: string;
       readonly type: "production-initial-acceptance";
       readonly input: RecordInitialAcceptedRevisionInput;
       readonly derivatives: CandidateDerivativeIndexBinding;
@@ -187,6 +192,13 @@ export type ArchiveIndexWorkerSuccess =
       readonly type: "production-attachment-state";
       readonly result:
         ProductionAttachmentIndexState | null;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-conversation-attachments";
+      readonly result:
+        readonly ProductionAttachmentIndexState[];
     }
   | {
       readonly id: string;
