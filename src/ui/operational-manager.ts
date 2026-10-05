@@ -341,7 +341,7 @@ function managerMarkup(): string {
     '  .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }',
     '}',
     '@media (max-width: 520px) { .modes { grid-template-columns: 1fr; } .statusbar { align-items: stretch; } .status-pill { width: 100%; justify-content: space-between; } }',
-    '@media (prefers-reduced-motion: reduce) {
+    '@media (prefers-reduced-motion: reduce) {',
     '  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }',
     '}',
     '</style>',
