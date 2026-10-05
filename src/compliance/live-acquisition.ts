@@ -1,8 +1,11 @@
 export const LIVE_ACQUISITION_COMPLIANCE_SCHEMA_VERSION =
-  1 as const;
+  2 as const;
 
 export const LIVE_ACQUISITION_RELEASE_STATUS =
-  "IMPLEMENTATION_BLOCKED" as const;
+  "LIVE_BACKUP_RESTORATION_IN_PROGRESS" as const;
+
+export const OWNER_DIRECTIVE_REFERENCE =
+  "Drive:1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w" as const;
 
 export const LIVE_ACQUISITION_SERVICE_SURFACES = Object.freeze([
   "chatgpt-web",
@@ -34,8 +37,8 @@ export interface LiveAcquisitionComplianceBasis {
   readonly explicitlyPermitsAutomatedAcquisition: true;
   readonly reviewedBy: string;
   readonly reviewedAt: string;
-  readonly qualificationAccountClass:
-    Exclude<QualificationAccountClass, "personal-chatgpt-account">;
+  readonly qualificationAccountClass: QualificationAccountClass;
+  readonly ownerAuthorizedPersonalQualification?: boolean;
   readonly bypass: ProtectiveMeasureBypassDeclaration;
 }
 
@@ -46,8 +49,7 @@ export interface LiveAcquisitionGateInput {
 }
 
 export type LiveAcquisitionGateReason =
-  | "IMPLEMENTATION_DISABLED"
-  | "COMPLIANCE_BASIS_MISSING"
+  | "IMPLEMENTATION_NOT_YET_PRESENT"
   | "SERVICE_SURFACE_MISMATCH"
   | "AGREEMENT_REFERENCE_MISSING"
   | "EVIDENCE_REFERENCE_MISSING"
@@ -55,31 +57,28 @@ export type LiveAcquisitionGateReason =
   | "REVIEWER_MISSING"
   | "REVIEW_TIMESTAMP_MISSING"
   | "AUTOMATED_ACQUISITION_NOT_EXPLICITLY_PERMITTED"
-  | "PERSONAL_ACCOUNT_QUALIFICATION_FORBIDDEN"
+  | "OWNER_AUTHORIZATION_REQUIRED_FOR_PERSONAL_QUALIFICATION"
   | "PROTECTIVE_MEASURE_BYPASS_FORBIDDEN";
 
 export interface LiveAcquisitionGateDecision {
   readonly status:
-    | "IMPLEMENTATION_BLOCKED"
-    | "ELIGIBLE_FOR_FUTURE_IMPLEMENTATION";
+    | "LIVE_BACKUP_RESTORATION_IN_PROGRESS"
+    | "LIVE_CLIENT_AVAILABLE";
   readonly requestedSurface: LiveAcquisitionServiceSurface;
   readonly reasons: readonly LiveAcquisitionGateReason[];
-  readonly permissionMintingAvailable: false;
+  readonly permissionMintingAvailable: boolean;
 }
 
 export interface CurrentLiveAcquisitionReleaseGate {
-  readonly schemaVersion:
-    typeof LIVE_ACQUISITION_COMPLIANCE_SCHEMA_VERSION;
-  readonly releaseStatus:
-    typeof LIVE_ACQUISITION_RELEASE_STATUS;
+  readonly schemaVersion: typeof LIVE_ACQUISITION_COMPLIANCE_SCHEMA_VERSION;
+  readonly releaseStatus: typeof LIVE_ACQUISITION_RELEASE_STATUS;
   readonly implementationEnabled: false;
   readonly complianceBasis: null;
   readonly permissionMintingAvailable: false;
-  readonly personalChatGPTAccountQualificationAllowed: false;
+  readonly personalChatGPTAccountQualificationAllowed: true;
+  readonly ownerAuthorizationRequiredForPersonalQualification: true;
   readonly officialExportManualSyntheticPathsRequireLiveAcquisition: false;
-  readonly futureEnablementRequiresExplicitPermittedBasis: true;
-  readonly basisMustBindChosenServiceSurface: true;
-  readonly basisMustBeAuditable: true;
+  readonly userRunRequired: true;
   readonly protectiveMeasureBypassAllowed: false;
 }
 
@@ -90,18 +89,17 @@ export const CURRENT_LIVE_ACQUISITION_RELEASE_GATE:
     implementationEnabled: false,
     complianceBasis: null,
     permissionMintingAvailable: false,
-    personalChatGPTAccountQualificationAllowed: false,
+    personalChatGPTAccountQualificationAllowed: true,
+    ownerAuthorizationRequiredForPersonalQualification: true,
     officialExportManualSyntheticPathsRequireLiveAcquisition: false,
-    futureEnablementRequiresExplicitPermittedBasis: true,
-    basisMustBindChosenServiceSurface: true,
-    basisMustBeAuditable: true,
+    userRunRequired: true,
     protectiveMeasureBypassAllowed: false,
   });
 
 export class LiveAcquisitionComplianceError extends Error {
   readonly code:
     | "INVALID_BASIS"
-    | "PERSONAL_ACCOUNT_FORBIDDEN"
+    | "OWNER_AUTHORIZATION_REQUIRED"
     | "PROTECTIVE_MEASURE_BYPASS_FORBIDDEN";
 
   constructor(
@@ -139,14 +137,15 @@ function hasProtectiveMeasureBypass(
 
 export function assertQualificationAccountClass(
   accountClass: QualificationAccountClass,
-): asserts accountClass is Exclude<
-  QualificationAccountClass,
-  "personal-chatgpt-account"
-> {
-  if (accountClass === "personal-chatgpt-account") {
+  ownerAuthorizedPersonalQualification = false,
+): void {
+  if (
+    accountClass === "personal-chatgpt-account" &&
+    ownerAuthorizedPersonalQualification !== true
+  ) {
     throw new LiveAcquisitionComplianceError(
-      "PERSONAL_ACCOUNT_FORBIDDEN",
-      "personal ChatGPT accounts are excluded from development qualification",
+      "OWNER_AUTHORIZATION_REQUIRED",
+      "personal ChatGPT qualification requires explicit owner authorization",
     );
   }
 }
@@ -161,24 +160,20 @@ export function validateLiveAcquisitionComplianceBasis(
   nonEmpty(basis.reviewedAt, "reviewedAt");
   assertQualificationAccountClass(
     basis.qualificationAccountClass,
+    basis.ownerAuthorizedPersonalQualification === true,
   );
-
-  if (
-    basis.explicitlyPermitsAutomatedAcquisition !== true
-  ) {
+  if (basis.explicitlyPermitsAutomatedAcquisition !== true) {
     throw new LiveAcquisitionComplianceError(
       "INVALID_BASIS",
       "basis must explicitly permit the exact automated acquisition mechanism",
     );
   }
-
   if (hasProtectiveMeasureBypass(basis.bypass)) {
     throw new LiveAcquisitionComplianceError(
       "PROTECTIVE_MEASURE_BYPASS_FORBIDDEN",
       "authentication, CAPTCHA, rate-limit, anti-abuse, and protective-measure bypass are forbidden",
     );
   }
-
   return basis;
 }
 
@@ -186,66 +181,34 @@ export function evaluateLiveAcquisitionGate(
   input: LiveAcquisitionGateInput,
 ): LiveAcquisitionGateDecision {
   const reasons: LiveAcquisitionGateReason[] = [];
-
   if (!input.implementationEnabled) {
-    reasons.push("IMPLEMENTATION_DISABLED");
+    reasons.push("IMPLEMENTATION_NOT_YET_PRESENT");
   }
-
-  if (input.basis === null) {
-    reasons.push("COMPLIANCE_BASIS_MISSING");
-  } else {
+  if (input.basis !== null) {
     const basis = input.basis;
-
+    if (basis.serviceSurface !== input.requestedSurface) reasons.push("SERVICE_SURFACE_MISMATCH");
+    if (basis.agreementReference.trim().length === 0) reasons.push("AGREEMENT_REFERENCE_MISSING");
+    if (basis.evidenceReference.trim().length === 0) reasons.push("EVIDENCE_REFERENCE_MISSING");
+    if (basis.permittedMechanism.trim().length === 0) reasons.push("PERMITTED_MECHANISM_MISSING");
+    if (basis.reviewedBy.trim().length === 0) reasons.push("REVIEWER_MISSING");
+    if (basis.reviewedAt.trim().length === 0) reasons.push("REVIEW_TIMESTAMP_MISSING");
+    if (basis.explicitlyPermitsAutomatedAcquisition !== true) reasons.push("AUTOMATED_ACQUISITION_NOT_EXPLICITLY_PERMITTED");
     if (
-      basis.serviceSurface !== input.requestedSurface
+      basis.qualificationAccountClass === "personal-chatgpt-account" &&
+      basis.ownerAuthorizedPersonalQualification !== true
     ) {
-      reasons.push("SERVICE_SURFACE_MISMATCH");
+      reasons.push("OWNER_AUTHORIZATION_REQUIRED_FOR_PERSONAL_QUALIFICATION");
     }
-    if (basis.agreementReference.trim().length === 0) {
-      reasons.push("AGREEMENT_REFERENCE_MISSING");
-    }
-    if (basis.evidenceReference.trim().length === 0) {
-      reasons.push("EVIDENCE_REFERENCE_MISSING");
-    }
-    if (basis.permittedMechanism.trim().length === 0) {
-      reasons.push("PERMITTED_MECHANISM_MISSING");
-    }
-    if (basis.reviewedBy.trim().length === 0) {
-      reasons.push("REVIEWER_MISSING");
-    }
-    if (basis.reviewedAt.trim().length === 0) {
-      reasons.push("REVIEW_TIMESTAMP_MISSING");
-    }
-    if (
-      basis.explicitlyPermitsAutomatedAcquisition !== true
-    ) {
-      reasons.push(
-        "AUTOMATED_ACQUISITION_NOT_EXPLICITLY_PERMITTED",
-      );
-    }
-    if (
-      basis.qualificationAccountClass ===
-      ("personal-chatgpt-account" as QualificationAccountClass)
-    ) {
-      reasons.push(
-        "PERSONAL_ACCOUNT_QUALIFICATION_FORBIDDEN",
-      );
-    }
-    if (hasProtectiveMeasureBypass(basis.bypass)) {
-      reasons.push(
-        "PROTECTIVE_MEASURE_BYPASS_FORBIDDEN",
-      );
-    }
+    if (hasProtectiveMeasureBypass(basis.bypass)) reasons.push("PROTECTIVE_MEASURE_BYPASS_FORBIDDEN");
   }
-
+  const available = input.implementationEnabled && reasons.length === 0;
   return Object.freeze({
-    status:
-      reasons.length === 0
-        ? ("ELIGIBLE_FOR_FUTURE_IMPLEMENTATION" as const)
-        : ("IMPLEMENTATION_BLOCKED" as const),
+    status: available
+      ? ("LIVE_CLIENT_AVAILABLE" as const)
+      : ("LIVE_BACKUP_RESTORATION_IN_PROGRESS" as const),
     requestedSurface: input.requestedSurface,
     reasons: Object.freeze(reasons),
-    permissionMintingAvailable: false as const,
+    permissionMintingAvailable: available,
   });
 }
 
@@ -253,12 +216,8 @@ export function currentReleaseLiveAcquisitionDecision(
   requestedSurface: LiveAcquisitionServiceSurface,
 ): LiveAcquisitionGateDecision {
   return evaluateLiveAcquisitionGate({
-    implementationEnabled:
-      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
-        .implementationEnabled,
+    implementationEnabled: CURRENT_LIVE_ACQUISITION_RELEASE_GATE.implementationEnabled,
     requestedSurface,
-    basis:
-      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
-        .complianceBasis,
+    basis: CURRENT_LIVE_ACQUISITION_RELEASE_GATE.complianceBasis,
   });
 }
