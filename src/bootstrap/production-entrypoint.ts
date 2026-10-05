@@ -384,6 +384,172 @@ export function installProductionEntrypoint(
     },
   });
 
+  async function resolveLiveFirstSource(
+    mode: ArchiveWorkflowMode,
+    id: string,
+  ): Promise<{
+    readonly source:
+      PreparedImportSource | null;
+    readonly inventory:
+      ReconciledArchiveInventory;
+    readonly sourceMode:
+      "live" | "prepared-fallback" | "recovery";
+  }> {
+    if (mode === "recovery") {
+      return Object.freeze({
+        source: null,
+        inventory,
+        sourceMode: "recovery" as const,
+      });
+    }
+
+    const permission =
+      createLiveChatGptRemoteRequestPermission({
+        runId: id,
+        origin: "foreground-user",
+      });
+    const client =
+      new ChatGptLiveClient({
+        scheduler:
+          requestScheduler,
+        permission,
+        fetchImpl:
+          windowValue.fetch.bind(
+            windowValue,
+          ),
+      });
+
+    try {
+      workflowStatus(
+        manager,
+      ).textContent =
+        mode === "current-thread"
+          ? "Reading the currently open conversation from the signed-in ChatGPT session."
+          : "Scanning the signed-in ChatGPT account for current conversations and Projects.";
+
+      if (
+        mode ===
+        "current-thread"
+      ) {
+        const conversationId =
+          currentChatConversationId(
+            windowValue.location,
+          );
+        if (
+          conversationId === null
+        ) {
+          throw new Error(
+            "Current Thread requires a /c/<conversation-id> ChatGPT route.",
+          );
+        }
+        const liveSource =
+          await prepareProductionLiveSource({
+            client,
+            inventory: null,
+            conversationIds: [
+              conversationId,
+            ],
+          });
+        const liveInventory =
+          await buildLiveInventoryFromPreparedSource(
+            liveSource,
+          );
+        selection.setInventory(
+          liveInventory,
+        );
+        return Object.freeze({
+          source: liveSource,
+          inventory:
+            liveInventory,
+          sourceMode: "live" as const,
+        });
+      }
+
+      const remoteInventory =
+        await client.inventory();
+      const liveInventory =
+        await buildProductionLiveInventory(
+          remoteInventory,
+        );
+      inventory =
+        liveInventory;
+      selection.setInventory(
+        liveInventory,
+      );
+      const projection =
+        selection.getProjection();
+      const selectedIds =
+        projection
+          .selectedConversationIds;
+      const allIds =
+        liveInventory.conversations.map(
+          (record) =>
+            String(
+              record.identity.id,
+            ),
+        );
+      const requestedIds =
+        selectedIds.length === 0
+          ? allIds
+          : selectedIds;
+      const liveSource =
+        await prepareProductionLiveSource({
+          client,
+          inventory:
+            remoteInventory,
+          conversationIds:
+            requestedIds,
+        });
+      return Object.freeze({
+        source: liveSource,
+        inventory:
+          liveInventory,
+        sourceMode: "live" as const,
+      });
+    } catch (error) {
+      if (
+        preparedSource === null
+      ) {
+        throw error;
+      }
+      const fallbackInventory =
+        await buildProductionImportInventory(
+          preparedSource.result,
+        );
+      inventory =
+        fallbackInventory;
+      selection.setInventory(
+        fallbackInventory,
+      );
+      workflowStatus(
+        manager,
+      ).textContent =
+        "Signed-in acquisition was unavailable, so this run is using the explicitly prepared import fallback.";
+      if (
+        error instanceof
+        ChatGptLiveClientError &&
+        error.code ===
+          "AUTH_REQUIRED"
+      ) {
+        manager.host.dataset
+          .cbmLiveSession =
+          "auth-required-fallback";
+      } else {
+        manager.host.dataset
+          .cbmLiveSession =
+          "live-error-fallback";
+      }
+      return Object.freeze({
+        source:
+          preparedSource,
+        inventory:
+          fallbackInventory,
+        sourceMode:
+          "prepared-fallback" as const,
+      });
+    }
+  }
+
   async function executeMode(
     mode: ArchiveWorkflowMode,
   ): Promise<void> {
