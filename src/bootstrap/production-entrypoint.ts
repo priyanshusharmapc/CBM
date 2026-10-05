@@ -706,11 +706,26 @@ export function installProductionEntrypoint(
             execution.kind ===
             "engine-failure",
         );
+      const firstNonSuccessResult =
+        report.objectExecutions.find(
+          (execution) =>
+            execution.kind ===
+              "engine-result" &&
+            execution.result
+              .terminalDisposition !==
+              "COMMITTED" &&
+            execution.result
+              .terminalDisposition !==
+              "UNCHANGED",
+        );
       const failureDetail =
         firstEngineFailure?.kind ===
         "engine-failure"
           ? ` First engine failure: ${firstEngineFailure.errorName}: ${firstEngineFailure.errorMessage}`
-          : "";
+          : firstNonSuccessResult?.kind ===
+                "engine-result"
+            ? ` First non-success result: ${firstNonSuccessResult.result.terminalDisposition}/${firstNonSuccessResult.result.comparisonDisposition}/${firstNonSuccessResult.result.verificationState}; evidence ${firstNonSuccessResult.result.evidenceIds.join(",") || "none"}.`
+            : "";
       renderWorkflowRunState(
         manager,
         {
