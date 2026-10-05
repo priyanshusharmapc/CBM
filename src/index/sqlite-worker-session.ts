@@ -16,11 +16,15 @@ import {
   applyCandidateDerivativeIndexBinding,
 } from "../application/downstream-regeneration.js";
 import {
+  applyAcceptedAttachmentIndexBinding,
+} from "../archive/attachment-store.js";
+import {
   applyChangedProductionAcceptance,
   applyInitialProductionAcceptance,
   applyRejectedProductionCandidate,
   applyUnchangedProductionCheck,
   finishProductionArchiveRun,
+  readProductionAttachmentIndexState,
   readProductionConversationIndexState,
   startProductionArchiveRun,
 } from "./production-operations.js";
@@ -300,6 +304,17 @@ export function createArchiveIndexWorkerSession(
                 request.conversationId,
               ),
           });
+        case "production-attachment-state":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionAttachmentIndexState(
+                requireDatabase(),
+                request.assetId,
+              ),
+          });
         case "production-initial-acceptance": {
           const accepted =
             applyInitialProductionAcceptance(
@@ -310,6 +325,12 @@ export function createArchiveIndexWorkerSession(
             requireDatabase(),
             request.derivatives,
           );
+          for (const attachment of request.attachments) {
+            applyAcceptedAttachmentIndexBinding(
+              requireDatabase(),
+              attachment,
+            );
+          }
           return success({
             id: request.id,
             ok: true,
@@ -332,6 +353,12 @@ export function createArchiveIndexWorkerSession(
             requireDatabase(),
             request.derivatives,
           );
+          for (const attachment of request.attachments) {
+            applyAcceptedAttachmentIndexBinding(
+              requireDatabase(),
+              attachment,
+            );
+          }
           return success({
             id: request.id,
             ok: true,
