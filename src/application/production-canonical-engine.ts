@@ -1,0 +1,1557 @@
+import {
+  CANONICAL_ARCHIVE_AUTHORITY,
+  type CanonicalArchiveObjectEnginePort,
+  type CanonicalArchiveObjectRequest,
+  type CanonicalArchiveObjectResult,
+} from "./archive-workflows.js";
+import type {
+  ProductionArchiveRuntime,
+} from "./production-archive-runtime.js";
+import {
+  allRequiredVerificationPassed,
+  buildDownstreamVerificationArtifact,
+  candidateVerificationEvidenceIds,
+  createCandidateDerivativeIndexBinding,
+  verifyCandidateDerivatives,
+} from "./downstream-regeneration.js";
+import {
+  markConversationTransactionVerified,
+  prepareConversationTransaction,
+  promoteConversationTransaction,
+  stageConversationTransactionArtifacts,
+  stageConversationTransactionIndex,
+  type ConversationTransactionPreparation,
+} from "../archive/conversation-transaction.js";
+import {
+  classifyCollisionRequest,
+} from "../archive/collision-resolver.js";
+import {
+  planArchiveLayout,
+  type PlannedCanonicalPathOwner,
+} from "../archive/path-planner.js";
+import {
+  conversationIdentity,
+  projectIdentity,
+  type CanonicalIdentity,
+} from "../domain/identity.js";
+import {
+  compareCanonicalCandidates,
+  type AcceptedSourceComparisonState,
+  type CandidateComparisonResult,
+} from "../ingest/candidate-comparison.js";
+import {
+  createCanonicalIngestionCandidate,
+  type CanonicalIngestionCandidate,
+} from "../ingest/canonical-candidate.js";
+import type {
+  OfficialExportIngestionResult,
+} from "../ingest/official-export.js";
+import {
+  assessOfficialExportIngestion,
+  type SourceCompletenessState,
+  type SourceTrustClass,
+} from "../ingest/source-trust.js";
+import {
+  baselineArtifact,
+  buildRawNormalizedBaseline,
+  createBaselineTransactionPreparation,
+  reopenNormalizedBaseline,
+  reopenRawBaseline,
+  type RawNormalizedBaseline,
+} from "../render/raw-normalized-baseline.js";
+import {
+  projectHumanReadablePath,
+} from "../render/human-readable-path.js";
+import {
+  sha256Bytes,
+  sha256Text,
+} from "../shared/sha256.js";
+
+export const PRODUCTION_CANONICAL_ENGINE_VERSION =
+  "production-canonical-engine-1" as const;
+
+const SOURCE_TRUST_CLASSES =
+  new Set<SourceTrustClass>([
+    "structured-complete",
+    "structured-partial",
+    "dom-fallback",
+    "manual-recovery",
+    "unknown",
+  ]);
+const COMPLETENESS_STATES =
+  new Set<SourceCompletenessState>([
+    "COMPLETE",
+    "PARTIAL",
+    "UNKNOWN",
+  ]);
+
+export interface ProductionCanonicalSource {
+  readonly result:
+    OfficialExportIngestionResult;
+  readEntryBytes(
+    path: string,
+    maxBytes: number,
+  ): Promise<Uint8Array>;
+}
+
+export interface ProductionCanonicalEngineOptions {
+  readonly runtime:
+    ProductionArchiveRuntime;
+  readonly source:
+    ProductionCanonicalSource | null;
+  readonly now: () => string;
+}
+
+export class ProductionCanonicalEngineError
+  extends Error {
+  readonly code:
+    | "SOURCE_REQUIRED"
+    | "SOURCE_CONVERSATION_MISSING"
+    | "ACCEPTED_STATE_CORRUPT"
+    | "TRUE_COLLISION"
+    | "ASSET_PIPELINE_REQUIRED";
+
+  constructor(
+    code: ProductionCanonicalEngineError["code"],
+    message: string,
+  ) {
+    super(message);
+    this.name =
+      "ProductionCanonicalEngineError";
+    this.code = code;
+  }
+}
+
+interface CandidateLocation {
+  readonly conversationRoot: string;
+  readonly conversationRelpath: string;
+  readonly sourceScope:
+    "general" | "projects";
+  readonly projectId: string | null;
+  readonly projectDisplayName: string | null;
+  readonly projectCanonicalRelpath: string | null;
+}
+
+function rawRecord(
+  candidate: CanonicalIngestionCandidate,
+): Readonly<Record<string, unknown>> {
+  if (
+    candidate.rawSource === null ||
+    Array.isArray(candidate.rawSource) ||
+    typeof candidate.rawSource !== "object"
+  ) {
+    return {};
+  }
+  return candidate.rawSource as Readonly<
+    Record<string, unknown>
+  >;
+}
+
+function optionalSourceString(
+  value: unknown,
+): string | null {
+  return typeof value === "string" &&
+    value.trim().length > 0
+    ? value
+    : null;
+}
+
+function candidateProject(
+  candidate: CanonicalIngestionCandidate,
+): {
+  readonly projectId: string | null;
+  readonly projectName: string | null;
+} {
+  const raw = rawRecord(candidate);
+  const projectId =
+    optionalSourceString(
+      raw["project_id"],
+    );
+  if (projectId === null) {
+    return {
+      projectId: null,
+      projectName: null,
+    };
+  }
+  return {
+    projectId,
+    projectName:
+      optionalSourceString(
+        raw["project_name"],
+      ) ?? projectId,
+  };
+}
+
+function occupiedCanonicalOwners(
+  rows: Awaited<
+    ReturnType<
+      ProductionArchiveRuntime["worker"]["client"]["hierarchy"]
+    >
+  >,
+): readonly PlannedCanonicalPathOwner[] {
+  const owners: PlannedCanonicalPathOwner[] =
+    [];
+  for (const row of rows) {
+    let identity:
+      CanonicalIdentity | null = null;
+    if (row.node_type === "conversation") {
+      identity =
+        conversationIdentity(
+          row.canonical_id,
+        );
+    } else if (row.node_type === "project") {
+      identity =
+        projectIdentity(
+          row.canonical_id,
+        );
+    }
+    if (identity !== null) {
+      owners.push({
+        identity,
+        relativePath:
+          row.canonical_relpath.replace(
+            /\/$/,
+            "",
+          ),
+      });
+    }
+  }
+  return Object.freeze(owners);
+}
+
+async function planCandidateLocation(
+  runtime: ProductionArchiveRuntime,
+  candidate: CanonicalIngestionCandidate,
+): Promise<CandidateLocation> {
+  const project =
+    candidateProject(candidate);
+  const plan =
+    project.projectId === null
+      ? planArchiveLayout({
+          budget: runtime.pathBudget,
+          generalConversations: [
+            {
+              identity: candidate.identity,
+              originalTitle:
+                candidate.displayTitle,
+            },
+          ],
+        })
+      : planArchiveLayout({
+          budget: runtime.pathBudget,
+          projects: [
+            {
+              identity:
+                projectIdentity(
+                  project.projectId,
+                ),
+              originalTitle:
+                project.projectName ??
+                project.projectId,
+              conversations: [
+                {
+                  identity:
+                    candidate.identity,
+                  originalTitle:
+                    candidate.displayTitle,
+                },
+              ],
+            },
+          ],
+        });
+
+  const conversation =
+    project.projectId === null
+      ? plan.generalConversations[0]
+      : plan.projects[0]?.conversations[0];
+  if (conversation === undefined) {
+    throw new Error(
+      "path planner did not produce a conversation root",
+    );
+  }
+
+  const hierarchy =
+    await runtime.worker.client.hierarchy();
+  const owners =
+    occupiedCanonicalOwners(hierarchy);
+  const classification =
+    classifyCollisionRequest({
+      requestedPath:
+        conversation.root,
+      incomingIdentity:
+        candidate.identity,
+      occupiedCanonicalPaths:
+        owners,
+    });
+  if (
+    classification.disposition ===
+    "true-collision"
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "TRUE_COLLISION",
+      "canonical conversation path is occupied by another identity; the T005 decision window must resolve it before mutation",
+    );
+  }
+
+  const plannedProject =
+    project.projectId === null
+      ? undefined
+      : plan.projects[0];
+
+  return Object.freeze({
+    conversationRoot:
+      conversation.root,
+    conversationRelpath:
+      conversation.root + "/",
+    sourceScope:
+      project.projectId === null
+        ? "general"
+        : "projects",
+    projectId:
+      project.projectId,
+    projectDisplayName:
+      project.projectName,
+    projectCanonicalRelpath:
+      plannedProject === undefined
+        ? null
+        : plannedProject.root + "/",
+  });
+}
+
+function singleCandidateSource(
+  result: OfficialExportIngestionResult,
+  candidate: CanonicalIngestionCandidate,
+): OfficialExportIngestionResult {
+  return Object.freeze({
+    ...result,
+    candidates:
+      Object.freeze([candidate]),
+  });
+}
+
+function structuralCounts(
+  baseline: RawNormalizedBaseline,
+  candidate: CanonicalIngestionCandidate,
+): {
+  readonly messageCount: number;
+  readonly exchangeCount: number;
+  readonly assetCount: number;
+} {
+  return Object.freeze({
+    messageCount:
+      baseline.normalized.messages.length,
+    exchangeCount:
+      projectHumanReadablePath(
+        baseline.normalized,
+      ).prompts.length,
+    assetCount:
+      candidate.assetReferences.length,
+  });
+}
+
+function identifier(
+  prefix: string,
+  parts: readonly string[],
+): string {
+  return (
+    prefix +
+    "-" +
+    sha256Text(
+      parts.join("\u0000"),
+    ).slice(0, 32)
+  );
+}
+
+async function acceptedCandidate(
+  runtime: ProductionArchiveRuntime,
+  state: NonNullable<
+    Awaited<
+      ReturnType<
+        ProductionArchiveRuntime["worker"]["client"]["productionConversationState"]
+      >
+    >
+  >,
+): Promise<CanonicalIngestionCandidate> {
+  if (
+    state.rawRelpath === null ||
+    state.currentRawSha256 === null ||
+    state.currentNormalizedSha256 === null ||
+    state.sourceFingerprint === null
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "accepted conversation is missing Raw/Normalized/source binding in the canonical index",
+    );
+  }
+  const normalizedPath =
+    state.canonicalRelpath.replace(
+      /\/+$/,
+      "",
+    ) +
+    "/Normalized Conversation.json";
+  const [rawBytes, normalizedBytes] =
+    await Promise.all([
+      runtime.filesystem.readAllBytes(
+        state.rawRelpath,
+        {
+          maxBytes:
+            256 * 1024 * 1024,
+        },
+      ),
+      runtime.filesystem.readAllBytes(
+        normalizedPath,
+        {
+          maxBytes:
+            256 * 1024 * 1024,
+        },
+      ),
+    ]);
+  if (
+    sha256Bytes(rawBytes) !==
+      state.currentRawSha256 ||
+    sha256Bytes(normalizedBytes) !==
+      state.currentNormalizedSha256
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "accepted Raw/Normalized bytes do not match the canonical index hashes",
+    );
+  }
+
+  return createCanonicalIngestionCandidate({
+    conversationId:
+      state.conversationId,
+    displayTitle:
+      state.displayTitle,
+    rawSource:
+      reopenRawBaseline(rawBytes),
+    normalized:
+      reopenNormalizedBaseline(
+        normalizedBytes,
+      ),
+    producerType:
+      "accepted-archive",
+    producerId:
+      "production-canonical-engine",
+    sourceRef:
+      state.rawRelpath,
+    observedAt:
+      state.sourceObservedAt,
+    sourceFingerprint:
+      state.sourceFingerprint,
+  });
+}
+
+function acceptedSource(
+  state: NonNullable<
+    Awaited<
+      ReturnType<
+        ProductionArchiveRuntime["worker"]["client"]["productionConversationState"]
+      >
+    >
+  >,
+): AcceptedSourceComparisonState {
+  if (
+    !SOURCE_TRUST_CLASSES.has(
+      state.sourceClass as SourceTrustClass,
+    ) ||
+    !COMPLETENESS_STATES.has(
+      state.completenessState as SourceCompletenessState,
+    )
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "accepted source trust/completeness state is unsupported",
+    );
+  }
+  return Object.freeze({
+    trustClass:
+      state.sourceClass as SourceTrustClass,
+    completenessState:
+      state.completenessState as SourceCompletenessState,
+  });
+}
+
+function verificationPreparation(
+  baseline: RawNormalizedBaseline,
+  verificationArtifact: ReturnType<
+    typeof buildDownstreamVerificationArtifact
+  >,
+  input: {
+    readonly conversationRoot: string;
+    readonly commitId: string;
+    readonly runId: string;
+    readonly startedAt: string;
+    readonly baseRevision: number | null;
+    readonly baseRawSha256: string | null;
+    readonly baseIndexSha256: string | null;
+    readonly candidateIndexSha256: string;
+  },
+): ConversationTransactionPreparation {
+  const base =
+    createBaselineTransactionPreparation({
+      baseline,
+      conversationRoot:
+        input.conversationRoot,
+      commitId: input.commitId,
+      runId: input.runId,
+      startedAt:
+        input.startedAt,
+      baseRevision:
+        input.baseRevision,
+      baseRawSha256:
+        input.baseRawSha256,
+      baseIndexSha256:
+        input.baseIndexSha256,
+      candidateIndexSha256:
+        input.candidateIndexSha256,
+    });
+  const root =
+    input.conversationRoot.replace(
+      /\/+$/,
+      "",
+    );
+  return Object.freeze({
+    ...base,
+    artifacts: Object.freeze([
+      ...base.artifacts,
+      Object.freeze({
+        role:
+          verificationArtifact.role,
+        targetPath:
+          root +
+          "/" +
+          verificationArtifact.relativePath,
+        candidateSha256:
+          verificationArtifact.sha256,
+        expectedByteLength:
+          verificationArtifact.bytes.byteLength,
+      }),
+    ]),
+  });
+}
+
+async function observedBase(
+  runtime: ProductionArchiveRuntime,
+  state: Awaited<
+    ReturnType<
+      ProductionArchiveRuntime["worker"]["client"]["productionConversationState"]
+    >
+  >,
+): Promise<{
+  readonly baseRevision: number | null;
+  readonly baseRawSha256: string | null;
+  readonly baseIndexSha256: string;
+}> {
+  const baseIndexSha256 =
+    await runtime.currentIndexSha256();
+  if (state === null) {
+    return Object.freeze({
+      baseRevision: null,
+      baseRawSha256: null,
+      baseIndexSha256,
+    });
+  }
+  if (
+    state.rawRelpath === null ||
+    state.currentRawSha256 === null
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "existing accepted conversation is missing Raw binding",
+    );
+  }
+  const rawBytes =
+    await runtime.filesystem.readAllBytes(
+      state.rawRelpath,
+      {
+        maxBytes:
+          256 * 1024 * 1024,
+      },
+    );
+  return Object.freeze({
+    baseRevision:
+      state.currentRevision,
+    baseRawSha256:
+      sha256Bytes(rawBytes),
+    baseIndexSha256,
+  });
+}
+
+async function commitAcceptedCandidate(input: {
+  readonly request:
+    CanonicalArchiveObjectRequest;
+  readonly runtime:
+    ProductionArchiveRuntime;
+  readonly candidate:
+    CanonicalIngestionCandidate;
+  readonly location:
+    CandidateLocation;
+  readonly baseline:
+    RawNormalizedBaseline;
+  readonly sourceAssessment:
+    ReturnType<
+      typeof assessOfficialExportIngestion
+    >;
+  readonly current:
+    Awaited<
+      ReturnType<
+        ProductionArchiveRuntime["worker"]["client"]["productionConversationState"]
+      >
+    >;
+  readonly comparison:
+    CandidateComparisonResult | null;
+  readonly now: () => string;
+}): Promise<CanonicalArchiveObjectResult> {
+  const candidateRevision =
+    (input.current?.currentRevision ?? 0) +
+    1;
+  const verification =
+    await verifyCandidateDerivatives(
+      input.baseline,
+      {
+        completenessState:
+          input.sourceAssessment
+            .completenessState,
+        trustClass:
+          input.sourceAssessment
+            .trustClass,
+        paginationProof: null,
+      },
+    );
+  if (
+    !allRequiredVerificationPassed(
+      verification,
+    )
+  ) {
+    return Object.freeze({
+      conversationId:
+        input.candidate.identity.id,
+      terminalDisposition:
+        "FAILED" as const,
+      comparisonDisposition:
+        input.comparison?.disposition ??
+        "NEW_OBJECT",
+      transactionState: null,
+      outputState: "FAILED" as const,
+      indexState: "PRESERVED" as const,
+      verificationState:
+        "FAIL" as const,
+      archiveAuthority:
+        CANONICAL_ARCHIVE_AUTHORITY,
+      commitId: null,
+      evidenceIds:
+        Object.freeze([
+          "independent-verification-failed",
+        ]),
+    });
+  }
+
+  const verifiedAssessment =
+    assessOfficialExportIngestion(
+      singleCandidateSource(
+        input.sourceAssessment
+          .sourceKind === undefined
+          ? (() => {
+              throw new Error(
+                "unreachable source assessment shape",
+              );
+            })()
+          : ({} as never),
+        input.candidate,
+      ),
+    );
+  void verifiedAssessment;
+
+  const verifiedAt = input.now();
+  const evidenceIds =
+    candidateVerificationEvidenceIds(
+      input.candidate.identity.id,
+      candidateRevision,
+      verification,
+    );
+  const verificationArtifact =
+    buildDownstreamVerificationArtifact({
+      baseline: input.baseline,
+      candidateRevision,
+      runId:
+        input.request.runId,
+      verifiedAt,
+      bundle: verification,
+    });
+  const derivatives =
+    createCandidateDerivativeIndexBinding({
+      baseline: input.baseline,
+      candidateRevision,
+      runId:
+        input.request.runId,
+      verifiedAt,
+      conversationRoot:
+        input.location.conversationRoot,
+      bundle: verification,
+    });
+  const startedAt = input.now();
+  const commitId = identifier(
+    "commit",
+    [
+      input.request.runId,
+      String(
+        input.request.ordinal,
+      ),
+      input.candidate.identity.id,
+      input.candidate.rawSha256,
+    ],
+  );
+  const changeId = identifier(
+    "change",
+    [commitId],
+  );
+  const base = await observedBase(
+    input.runtime,
+    input.current,
+  );
+
+  const observeAcceptedBase =
+    async () => {
+      const indexHash =
+        await input.runtime
+          .currentIndexSha256();
+      if (input.current === null) {
+        return {
+          baseRevision: null,
+          baseRawSha256: null,
+          baseIndexSha256:
+            indexHash,
+        };
+      }
+      if (
+        input.current.rawRelpath ===
+          null
+      ) {
+        throw new ProductionCanonicalEngineError(
+          "ACCEPTED_STATE_CORRUPT",
+          "accepted state lost Raw path during mutation guard",
+        );
+      }
+      const raw =
+        await input.runtime.filesystem
+          .readAllBytes(
+            input.current.rawRelpath,
+            {
+              maxBytes:
+                256 * 1024 * 1024,
+            },
+          );
+      return {
+        baseRevision:
+          input.current.currentRevision,
+        baseRawSha256:
+          sha256Bytes(raw),
+        baseIndexSha256:
+          indexHash,
+      };
+    };
+
+  const coordinator =
+    input.runtime.createCoordinator(
+      commitId,
+      observeAcceptedBase,
+    );
+
+  try {
+    const result =
+      await coordinator.runExclusive(
+        base,
+        async (context) => {
+          await context.assertHeld();
+
+          if (input.current === null) {
+            await input.runtime.worker.client
+              .applyInitialProductionAcceptance(
+                {
+                  changeId,
+                  commitId,
+                  conversationId:
+                    input.candidate.identity.id,
+                  runId:
+                    input.request.runId,
+                  displayTitle:
+                    input.candidate.displayTitle,
+                  canonicalRelpath:
+                    input.location
+                      .conversationRelpath,
+                  sourceScope:
+                    input.location.sourceScope,
+                  projectId:
+                    input.location.projectId,
+                  projectDisplayName:
+                    input.location
+                      .projectDisplayName,
+                  projectCanonicalRelpath:
+                    input.location
+                      .projectCanonicalRelpath,
+                  acceptedAt: verifiedAt,
+                  observedAt:
+                    input.candidate.observedAt,
+                  transactionStartedAt:
+                    startedAt,
+                  rawRelpath:
+                    input.location
+                      .conversationRoot +
+                    "/Raw Conversation.json",
+                  currentRawSha256:
+                    baselineArtifact(
+                      input.baseline,
+                      "raw",
+                    ).sha256,
+                  sourceFingerprint:
+                    input.candidate
+                      .sourceFingerprint,
+                  sourceClass:
+                    input.sourceAssessment
+                      .trustClass,
+                  completenessState:
+                    input.sourceAssessment
+                      .completenessState,
+                  counts:
+                    structuralCounts(
+                      input.baseline,
+                      input.candidate,
+                    ),
+                  baseIndexSha256:
+                    base.baseIndexSha256,
+                },
+                derivatives,
+              );
+          } else {
+            const ledgerKind =
+              input.comparison?.ledgerKind;
+            if (
+              ledgerKind !== "increment" &&
+              ledgerKind !== "repair"
+            ) {
+              throw new Error(
+                "changed acceptance requires T018 increment/repair ledger intent",
+              );
+            }
+            await input.runtime.worker.client
+              .applyChangedProductionAcceptance(
+                {
+                  changeId,
+                  commitId,
+                  conversationId:
+                    input.candidate.identity.id,
+                  runId:
+                    input.request.runId,
+                  kind: ledgerKind,
+                  classification:
+                    input.comparison
+                      .classification,
+                  acceptanceReason:
+                    input.comparison
+                      .reasonCodes.join(","),
+                  acceptedAt: verifiedAt,
+                  observedAt:
+                    input.candidate.observedAt,
+                  transactionStartedAt:
+                    startedAt,
+                  rawRelpath:
+                    input.location
+                      .conversationRoot +
+                    "/Raw Conversation.json",
+                  currentRawSha256:
+                    baselineArtifact(
+                      input.baseline,
+                      "raw",
+                    ).sha256,
+                  sourceFingerprint:
+                    input.candidate
+                      .sourceFingerprint,
+                  sourceClass:
+                    input.sourceAssessment
+                      .trustClass,
+                  completenessState:
+                    input.sourceAssessment
+                      .completenessState,
+                  counts:
+                    structuralCounts(
+                      input.baseline,
+                      input.candidate,
+                    ),
+                  baseIndexSha256:
+                    base.baseIndexSha256,
+                },
+                derivatives,
+              );
+          }
+
+          const candidateIndexBytes =
+            await input.runtime.worker.client
+              .exportDatabase();
+          const preparation =
+            verificationPreparation(
+              input.baseline,
+              verificationArtifact,
+              {
+                conversationRoot:
+                  input.location
+                    .conversationRoot,
+                commitId,
+                runId:
+                  input.request.runId,
+                startedAt,
+                baseRevision:
+                  base.baseRevision,
+                baseRawSha256:
+                  base.baseRawSha256,
+                baseIndexSha256:
+                  base.baseIndexSha256,
+                candidateIndexSha256:
+                  sha256Bytes(
+                    candidateIndexBytes,
+                  ),
+              },
+            );
+
+          const prepared =
+            await prepareConversationTransaction(
+              input.runtime.filesystem,
+              preparation,
+              context.guard,
+            );
+          const artifactSources = [
+            ...input.baseline.artifacts.map(
+              (artifact) => ({
+                targetPath:
+                  input.location
+                    .conversationRoot +
+                  "/" +
+                  artifact.relativePath,
+                chunks:
+                  [artifact.bytes] as
+                    readonly Uint8Array[],
+              }),
+            ),
+            {
+              targetPath:
+                input.location
+                  .conversationRoot +
+                "/" +
+                verificationArtifact
+                  .relativePath,
+              chunks:
+                [verificationArtifact.bytes] as
+                  readonly Uint8Array[],
+            },
+          ];
+          await stageConversationTransactionArtifacts(
+            input.runtime.filesystem,
+            commitId,
+            artifactSources,
+            input.now(),
+          );
+          await markConversationTransactionVerified(
+            input.runtime.filesystem,
+            commitId,
+            {
+              deterministicComparisonPassed:
+                true,
+              normalizationPassed: true,
+              requiredOutputsGenerated:
+                true,
+              independentVerificationPassed:
+                true,
+              completenessPassed:
+                verification.core
+                  .completenessPassed,
+              evidenceIds,
+            },
+            verifiedAt,
+          );
+          await stageConversationTransactionIndex(
+            input.runtime.filesystem,
+            commitId,
+            candidateIndexBytes,
+            input.now(),
+          );
+          const promotion =
+            await promoteConversationTransaction(
+              input.runtime.filesystem,
+              commitId,
+              context.guard,
+              input.now(),
+            );
+          return promotion;
+        },
+      );
+
+    return Object.freeze({
+      conversationId:
+        input.candidate.identity.id,
+      terminalDisposition:
+        "COMMITTED" as const,
+      comparisonDisposition:
+        input.comparison?.disposition ??
+        "NEW_OBJECT",
+      transactionState:
+        result.manifest.state,
+      outputState:
+        "SATISFIED" as const,
+      indexState:
+        "UPDATED" as const,
+      verificationState:
+        "PASS" as const,
+      archiveAuthority:
+        CANONICAL_ARCHIVE_AUTHORITY,
+      commitId,
+      evidenceIds:
+        Object.freeze([
+          ...evidenceIds,
+          identifier(
+            "commit-evidence",
+            [commitId],
+          ),
+        ]),
+    });
+  } catch (error) {
+    try {
+      await input.runtime
+        .reloadWorkerFromCanonicalIndex();
+    } catch {
+      // The durable transaction manifest and canonical filesystem
+      // remain the recovery authority when reload is not possible.
+    }
+    throw error;
+  }
+}
+
+async function persistIndexOnly(
+  runtime: ProductionArchiveRuntime,
+  runOrCommitId: string,
+  expectedIndexSha256: string,
+  mutate: () => Promise<void>,
+): Promise<void> {
+  const coordinator =
+    runtime.createCoordinator(
+      runOrCommitId,
+      async () => ({
+        baseRevision: null,
+        baseRawSha256: null,
+        baseIndexSha256:
+          await runtime
+            .currentIndexSha256(),
+      }),
+    );
+  try {
+    await coordinator.runExclusive(
+      {
+        baseRevision: null,
+        baseRawSha256: null,
+        baseIndexSha256:
+          expectedIndexSha256,
+      },
+      async (context) => {
+        await context.assertHeld();
+        await mutate();
+        const bytes =
+          await runtime.worker.client
+            .exportDatabase();
+        await runtime.replaceCanonicalIndex(
+          bytes,
+        );
+        await context.assertHeld();
+      },
+    );
+  } catch (error) {
+    try {
+      await runtime
+        .reloadWorkerFromCanonicalIndex();
+    } catch {
+      // Preserve the primary failure.
+    }
+    throw error;
+  }
+}
+
+async function healthyRecoveryResult(
+  request: CanonicalArchiveObjectRequest,
+  runtime: ProductionArchiveRuntime,
+): Promise<CanonicalArchiveObjectResult> {
+  const state =
+    await runtime.worker.client
+      .productionConversationState(
+        request.selection.conversationId,
+      );
+  if (state === null) {
+    return Object.freeze({
+      conversationId:
+        request.selection.conversationId,
+      terminalDisposition:
+        "UNAVAILABLE" as const,
+      comparisonDisposition:
+        "NOT_APPLICABLE" as const,
+      transactionState: null,
+      outputState:
+        "NOT_APPLICABLE" as const,
+      indexState:
+        "PRESERVED" as const,
+      verificationState:
+        "NOT_RUN" as const,
+      archiveAuthority:
+        CANONICAL_ARCHIVE_AUTHORITY,
+      commitId: null,
+      evidenceIds:
+        Object.freeze([
+          "recovery-conversation-not-indexed",
+        ]),
+    });
+  }
+
+  const required = [
+    "Raw Conversation.json",
+    "Normalized Conversation.json",
+    "Conversation.md",
+    "Conversation.docx",
+    "Conversation - Full Fidelity.md",
+    "Conversation - Full Fidelity.docx",
+    "_verification.json",
+  ];
+  const root =
+    state.canonicalRelpath.replace(
+      /\/+$/,
+      "",
+    );
+  const presence =
+    await Promise.all(
+      required.map(
+        async (name) =>
+          runtime.filesystem.fileExists(
+            root + "/" + name,
+          ),
+      ),
+    );
+  const indexValidation =
+    await runtime.worker.client.validate();
+  if (
+    !indexValidation.valid ||
+    presence.some(
+      (present) => !present,
+    )
+  ) {
+    return Object.freeze({
+      conversationId:
+        request.selection.conversationId,
+      terminalDisposition:
+        "UNAVAILABLE" as const,
+      comparisonDisposition:
+        "NOT_APPLICABLE" as const,
+      transactionState: null,
+      outputState:
+        "PRESERVED" as const,
+      indexState:
+        indexValidation.valid
+          ? "PRESERVED"
+          : "FAILED",
+      verificationState:
+        "WARN" as const,
+      archiveAuthority:
+        CANONICAL_ARCHIVE_AUTHORITY,
+      commitId: null,
+      evidenceIds:
+        Object.freeze([
+          "recovery-requires-filesystem-reconciliation",
+        ]),
+    });
+  }
+
+  return Object.freeze({
+    conversationId:
+      request.selection.conversationId,
+    terminalDisposition:
+      "UNCHANGED" as const,
+    comparisonDisposition:
+      "NOT_APPLICABLE" as const,
+    transactionState: null,
+    outputState:
+      "PRESERVED" as const,
+    indexState:
+      "PRESERVED" as const,
+    verificationState:
+      "PASS" as const,
+    archiveAuthority:
+      CANONICAL_ARCHIVE_AUTHORITY,
+    commitId: null,
+    evidenceIds:
+      Object.freeze([
+        "recovery-health-check-pass",
+      ]),
+  });
+}
+
+export function createProductionCanonicalEngine(
+  options: ProductionCanonicalEngineOptions,
+): CanonicalArchiveObjectEnginePort {
+  const byConversation =
+    new Map<string, CanonicalIngestionCandidate>(
+      options.source?.result.candidates.map(
+        (candidate) => [
+          String(
+            candidate.identity.id,
+          ),
+          candidate,
+        ],
+      ) ?? [],
+    );
+
+  return Object.freeze({
+    async processConversation(
+      request:
+        CanonicalArchiveObjectRequest,
+    ): Promise<CanonicalArchiveObjectResult> {
+      if (request.mode === "recovery") {
+        return healthyRecoveryResult(
+          request,
+          options.runtime,
+        );
+      }
+
+      if (options.source === null) {
+        throw new ProductionCanonicalEngineError(
+          "SOURCE_REQUIRED",
+          "Full Export, Incremental Sync, and Current Thread require an assessed official/manual source while live acquisition is blocked",
+        );
+      }
+      const candidate =
+        byConversation.get(
+          String(
+            request.selection
+              .conversationId,
+          ),
+        );
+      if (candidate === undefined) {
+        throw new ProductionCanonicalEngineError(
+          "SOURCE_CONVERSATION_MISSING",
+          "selected canonical conversation is not present in the prepared source",
+        );
+      }
+
+      if (
+        candidate.assetReferences.length > 0
+      ) {
+        throw new ProductionCanonicalEngineError(
+          "ASSET_PIPELINE_REQUIRED",
+          "the candidate references attachment/source bytes; production attachment persistence must complete before this object can be accepted",
+        );
+      }
+
+      const current =
+        await options.runtime.worker.client
+          .productionConversationState(
+            candidate.identity.id,
+          );
+      const location =
+        current === null
+          ? await planCandidateLocation(
+              options.runtime,
+              candidate,
+            )
+          : Object.freeze({
+              conversationRoot:
+                current.canonicalRelpath
+                  .replace(/\/+$/, ""),
+              conversationRelpath:
+                current.canonicalRelpath,
+              sourceScope:
+                current.sourceScope ===
+                  "projects"
+                  ? "projects" as const
+                  : "general" as const,
+              projectId:
+                current.projectId,
+              projectDisplayName:
+                null,
+              projectCanonicalRelpath:
+                null,
+            });
+
+      const baseline =
+        await buildRawNormalizedBaseline({
+          raw: {
+            authority:
+              "canonical-object",
+            value:
+              candidate.rawSource,
+          },
+          normalized:
+            candidate.normalized,
+        });
+      const preliminaryAssessment =
+        assessOfficialExportIngestion(
+          singleCandidateSource(
+            options.source.result,
+            candidate,
+          ),
+        );
+      const candidateRevision =
+        (current?.currentRevision ?? 0) +
+        1;
+      const preliminaryVerification =
+        await verifyCandidateDerivatives(
+          baseline,
+          {
+            completenessState:
+              preliminaryAssessment
+                .completenessState,
+            trustClass:
+              preliminaryAssessment
+                .trustClass,
+            paginationProof: null,
+          },
+        );
+      const sourceAssessment =
+        assessOfficialExportIngestion(
+          singleCandidateSource(
+            options.source.result,
+            candidate,
+          ),
+          {
+            passed:
+              allRequiredVerificationPassed(
+                preliminaryVerification,
+              ),
+            evidenceIds:
+              candidateVerificationEvidenceIds(
+                candidate.identity.id,
+                candidateRevision,
+                preliminaryVerification,
+              ),
+          },
+        );
+
+      if (
+        !sourceAssessment
+          .eligibleForOrdinaryAcceptance
+      ) {
+        return Object.freeze({
+          conversationId:
+            candidate.identity.id,
+          terminalDisposition:
+            current === null
+              ? "UNAVAILABLE" as const
+              : "REJECTED" as const,
+          comparisonDisposition:
+            "HOLD_UNCERTAIN" as const,
+          transactionState: null,
+          outputState:
+            "PRESERVED" as const,
+          indexState:
+            "PRESERVED" as const,
+          verificationState:
+            preliminaryVerification
+              .core
+              .independentVerificationPassed
+              ? "WARN" as const
+              : "FAIL" as const,
+          archiveAuthority:
+            CANONICAL_ARCHIVE_AUTHORITY,
+          commitId: null,
+          evidenceIds:
+            Object.freeze([
+              ...preliminaryVerification
+                .core.evidenceIds,
+              "source-not-eligible-for-ordinary-acceptance",
+            ]),
+        });
+      }
+
+      if (current === null) {
+        return commitAcceptedCandidate({
+          request,
+          runtime:
+            options.runtime,
+          candidate,
+          location,
+          baseline,
+          sourceAssessment,
+          current,
+          comparison: null,
+          now: options.now,
+        });
+      }
+
+      const accepted =
+        await acceptedCandidate(
+          options.runtime,
+          current,
+        );
+      const comparison =
+        compareCanonicalCandidates({
+          accepted,
+          acceptedSource:
+            acceptedSource(current),
+          candidate,
+          candidateSource:
+            sourceAssessment,
+          discovery: {
+            inventoryComplete: true,
+            paginationComplete: true,
+            detailTerminationProven:
+              true,
+            acceptedObservedAt:
+              current.sourceObservedAt,
+            candidateObservedAt:
+              candidate.observedAt,
+          },
+        });
+
+      if (
+        comparison.disposition ===
+        "SKIP_IDENTICAL"
+      ) {
+        const indexSha =
+          await options.runtime
+            .currentIndexSha256();
+        await persistIndexOnly(
+          options.runtime,
+          identifier(
+            "unchanged",
+            [
+              request.runId,
+              candidate.identity.id,
+            ],
+          ),
+          indexSha,
+          async () => {
+            await options.runtime.worker.client
+              .applyUnchangedProductionCheck(
+                {
+                  conversationId:
+                    candidate.identity.id,
+                  runId:
+                    request.runId,
+                  checkedAt:
+                    options.now(),
+                  classification:
+                    comparison.classification,
+                  candidateRawSha256:
+                    candidate.rawSha256,
+                },
+              );
+          },
+        );
+        return Object.freeze({
+          conversationId:
+            candidate.identity.id,
+          terminalDisposition:
+            "UNCHANGED" as const,
+          comparisonDisposition:
+            comparison.disposition,
+          transactionState: null,
+          outputState:
+            "PRESERVED" as const,
+          indexState:
+            "UPDATED" as const,
+          verificationState:
+            "PASS" as const,
+          archiveAuthority:
+            CANONICAL_ARCHIVE_AUTHORITY,
+          commitId: null,
+          evidenceIds:
+            Object.freeze(
+              comparison.reasonCodes,
+            ),
+        });
+      }
+
+      if (
+        comparison.disposition ===
+          "REJECT_PRESERVE_ACCEPTED" ||
+        comparison.disposition ===
+          "HOLD_UNCERTAIN"
+      ) {
+        const indexSha =
+          await options.runtime
+            .currentIndexSha256();
+        const rejectionId =
+          identifier(
+            "rejection",
+            [
+              request.runId,
+              candidate.identity.id,
+              candidate.rawSha256,
+            ],
+          );
+        await persistIndexOnly(
+          options.runtime,
+          rejectionId,
+          indexSha,
+          async () => {
+            await options.runtime.worker.client
+              .applyRejectedProductionCandidate(
+                {
+                  rejectionId,
+                  conversationId:
+                    candidate.identity.id,
+                  runId:
+                    request.runId,
+                  observedAt:
+                    candidate.observedAt ??
+                    options.now(),
+                  classification:
+                    comparison.classification,
+                  rejectionReason:
+                    comparison.reasonCodes
+                      .join(","),
+                  completenessState:
+                    sourceAssessment
+                      .completenessState,
+                  candidateRawSha256:
+                    candidate.rawSha256,
+                  counts:
+                    structuralCounts(
+                      baseline,
+                      candidate,
+                    ),
+                },
+              );
+          },
+        );
+        return Object.freeze({
+          conversationId:
+            candidate.identity.id,
+          terminalDisposition:
+            "REJECTED" as const,
+          comparisonDisposition:
+            comparison.disposition,
+          transactionState: null,
+          outputState:
+            "PRESERVED" as const,
+          indexState:
+            "UPDATED" as const,
+          verificationState:
+            "WARN" as const,
+          archiveAuthority:
+            CANONICAL_ARCHIVE_AUTHORITY,
+          commitId: null,
+          evidenceIds:
+            Object.freeze(
+              comparison.reasonCodes,
+            ),
+        });
+      }
+
+      return commitAcceptedCandidate({
+        request,
+        runtime:
+          options.runtime,
+        candidate,
+        location,
+        baseline,
+        sourceAssessment,
+        current,
+        comparison,
+        now: options.now,
+      });
+    },
+  });
+}
