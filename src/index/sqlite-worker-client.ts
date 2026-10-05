@@ -7,6 +7,9 @@ import type {
   CandidateDerivativeIndexBinding,
 } from "../application/downstream-regeneration.js";
 import type {
+  AcceptedAttachmentIndexBinding,
+} from "../archive/attachment-store.js";
+import type {
   RecordAcceptedRevisionLedgerInput,
   RecordInitialAcceptedRevisionInput,
   RecordRejectedCandidateInput,
@@ -329,9 +332,25 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async productionAttachmentState(
+    assetId: string,
+  ): Promise<
+    SuccessOf<"production-attachment-state">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-attachment-state",
+        assetId,
+      })
+    ).result;
+  }
+
   async applyInitialProductionAcceptance(
     input: RecordInitialAcceptedRevisionInput,
     derivatives: CandidateDerivativeIndexBinding,
+    attachments:
+      readonly AcceptedAttachmentIndexBinding[] = [],
   ): Promise<
     SuccessOf<"production-initial-acceptance">["result"]
   > {
@@ -341,6 +360,7 @@ export class ArchiveIndexWorkerClient {
         type: "production-initial-acceptance",
         input,
         derivatives,
+        attachments,
       })
     ).result;
   }
@@ -348,6 +368,8 @@ export class ArchiveIndexWorkerClient {
   async applyChangedProductionAcceptance(
     input: RecordAcceptedRevisionLedgerInput,
     derivatives: CandidateDerivativeIndexBinding,
+    attachments:
+      readonly AcceptedAttachmentIndexBinding[] = [],
   ): Promise<
     SuccessOf<"production-changed-acceptance">["result"]
   > {
@@ -357,6 +379,7 @@ export class ArchiveIndexWorkerClient {
         type: "production-changed-acceptance",
         input,
         derivatives,
+        attachments,
       })
     ).result;
   }
