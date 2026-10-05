@@ -1,10 +1,10 @@
 # Source Layout
 
-Production source was initialized by T001 with an intentionally inert bootstrap.
+Production source was initialized by T001. The current bootstrap now installs the production UI composition while live automated/programmatic acquisition remains explicitly blocked.
 
 Implemented module slices:
 
-- `bootstrap/`: T001 userscript startup/build boundary
+- `bootstrap/`: userscript startup/build boundary plus the production composition that mounts the T042 manager, truthful T043 no-run state, T044 official/manual import assessment, and truthful T045 no-archive state
 - `shared/`: cross-cutting constants
 - `interop/archive-system/`: T002 self-describing Archive System contract generator plus T013 versioned external-harness machine protocol
 - `domain/identity.ts`: T003 canonical Project/conversation/Project Source identity and producer-neutral identity semantics
