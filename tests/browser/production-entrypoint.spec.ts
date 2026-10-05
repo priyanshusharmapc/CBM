@@ -955,6 +955,164 @@ test("built userscript executes all four canonical local/manual workflow modes w
     ]),
   );
 
+  const finalAuthorityEvidence =
+    await page.evaluate(() => {
+      const files =
+        (
+          window as unknown as {
+            __cbmMockFiles:
+              Map<
+                string,
+                Uint8Array
+              >;
+          }
+        ).__cbmMockFiles;
+      const decoder =
+        new TextDecoder();
+      const reportEntries =
+        Array.from(
+          files.entries(),
+        ).filter(
+          ([path]) =>
+            path.endsWith(
+              "/execution-report.json",
+            ),
+        );
+      const manifestEntries =
+        Array.from(
+          files.entries(),
+        ).filter(
+          ([path]) =>
+            path.endsWith(
+              "/run-manifest.json",
+            ),
+        );
+      const summaryPaths =
+        Array.from(
+          files.keys(),
+        ).filter(
+          (path) =>
+            path.endsWith(
+              "/Run Summary.md",
+            ),
+        );
+      return {
+        reports:
+          reportEntries.map(
+            ([path, bytes]) => {
+              const parsed =
+                JSON.parse(
+                  decoder.decode(
+                    bytes,
+                  ),
+                ) as {
+                  authority: string;
+                  persisted: boolean;
+                  headline: string;
+                  mode: string;
+                  cleanComplete: boolean;
+                  blockingReasons:
+                    readonly string[];
+                };
+              return {
+                path,
+                ...parsed,
+              };
+            },
+          ),
+        manifests:
+          manifestEntries.map(
+            ([path, bytes]) => {
+              const parsed =
+                JSON.parse(
+                  decoder.decode(
+                    bytes,
+                  ),
+                ) as {
+                  state: string;
+                  loggerHealth: string;
+                  loss: {
+                    total: number;
+                  };
+                  finalFlush:
+                    | {
+                        sequenceReconciled:
+                          boolean;
+                        durableCountReconciled:
+                          boolean;
+                        indexCountReconciled:
+                          boolean;
+                        integrityContinuityReconciled:
+                          boolean;
+                      }
+                    | null;
+                };
+              return {
+                path,
+                ...parsed,
+              };
+            },
+          ),
+        summaryPaths,
+      };
+    });
+
+  expect(
+    finalAuthorityEvidence.reports,
+  ).toHaveLength(4);
+  expect(
+    new Set(
+      finalAuthorityEvidence.reports.map(
+        (report) =>
+          report.mode,
+      ),
+    ),
+  ).toEqual(
+    new Set([
+      "full-export",
+      "incremental-sync",
+      "current-thread",
+      "recovery",
+    ]),
+  );
+  for (
+    const report of
+      finalAuthorityEvidence.reports
+  ) {
+    expect(report).toMatchObject({
+      authority: "T030",
+      persisted: true,
+      headline:
+        "clean-complete",
+      cleanComplete: true,
+      blockingReasons: [],
+    });
+  }
+  expect(
+    finalAuthorityEvidence.manifests,
+  ).toHaveLength(4);
+  for (
+    const manifest of
+      finalAuthorityEvidence.manifests
+  ) {
+    expect(manifest).toMatchObject({
+      state: "FINALIZED",
+      loggerHealth: "HEALTHY",
+      loss: { total: 0 },
+    });
+    expect(
+      manifest.finalFlush,
+    ).toMatchObject({
+      sequenceReconciled: true,
+      durableCountReconciled: true,
+      indexCountReconciled: true,
+      integrityContinuityReconciled: true,
+    });
+  }
+  expect(
+    finalAuthorityEvidence.summaryPaths,
+  ).toHaveLength(4);
+
   const host =
     page.locator(
       "#chatgpt-backup-manager-ui",
@@ -1048,6 +1206,62 @@ test("built userscript executes all four canonical local/manual workflow modes w
             "General/Production entrypoint import/_verification.json",
           attachment:
             "General/Production entrypoint import/Attachments/attachment_note.txt",
+        },
+        finalAuthorityEvidence: {
+          t030ExecutionReportCount:
+            finalAuthorityEvidence
+              .reports.length,
+          t030CleanCompleteModes:
+            finalAuthorityEvidence
+              .reports
+              .filter(
+                (report) =>
+                  report.authority ===
+                    "T030" &&
+                  report.persisted ===
+                    true &&
+                  report.cleanComplete ===
+                    true &&
+                  report.headline ===
+                    "clean-complete" &&
+                  report.blockingReasons
+                    .length === 0,
+              )
+              .map(
+                (report) =>
+                  report.mode,
+              )
+              .sort(),
+          forensicManifestCount:
+            finalAuthorityEvidence
+              .manifests.length,
+          forensicHealthyFinalizedCount:
+            finalAuthorityEvidence
+              .manifests
+              .filter(
+                (manifest) =>
+                  manifest.state ===
+                    "FINALIZED" &&
+                  manifest.loggerHealth ===
+                    "HEALTHY" &&
+                  manifest.loss.total ===
+                    0 &&
+                  manifest.finalFlush
+                    ?.sequenceReconciled ===
+                    true &&
+                  manifest.finalFlush
+                    ?.durableCountReconciled ===
+                    true &&
+                  manifest.finalFlush
+                    ?.indexCountReconciled ===
+                    true &&
+                  manifest.finalFlush
+                    ?.integrityContinuityReconciled ===
+                    true,
+              ).length,
+          runSummaryCount:
+            finalAuthorityEvidence
+              .summaryPaths.length,
         },
         unexpectedNetworkRequestCount:
           unexpectedNetwork.length,
