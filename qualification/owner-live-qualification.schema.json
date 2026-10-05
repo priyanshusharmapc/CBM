@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:chatgpt-backup-manager:owner-live-qualification:1",
+  "title": "Owner-authorized signed-in live backup qualification",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "gate",
+    "status",
+    "exactSource",
+    "runModes",
+    "credentialsPersisted",
+    "conversationBodiesPersistedInEvidence",
+    "protectiveMeasureBypass"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "gate": { "const": "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP" },
+    "status": {
+      "enum": [
+        "PENDING_OWNER_QUALIFICATION",
+        "PASS",
+        "FAIL"
+      ]
+    },
+    "exactSource": {
+      "type": "object",
+      "required": ["gitRevision", "userscriptSha256"],
+      "properties": {
+        "gitRevision": {
+          "type": ["string", "null"],
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "userscriptSha256": {
+          "type": ["string", "null"],
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "runModes": {
+      "type": "object",
+      "required": ["currentThread", "incrementalSync", "fullExport"],
+      "properties": {
+        "currentThread": { "enum": ["PENDING", "PASS", "FAIL"] },
+        "incrementalSync": { "enum": ["PENDING", "PASS", "FAIL"] },
+        "fullExport": { "enum": ["PENDING", "PASS", "FAIL"] }
+      },
+      "additionalProperties": false
+    },
+    "successState": { "type": ["string", "null"] },
+    "canonicalCounts": { "type": ["object", "null"] },
+    "archiveVerification": { "type": ["object", "null"] },
+    "httpStatusClassSummary": { "type": ["object", "null"] },
+    "credentialsPersisted": { "const": false },
+    "conversationBodiesPersistedInEvidence": { "const": false },
+    "protectiveMeasureBypass": { "const": false },
+    "notes": { "type": "string" }
+  },
+  "additionalProperties": false
+}
