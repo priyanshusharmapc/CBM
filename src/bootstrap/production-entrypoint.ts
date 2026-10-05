@@ -10,6 +10,10 @@ import {
   createProductionCanonicalEngine,
 } from "../application/production-canonical-engine.js";
 import {
+  finalizeProductionCompletion,
+  type ProductionCompletionResult,
+} from "../application/production-completion.js";
+import {
   selectAndOpenProductionArchiveRuntime,
   type ProductionArchiveRuntime,
 } from "../application/production-archive-runtime.js";
@@ -30,6 +34,11 @@ import type {
 import {
   sha256Text,
 } from "../shared/sha256.js";
+import {
+  openForensicLogger,
+  verifyForensicRun,
+  type ForensicLogger,
+} from "../logging/forensic-logger.js";
 import {
   renderNoArchiveSelected,
   renderSelectedArchiveRuntime,
@@ -182,7 +191,8 @@ function operationalPhase(
   status:
     | "COMPLETED"
     | "PARTIAL"
-    | "FAILED",
+    | "FAILED"
+    | "CANCELLED",
 ):
   | "complete"
   | "partial"
@@ -191,9 +201,32 @@ function operationalPhase(
     case "COMPLETED":
       return "complete";
     case "PARTIAL":
+    case "CANCELLED":
       return "partial";
     case "FAILED":
       return "failed";
+  }
+}
+
+function finalStatusFromCompletion(
+  completion:
+    ProductionCompletionResult,
+):
+  | "COMPLETED"
+  | "PARTIAL"
+  | "FAILED"
+  | "CANCELLED" {
+  switch (
+    completion.report.headline
+  ) {
+    case "clean-complete":
+      return "COMPLETED";
+    case "partial":
+      return "PARTIAL";
+    case "failed":
+      return "FAILED";
+    case "cancelled":
+      return "CANCELLED";
   }
 }
 
@@ -352,6 +385,11 @@ export function installProductionEntrypoint(
     let activeRuntime:
       ProductionArchiveRuntime | null =
       null;
+    let forensicLogger:
+      ForensicLogger | null = null;
+    let forensicFinalized = false;
+    let runStartedAt:
+      string | null = null;
 
     try {
       if (
@@ -365,6 +403,34 @@ export function installProductionEntrypoint(
 
       activeRuntime =
         await ensureRuntime();
+      runStartedAt = now();
+      forensicLogger =
+        await openForensicLogger(
+          activeRuntime.filesystem,
+          {
+            runId: id,
+            attemptId:
+              "attempt-1",
+            attemptReason: mode,
+            startedAt:
+              runStartedAt,
+          },
+        );
+      await forensicLogger.record({
+        category: "run",
+        eventType:
+          "run.production-started",
+        occurredAt:
+          runStartedAt,
+        severity: "info",
+        message:
+          "Production local/manual workflow started.",
+        data: Object.freeze({
+          mode,
+          liveAcquisition:
+            LIVE_ACQUISITION_RELEASE_STATUS,
+        }),
+      });
       const selected =
         selection.getProjection()
           .selectedConversationIds;
@@ -395,7 +461,8 @@ export function installProductionEntrypoint(
             .startProductionRun({
               runId: id,
               mode,
-              startedAt: now(),
+              startedAt:
+                runStartedAt,
               scopeJson:
                 JSON.stringify({
                   mode,
@@ -520,15 +587,103 @@ export function installProductionEntrypoint(
         }
       }
 
-      const status =
+      const preliminaryStatus =
         finalRunStatus(report);
+      const workflowEndedAt =
+        now();
+      await forensicLogger.record({
+        category: "processing",
+        eventType:
+          "workflow.t021-settled",
+        occurredAt:
+          workflowEndedAt,
+        severity:
+          preliminaryStatus ===
+          "FAILED"
+            ? "error"
+            : preliminaryStatus ===
+                "PARTIAL"
+              ? "warn"
+              : "info",
+        message:
+          "T021 workflow object execution settled.",
+        data: Object.freeze({
+          selected:
+            report.summary.selected,
+          committed:
+            report.summary.committed,
+          unchanged:
+            report.summary.unchanged,
+          rejected:
+            report.summary.rejected,
+          unavailable:
+            report.summary.unavailable,
+          failed:
+            report.summary.failed,
+        }),
+      });
+
+      const forensicManifest =
+        await forensicLogger.finalize({
+          finalizedAt:
+            workflowEndedAt,
+          runStatus:
+            preliminaryStatus,
+          importantPoints: [
+            `T021 ${mode} settled with ${String(report.summary.committed)} committed, ${String(report.summary.unchanged)} unchanged, ${String(report.summary.rejected)} rejected, ${String(report.summary.unavailable)} unavailable, and ${String(report.summary.failed)} failed.`,
+            "T030 remains the final completion authority.",
+          ],
+        });
+      forensicFinalized = true;
+      const forensicVerification =
+        await verifyForensicRun(
+          activeRuntime.filesystem,
+          id,
+        );
+      await activeRuntime.persistIndexMutation(
+        id + "-forensic-bind",
+        () =>
+          activeRuntime!.worker.client
+            .bindProductionRunForensicLog(
+              id,
+            ),
+      );
+
+      const completion =
+        await finalizeProductionCompletion({
+          runtime:
+            activeRuntime,
+          workflow: report,
+          startedAt:
+            runStartedAt,
+          endedAt:
+            workflowEndedAt,
+          sourceFallback:
+            source === null
+              ? null
+              : {
+                  trustClass:
+                    source.assessment
+                      .trustClass,
+                  completenessState:
+                    source.assessment
+                      .completenessState,
+                },
+          forensicManifest,
+          forensicVerification,
+        });
+      const status =
+        finalStatusFromCompletion(
+          completion,
+        );
       await activeRuntime.persistIndexMutation(
         id + "-finish",
         () =>
           activeRuntime!.worker.client
             .finishProductionRun({
               runId: id,
-              endedAt: now(),
+              endedAt:
+                workflowEndedAt,
               status,
             }),
       );
@@ -553,7 +708,7 @@ export function installProductionEntrypoint(
           phase:
             operationalPhase(status),
           detail:
-            "T021 execution settled. T030 remains the sole final completion authority." +
+            `T030 classified this run as ${completion.report.headline}. Execution report: ${completion.artifact.path}. Semantic status is disclosed separately and is not silently promoted into a T030 rule.` +
             failureDetail,
           selected:
             report.summary.selected,
@@ -569,10 +724,68 @@ export function installProductionEntrypoint(
             report.summary.failed,
         },
       );
+      const semanticPending =
+        completion.semanticStatuses.filter(
+          (item) =>
+            item.workState !==
+            "current",
+        ).length;
       workflowStatus(manager).textContent =
-        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}.${failureDetail}`;
+        `${mode} settled: T030 ${completion.report.headline}; committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}; semantic non-current ${String(semanticPending)}. ${completion.artifact.path}.${failureDetail}`;
       await refreshArchiveVisibility();
     } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : String(error);
+      if (
+        forensicLogger !== null &&
+        !forensicFinalized
+      ) {
+        try {
+          const failedAt =
+            now();
+          await forensicLogger.record({
+            category: "error",
+            eventType:
+              "workflow.production-failed",
+            occurredAt:
+              failedAt,
+            severity: "error",
+            message,
+            data: Object.freeze({
+              mode,
+            }),
+          });
+          await forensicLogger.finalize({
+            finalizedAt:
+              failedAt,
+            runStatus: "FAILED",
+            importantPoints: [
+              "Production workflow failed before T030 could classify a successful terminal run.",
+              message,
+            ],
+          });
+          forensicFinalized = true;
+          if (
+            activeRuntime !==
+            null
+          ) {
+            await activeRuntime
+              .persistIndexMutation(
+                id +
+                  "-forensic-bind-failed",
+                () =>
+                  activeRuntime!.worker.client
+                    .bindProductionRunForensicLog(
+                      id,
+                    ),
+              );
+          }
+        } catch {
+          // Preserve the primary workflow failure.
+        }
+      }
       if (
         runStarted &&
         activeRuntime !== null
@@ -593,10 +806,6 @@ export function installProductionEntrypoint(
           // The primary workflow failure remains authoritative.
         }
       }
-      const message =
-        error instanceof Error
-          ? error.message
-          : String(error);
       renderWorkflowRunState(
         manager,
         {
