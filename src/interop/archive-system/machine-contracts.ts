@@ -966,13 +966,27 @@ export const ARCHIVE_SCHEMA_CATALOG = {
   outputBaseline: ARCHIVE_CONTRACT.outputBaseline,
   liveAcquisition: {
     implementationTask: "T026",
-    releaseStatus: "IMPLEMENTATION_BLOCKED",
+    releaseStatus:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE.releaseStatus,
     enabled: false,
-    permissionMintingAvailable: false,
+    permissionMintingAvailable:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .permissionMintingAvailable,
     currentReleaseBasisPresent: false,
-    personalChatGPTAccountQualificationAllowed: false,
-    protectiveMeasureBypassAllowed: false,
-    futureEnablementRequiresExplicitPermittedBasis: true,
+    ownerDirectiveReference:
+      "Drive:1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w",
+    userRunRequired:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE.userRunRequired,
+    ownerAuthorizationRequiredForPersonalQualification:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .ownerAuthorizationRequiredForPersonalQualification,
+    personalChatGPTAccountQualificationAllowed:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .personalChatGPTAccountQualificationAllowed,
+    defaultCiLiveProviderRequestsAllowed: false,
+    protectiveMeasureBypassAllowed:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .protectiveMeasureBypassAllowed,
   },
   settings: {
     implementationTask: "T027",
@@ -2169,10 +2183,11 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         "complianceGated",
         "permissionMintingAvailable",
         "currentReleaseBasisPresent",
-        "futureEnablementRequiresExplicitPermittedBasis",
-        "basisMustBindChosenServiceSurface",
-        "basisMustBeAuditable",
+        "ownerDirectiveReference",
+        "userRunRequired",
+        "ownerAuthorizationRequiredForPersonalQualification",
         "personalChatGPTAccountQualificationAllowed",
+        "defaultCiLiveProviderRequestsAllowed",
         "officialExportManualSyntheticPathsRequireLiveAcquisition",
         "authenticationBypassAllowed",
         "captchaBypassAllowed",
@@ -2183,18 +2198,24 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
       properties: {
         implementationTask: { const: "T026" },
         enabled: { const: false },
-        releaseStatus: { const: "IMPLEMENTATION_BLOCKED" },
+        releaseStatus: {
+          const: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+        },
         complianceGated: { const: true },
         permissionMintingAvailable: { const: false },
         currentReleaseBasisPresent: { const: false },
-        futureEnablementRequiresExplicitPermittedBasis: {
+        ownerDirectiveReference: {
+          const:
+            "Drive:1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w",
+        },
+        userRunRequired: { const: true },
+        ownerAuthorizationRequiredForPersonalQualification: {
           const: true,
         },
-        basisMustBindChosenServiceSurface: { const: true },
-        basisMustBeAuditable: { const: true },
         personalChatGPTAccountQualificationAllowed: {
-          const: false,
+          const: true,
         },
+        defaultCiLiveProviderRequestsAllowed: { const: false },
         officialExportManualSyntheticPathsRequireLiveAcquisition: {
           const: false,
         },
