@@ -448,6 +448,56 @@ check(
       .productionEntrypoint
       .finalAuthorityEvidence
       ?.runSummaryCount === 4 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.gate ===
+      "T005_PRODUCTION_COLLISION" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.decisionWindowMs ===
+      10_000 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.uiDecisionWindowObserved ===
+      true &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.manual?.decisionSource ===
+      "manual" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.manual?.resultingPath ===
+      "General/Production entrypoint import (Version 1)" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.manual?.t030Headline ===
+      "clean-complete" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.timeout?.decisionSource ===
+      "timeout" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.timeout?.minimumObservedWaitMs >=
+      9_000 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.timeout?.resultingPath ===
+      "General/Production entrypoint import (Version 2)" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .collisionQualification
+      ?.timeout?.t030Headline ===
+      "clean-complete" &&
     JSON.stringify(
       releaseEvidence.qualification
         .productionEntrypoint
