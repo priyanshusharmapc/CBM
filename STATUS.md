@@ -12,8 +12,8 @@ Last reconciled: 2026-10-05
 | Checklist | Complete / Pass, 40/40 |
 | Tasks | Complete, 57 tasks, 197/197 primary coverage |
 | Analyze | Complete / Pass |
-| Implement | **Complete after production-entrypoint reconciliation. The shipped userscript now composes the canonical runtime/import/index projections and executes the supported local/manual workflows through one production path.** |
-| Release | **PRIVATE_INTERNAL_RELEASE_READY subject to exact-current-HEAD release/convergence gates. Public release is not authorized.** |
+| Implement | **LIVE_BACKUP_RESTORATION_IN_PROGRESS. The live signed-in ChatGPT client and PS-grade UI/UX are mandatory reopened work.** |
+| Release | **NOT READY. READY is forbidden until signed-in chatgpt.com Full Export, Incremental Sync, and Current Thread work without a privacy-export ZIP and pass the restored acceptance gates.** |
 
 ## Stable requirement baseline
 
@@ -29,7 +29,7 @@ The independent post-convergence audit correctly identified a release-classifica
 
 The repaired PR merge candidate passed CI `37290863073`: 70 unit/contract files / 428 tests, Suite A 13/13, semantic visual 3/3, rendered browser qualification 18/18 including the built production entrypoint, real Chromium + Violentmonkey Suite B, LibreOffice cross-reader, T054 support + release FRESH, T049 exact-source evidence, T001 scaffold/no-network verification, T055 convergence, and 5/5 independent T055 report tests.
 
-The 197 stable `REQ-*` identities and the 57-task graph remain unchanged. Live automated/programmatic ChatGPT acquisition remains `IMPLEMENTATION_BLOCKED`; public release remains unauthorized.
+The 197 stable `REQ-*` identities and the 57-task graph remain unchanged. The owner directive supersedes the old `IMPLEMENTATION_BLOCKED` interpretation. Current state is `LIVE_BACKUP_RESTORATION_IN_PROGRESS`; public release remains unauthorized.
 
 ## Completed reviewer gate
 
@@ -62,9 +62,9 @@ Folder ID:
 
 `1LAJQ7qvIbJJ-idBNP7HCMUo-_IcugSRI`
 
-## Active constraint
+## Active owner directive
 
-Live automated/programmatic ChatGPT acquisition remains separately compliance-gated. A technical implementation mechanism must not be treated as permission.
+Drive directive `1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w` is the active product authority for this remediation. Restore user-initiated signed-in live backup and PS-grade UI/UX. Keep only narrow ban-risk safeguards and archive-integrity protections. Default CI remains mocked/fixture-only; owner-authorized personal-session qualification is allowed when explicitly requested.
 
 ## T001 evidence
 
@@ -115,7 +115,7 @@ Live automated/programmatic ChatGPT acquisition remains separately compliance-ga
 - live automated/programmatic acquisition remains disabled.
 
 ## Next action
-No mandatory implementation task remains. Preserve exact-current-HEAD release evidence whenever runtime, build, CI, qualification, or critical dependency surfaces change. Public release, additional browser/userscript-manager support, Google Docs compatibility, or live automated/programmatic ChatGPT acquisition each require a separate explicit decision and fresh qualification.
+Execute the OWNER DIRECTIVE work program: policy/stale-state GC, launcher toggle, PS live-client port, live-default workflow wiring, PS-grade UI/UX, live-path acceptance gates, and final hygiene. Do not claim READY before signed-in backup works without a privacy-export ZIP.
 
 ## T040 evidence
 
