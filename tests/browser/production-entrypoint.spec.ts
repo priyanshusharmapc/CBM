@@ -792,17 +792,22 @@ test("built userscript executes all four canonical local/manual workflow modes w
     );
   await selection
     .getByLabel(
-      "Pasted conversations JSON",
+      "Choose official ChatGPT export ZIP or conversations JSON",
     )
-    .fill(
-      officialExportFixture(),
-    );
+    .setInputFiles({
+      name:
+        "chatgpt-export.zip",
+      mimeType:
+        "application/zip",
+      buffer:
+        officialExportZipFixture(),
+    });
   await selection
     .getByRole(
       "button",
       {
         name:
-          "Assess pasted conversations JSON",
+          "Assess selected export",
       },
     )
     .click();
@@ -819,6 +824,13 @@ test("built userscript executes all four canonical local/manual workflow modes w
     ),
   ).toContainText(
     "completeness COMPLETE",
+  );
+  await expect(
+    selection.locator(
+      ".source-diagnostics strong",
+    ),
+  ).toContainText(
+    "assets 1",
   );
   await expect(
     page.locator(
@@ -939,6 +951,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "General/Production entrypoint import/Conversation - Full Fidelity.md",
       "General/Production entrypoint import/Conversation - Full Fidelity.docx",
       "General/Production entrypoint import/_verification.json",
+      "General/Production entrypoint import/Attachments/attachment_note.txt",
     ]),
   );
 
@@ -1033,6 +1046,8 @@ test("built userscript executes all four canonical local/manual workflow modes w
             "General/Production entrypoint import/Raw Conversation.json",
           verification:
             "General/Production entrypoint import/_verification.json",
+          attachment:
+            "General/Production entrypoint import/Attachments/attachment_note.txt",
         },
         unexpectedNetworkRequestCount:
           unexpectedNetwork.length,
