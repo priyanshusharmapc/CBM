@@ -1387,6 +1387,80 @@ function verificationPreparation(
   });
 }
 
+async function assertNewLocationSafeUnderLease(
+  input: {
+    readonly runtime:
+      ProductionArchiveRuntime;
+    readonly candidate:
+      CanonicalIngestionCandidate;
+    readonly location:
+      CandidateLocation;
+  },
+): Promise<void> {
+  const hierarchy =
+    await input.runtime.worker.client
+      .hierarchy();
+  const owners =
+    occupiedCanonicalOwners(
+      hierarchy,
+    );
+
+  if (
+    input.location.projectId !==
+      null &&
+    input.location
+      .projectCanonicalRelpath !==
+      null
+  ) {
+    const projectPath =
+      input.location
+        .projectCanonicalRelpath
+        .replace(/\/+$/, "");
+    const projectClassification =
+      classifyCollisionRequest({
+        requestedPath:
+          projectPath,
+        incomingIdentity:
+          projectIdentity(
+            input.location.projectId,
+          ),
+        occupiedCanonicalPaths:
+          owners,
+      });
+    if (
+      projectClassification
+        .disposition ===
+      "true-collision"
+    ) {
+      throw new ProductionCanonicalEngineError(
+        "TRUE_COLLISION",
+        "resolved Project path became occupied before T006 promotion; retry to open a fresh T005 decision window",
+      );
+    }
+  }
+
+  const conversationClassification =
+    classifyCollisionRequest({
+      requestedPath:
+        input.location
+          .conversationRoot,
+      incomingIdentity:
+        input.candidate.identity,
+      occupiedCanonicalPaths:
+        owners,
+    });
+  if (
+    conversationClassification
+      .disposition ===
+    "true-collision"
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "TRUE_COLLISION",
+      "resolved conversation path became occupied before T006 promotion; retry to open a fresh T005 decision window",
+    );
+  }
+}
+
 async function observedBase(
   runtime: ProductionArchiveRuntime,
   state: Awaited<
@@ -1597,6 +1671,18 @@ async function commitAcceptedCandidate(input: {
         base,
         async (context) => {
           await context.assertHeld();
+
+          if (input.current === null) {
+            await assertNewLocationSafeUnderLease({
+              runtime:
+                input.runtime,
+              candidate:
+                input.candidate,
+              location:
+                input.location,
+            });
+            await context.assertHeld();
+          }
 
           if (input.current === null) {
             await input.runtime.worker.client
@@ -2042,6 +2128,12 @@ async function healthyRecoveryResult(
 export function createProductionCanonicalEngine(
   options: ProductionCanonicalEngineOptions,
 ): CanonicalArchiveObjectEnginePort {
+  const nowMs =
+    options.nowMs ??
+    (() => Date.now());
+  const sleep =
+    options.sleep ??
+    defaultSleep;
   const byConversation =
     new Map<string, CanonicalIngestionCandidate>(
       options.source?.result.candidates.map(
@@ -2096,6 +2188,16 @@ export function createProductionCanonicalEngine(
           ? await planCandidateLocation(
               options.runtime,
               candidate,
+              {
+                runId:
+                  request.runId,
+                now:
+                  options.now,
+                nowMs,
+                sleep,
+                decisionPort:
+                  options.collisionDecision,
+              },
             )
           : Object.freeze({
               conversationRoot:
