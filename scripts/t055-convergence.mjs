@@ -398,7 +398,7 @@ check(
     releaseEvidence.qualification
       .productionEntrypoint
       .liveAcquisitionStatus ===
-      "IMPLEMENTATION_BLOCKED" &&
+      "LIVE_BACKUP_RESTORATION_IN_PROGRESS" &&
     releaseEvidence.qualification
       .productionEntrypoint
       .runtimeInitialState ===
@@ -609,14 +609,14 @@ check(
   "compliance-boundary-current",
   releaseEvidence.compliance
       ?.liveAcquisitionStatus ===
-      "IMPLEMENTATION_BLOCKED" &&
+      "LIVE_BACKUP_RESTORATION_IN_PROGRESS" &&
     releaseEvidence.compliance
       ?.personalAccountQualification ===
-      false &&
+      "owner-authorized-only" &&
     releaseEvidence.compliance
       ?.protectiveMeasureBypass ===
       false,
-  "live automated/programmatic acquisition remains blocked and no bypass is allowed",
+  "live backup restoration is active, personal qualification is owner-authorized only, and no bypass is allowed",
 );
 
 const dependencies =
@@ -708,7 +708,7 @@ const report = {
       : "FAIL",
   releaseDecision:
     failed.length === 0
-      ? "PRIVATE_INTERNAL_RELEASE_READY"
+      ? "LIVE_BACKUP_RESTORATION_IN_PROGRESS"
       : "NOT_RELEASE_READY",
   publicReleaseAuthorized: false,
   exactGitRevision: head,
