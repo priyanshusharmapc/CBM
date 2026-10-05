@@ -249,10 +249,13 @@ export async function renderStructuralDocx(
         },
       ],
     });
-    return Packer.toBuffer(document);
+    return Packer.toArrayBuffer(document);
   });
-  const buffer = await bufferPromise;
-  return new Uint8Array(buffer);
+  const arrayBuffer =
+    await bufferPromise;
+  return new Uint8Array(
+    arrayBuffer,
+  );
 }
 
 function renderPromptIndex(
