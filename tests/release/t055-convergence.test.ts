@@ -40,9 +40,12 @@ describe("T055 final convergence report", () => {
     expect(report.requirementCount).toBe(197);
     expect(report.taskCount).toBe(57);
     expect(
-      [56, 57],
-    ).toContain(
-      report.acceptedPrerequisiteTaskCount,
+      report.prerequisiteTaskCount,
+    ).toBe(56);
+    expect(
+      report.prerequisiteClosureBasis,
+    ).toBe(
+      "canonical structured task graph + exact-source release evidence; STATUS prose is not convergence evidence",
     );
     expect(
       report.stableRequirementChanges,
@@ -50,6 +53,45 @@ describe("T055 final convergence report", () => {
     expect(report.failedCheckIds).toEqual([]);
     expect(report.exactGitRevision).toMatch(
       /^[a-f0-9]{40}$/,
+    );
+  });
+
+  it("does not use STATUS prose as convergence evidence and requires the production entrypoint gate", async () => {
+    const [report, source] = await Promise.all([
+      readJson(
+        "test-results/convergence/t055/t055-convergence.json",
+      ),
+      readFile(
+        path.join(
+          root,
+          "scripts/t055-convergence.mjs",
+        ),
+        "utf8",
+      ),
+    ]);
+
+    expect(source).not.toContain(
+      'path.join(root, "STATUS.md")',
+    );
+    expect(source).not.toMatch(
+      /accepted-complete/,
+    );
+
+    const checks = report.checks as {
+      id: string;
+      pass: boolean;
+    }[];
+    expect(checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "prerequisite-task-graph-closure",
+          pass: true,
+        }),
+        expect.objectContaining({
+          id: "production-entrypoint-qualified",
+          pass: true,
+        }),
+      ]),
     );
   });
 
