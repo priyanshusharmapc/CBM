@@ -1455,6 +1455,11 @@ export function normalizeProviderConversationRecord(
       sourceExtras: asJsonObject({
         sourceFormat: input.sourceFormat,
         sourcePath: input.sourcePath,
+        shardPath:
+          input.sourceFormat ===
+          "openai-official-export"
+            ? input.sourcePath
+            : null,
         currentNodeId:
           optionalString(conversation.current_node),
         createTime:
