@@ -102,6 +102,9 @@ export interface RecordInitialAcceptedRevisionInput {
   readonly displayTitle: string;
   readonly canonicalRelpath: string;
   readonly sourceScope: string;
+  readonly projectId: string | null;
+  readonly projectDisplayName: string | null;
+  readonly projectCanonicalRelpath: string | null;
   readonly acceptedAt: string;
   readonly observedAt: string | null;
   readonly transactionStartedAt: string;
@@ -550,6 +553,36 @@ export function recordInitialAcceptedRevisionLedger(
     "canonicalRelpath",
   );
   assertNonEmpty(input.sourceScope, "sourceScope");
+  if (input.projectId === null) {
+    if (
+      input.projectDisplayName !== null ||
+      input.projectCanonicalRelpath !== null
+    ) {
+      throw new RevisionLedgerError(
+        "INVALID_INPUT",
+        "project display/path require projectId",
+      );
+    }
+  } else {
+    assertNonEmpty(input.projectId, "projectId");
+    if (
+      input.projectDisplayName === null ||
+      input.projectCanonicalRelpath === null
+    ) {
+      throw new RevisionLedgerError(
+        "INVALID_INPUT",
+        "projectId requires project display name and canonical path",
+      );
+    }
+    assertNonEmpty(
+      input.projectDisplayName,
+      "projectDisplayName",
+    );
+    assertNonEmpty(
+      input.projectCanonicalRelpath,
+      "projectCanonicalRelpath",
+    );
+  }
   assertNonEmpty(input.acceptedAt, "acceptedAt");
   assertNonEmpty(
     input.transactionStartedAt,
@@ -604,6 +637,35 @@ export function recordInitialAcceptedRevisionLedger(
     });
 
   return withImmediateTransaction(database, () => {
+    if (input.projectId !== null) {
+      execute(
+        database,
+        `INSERT INTO projects(
+           project_id,
+           display_name,
+           canonical_relpath,
+           source_scope,
+           source_fingerprint,
+           first_seen_at,
+           last_seen_at,
+           status
+         ) VALUES(
+           ?1, ?2, ?3, 'projects', NULL,
+           ?4, ?4, 'ACTIVE'
+         )
+         ON CONFLICT(project_id) DO UPDATE SET
+           display_name = excluded.display_name,
+           last_seen_at = excluded.last_seen_at,
+           status = 'ACTIVE'`,
+        [
+          input.projectId,
+          input.projectDisplayName,
+          input.projectCanonicalRelpath,
+          input.acceptedAt,
+        ],
+      );
+    }
+
     execute(
       database,
       `INSERT INTO conversations(
@@ -625,11 +687,12 @@ export function recordInitialAcceptedRevisionLedger(
          repair_count,
          rejected_candidate_count
        ) VALUES(
-         ?1, NULL, ?2, ?3, ?4, 1, ?5, NULL, ?6,
-         'ACCEPTED', ?7, ?8, ?7, 1, 0, 0, 0
+         ?1, ?2, ?3, ?4, ?5, 1, ?6, NULL, ?7,
+         'ACCEPTED', ?8, ?9, ?8, 1, 0, 0, 0
        )`,
       [
         input.conversationId,
+        input.projectId,
         input.displayTitle,
         input.canonicalRelpath,
         input.sourceScope,
