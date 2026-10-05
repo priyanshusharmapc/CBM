@@ -20,6 +20,9 @@ import {
   type RequiredTransactionArtifactRole,
   type TransactionCompletionState,
 } from "../archive/conversation-transaction.js";
+import {
+  summarizeCollisionResolutions,
+} from "../archive/collision-resolver.js";
 import type {
   SourceCompletenessState,
   SourceTrustClass,
@@ -909,6 +912,7 @@ export async function finalizeProductionCompletion(
   const [
     problems,
     semanticStatuses,
+    collisionResolutions,
   ] = await Promise.all([
     input.runtime.worker.client
       .productionProblems(
@@ -919,7 +923,15 @@ export async function finalizeProductionCompletion(
       .productionSemanticStatuses(
         scopedConversationIds,
       ),
+    input.runtime.worker.client
+      .productionCollisions(
+        input.workflow.runId,
+      ),
   ]);
+  const collisionSummary =
+    summarizeCollisionResolutions(
+      collisionResolutions,
+    );
 
   const collisionFailure =
     input.workflow.objectExecutions
@@ -1008,19 +1020,8 @@ export async function finalizeProductionCompletion(
         accounting(
           input.workflow,
         ),
-      collisions: {
-        collisionCount:
-          collisionFailure
-            ? 1
-            : 0,
-        manuallyResolvedCount: 0,
-        automaticallyVersionedCount:
-          0,
-        exactResultingPaths:
-          Object.freeze([]),
-        outcomes:
-          Object.freeze([]),
-      },
+      collisions:
+        collisionSummary,
       unresolvedCollisionCount:
         collisionFailure
           ? 1
