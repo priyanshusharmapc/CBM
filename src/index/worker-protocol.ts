@@ -19,6 +19,7 @@ import type {
   ProductionArchiveRunStart,
   ProductionAttachmentIndexState,
   ProductionConversationIndexState,
+  type PersistProductionCollisionResolutionInput,
 } from "./production-operations.js";
 import type {
   ProblemRecord,
@@ -108,6 +109,17 @@ export type ArchiveIndexWorkerRequest =
       readonly type: "production-semantic-statuses";
       readonly conversationIds:
         readonly string[];
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-record-collision";
+      readonly input:
+        PersistProductionCollisionResolutionInput;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-collisions";
+      readonly runId: string;
     }
   | {
       readonly id: string;
@@ -247,6 +259,21 @@ export type ArchiveIndexWorkerSuccess =
       readonly type: "production-semantic-statuses";
       readonly result:
         readonly SemanticWorkStatus[];
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-record-collision";
+      readonly result: {
+        readonly persisted: true;
+      };
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-collisions";
+      readonly result:
+        readonly import("../archive/collision-resolver.js").CollisionResolutionRecord[];
     }
   | {
       readonly id: string;
