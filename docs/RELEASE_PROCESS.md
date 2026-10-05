@@ -54,7 +54,7 @@ Mandatory T049 evidence includes:
 - exact Git/userscript/package/lock hashes;
 - archive/settings schema versions;
 - Suite A, Suite B, visual and cross-reader qualification;
-- built-userscript `PRODUCTION_ENTRYPOINT` qualification, hash-bound to the exact userscript artifact, proving the shipped composition reaches T043/T044/T045, all four T021 workflow modes are actionable through the canonical engine, and no live-provider network activity occurs;
+- built-userscript `PRODUCTION_ENTRYPOINT` qualification, hash-bound to the exact userscript artifact, proving the shipped composition reaches T043/T044/T045 and executes all four T021 workflow modes through the canonical engine against a local archive: first Full Export commit, identical Incremental Sync, Current Thread, and Recovery, with no live-provider network activity;
 - T054 **release-mode** FRESH state including `PRODUCTION_ENTRYPOINT`;
 - dependency/license inventory;
 - logger/privacy/compliance status;
