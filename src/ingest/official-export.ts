@@ -1,8 +1,6 @@
 import {
-  BlobReader,
-  Uint8ArrayWriter,
   ZipReader,
-} from "@zip.js/zip.js";
+} from "@zip.js/zip.js/lib/zip-core-reader.js";
 
 import {
   cloneNormalizedJson,
@@ -425,7 +423,7 @@ export async function createOfficialExportZipSource(
   }
 
   const reader = new ZipReader(
-    new BlobReader(blob),
+    blob,
     {
       checkAmbiguity: true,
       filenameValidation: "strict",
@@ -499,12 +497,11 @@ export async function createOfficialExportZipSource(
             );
           }
 
-          const bytes = await entry.getData(
-            new Uint8ArrayWriter(),
-            {
+          const bytes = new Uint8Array(
+            await entry.arrayBuffer({
               checkCrc32: true,
               checkOverlappingEntry: true,
-            },
+            }),
           );
           if (bytes.byteLength > maxBytes) {
             throw new OfficialExportIngestError(
