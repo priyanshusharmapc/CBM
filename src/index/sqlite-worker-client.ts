@@ -406,6 +406,34 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async recordProductionCollision(
+    input: import("./production-operations.js").PersistProductionCollisionResolutionInput,
+  ): Promise<
+    SuccessOf<"production-record-collision">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-record-collision",
+        input,
+      })
+    ).result;
+  }
+
+  async productionCollisions(
+    runId: string,
+  ): Promise<
+    SuccessOf<"production-collisions">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-collisions",
+        runId,
+      })
+    ).result;
+  }
+
   async applyInitialProductionAcceptance(
     input: RecordInitialAcceptedRevisionInput,
     derivatives: CandidateDerivativeIndexBinding,
