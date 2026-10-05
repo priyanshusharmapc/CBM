@@ -640,14 +640,15 @@ export interface ArchiveContractMachineView {
   readonly liveAcquisition: {
     readonly implementationTask: "T026";
     readonly enabled: false;
-    readonly releaseStatus: "IMPLEMENTATION_BLOCKED";
+    readonly releaseStatus: "LIVE_BACKUP_RESTORATION_IN_PROGRESS";
     readonly complianceGated: true;
     readonly permissionMintingAvailable: false;
     readonly currentReleaseBasisPresent: false;
-    readonly futureEnablementRequiresExplicitPermittedBasis: true;
-    readonly basisMustBindChosenServiceSurface: true;
-    readonly basisMustBeAuditable: true;
-    readonly personalChatGPTAccountQualificationAllowed: false;
+    readonly ownerDirectiveReference: string;
+    readonly userRunRequired: true;
+    readonly ownerAuthorizationRequiredForPersonalQualification: true;
+    readonly personalChatGPTAccountQualificationAllowed: true;
+    readonly defaultCiLiveProviderRequestsAllowed: false;
     readonly officialExportManualSyntheticPathsRequireLiveAcquisition: false;
     readonly authenticationBypassAllowed: false;
     readonly captchaBypassAllowed: false;
