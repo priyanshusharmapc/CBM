@@ -13,15 +13,15 @@ describe("T001 scaffold", () => {
 
     expect(state.name).toBe(APP_NAME);
     expect(state.stage).toBe(IMPLEMENTATION_STAGE);
-    expect(state.liveAcquisitionEnabled).toBe(false);
-    expect(LIVE_ACQUISITION_ENABLED).toBe(false);
+    expect(state.liveAcquisitionEnabled).toBe(true);
+    expect(LIVE_ACQUISITION_ENABLED).toBe(true);
     expect(Object.isFrozen(state)).toBe(true);
   });
 
-  it("keeps the implementation flag false only until the live client lands", () => {
+  it("marks live acquisition implemented while readiness remains separately gated", () => {
     expect(IMPLEMENTATION_STAGE).toBe(
       "live-backup-restoration-in-progress",
     );
-    expect(LIVE_ACQUISITION_ENABLED).toBe(false);
+    expect(LIVE_ACQUISITION_ENABLED).toBe(true);
   });
 });
