@@ -212,6 +212,72 @@ describe("T018 deterministic candidate comparison", () => {
     });
   });
 
+  it("treats transport-only asset source-path resolution as identical when Raw and logical asset evidence are unchanged", () => {
+    const unresolved: CanonicalIngestionAssetReference = {
+      sourcePointer: "file-service://asset-1",
+      providerId: "asset-1",
+      sourceEntryPath: null,
+      displayName: "note.txt",
+      mimeType: "text/plain",
+    };
+    const resolved: CanonicalIngestionAssetReference = {
+      ...unresolved,
+      sourceEntryPath: "files/asset-1.txt",
+    };
+    const accepted = makeCandidate({
+      messages: baseMessages,
+      assets: [unresolved],
+    });
+    const candidate = makeCandidate({
+      messages: baseMessages,
+      assets: [resolved],
+    });
+
+    expect(accepted.rawSha256).toBe(
+      candidate.rawSha256,
+    );
+    expect(accepted.normalizedSha256).toBe(
+      candidate.normalizedSha256,
+    );
+
+    const comparison =
+      compareCanonicalCandidates({
+        accepted,
+        acceptedSource:
+          acceptedComplete,
+        candidate,
+        candidateSource:
+          completeSource(candidate),
+        discovery: {
+          inventoryComplete: true,
+          paginationComplete: true,
+          detailTerminationProven:
+            true,
+        },
+      });
+
+    expect(comparison).toMatchObject({
+      classification: "identical",
+      disposition:
+        "SKIP_IDENTICAL",
+      safeForReplacement: false,
+      createsAcceptedRevision:
+        false,
+      ledgerKind: null,
+      evidence: {
+        acceptedRawSha256:
+          candidate.rawSha256,
+        candidateRawSha256:
+          candidate.rawSha256,
+        addedAssetKeys: [],
+        missingAcceptedAssetKeys:
+          [],
+        conflictingAssetKeys:
+          [],
+      },
+    });
+  });
+
   it("classifies a strict message-preserving continuation as an accepted increment candidate", () => {
     const accepted = makeCandidate({
       messages: baseMessages,
