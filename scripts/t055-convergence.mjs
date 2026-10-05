@@ -77,20 +77,14 @@ const [
   ),
 ]);
 
-const [statusText, releaseProcessText] =
-  await Promise.all([
-    readFile(
-      path.join(root, "STATUS.md"),
-      "utf8",
+const releaseProcessText =
+  await readFile(
+    path.join(
+      root,
+      "docs/RELEASE_PROCESS.md",
     ),
-    readFile(
-      path.join(
-        root,
-        "docs/RELEASE_PROCESS.md",
-      ),
-      "utf8",
-    ),
-  ]);
+    "utf8",
+  );
 
 const head = gitRevision();
 
@@ -176,19 +170,19 @@ check(
   "Drive authority IDs and revisions are pinned in the evidence snapshot",
 );
 
-const acceptedMatch =
-  statusText.match(
-    /\b(\d+)\/57 tasks are accepted-complete\b/,
+const finalTask =
+  closure.finalTask;
+const prerequisiteTaskIds =
+  taskIds.filter(
+    (id) => id !== finalTask,
   );
-const acceptedCount =
-  acceptedMatch === null
-    ? null
-    : Number(acceptedMatch[1]);
 check(
-  "prerequisite-task-closure",
-  acceptedCount === 56 ||
-    acceptedCount === 57,
-  `STATUS acceptedCount=${String(acceptedCount)}; T055 requires all 56 prerequisites`,
+  "prerequisite-task-graph-closure",
+  finalTask === "T055" &&
+    closure.expectedAcceptedBeforeT055 === 56 &&
+    prerequisiteTaskIds.length === 56 &&
+    new Set(prerequisiteTaskIds).size === 56,
+  `finalTask=${String(finalTask)} prerequisiteTasks=${String(prerequisiteTaskIds.length)} expectedBeforeT055=${String(closure.expectedAcceptedBeforeT055)}`,
 );
 
 const missingMandatory =
@@ -243,12 +237,61 @@ check(
     releaseFreshness
       .releaseOrSupportClaimAllowed ===
       true &&
+    Array.isArray(
+      releaseFreshness.requiredGates,
+    ) &&
+    releaseFreshness.requiredGates.includes(
+      "PRODUCTION_ENTRYPOINT",
+    ) &&
+    Array.isArray(
+      releaseFreshness.freshPassedGates,
+    ) &&
+    releaseFreshness.freshPassedGates.includes(
+      "PRODUCTION_ENTRYPOINT",
+    ) &&
     releaseEvidence.qualification
       ?.dependencyRevalidation
       ?.fingerprint ===
       releaseFreshness
         .currentFingerprintDigest,
-  `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)}`,
+  `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)} productionEntrypointFresh=${String(releaseFreshness.freshPassedGates?.includes?.("PRODUCTION_ENTRYPOINT") ?? false)}`,
+);
+
+check(
+  "production-entrypoint-qualified",
+  releaseEvidence.qualification
+      ?.productionEntrypoint
+      ?.gate ===
+      "PRODUCTION_ENTRYPOINT" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .status === "pass" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .userscriptSha256 ===
+      releaseEvidence.exactSource
+        ?.userscript
+        ?.sha256 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .productionComposition ===
+      "production-entrypoint-1" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .liveAcquisitionStatus ===
+      "IMPLEMENTATION_BLOCKED" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .runtimeInitialState ===
+      "no-active-run" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .archiveInitialState ===
+      "no-archive-selected" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .unexpectedNetworkRequestCount === 0,
+  "built userscript production composition passed and is hash-bound to T049 exact-source evidence",
 );
 
 check(
@@ -396,6 +439,12 @@ check(
         (item) =>
           item ===
           "tests/release/t055-convergence.test.ts",
+      ) &&
+    releaseEvidence.qualification
+      .testInventory.files.some(
+        (item) =>
+          item ===
+          "tests/browser/production-entrypoint.spec.ts",
       ),
   `testFiles=${String(releaseEvidence.qualification?.testInventory?.count)}`,
 );
@@ -443,8 +492,10 @@ const report = {
   exactGitRevision: head,
   requirementCount: 197,
   taskCount: 57,
-  acceptedPrerequisiteTaskCount:
-    acceptedCount,
+  prerequisiteTaskCount:
+    prerequisiteTaskIds.length,
+  prerequisiteClosureBasis:
+    "canonical structured task graph + exact-source release evidence; STATUS prose is not convergence evidence",
   stableRequirementChanges: 0,
   checks,
   failedCheckIds:
@@ -493,6 +544,6 @@ if (failed.length > 0) {
   process.exitCode = 1;
 } else {
   process.stdout.write(
-    `T055 convergence PASS for ${head}: 197/197 requirements, 56 prerequisite tasks, exact release evidence, no recorded P0/P1 blocker.\n`,
+    `T055 convergence PASS for ${head}: 197/197 requirements, 56 prerequisite tasks, hash-bound production-entrypoint evidence, exact release evidence, no recorded P0/P1 blocker.\n`,
   );
 }
