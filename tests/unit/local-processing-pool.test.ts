@@ -465,4 +465,97 @@ describe("T057 bounded local processing pool", () => {
     ).toThrow(/disposed/);
   });
 
+
+  it("settles cancellation even when replacement worker construction fails", async () => {
+    const workers: FakeWorker[] = [];
+    let factoryCalls = 0;
+    const pool = new LocalProcessingPool(
+      () => {
+        factoryCalls += 1;
+        if (factoryCalls > 1) {
+          throw new Error(
+            "synthetic replacement worker construction failure",
+          );
+        }
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      { concurrency: 1 },
+    );
+
+    const running = pool.submit(hashTask(1));
+    expect(workers[0]?.requests).toHaveLength(1);
+
+    expect(() =>
+      running.cancel("cancel before replacement failure"),
+    ).not.toThrow();
+
+    await expect(running.result).rejects.toMatchObject({
+      name: "LocalProcessingCancelledError",
+      message: "cancel before replacement failure",
+    });
+  });
+
+  it("contains replacement-worker factory failure after a worker crash and settles queued work", async () => {
+    const workers: FakeWorker[] = [];
+    let factoryCalls = 0;
+    const pool = new LocalProcessingPool(
+      () => {
+        factoryCalls += 1;
+        if (factoryCalls > 1) {
+          throw new Error(
+            "synthetic replacement worker construction failure",
+          );
+        }
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      { concurrency: 1 },
+    );
+
+    const running = pool.submit(hashTask(1));
+    const queued = pool.submit(hashTask(2));
+
+    expect(() =>
+      workers[0]!.emitError(
+        "worker crashed before replacement",
+      ),
+    ).not.toThrow();
+
+    await expect(running.result).rejects.toBeInstanceOf(
+      LocalProcessingWorkerFailureError,
+    );
+    await expect(queued.result).rejects.toBeInstanceOf(
+      LocalProcessingCancelledError,
+    );
+  });
+
+
+  it("cleans up already-created workers when constructor initialization fails partway through", () => {
+    const workers: FakeWorker[] = [];
+    let factoryCalls = 0;
+
+    expect(() =>
+      new LocalProcessingPool(
+        () => {
+          factoryCalls += 1;
+          if (factoryCalls === 2) {
+            throw new Error(
+              "synthetic second worker construction failure",
+            );
+          }
+          const worker = new FakeWorker();
+          workers.push(worker);
+          return worker;
+        },
+        { concurrency: 2 },
+      ),
+    ).toThrow(LocalProcessingWorkerFailureError);
+
+    expect(workers).toHaveLength(1);
+    expect(workers[0]?.terminated).toBe(true);
+  });
+
 });

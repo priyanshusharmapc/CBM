@@ -110,6 +110,20 @@ export class LocalProcessingWorkerFailureError extends Error {
   }
 }
 
+
+function workerConstructionFailure(
+  error: unknown,
+  context: string,
+): LocalProcessingWorkerFailureError {
+  const failure =
+    error instanceof Error
+      ? error
+      : new Error(String(error));
+  return new LocalProcessingWorkerFailureError(
+    `${context}: ${failure.message}`,
+  );
+}
+
 interface JobRecord {
   readonly id: string;
   readonly task: LocalProcessingTask;
@@ -211,12 +225,25 @@ export class LocalProcessingPool {
         LOCAL_PROCESSING_DEFAULT_CONCURRENCY,
     );
 
-    for (
-      let index = 0;
-      index < this.#concurrency;
-      index += 1
-    ) {
-      this.#slots.push(this.#createSlot());
+    try {
+      for (
+        let index = 0;
+        index < this.#concurrency;
+        index += 1
+      ) {
+        this.#slots.push(this.#createSlot());
+      }
+    } catch (error) {
+      for (const slot of this.#slots) {
+        this.#detach(slot);
+        slot.worker.terminate();
+      }
+      this.#slots.length = 0;
+      this.#disposed = true;
+      throw workerConstructionFailure(
+        error,
+        "local processing worker pool initialization failed",
+      );
     }
   }
 
@@ -225,7 +252,16 @@ export class LocalProcessingPool {
   }
 
   #createSlot(): WorkerSlot {
-    const worker = this.#factory();
+    let worker: LocalProcessingWorkerTransport;
+    try {
+      worker = this.#factory();
+    } catch (error) {
+      throw workerConstructionFailure(
+        error,
+        "local processing worker construction failed",
+      );
+    }
+
     const slot = {} as WorkerSlot;
 
     const messageListener = (
@@ -258,12 +294,32 @@ export class LocalProcessingPool {
       messageErrorListener,
     });
 
-    worker.addEventListener("message", messageListener);
-    worker.addEventListener("error", errorListener);
-    worker.addEventListener(
-      "messageerror",
-      messageErrorListener,
-    );
+    try {
+      worker.addEventListener("message", messageListener);
+      worker.addEventListener("error", errorListener);
+      worker.addEventListener(
+        "messageerror",
+        messageErrorListener,
+      );
+    } catch (error) {
+      worker.removeEventListener?.(
+        "message",
+        messageListener,
+      );
+      worker.removeEventListener?.(
+        "error",
+        errorListener,
+      );
+      worker.removeEventListener?.(
+        "messageerror",
+        messageErrorListener,
+      );
+      worker.terminate();
+      throw workerConstructionFailure(
+        error,
+        "local processing worker listener initialization failed",
+      );
+    }
 
     return slot;
   }
@@ -290,10 +346,20 @@ export class LocalProcessingPool {
       return;
     }
 
-    const replacement = this.#createSlot();
     const index = this.#slots.indexOf(slot);
-    if (index >= 0) {
+    if (index < 0) {
+      return;
+    }
+
+    try {
+      const replacement = this.#createSlot();
       this.#slots[index] = replacement;
+    } catch {
+      // A pool whose configured capacity cannot be restored must fail
+      // closed. dispose() settles every queued/running promise and
+      // terminates all remaining workers; the current terminal job is
+      // settled by its caller immediately after this returns.
+      this.dispose();
     }
   }
 
