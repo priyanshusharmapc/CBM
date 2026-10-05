@@ -1,7 +1,7 @@
 import {
   TextWriter,
   Uint8ArrayReader,
-} from "@zip.js/zip.js/lib/core/io.js";
+} from "@zip.js/zip.js/lib/zip-core-custom.js";
 import {
   ZipReader,
 } from "@zip.js/zip.js/lib/zip-core-reader.js";
