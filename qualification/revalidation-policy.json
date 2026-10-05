@@ -34,6 +34,8 @@
     "package-lock.json",
     "package.json",
     "playwright.config.ts",
+    "qualification/owner-live-qualification.json",
+    "qualification/owner-live-qualification.schema.json",
     "qualification/revalidation-policy.json",
     "qualification/suite-b-matrix.json",
     "qualification/t055-release-blockers.json",
