@@ -137,6 +137,10 @@ const crossReader =
   await readJson(
     "test-results/cross-reader/t049/t049-cross-reader.json",
   );
+const productionEntrypoint =
+  await readJson(
+    "test-results/production-entrypoint/production-entrypoint-qualification.json",
+  );
 const scale =
   await readJson(
     "test-results/suite-a/t047-scale-report.json",
@@ -245,6 +249,27 @@ if (
     "Suite A largest qualified tier is not 10,000",
   );
 }
+if (
+  productionEntrypoint.gate !==
+      "PRODUCTION_ENTRYPOINT" ||
+  productionEntrypoint.status !== "pass" ||
+  productionEntrypoint.userscriptSha256 !==
+      userscriptEvidence.sha256 ||
+  productionEntrypoint.productionComposition !==
+      "production-entrypoint-1" ||
+  productionEntrypoint.liveAcquisitionStatus !==
+      "IMPLEMENTATION_BLOCKED" ||
+  productionEntrypoint.runtimeInitialState !==
+      "no-active-run" ||
+  productionEntrypoint.archiveInitialState !==
+      "no-archive-selected" ||
+  productionEntrypoint
+      .unexpectedNetworkRequestCount !== 0
+) {
+  throw new Error(
+    "production-entrypoint qualification is missing, stale, or not bound to the exact userscript",
+  );
+}
 
 const limitations = [
   "Live automated/programmatic ChatGPT acquisition remains IMPLEMENTATION_BLOCKED; official export/manual/recovery/synthetic/local paths remain the supported acquisition inputs.",
@@ -334,6 +359,25 @@ const releaseEvidence = {
         releaseFreshness
           .currentFingerprintDigest,
     },
+    productionEntrypoint: {
+      report:
+        "test-results/production-entrypoint/production-entrypoint-qualification.json",
+      gate: productionEntrypoint.gate,
+      status: productionEntrypoint.status,
+      userscriptSha256:
+        productionEntrypoint.userscriptSha256,
+      productionComposition:
+        productionEntrypoint.productionComposition,
+      liveAcquisitionStatus:
+        productionEntrypoint.liveAcquisitionStatus,
+      runtimeInitialState:
+        productionEntrypoint.runtimeInitialState,
+      archiveInitialState:
+        productionEntrypoint.archiveInitialState,
+      unexpectedNetworkRequestCount:
+        productionEntrypoint
+          .unexpectedNetworkRequestCount,
+    },
     testInventory: {
       count: testFiles.length,
       files: testFiles,
@@ -353,6 +397,8 @@ const releaseEvidence = {
       "T050",
     suiteBManagerLifecycle:
       "T048",
+    productionEntrypoint:
+      "PRODUCTION_ENTRYPOINT",
   },
   forensicLogger: {
     owner: "T028",
