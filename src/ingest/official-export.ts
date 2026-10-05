@@ -422,8 +422,35 @@ export async function createOfficialExportZipSource(
     throw new TypeError("blob must be a Blob");
   }
 
+  const blobReader = {
+    size: blob.size,
+    async readUint8Array(
+      index: number,
+      length: number,
+    ): Promise<Uint8Array> {
+      return new Uint8Array(
+        await blob
+          .slice(index, index + length)
+          .arrayBuffer(),
+      );
+    },
+    createReadable(options?: {
+      readonly offset?: number;
+      readonly size?: number;
+    }): ReadableStream<Uint8Array> {
+      const offset = options?.offset ?? 0;
+      const size =
+        options?.size ?? blob.size - offset;
+      return blob
+        .slice(offset, offset + size)
+        .stream();
+    },
+  };
+
   const reader = new ZipReader(
-    blob,
+    blobReader as unknown as ConstructorParameters<
+      typeof ZipReader
+    >[0],
     {
       checkAmbiguity: true,
       filenameValidation: "strict",
