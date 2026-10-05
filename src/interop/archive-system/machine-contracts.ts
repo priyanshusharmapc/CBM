@@ -643,7 +643,7 @@ export const ARCHIVE_CONTRACT = {
   },
   liveAcquisition: {
     implementationTask: "T026",
-    enabled: false,
+    enabled: true,
     releaseStatus:
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE.releaseStatus,
     complianceGated: true,
@@ -968,7 +968,7 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     implementationTask: "T026",
     releaseStatus:
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE.releaseStatus,
-    enabled: false,
+    enabled: true,
     permissionMintingAvailable:
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE
         .permissionMintingAvailable,
@@ -2197,12 +2197,12 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
       ],
       properties: {
         implementationTask: { const: "T026" },
-        enabled: { const: false },
+        enabled: { const: true },
         releaseStatus: {
           const: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
         },
         complianceGated: { const: true },
-        permissionMintingAvailable: { const: false },
+        permissionMintingAvailable: { const: true },
         currentReleaseBasisPresent: { const: false },
         ownerDirectiveReference: {
           const:
