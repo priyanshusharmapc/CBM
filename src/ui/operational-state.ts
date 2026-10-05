@@ -558,6 +558,61 @@ function replaceChildren(
   }
 }
 
+export function renderNoActiveOperationalState(
+  controller: OperationalManagerController,
+): void {
+  const shadow = controller.host.shadowRoot;
+  if (shadow === null) {
+    throw new Error(
+      "T043 requires the T042 manager ShadowRoot",
+    );
+  }
+
+  const documentValue = controller.host.ownerDocument;
+  const stateSection = shadow.querySelector<HTMLElement>(
+    '[data-cbm-section="operational-state"]',
+  );
+  const logSection = shadow.querySelector<HTMLElement>(
+    '[data-cbm-section="live-log"]',
+  );
+  if (stateSection === null || logSection === null) {
+    throw new Error(
+      "T043 operational-state/live-log slots are missing",
+    );
+  }
+
+  stateSection.dataset.cbmRuntimeStatus =
+    "no-active-run";
+  logSection.dataset.cbmRuntimeStatus =
+    "no-active-run";
+
+  const stateHeading =
+    documentValue.createElement("h2");
+  stateHeading.textContent = "Operational state";
+  const stateMessage =
+    documentValue.createElement("p");
+  stateMessage.className = "projection-note";
+  stateMessage.textContent =
+    "No active run. Canonical T021 runtime state, T030 completion state, and T028 forensic evidence will be projected here only after a supported workflow starts.";
+  replaceChildren(stateSection, [
+    stateHeading,
+    stateMessage,
+  ]);
+
+  const logHeading =
+    documentValue.createElement("h2");
+  logHeading.textContent = "Live forensic log";
+  const logMessage =
+    documentValue.createElement("p");
+  logMessage.className = "projection-note";
+  logMessage.textContent =
+    "No active run, so there is no T028 forensic event stream to project.";
+  replaceChildren(logSection, [
+    logHeading,
+    logMessage,
+  ]);
+}
+
 export function renderOperationalProjection(
   controller: OperationalManagerController,
   projection: OperationalStateProjection,
@@ -581,6 +636,9 @@ export function renderOperationalProjection(
       "T043 operational-state/live-log slots are missing",
     );
   }
+
+  stateSection.dataset.cbmRuntimeStatus = "projected";
+  logSection.dataset.cbmRuntimeStatus = "projected";
 
   const heading = documentValue.createElement("h2");
   heading.textContent = "Operational state";
