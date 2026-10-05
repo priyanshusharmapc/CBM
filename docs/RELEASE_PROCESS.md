@@ -54,7 +54,8 @@ Mandatory T049 evidence includes:
 - exact Git/userscript/package/lock hashes;
 - archive/settings schema versions;
 - Suite A, Suite B, visual and cross-reader qualification;
-- T054 **release-mode** FRESH state;
+- built-userscript `PRODUCTION_ENTRYPOINT` qualification, hash-bound to the exact userscript artifact, proving the shipped composition reaches T043/T044/T045 without live-provider network activity;
+- T054 **release-mode** FRESH state including `PRODUCTION_ENTRYPOINT`;
 - dependency/license inventory;
 - logger/privacy/compliance status;
 - known limitations.
@@ -62,3 +63,5 @@ Mandatory T049 evidence includes:
 DOCX compatibility evidence includes the existing independent T040 package/Mammoth/docx-preview verification plus real LibreOffice Writer headless conversion of both Standard and Full Fidelity adversarial documents. Google Docs compatibility is not claimed unless a real import/view run is executed.
 
 T049's decision is only `QUALIFIED_FOR_T055_CONVERGENCE_ONLY`. T055 remains mandatory before any release-ready claim.
+
+T055 must consume structured closure and exact-source qualification evidence. It must not infer implementation closure from prose in `STATUS.md` or any other self-declared status sentence. Production-entrypoint evidence is a mandatory convergence input and must match the exact userscript SHA-256 carried by T049.
