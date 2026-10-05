@@ -800,8 +800,15 @@ async function commitAcceptedCandidate(input: {
                 derivatives,
               );
           } else {
+            const comparison =
+              input.comparison;
+            if (comparison === null) {
+              throw new Error(
+                "changed acceptance requires T018 comparison evidence",
+              );
+            }
             const ledgerKind =
-              input.comparison?.ledgerKind;
+              comparison.ledgerKind;
             if (
               ledgerKind !== "increment" &&
               ledgerKind !== "repair"
@@ -821,11 +828,9 @@ async function commitAcceptedCandidate(input: {
                     input.request.runId,
                   kind: ledgerKind,
                   classification:
-                    input.comparison
-                      .classification,
+                    comparison.classification,
                   acceptanceReason:
-                    input.comparison
-                      .reasonCodes.join(","),
+                    comparison.reasonCodes.join(","),
                   acceptedAt: verifiedAt,
                   observedAt:
                     input.candidate.observedAt,
