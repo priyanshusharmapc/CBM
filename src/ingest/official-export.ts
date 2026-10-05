@@ -1408,13 +1408,16 @@ function titleFromRecord(
   return "Untitled Conversation";
 }
 
-function normalizeConversationRecord(
+export function normalizeProviderConversationRecord(
   conversation: Record<string, unknown>,
   input: {
-    readonly shardPath: string;
-    readonly catalog:
+    readonly sourcePath: string;
+    readonly catalog?:
       readonly OfficialExportAssetCatalogEntry[];
     readonly sourceRef: string;
+    readonly sourceFormat: string;
+    readonly producerType: string;
+    readonly producerId: string;
   },
 ): CanonicalIngestionCandidate {
   const diagnostics: CanonicalIngestionDiagnostic[] = [];
@@ -1430,7 +1433,7 @@ function normalizeConversationRecord(
   const messages = nodes.flatMap((node) => {
     const message = messageInputFromNode(
       node,
-      input.catalog,
+      input.catalog ?? [],
       assetReferences,
       diagnostics,
     );
@@ -1448,8 +1451,8 @@ function normalizeConversationRecord(
       nonMessageObjects:
         nonMessageObjectsFromConversation(conversation),
       sourceExtras: asJsonObject({
-        sourceFormat: "openai-official-export",
-        shardPath: input.shardPath,
+        sourceFormat: input.sourceFormat,
+        sourcePath: input.sourcePath,
         currentNodeId:
           optionalString(conversation.current_node),
         createTime:
@@ -1466,10 +1469,10 @@ function normalizeConversationRecord(
     displayTitle,
     rawSource: asJsonValue(conversation),
     normalized,
-    producerType: "official-openai-export",
-    producerId: "t016-official-export-adapter",
+    producerType: input.producerType,
+    producerId: input.producerId,
     sourceRef:
-      input.sourceRef + "#" + input.shardPath,
+      input.sourceRef + "#" + input.sourcePath,
     observedAt:
       epochSecondsToIso(conversation.update_time) ??
       epochSecondsToIso(conversation.create_time),
@@ -1622,12 +1625,15 @@ export async function ingestOfficialOpenAiExport(
     }
 
     for (const conversation of conversations) {
-      const candidate = normalizeConversationRecord(
+      const candidate = normalizeProviderConversationRecord(
         conversation,
         {
-          shardPath,
+          sourcePath: shardPath,
           catalog: assetCatalog,
           sourceRef: source.sourceRef,
+          sourceFormat: "openai-official-export",
+          producerType: "official-openai-export",
+          producerId: "t016-official-export-adapter",
         },
       );
       const existing = candidatesById.get(
