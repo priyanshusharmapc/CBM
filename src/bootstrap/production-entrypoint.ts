@@ -22,6 +22,19 @@ import {
   currentChatConversationId,
 } from "../application/production-source.js";
 import {
+  buildLiveInventoryFromPreparedSource,
+  buildProductionLiveInventory,
+  prepareProductionLiveSource,
+} from "../application/production-live-source.js";
+import {
+  ChatGptLiveClient,
+  ChatGptLiveClientError,
+} from "../acquisition/chatgpt-live-client.js";
+import {
+  CentralRequestScheduler,
+  createLiveChatGptRemoteRequestPermission,
+} from "../scheduler/request-scheduler.js";
+import {
   LIVE_ACQUISITION_RELEASE_STATUS,
 } from "../compliance/live-acquisition.js";
 import {
@@ -126,7 +139,7 @@ function describeInitialWorkflowAvailability(
     );
   }
   workflowStatus(manager).textContent =
-    "Canonical local/manual workflow engine attached. Full Export, Incremental Sync, and Current Thread consume a prepared official-export/manual source because live client restoration is in progress; prepared import remains the temporary fallback. Recovery operates on the selected local archive.";
+    "Signed-in ChatGPT is the primary source for Full Export, Incremental Sync, and Current Thread. Prepared privacy-export/manual input remains a fallback. Recovery operates on the selected local archive.";
 }
 
 function setWorkflowBusy(
@@ -269,6 +282,8 @@ export function installProductionEntrypoint(
     reconcileArchiveInventory([]);
   let runtime:
     ProductionArchiveRuntime | null = null;
+  const requestScheduler =
+    new CentralRequestScheduler();
   let destroyed = false;
   let running = false;
   let selection:
