@@ -630,7 +630,7 @@ export function installProductionEntrypoint(
         .cbmRunSource =
         resolvedSource.sourceMode;
       await forensicLogger.record({
-        category: "source",
+        category: "acquisition",
         eventType:
           "source.production-resolved",
         occurredAt: now(),
