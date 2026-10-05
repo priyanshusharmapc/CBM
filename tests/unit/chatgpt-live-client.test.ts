@@ -1,0 +1,556 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  ChatGptLiveClient,
+  ChatGptLiveClientError,
+} from "../../src/acquisition/chatgpt-live-client.js";
+import {
+  CentralRequestScheduler,
+  createLiveChatGptRemoteRequestPermission,
+} from "../../src/scheduler/request-scheduler.js";
+import {
+  REQUEST_TIMING_POLICY_VERSION,
+  type RequestTimingPolicy,
+} from "../../src/scheduler/request-timing.js";
+
+const IMMEDIATE_POLICY: RequestTimingPolicy =
+  Object.freeze({
+    version: REQUEST_TIMING_POLICY_VERSION,
+    minimumStartSpacingMs: 0,
+    jitterMaxMs: 0,
+    phaseTimeouts: Object.freeze({
+      inventoryMs: 60_000,
+      conversationMs: 60_000,
+      fileMs: 60_000,
+    }),
+    adaptiveSlowdownMaxLevel: 0,
+    slowRequestFraction: 1,
+  });
+
+function scheduler(): CentralRequestScheduler {
+  return new CentralRequestScheduler({
+    timingPolicy: IMMEDIATE_POLICY,
+    random: () => 0,
+  });
+}
+
+function jsonResponse(
+  value: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
+  return new Response(
+    JSON.stringify(value),
+    {
+      status,
+      headers: {
+        "content-type":
+          "application/json",
+        ...headers,
+      },
+    },
+  );
+}
+
+function detail(
+  id: string,
+): Record<string, unknown> {
+  return {
+    id,
+    conversation_id: id,
+    title: "Live " + id,
+    create_time: 1_700_000_000,
+    update_time: 1_700_000_010,
+    current_node: "assistant",
+    mapping: {
+      root: {
+        id: "root",
+        message: null,
+        parent: null,
+        children: ["user"],
+      },
+      user: {
+        id: "user",
+        parent: "root",
+        children: ["assistant"],
+        message: {
+          id: "msg-user",
+          author: {
+            role: "user",
+            metadata: {},
+          },
+          create_time:
+            1_700_000_000,
+          content: {
+            content_type: "text",
+            parts: ["Hello"],
+          },
+        },
+      },
+      assistant: {
+        id: "assistant",
+        parent: "user",
+        children: [],
+        message: {
+          id: "msg-assistant",
+          author: {
+            role: "assistant",
+            metadata: {},
+          },
+          create_time:
+            1_700_000_010,
+          content: {
+            content_type: "text",
+            parts: ["Hi"],
+          },
+        },
+      },
+    },
+  };
+}
+
+describe("signed-in ChatGPT live client", () => {
+  it("uses a run-bound live permission, signed-in session, account headers, pagination, projects, and canonical detail conversion", async () => {
+    const calls: Array<{
+      readonly url: string;
+      readonly headers: Headers;
+      readonly credentials:
+        RequestCredentials | undefined;
+    }> = [];
+
+    const fetchImpl: typeof fetch =
+      async (
+        input,
+        init,
+      ) => {
+        const url =
+          String(input);
+        const headers =
+          new Headers(init?.headers);
+        calls.push({
+          url,
+          headers,
+          credentials:
+            init?.credentials,
+        });
+
+        if (
+          url ===
+          "/api/auth/session"
+        ) {
+          return jsonResponse({
+            accessToken:
+              "header.payload.signature",
+          });
+        }
+
+        if (
+          url.startsWith(
+            "/backend-api/conversations?",
+          )
+        ) {
+          const parsed =
+            new URL(
+              "https://chatgpt.test" +
+                url,
+            );
+          const archived =
+            parsed.searchParams.get(
+              "is_archived",
+            ) === "true";
+          const starred =
+            parsed.searchParams.get(
+              "is_starred",
+            ) === "true";
+          const offset =
+            Number(
+              parsed.searchParams.get(
+                "offset",
+              ) ?? "0",
+            );
+          if (archived) {
+            return jsonResponse({
+              total: 1,
+              items: [
+                {
+                  id: "archived-1",
+                  title: "Archived",
+                  is_archived: true,
+                },
+              ],
+            });
+          }
+          if (starred) {
+            return jsonResponse({
+              total: 1,
+              items: [
+                {
+                  id: "starred-1",
+                  title: "Starred",
+                  is_starred: true,
+                },
+              ],
+            });
+          }
+          return jsonResponse({
+            total: 2,
+            items:
+              offset === 0
+                ? [
+                    {
+                      id: "general-1",
+                      title: "General 1",
+                    },
+                  ]
+                : [
+                    {
+                      id: "general-2",
+                      title: "General 2",
+                    },
+                  ],
+          });
+        }
+
+        if (
+          url.startsWith(
+            "/backend-api/gizmos/snorlax/sidebar?",
+          )
+        ) {
+          return jsonResponse({
+            items: [
+              {
+                id: "project-1",
+                name: "Project One",
+              },
+            ],
+            cursor: null,
+          });
+        }
+
+        if (
+          url.startsWith(
+            "/backend-api/gizmos/project-1/conversations?",
+          )
+        ) {
+          return jsonResponse({
+            items: [
+              {
+                id: "project-conv-1",
+                title:
+                  "Project Conversation",
+              },
+            ],
+            cursor: null,
+          });
+        }
+
+        if (
+          url ===
+          "/backend-api/conversation/general-1"
+        ) {
+          return jsonResponse(
+            detail("general-1"),
+          );
+        }
+
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      };
+
+    const requestScheduler =
+      scheduler();
+    const permission =
+      createLiveChatGptRemoteRequestPermission({
+        runId: "run-live-1",
+        origin: "foreground-user",
+      });
+    const client =
+      new ChatGptLiveClient({
+        scheduler:
+          requestScheduler,
+        permission,
+        fetchImpl,
+        pageSize: 1,
+      });
+
+    await expect(
+      client.session(),
+    ).resolves.toMatchObject({
+      authenticated: true,
+    });
+
+    const inventory =
+      await client.inventory();
+    expect(
+      inventory.general.map(
+        (item) => item.id,
+      ),
+    ).toEqual([
+      "general-1",
+      "general-2",
+    ]);
+    expect(
+      inventory.archived.map(
+        (item) => item.id,
+      ),
+    ).toEqual([
+      "archived-1",
+    ]);
+    expect(
+      inventory.starred.map(
+        (item) => item.id,
+      ),
+    ).toEqual([
+      "starred-1",
+    ]);
+    expect(
+      inventory.projects.map(
+        (item) => item.id,
+      ),
+    ).toEqual([
+      "project-1",
+    ]);
+    expect(
+      inventory.projectConversations
+        .get("project-1")
+        ?.map(
+          (item) => item.id,
+        ),
+    ).toEqual([
+      "project-conv-1",
+    ]);
+
+    const candidate =
+      await client.fetchCandidate(
+        "general-1",
+      );
+    expect(
+      candidate.identity.id,
+    ).toBe("general-1");
+    expect(
+      candidate.producer.producerType,
+    ).toBe("chatgpt-live-web");
+    expect(
+      candidate.normalized.messages,
+    ).toHaveLength(2);
+
+    const backendCalls =
+      calls.filter((call) =>
+        call.url.startsWith(
+          "/backend-api/",
+        ),
+      );
+    expect(
+      backendCalls.length,
+    ).toBeGreaterThan(0);
+    for (
+      const call of backendCalls
+    ) {
+      expect(
+        call.headers.get(
+          "authorization",
+        ),
+      ).toBe(
+        "Bearer header.payload.signature",
+      );
+      expect(
+        call.credentials,
+      ).toBe("include");
+    }
+
+    expect(
+      requestScheduler.snapshot()
+        .maxObservedRunning,
+    ).toBe(1);
+    expect(
+      requestScheduler.snapshot()
+        .totalAdmissions,
+    ).toBe(calls.length);
+    requestScheduler.dispose();
+  });
+
+  it("refreshes the in-memory session once on 401 without exposing a bypass path", async () => {
+    let sessionCalls = 0;
+    let detailCalls = 0;
+    const fetchImpl: typeof fetch =
+      async (
+        input,
+      ) => {
+        const url =
+          String(input);
+        if (
+          url ===
+          "/api/auth/session"
+        ) {
+          sessionCalls += 1;
+          return jsonResponse({
+            accessToken:
+              "token-" +
+              String(
+                sessionCalls,
+              ),
+          });
+        }
+        if (
+          url ===
+          "/backend-api/conversation/conv-1"
+        ) {
+          detailCalls += 1;
+          return detailCalls === 1
+            ? jsonResponse(
+                { error: "expired" },
+                401,
+              )
+            : jsonResponse(
+                detail("conv-1"),
+              );
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      };
+
+    const requestScheduler =
+      scheduler();
+    const client =
+      new ChatGptLiveClient({
+        scheduler:
+          requestScheduler,
+        permission:
+          createLiveChatGptRemoteRequestPermission({
+            runId:
+              "run-auth-refresh",
+            origin:
+              "foreground-user",
+          }),
+        fetchImpl,
+      });
+
+    await expect(
+      client.fetchConversation(
+        "conv-1",
+      ),
+    ).resolves.toMatchObject({
+      id: "conv-1",
+    });
+    expect(sessionCalls).toBe(2);
+    expect(detailCalls).toBe(2);
+    requestScheduler.dispose();
+  });
+
+  it("surfaces 429 and malformed detail as bounded typed failures", async () => {
+    const requestScheduler =
+      scheduler();
+    let mode:
+      "rate-limit" |
+      "malformed" =
+      "rate-limit";
+    const fetchImpl: typeof fetch =
+      async (input) => {
+        const url =
+          String(input);
+        if (
+          url ===
+          "/api/auth/session"
+        ) {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (mode === "rate-limit") {
+          return jsonResponse(
+            { error: "slow down" },
+            429,
+            {
+              "retry-after": "3",
+            },
+          );
+        }
+        return jsonResponse({
+          id: "conv-2",
+          current_node:
+            "assistant",
+        });
+      };
+
+    const client =
+      new ChatGptLiveClient({
+        scheduler:
+          requestScheduler,
+        permission:
+          createLiveChatGptRemoteRequestPermission({
+            runId:
+              "run-failures",
+            origin:
+              "foreground-user",
+          }),
+        fetchImpl,
+      });
+
+    await expect(
+      client.fetchConversation(
+        "conv-2",
+      ),
+    ).rejects.toMatchObject({
+      code: "HTTP_ERROR",
+      status: 429,
+      retryAfter: "3",
+    });
+
+    mode = "malformed";
+    await expect(
+      client.fetchConversation(
+        "conv-2",
+      ),
+    ).rejects.toBeInstanceOf(
+      ChatGptLiveClientError,
+    );
+    await expect(
+      client.fetchConversation(
+        "conv-2",
+      ),
+    ).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+
+    requestScheduler.dispose();
+  });
+
+  it("rejects forged live permissions before provider execution", async () => {
+    const requestScheduler =
+      scheduler();
+    let called = false;
+    const handle =
+      requestScheduler.submit({
+        requestId:
+          "forged-live",
+        kind:
+          "conversation-detail",
+        permission: {
+          kind:
+            "live-chatgpt-web",
+          runId: "forged",
+          serviceSurface:
+            "signed-in-chatgpt-web",
+          explicitForegroundUserAction:
+            true,
+          liveProviderAcquisition:
+            true,
+        } as never,
+        execute: async () => {
+          called = true;
+          return "never";
+        },
+      });
+
+    await expect(
+      handle.result,
+    ).rejects.toMatchObject({
+      code:
+        "INVALID_PERMISSION",
+    });
+    expect(called).toBe(false);
+    requestScheduler.dispose();
+  });
+});
