@@ -312,6 +312,73 @@ export function readProductionConversationIndexState(
   });
 }
 
+export function readProductionConversationAttachments(
+  database: SqliteDatabasePort,
+  conversationId: string,
+): readonly ProductionAttachmentIndexState[] {
+  const id = nonEmpty(
+    conversationId,
+    "conversationId",
+  );
+  const rows = queryRows<{
+    asset_id: string;
+    provider_id: string | null;
+    fallback_identity: string | null;
+    display_name: string | null;
+    mime_type: string | null;
+    byte_size: number | bigint | null;
+    sha256: string;
+    relpath: string;
+    first_seen_at: string | null;
+    integrity_state: string;
+  }>(
+    database,
+    `SELECT DISTINCT
+       a.asset_id,
+       a.provider_id,
+       a.fallback_identity,
+       a.display_name,
+       a.mime_type,
+       a.byte_size,
+       a.sha256,
+       a.relpath,
+       a.first_seen_at,
+       a.integrity_state
+     FROM conversation_assets AS ca
+     JOIN assets AS a
+       ON a.asset_id = ca.asset_id
+     WHERE ca.conversation_id = ?1
+     ORDER BY a.asset_id`,
+    [id],
+  );
+  return Object.freeze(
+    rows.map((row) =>
+      Object.freeze({
+        assetId: row.asset_id,
+        providerId: row.provider_id,
+        fallbackIdentity:
+          row.fallback_identity,
+        displayName:
+          row.display_name ??
+          row.asset_id,
+        mimeType:
+          row.mime_type ??
+          "application/octet-stream",
+        byteSize:
+          row.byte_size === null
+            ? 0
+            : countValue(row.byte_size),
+        sha256: row.sha256,
+        relpath: row.relpath,
+        firstSeenAt:
+          row.first_seen_at ?? "",
+        integrityState:
+          row.integrity_state,
+      }),
+    ),
+  );
+}
+
 export function readProductionAttachmentIndexState(
   database: SqliteDatabasePort,
   assetId: string,
