@@ -25,6 +25,7 @@ import {
   applyUnchangedProductionCheck,
   finishProductionArchiveRun,
   readProductionAttachmentIndexState,
+  readProductionConversationAttachments,
   readProductionConversationIndexState,
   startProductionArchiveRun,
 } from "./production-operations.js";
@@ -313,6 +314,17 @@ export function createArchiveIndexWorkerSession(
               readProductionAttachmentIndexState(
                 requireDatabase(),
                 request.assetId,
+              ),
+          });
+        case "production-conversation-attachments":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionConversationAttachments(
+                requireDatabase(),
+                request.conversationId,
               ),
           });
         case "production-initial-acceptance": {
