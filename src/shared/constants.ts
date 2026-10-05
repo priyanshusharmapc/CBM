@@ -1,9 +1,9 @@
 export const APP_NAME = "ChatGPT Backup Manager" as const;
-export const IMPLEMENTATION_STAGE = "production-integration-remediation" as const;
+export const IMPLEMENTATION_STAGE = "live-backup-restoration-in-progress" as const;
 
 /**
- * Live automated/programmatic ChatGPT acquisition is a separate compliance
- * gate and MUST remain disabled until the exact service surface has a
- * documented permitted basis or explicit authorization.
+ * Transitional implementation flag. The owner directive requires the signed-in
+ * ChatGPT live client to be restored. This remains false only until that client
+ * is present in the production composition; it is not a policy prohibition.
  */
 export const LIVE_ACQUISITION_ENABLED = false as const;
