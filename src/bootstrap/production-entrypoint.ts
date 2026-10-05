@@ -733,7 +733,7 @@ export function installProductionEntrypoint(
             "CURRENT",
         ).length;
       workflowStatus(manager).textContent =
-        `${mode} settled: T030 ${completion.report.headline}; committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}; semantic non-current ${String(semanticPending)}. ${completion.artifact.path}.${failureDetail}`;
+        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}; T030 ${completion.report.headline}; semantic non-current ${String(semanticPending)}. ${completion.artifact.path}.${failureDetail}`;
       await refreshArchiveVisibility();
     } catch (error) {
       const message =
