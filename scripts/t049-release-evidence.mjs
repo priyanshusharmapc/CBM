@@ -281,6 +281,9 @@ if (
   productionEntrypoint.canonicalArchiveEvidence
       ?.verification !==
       "General/Production entrypoint import/_verification.json" ||
+  productionEntrypoint.canonicalArchiveEvidence
+      ?.attachment !==
+      "General/Production entrypoint import/Attachments/attachment_note.txt" ||
   productionEntrypoint
       .unexpectedNetworkRequestCount !== 0
 ) {
