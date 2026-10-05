@@ -434,8 +434,36 @@ check(
       "General/Production entrypoint import/Attachments/attachment_note.txt" &&
     releaseEvidence.qualification
       .productionEntrypoint
+      .finalAuthorityEvidence
+      ?.t030ExecutionReportCount === 4 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .finalAuthorityEvidence
+      ?.forensicManifestCount === 4 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .finalAuthorityEvidence
+      ?.forensicHealthyFinalizedCount === 4 &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .finalAuthorityEvidence
+      ?.runSummaryCount === 4 &&
+    JSON.stringify(
+      releaseEvidence.qualification
+        .productionEntrypoint
+        .finalAuthorityEvidence
+        ?.t030CleanCompleteModes ?? [],
+    ) ===
+      JSON.stringify([
+        "current-thread",
+        "full-export",
+        "incremental-sync",
+        "recovery",
+      ]) &&
+    releaseEvidence.qualification
+      .productionEntrypoint
       .unexpectedNetworkRequestCount === 0,
-  "built userscript production composition passed, all canonical workflow modes are actionable, and the evidence is hash-bound to T049 exact-source evidence",
+  "built userscript production composition passed, all canonical workflow modes are actionable, T028/T030 final authority is persisted and healthy for all four modes, and the evidence is hash-bound to T049 exact-source evidence",
 );
 
 check(
