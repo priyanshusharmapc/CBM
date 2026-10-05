@@ -529,9 +529,7 @@ export function installOperationalManager(
     );
     launcher.setAttribute(
       "aria-label",
-      open
-        ? "Close ChatGPT Backup Manager"
-        : "Open ChatGPT Backup Manager",
+      "Open ChatGPT Backup Manager",
     );
     launcher.title = open
       ? "Close ChatGPT Backup Manager"
