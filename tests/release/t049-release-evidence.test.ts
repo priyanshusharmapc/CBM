@@ -79,6 +79,28 @@ describe("T049 release evidence verification", () => {
             forensicHealthyFinalizedCount: number;
             runSummaryCount: number;
           };
+          collisionQualification: {
+            gate: string;
+            decisionWindowMs: number;
+            uiDecisionWindowObserved:
+              boolean;
+            manual: {
+              decisionSource: string;
+              resultingPath:
+                string | null;
+              t030Headline:
+                string | null;
+            };
+            timeout: {
+              decisionSource: string;
+              minimumObservedWaitMs:
+                number;
+              resultingPath:
+                string | null;
+              t030Headline:
+                string | null;
+            };
+          };
           unexpectedNetworkRequestCount: number;
         };
         testInventory: {
@@ -162,8 +184,39 @@ describe("T049 release evidence verification", () => {
         forensicHealthyFinalizedCount: 4,
         runSummaryCount: 4,
       },
+      collisionQualification: {
+        gate:
+          "T005_PRODUCTION_COLLISION",
+        decisionWindowMs: 10_000,
+        uiDecisionWindowObserved:
+          true,
+        manual: {
+          decisionSource:
+            "manual",
+          resultingPath:
+            "General/Production entrypoint import (Version 1)",
+          t030Headline:
+            "clean-complete",
+        },
+        timeout: {
+          decisionSource:
+            "timeout",
+          resultingPath:
+            "General/Production entrypoint import (Version 2)",
+          t030Headline:
+            "clean-complete",
+        },
+      },
       unexpectedNetworkRequestCount: 0,
     });
+    expect(
+      qualification.productionEntrypoint
+        .collisionQualification
+        .timeout
+        .minimumObservedWaitMs,
+    ).toBeGreaterThanOrEqual(
+      9_000,
+    );
     expect(
       qualification.testInventory.count,
     ).toBeGreaterThan(60);
