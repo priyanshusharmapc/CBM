@@ -88,6 +88,10 @@ export interface ProductionArchiveRuntime {
   replaceCanonicalIndex(
     bytes: Uint8Array,
   ): Promise<void>;
+  persistIndexMutation<T>(
+    runOrCommitId: string,
+    mutate: () => Promise<T>,
+  ): Promise<T>;
   reloadWorkerFromCanonicalIndex():
     Promise<void>;
   createCoordinator(
@@ -376,6 +380,59 @@ export async function openProductionArchiveRuntime(
           filesystem,
           bytes,
         );
+      },
+
+      async persistIndexMutation<T>(
+        runOrCommitId: string,
+        mutate: () => Promise<T>,
+      ): Promise<T> {
+        const expectedIndexSha256 =
+          await runtime
+            .currentIndexSha256();
+        const coordinator =
+          runtime.createCoordinator(
+            runOrCommitId,
+            async () => ({
+              baseRevision: null,
+              baseRawSha256: null,
+              baseIndexSha256:
+                await runtime
+                  .currentIndexSha256(),
+            }),
+          );
+        try {
+          return await coordinator
+            .runExclusive(
+              {
+                baseRevision: null,
+                baseRawSha256: null,
+                baseIndexSha256:
+                  expectedIndexSha256,
+              },
+              async (context) => {
+                await context.assertHeld();
+                const result =
+                  await mutate();
+                const bytes =
+                  await worker.client
+                    .exportDatabase();
+                await replaceCanonicalIndex(
+                  filesystem,
+                  bytes,
+                );
+                await context.assertHeld();
+                return result;
+              },
+            );
+        } catch (error) {
+          try {
+            await runtime
+              .reloadWorkerFromCanonicalIndex();
+          } catch {
+            // Preserve the primary failure.
+          }
+          throw error;
+        }
       },
 
       async reloadWorkerFromCanonicalIndex():
