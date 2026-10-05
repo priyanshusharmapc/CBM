@@ -44,7 +44,7 @@ The convergence script fails unless all of the following agree:
 - Suite A largest qualified tier remains 10,000;
 - T038/T039/T040/T041 independent verifier chain remains present;
 - T028 forensic logging and T029 privacy ownership remain present;
-- live automated/programmatic acquisition remains LIVE_BACKUP_RESTORATION_IN_PROGRESS;
+- signed-in live acquisition is implemented and mocked in automated qualification, while owner-authorized exact-build qualification remains the final READY gate;
 - personal-account qualification is allowed only with explicit owner authorization; protective-measure bypass remains forbidden;
 - archive-critical dependency version/integrity/license evidence remains present;
 - repository test inventory includes both T049 and T055 release-verification tests;
@@ -65,16 +65,14 @@ T055 writes:
 - `test-results/convergence/t055/t055-convergence.json`
 - `test-results/convergence/t055/t055-convergence.sha256`
 
-A passing report may state:
-
-`LIVE_BACKUP_RESTORATION_IN_PROGRESS`
+A passing automated-convergence report states `LIVE_BACKUP_RESTORATION_IN_PROGRESS` while `qualification/owner-live-qualification.json` is pending or failed. Only sanitized `PASS` evidence bound to the exact Git revision and exact built userscript SHA-256, with Current Thread, Incremental Sync, and Full Export all passing, may permit T055 to emit `PRIVATE_INTERNAL_RELEASE_READY`.
 
 It may **not** authorize a public release or invent a public version number.
 
 ## Boundaries retained after PASS
 
-- signed-in live ChatGPT backup is a mandatory readiness prerequisite and is currently being restored;
-- official export/manual/recovery input remains a fallback while the signed-in live path is restored;
+- signed-in live ChatGPT backup is implemented, but READY remains withheld until the owner-authorized exact-build qualification record passes;
+- official export/manual input remains fallback-only and Recovery remains local-first;
 - only Chromium + Violentmonkey 2.49.0 is browser/userscript-manager qualified;
 - other Suite B matrix rows remain not supported;
 - Google Docs cross-reader behavior remains not executed/not claimed;
