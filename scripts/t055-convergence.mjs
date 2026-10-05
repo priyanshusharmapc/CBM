@@ -294,6 +294,22 @@ check(
       true &&
     releaseEvidence.qualification
       .productionEntrypoint
+      .workflowExecution
+      ?.fullExport === "committed-1" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .workflowExecution
+      ?.incrementalSync === "unchanged-1" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .workflowExecution
+      ?.currentThread === "unchanged-1" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
+      .workflowExecution
+      ?.recovery === "unchanged-1" &&
+    releaseEvidence.qualification
+      .productionEntrypoint
       .unexpectedNetworkRequestCount === 0,
   "built userscript production composition passed, all canonical workflow modes are actionable, and the evidence is hash-bound to T049 exact-source evidence",
 );
