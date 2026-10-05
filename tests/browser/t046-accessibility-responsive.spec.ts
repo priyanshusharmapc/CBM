@@ -136,19 +136,29 @@ async function contrastRatio(
     const style = getComputedStyle(panel);
 
     function rgb(value: string): readonly number[] {
-      const match = value.match(
+      const legacy = value.match(
         /rgba?\((\d+(?:\.\d+)?)[, ]+\s*(\d+(?:\.\d+)?)[, ]+\s*(\d+(?:\.\d+)?)/,
       );
-      if (match === null) {
-        throw new Error(
-          "unsupported computed color " + value,
-        );
+      if (legacy !== null) {
+        return [
+          Number(legacy[1]),
+          Number(legacy[2]),
+          Number(legacy[3]),
+        ];
       }
-      return [
-        Number(match[1]),
-        Number(match[2]),
-        Number(match[3]),
-      ];
+      const srgb = value.match(
+        /color\(srgb\s+([+-]?(?:\d+\.?\d*|\.\d+))\s+([+-]?(?:\d+\.?\d*|\.\d+))\s+([+-]?(?:\d+\.?\d*|\.\d+))/,
+      );
+      if (srgb !== null) {
+        return [
+          Number(srgb[1]) * 255,
+          Number(srgb[2]) * 255,
+          Number(srgb[3]) * 255,
+        ];
+      }
+      throw new Error(
+        "unsupported computed color " + value,
+      );
     }
 
     function luminance(parts: readonly number[]): number {
