@@ -119,7 +119,7 @@ T057 local deterministic processing is a physically/logically separate lane. Loc
 
 T022 manual Resume authorization remains an independent user-intent prerequisite where a resumable run is involved; possessing scheduler access cannot manufacture that authorization. T024 owns minimum spacing, jitter, and phase-aware timeout/cancellation policy. T025 owns Retry-After interpretation, 429/global cooldown, bounded retry budgets, and deferred retryable-5xx timing. T026 owns only the separate live-acquisition compliance boundary.
 
-The current release live automated/programmatic acquisition status is IMPLEMENTATION_BLOCKED. T023 is qualified only with synthetic remote permissions and does not expose a live-provider permission.
+The active lifecycle status is LIVE_BACKUP_RESTORATION_IN_PROGRESS. T023 remains fixture-qualified until the live adapter lands; this is a temporary implementation state, not a rule forbidding a live client.
 
 ## Request pacing, jitter, adaptive slowdown, and phase timeouts
 
@@ -137,21 +137,17 @@ Timeout is terminal to the caller immediately: the request result rejects with e
 
 Scheduler snapshots and events expose pacing waits, selected jitter, adaptive slowdown, phase timeout, timeout requests, caller terminal state, and physical running occupancy. This permits deterministic proof that configured bounds are respected and every caller-facing request has a finite lifecycle.
 
-The current release live automated/programmatic acquisition status is IMPLEMENTATION_BLOCKED. T024 qualification uses only synthetic scheduler permissions and fake clocks.
+The active lifecycle status is LIVE_BACKUP_RESTORATION_IN_PROGRESS. T024 automated qualification uses synthetic scheduler permissions and fake clocks; owner-authorized manual live qualification is separately allowed.
 
 ## Live-acquisition compliance boundary
 
-T026 enforces REQ-API-008, REQ-SEC-002, and REQ-TEST-005. The current release does not implement or mint live-provider acquisition permission. This remains true even though T023, T024, and T025 define scheduler, timing, cooldown, and retry behavior that can be qualified with synthetic requests.
+T026 retains the narrow ban-risk boundary while the owner directive restores the product's signed-in live backup capability. The old interpretation that the main userscript must contain no live client is superseded.
 
-A future live mechanism is not eligible for implementation merely because it is technically possible. Before implementation could be reconsidered, an explicit compliance basis must identify the exact agreement/authorization evidence, the chosen service surface, and the exact automated acquisition mechanism; it must state that the mechanism is explicitly permitted, be independently reviewable/auditable, and match the service surface actually used. The current release contains no such basis and therefore remains IMPLEMENTATION_BLOCKED.
+Provider reads require explicit foreground user Run or Resume intent. Default CI and unattended agent qualification remain fixture/mock based and do not hit a personal account. When the owner explicitly authorizes it, manual qualification against the owner's signed-in ChatGPT session is allowed.
 
-No qualification or future basis may rely on authentication bypass, CAPTCHA bypass, rate-limit bypass, anti-abuse bypass, or other protective-measure bypass. A basis declaring any such behavior fails closed.
+Authentication bypass, CAPTCHA bypass, rate-limit bypass, anti-abuse bypass, and other protective-measure bypass remain forbidden. T023/T024/T025 pacing, timeout, Retry-After, cooldown, cancellation, and conservative single-provider-slot behavior remain mandatory for the live adapter.
 
-Personal ChatGPT accounts are excluded from development qualification. Synthetic fixtures and non-personal test environments can exercise scheduler/compliance logic, but they do not create live-provider authority.
-
-Official OpenAI export ingestion, manual/recovery input, synthetic scheduler qualification, and local deterministic processing do not require live acquisition and remain available while the gate is blocked.
-
-T026 does not claim that ChatGPT Web, the OpenAI API, or any other service surface currently permits this product's live automated acquisition mechanism. A future permitted basis must be explicit and separately reviewed before any implementation task may add a live adapter or permission-minting path.
+At this checkpoint the live adapter is not yet present, so the machine contract records LIVE_BACKUP_RESTORATION_IN_PROGRESS and permission minting remains false as an implementation fact. Official export/manual/recovery remains a fallback and cannot substitute for the signed-in path in a future READY decision.
 
 ## Forensic logging and logger health
 
