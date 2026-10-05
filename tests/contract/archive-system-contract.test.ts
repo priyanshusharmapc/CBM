@@ -138,14 +138,17 @@ describe("T002 self-describing Archive System", () => {
     expect(ARCHIVE_CONTRACT.liveAcquisition).toEqual({
       implementationTask: "T026",
       enabled: false,
-      releaseStatus: "IMPLEMENTATION_BLOCKED",
+      releaseStatus: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
       complianceGated: true,
       permissionMintingAvailable: false,
       currentReleaseBasisPresent: false,
-      futureEnablementRequiresExplicitPermittedBasis: true,
-      basisMustBindChosenServiceSurface: true,
-      basisMustBeAuditable: true,
-      personalChatGPTAccountQualificationAllowed: false,
+      ownerDirectiveReference:
+        "Drive:1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w",
+      userRunRequired: true,
+      ownerAuthorizationRequiredForPersonalQualification:
+        true,
+      personalChatGPTAccountQualificationAllowed: true,
+      defaultCiLiveProviderRequestsAllowed: false,
       officialExportManualSyntheticPathsRequireLiveAcquisition:
         false,
       authenticationBypassAllowed: false,
