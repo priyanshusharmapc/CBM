@@ -71,6 +71,14 @@ describe("T049 release evidence verification", () => {
             verification: string;
             attachment: string;
           };
+          finalAuthorityEvidence: {
+            t030ExecutionReportCount: number;
+            t030CleanCompleteModes:
+              readonly string[];
+            forensicManifestCount: number;
+            forensicHealthyFinalizedCount: number;
+            runSummaryCount: number;
+          };
           unexpectedNetworkRequestCount: number;
         };
         testInventory: {
@@ -141,6 +149,18 @@ describe("T049 release evidence verification", () => {
           "General/Production entrypoint import/_verification.json",
         attachment:
           "General/Production entrypoint import/Attachments/attachment_note.txt",
+      },
+      finalAuthorityEvidence: {
+        t030ExecutionReportCount: 4,
+        t030CleanCompleteModes: [
+          "current-thread",
+          "full-export",
+          "incremental-sync",
+          "recovery",
+        ],
+        forensicManifestCount: 4,
+        forensicHealthyFinalizedCount: 4,
+        runSummaryCount: 4,
       },
       unexpectedNetworkRequestCount: 0,
     });
