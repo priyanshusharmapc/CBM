@@ -2161,7 +2161,7 @@ export function createProductionCanonicalEngine(
       if (options.source === null) {
         throw new ProductionCanonicalEngineError(
           "SOURCE_REQUIRED",
-          "Full Export, Incremental Sync, and Current Thread require an assessed official/manual source while live acquisition is blocked",
+          "Full Export, Incremental Sync, and Current Thread require an assessed live or prepared source",
         );
       }
       const candidate =
@@ -2174,7 +2174,7 @@ export function createProductionCanonicalEngine(
       if (candidate === undefined) {
         throw new ProductionCanonicalEngineError(
           "SOURCE_CONVERSATION_MISSING",
-          "selected canonical conversation is not present in the prepared source",
+          "selected canonical conversation is not present in the resolved live/prepared source",
         );
       }
 
