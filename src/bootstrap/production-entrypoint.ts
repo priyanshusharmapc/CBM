@@ -33,6 +33,7 @@ import {
 import {
   ChatGptLiveClient,
   ChatGptLiveClientError,
+  type ChatGptLiveInventory,
 } from "../acquisition/chatgpt-live-client.js";
 import {
   CentralRequestScheduler,
@@ -101,8 +102,10 @@ import {
 import {
   mountSelectionImportUi,
   reconcileConversationSelectionForInventory,
+  type ConversationSelectionMetadata,
   type PreparedImportSource,
   type SelectionImportUiController,
+  type SelectionUiProjection,
 } from "../ui/selection-import.js";
 import {
   mountSettingsPanel,
@@ -199,6 +202,114 @@ function setTextSlots(
   )) {
     node.textContent = value;
   }
+}
+
+function providerTimestampIso(
+  value: number | null,
+): string | null {
+  if (
+    value === null ||
+    !Number.isFinite(value)
+  ) {
+    return null;
+  }
+  const milliseconds =
+    Math.abs(value) < 100_000_000_000
+      ? value * 1000
+      : value;
+  const date =
+    new Date(milliseconds);
+  return Number.isNaN(
+    date.getTime(),
+  )
+    ? null
+    : date.toISOString();
+}
+
+function liveInventorySelectionMetadata(
+  input: ChatGptLiveInventory,
+): readonly ConversationSelectionMetadata[] {
+  const byId =
+    new Map<
+      string,
+      {
+        readonly conversationId:
+          string;
+        readonly observedAt:
+          string | null;
+        readonly sortValue:
+          number | null;
+      }
+    >();
+
+  const summaries = [
+    ...input.general,
+    ...input.archived,
+    ...input.starred,
+    ...Array.from(
+      input.projectConversations.values(),
+    ).flat(),
+  ];
+  for (const conversation of summaries) {
+    const sortValue =
+      conversation.updateTime ??
+      conversation.createTime;
+    const observedAt =
+      providerTimestampIso(
+        sortValue,
+      );
+    const existing =
+      byId.get(
+        conversation.id,
+      );
+    const existingSort =
+      existing?.sortValue ??
+      Number.NEGATIVE_INFINITY;
+    const nextSort =
+      sortValue ??
+      Number.NEGATIVE_INFINITY;
+    if (
+      existing === undefined ||
+      nextSort >
+        existingSort ||
+      (
+        existing.observedAt === null &&
+        observedAt !== null
+      )
+    ) {
+      byId.set(
+        conversation.id,
+        {
+          conversationId:
+            conversation.id,
+          observedAt,
+          sortValue,
+        },
+      );
+    }
+  }
+
+  return Object.freeze(
+    Array.from(
+      byId.values(),
+    )
+      .sort(
+        (left, right) =>
+          left.conversationId.localeCompare(
+            right.conversationId,
+          ),
+      )
+      .map(
+        ({
+          conversationId,
+          observedAt,
+        }) =>
+          Object.freeze({
+            conversationId,
+            observedAt,
+          }),
+      ),
+  );
 }
 
 function renderRunReview(
@@ -447,14 +558,29 @@ function describeInitialWorkflowAvailability(
   manager: OperationalManagerController,
 ): void {
   for (const button of workflowButtons(manager)) {
-    button.disabled = false;
+    button.disabled = true;
     button.setAttribute(
       "aria-disabled",
-      "false",
+      "true",
     );
   }
+  for (const action of [
+    "run-selected-sync",
+    "run-recovery",
+  ]) {
+    for (const button of actionButtons(
+      manager,
+      action,
+    )) {
+      button.disabled = true;
+      button.setAttribute(
+        "aria-disabled",
+        "true",
+      );
+    }
+  }
   workflowStatus(manager).textContent =
-    "Signed-in ChatGPT is the primary source for Full Export, Incremental Sync, and Current Thread. Prepared privacy-export/manual input remains a fallback. Recovery operates on the selected local archive.";
+    "Choose or reconnect the canonical local archive before starting a backup. Signed-in ChatGPT remains the primary source; prepared import is an explicit fallback.";
 }
 
 function setWorkflowBusy(
@@ -467,6 +593,21 @@ function setWorkflowBusy(
       "aria-disabled",
       String(busy),
     );
+  }
+  for (const action of [
+    "run-selected-sync",
+    "run-recovery",
+  ]) {
+    for (const button of actionButtons(
+      manager,
+      action,
+    )) {
+      button.disabled = busy;
+      button.setAttribute(
+        "aria-disabled",
+        String(busy),
+      );
+    }
   }
   manager.host.dataset.cbmWorkflowBusy =
     String(busy);
@@ -654,6 +795,80 @@ export function installProductionEntrypoint(
       onRuntimeSettingsChange:
         applyRuntimeSettings,
     });
+
+  function refreshWorkflowActionability(
+    projection?:
+      SelectionUiProjection,
+  ): void {
+    const archiveReady =
+      runtime !== null;
+    const selectedCount =
+      projection
+        ?.selectedConversationIds
+        .length ??
+      selection.getProjection()
+        .selectedConversationIds
+        .length;
+    const workflowEnabled =
+      !destroyed &&
+      !running &&
+      archiveReady;
+
+    for (const button of workflowButtons(
+      manager,
+    )) {
+      button.disabled =
+        !workflowEnabled;
+      button.setAttribute(
+        "aria-disabled",
+        String(
+          !workflowEnabled,
+        ),
+      );
+    }
+
+    const selectedReady =
+      workflowEnabled &&
+      selectedCount > 0;
+    for (const button of actionButtons(
+      manager,
+      "run-selected-sync",
+    )) {
+      button.disabled =
+        !selectedReady;
+      button.setAttribute(
+        "aria-disabled",
+        String(
+          !selectedReady,
+        ),
+      );
+    }
+
+    for (const button of actionButtons(
+      manager,
+      "run-recovery",
+    )) {
+      button.disabled =
+        !workflowEnabled;
+      button.setAttribute(
+        "aria-disabled",
+        String(
+          !workflowEnabled,
+        ),
+      );
+    }
+
+    manager.host.dataset
+      .cbmWorkflowActionable =
+      String(
+        workflowEnabled,
+      );
+    manager.host.dataset
+      .cbmRunSelectedActionable =
+      String(
+        selectedReady,
+      );
+  }
 
   async function refreshArchiveVisibility():
     Promise<void> {
@@ -946,12 +1161,15 @@ export function installProductionEntrypoint(
     );
     manager.setWorkflowStage("scan");
     await refreshArchiveVisibility();
+    refreshWorkflowActionability();
     return opened;
   }
 
   selection = mountSelectionImportUi({
     manager,
     inventory,
+    onProjectionChange:
+      refreshWorkflowActionability,
     async onPreparedImport(source) {
       preparedSource = source;
       inventory =
@@ -975,6 +1193,9 @@ export function installProductionEntrypoint(
       ReconciledArchiveInventory,
     requestedConversationIds:
       readonly string[],
+    metadata:
+      readonly ConversationSelectionMetadata[] =
+      Object.freeze([]),
   ): readonly string[] {
     const preserved =
       reconcileConversationSelectionForInventory(
@@ -984,6 +1205,7 @@ export function installProductionEntrypoint(
     inventory = nextInventory;
     selection.setInventory(
       nextInventory,
+      metadata,
     );
     if (preserved.length > 0) {
       selection.setState(
@@ -1049,7 +1271,12 @@ export function installProductionEntrypoint(
           remoteInventory,
         );
       inventory = liveInventory;
-      selection.setInventory(liveInventory);
+      selection.setInventory(
+        liveInventory,
+        liveInventorySelectionMetadata(
+          remoteInventory,
+        ),
+      );
       const count =
         liveInventory.conversations.length;
       recordOperationalActivity({
@@ -1127,6 +1354,7 @@ export function installProductionEntrypoint(
       running = false;
       if (!destroyed) {
         setWorkflowBusy(manager, false);
+        refreshWorkflowActionability();
       }
     }
   }
@@ -1170,6 +1398,43 @@ export function installProductionEntrypoint(
     "run-selected-sync",
   )) {
     button.addEventListener("click", () => {
+      const selectedCount =
+        selection.getProjection()
+          .selectedConversationIds
+          .length;
+      if (
+        runtime === null ||
+        selectedCount === 0
+      ) {
+        const reason =
+          runtime === null
+            ? "archive-not-attached"
+            : "zero-selection";
+        recordOperationalActivity({
+          category: "ui",
+          eventType:
+            "run.preflight-blocked",
+          severity: "warn",
+          message:
+            "Run selected was blocked before run creation because required preconditions were not satisfied.",
+          data: Object.freeze({
+            mode:
+              "incremental-sync",
+            reason,
+            selectedCount,
+            archiveAttached:
+              runtime !== null,
+          }),
+        });
+        workflowStatus(
+          manager,
+        ).textContent =
+          runtime === null
+            ? "Choose or reconnect the canonical local archive before running selected conversations."
+            : "Select at least one conversation before using Run selected.";
+        refreshWorkflowActionability();
+        return;
+      }
       const incremental =
         workflowButtons(manager).find(
           (candidate) =>
@@ -1308,6 +1573,9 @@ export function installProductionEntrypoint(
         applyResolvedInventory(
           liveInventory,
           requestedConversationIds,
+          liveInventorySelectionMetadata(
+            remoteInventory,
+          ),
         );
       const allIds =
         liveInventory.conversations.map(
@@ -1424,6 +1692,43 @@ export function installProductionEntrypoint(
     const activeSettings =
       runtimeSettings ??
       settingsPanel.runtimeSettings();
+    const requestedConversationIds =
+      selection.getProjection()
+        .selectedConversationIds;
+
+    if (runtime === null) {
+      recordOperationalActivity({
+        category: "ui",
+        eventType:
+          "run.preflight-blocked",
+        severity: "warn",
+        message:
+          "Backup run was blocked before run creation because no canonical local archive was attached.",
+        data: Object.freeze({
+          mode,
+          selectedCount:
+            requestedConversationIds
+              .length,
+          archiveAttached:
+            false,
+          reason:
+            "archive-not-attached",
+        }),
+      });
+      workflowStatus(
+        manager,
+      ).textContent =
+        "Choose or reconnect the canonical local archive before starting a backup or recovery run.";
+      manager.setWorkflowStage(
+        "destination",
+      );
+      manager.activateTab(
+        "overview",
+      );
+      refreshWorkflowActionability();
+      return;
+    }
+
     running = true;
     setWorkflowBusy(
       manager,
@@ -1438,8 +1743,7 @@ export function installProductionEntrypoint(
       data: Object.freeze({
         mode,
         selectedCount:
-          selection.getProjection()
-            .selectedConversationIds
+          requestedConversationIds
             .length,
       }),
     });
@@ -1451,9 +1755,6 @@ export function installProductionEntrypoint(
         windowValue,
         mode,
       );
-    const requestedConversationIds =
-      selection.getProjection()
-        .selectedConversationIds;
     let runStarted = false;
     let activeRuntime:
       ProductionArchiveRuntime | null =
@@ -1509,7 +1810,7 @@ export function installProductionEntrypoint(
           ),
         );
       activeRuntime =
-        await ensureRuntime();
+        runtime;
       runStartedAt = now();
       const startedAt =
         runStartedAt;
@@ -2721,6 +3022,7 @@ export function installProductionEntrypoint(
           manager,
           false,
         );
+        refreshWorkflowActionability();
       }
     }
   }
@@ -2743,8 +3045,7 @@ export function installProductionEntrypoint(
   describeInitialWorkflowAvailability(
     manager,
   );
-  manager.host.dataset.cbmWorkflowActionable =
-    "true";
+  refreshWorkflowActionability();
 
   const controller:
     ProductionEntrypointController =
