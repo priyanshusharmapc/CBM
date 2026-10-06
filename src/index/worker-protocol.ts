@@ -18,6 +18,7 @@ import type {
   ProductionArchiveRunFinish,
   ProductionArchiveRunStart,
   ProductionAttachmentIndexState,
+  ProductionRunHistoryEntry,
   ProductionConversationIndexState,
   PersistProductionCollisionResolutionInput,
 } from "./production-operations.js";
@@ -82,6 +83,11 @@ export type ArchiveIndexWorkerRequest =
       readonly id: string;
       readonly type: "production-bind-forensic-log";
       readonly runId: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-recent-runs";
+      readonly limit: number;
     }
   | {
       readonly id: string;
@@ -231,6 +237,13 @@ export type ArchiveIndexWorkerSuccess =
       readonly type: "production-bind-forensic-log";
       readonly result:
         RunForensicLogBinding;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-recent-runs";
+      readonly result:
+        readonly ProductionRunHistoryEntry[];
     }
   | {
       readonly id: string;
