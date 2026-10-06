@@ -2723,6 +2723,9 @@ export function installProductionEntrypoint(
         selection.destroy();
         settingsPanel.destroy();
         collisionDecision.destroy();
+        runtime?.close();
+        requestScheduler.dispose();
+        manager.destroy();
         if (
           activityArchiveSink !== null
         ) {
@@ -2732,14 +2735,11 @@ export function installProductionEntrypoint(
           activityArchiveSink =
             null;
         }
-        runtime?.close();
         runtime = null;
-        requestScheduler.dispose();
         preparedSource = null;
         CONTROLLERS.delete(
           manager.host,
         );
-        manager.destroy();
       },
     });
   CONTROLLERS.set(
