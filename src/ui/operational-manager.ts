@@ -883,7 +883,7 @@ export function installOperationalManager(
     const list =
       doc.createElement("ol");
     list.className =
-      "live-log";
+      "operational-activity-list";
     for (const event of events) {
       const item =
         doc.createElement("li");
