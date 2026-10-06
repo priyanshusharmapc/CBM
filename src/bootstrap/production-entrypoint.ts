@@ -876,6 +876,10 @@ export function installProductionEntrypoint(
     await attachOperationalActivityArchiveSink(
       activityArchiveSink,
     );
+    manager.host.dataset.cbmActivityLogPath =
+      "_logs/_activity/" +
+      activitySessionId +
+      "/";
     await opened.filesystem.writeChunks(
       "_logs/_activity/" +
         activitySessionId +
