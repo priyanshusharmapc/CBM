@@ -1020,9 +1020,9 @@ export function mountSelectionImportUi(input: {
     try {
       projectSelectionUi({
         inventory,
-        ...(input.metadata === undefined
+        ...(metadata.length === 0
           ? {}
-          : { metadata: input.metadata }),
+          : { metadata }),
         ...(input.groups === undefined
           ? {}
           : { groups: input.groups }),
@@ -1658,9 +1658,9 @@ export function mountSelectionImportUi(input: {
       setState(next: SelectionUiState): void {
         projectSelectionUi({
           inventory,
-          ...(input.metadata === undefined
+          ...(metadata.length === 0
             ? {}
-            : { metadata: input.metadata }),
+            : { metadata }),
           ...(input.groups === undefined
             ? {}
             : { groups: input.groups }),
