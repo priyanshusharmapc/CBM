@@ -1,4 +1,7 @@
 import {
+  recordOperationalActivity,
+} from "../logging/operational-activity.js";
+import {
   buildArchiveSystemArtifacts,
   REQUIRED_ARCHIVE_SYSTEM_PATHS,
 } from "../interop/archive-system/index.js";
@@ -252,6 +255,13 @@ async function assertArchiveSystemComplete(
 export async function openProductionArchiveRuntime(
   input: OpenProductionArchiveRuntimeInput,
 ): Promise<ProductionArchiveRuntime> {
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType:
+      "archive.runtime-open-started",
+    message:
+      "Production archive runtime open started.",
+  });
   const filesystem =
     new FileSystemAccessArchiveAdapter(
       input.rootHandle,
@@ -265,6 +275,23 @@ export async function openProductionArchiveRuntime(
           input.idFactory,
         ).slice(0, 64),
       );
+    recordOperationalActivity({
+      category: "filesystem",
+      eventType:
+        "archive.directory-qualified",
+      severity:
+        qualification.qualified
+          ? "info"
+          : "error",
+      message:
+        qualification.reason,
+      data: Object.freeze({
+        qualified:
+          qualification.qualified,
+        cleanupSucceeded:
+          qualification.cleanupSucceeded,
+      }),
+    });
     if (!qualification.qualified) {
       throw new ProductionArchiveRuntimeError(
         "DIRECTORY_NOT_QUALIFIED",
@@ -290,6 +317,13 @@ export async function openProductionArchiveRuntime(
         filesystem,
       );
     if (existing === undefined) {
+      recordOperationalActivity({
+        category: "catalog",
+        eventType:
+          "archive.new-index-initialization",
+        message:
+          "No canonical Archive Index was present; initializing a new archive index.",
+      });
       archiveUuid = randomId(
         "archive",
         input.idFactory,
@@ -306,6 +340,17 @@ export async function openProductionArchiveRuntime(
         await worker.client.exportDatabase(),
       );
     } else {
+      recordOperationalActivity({
+        category: "catalog",
+        eventType:
+          "archive.existing-index-opened",
+        message:
+          "Existing canonical Archive Index found and is being inspected.",
+        data: Object.freeze({
+          byteSize:
+            existing.byteLength,
+        }),
+      });
       const inspected =
         await worker.client.inspect(
           existing,
@@ -353,6 +398,13 @@ export async function openProductionArchiveRuntime(
 
       async currentIndexBytes():
         Promise<Uint8Array> {
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType:
+            "archive.index-read-started",
+          message:
+            "Reading the canonical Archive Index.",
+        });
         const bytes =
           await readCanonicalArchiveIndexBytes(
             filesystem,
@@ -363,6 +415,17 @@ export async function openProductionArchiveRuntime(
             "canonical Archive Index is missing",
           );
         }
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType:
+            "archive.index-read-complete",
+          message:
+            "Canonical Archive Index read completed.",
+          data: Object.freeze({
+            byteSize:
+              bytes.byteLength,
+          }),
+        });
         return bytes;
       },
 
@@ -376,16 +439,52 @@ export async function openProductionArchiveRuntime(
       async replaceCanonicalIndex(
         bytes: Uint8Array,
       ): Promise<void> {
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType:
+            "archive.index-replacement-started",
+          message:
+            "Canonical Archive Index safe replacement started.",
+          data: Object.freeze({
+            byteSize:
+              bytes.byteLength,
+          }),
+        });
         await replaceCanonicalIndex(
           filesystem,
           bytes,
         );
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType:
+            "archive.index-replacement-complete",
+          message:
+            "Canonical Archive Index safe replacement completed and readback verified.",
+          data: Object.freeze({
+            byteSize:
+              bytes.byteLength,
+            sha256:
+              sha256Bytes(bytes),
+          }),
+        });
       },
 
       async persistIndexMutation<T>(
         runOrCommitId: string,
         mutate: () => Promise<T>,
       ): Promise<T> {
+        const mutationStartedAt =
+          Date.now();
+        recordOperationalActivity({
+          category: "catalog",
+          eventType:
+            "archive.index-mutation-started",
+          message:
+            "Canonical Archive Index mutation started under the writer coordinator.",
+          data: Object.freeze({
+            runOrCommitId,
+          }),
+        });
         const expectedIndexSha256 =
           await runtime
             .currentIndexSha256();
@@ -401,7 +500,8 @@ export async function openProductionArchiveRuntime(
             }),
           );
         try {
-          return await coordinator
+          const result =
+            await coordinator
             .runExclusive(
               {
                 baseRevision: null,
@@ -424,7 +524,49 @@ export async function openProductionArchiveRuntime(
                 return result;
               },
             );
+          recordOperationalActivity({
+            category: "catalog",
+            eventType:
+              "archive.index-mutation-complete",
+            message:
+              "Canonical Archive Index mutation completed.",
+            data: Object.freeze({
+              runOrCommitId,
+              durationMs:
+                Math.max(
+                  0,
+                  Date.now() -
+                    mutationStartedAt,
+                ),
+            }),
+          });
+          return result;
         } catch (error) {
+          recordOperationalActivity({
+            category: "error",
+            eventType:
+              "archive.index-mutation-failed",
+            severity: "error",
+            message:
+              "Canonical Archive Index mutation failed; worker recovery will be attempted.",
+            data: Object.freeze({
+              runOrCommitId,
+              durationMs:
+                Math.max(
+                  0,
+                  Date.now() -
+                    mutationStartedAt,
+                ),
+              errorName:
+                error instanceof Error
+                  ? error.name
+                  : "UnknownError",
+              errorMessage:
+                error instanceof Error
+                  ? error.message
+                  : String(error),
+            }),
+          });
           try {
             await runtime
               .reloadWorkerFromCanonicalIndex();
@@ -486,10 +628,33 @@ export async function openProductionArchiveRuntime(
           return;
         }
         closed = true;
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType:
+            "archive.runtime-closed",
+          message:
+            "Production archive runtime closed.",
+          data: Object.freeze({
+            archiveUuid,
+          }),
+        });
         worker.dispose();
       },
     });
 
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType:
+      "archive.runtime-open-complete",
+    message:
+      "Production archive runtime opened successfully.",
+    data: Object.freeze({
+      archiveUuid,
+      ownerId,
+      runtimeVersion:
+        PRODUCTION_ARCHIVE_RUNTIME_VERSION,
+    }),
+  });
   return runtime;
 }
 
