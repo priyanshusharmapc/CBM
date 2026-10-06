@@ -8,6 +8,60 @@ import {
   type Page,
 } from "@playwright/test";
 
+async function expectWorkflowStatusWithDiagnostics(
+  page: Page,
+  status:
+    ReturnType<Page["locator"]>,
+  expected: string,
+  timeout = 30_000,
+): Promise<void> {
+  try {
+    await expect(status)
+      .toContainText(
+        expected,
+        { timeout },
+      );
+  } catch (error) {
+    const diagnostics =
+      await page.evaluate(
+        () => {
+          const api =
+            (
+              window as Window & {
+                __CBM_DIAGNOSTICS__?: {
+                  readonly snapshot: () =>
+                    readonly unknown[];
+                  readonly stats: () =>
+                    unknown;
+                };
+              }
+            )
+              .__CBM_DIAGNOSTICS__;
+          return {
+            stats:
+              api?.stats() ??
+              null,
+            recent:
+              api?.snapshot()
+                .slice(-120) ??
+              [],
+          };
+        },
+      );
+    throw new Error(
+      (error instanceof Error
+        ? error.message
+        : String(error)) +
+        "\nOperational diagnostics:\n" +
+        JSON.stringify(
+          diagnostics,
+          null,
+          2,
+        ),
+    );
+  }
+}
+
 function hostHtml(): string {
   return `<!doctype html>
 <html lang="en">
@@ -1197,11 +1251,12 @@ test("built userscript executes all four canonical local/manual workflow modes w
       },
     )
     .click();
-  await expect(status)
-    .toContainText(
-      "full-export settled: committed 1",
-      { timeout: 30_000 },
-    );
+  await expectWorkflowStatusWithDiagnostics(
+    page,
+    status,
+    "full-export settled: committed 1",
+    30_000,
+  );
   await expect(
     operational,
   ).toHaveAttribute(
