@@ -1498,6 +1498,13 @@ test("built userscript executes all four canonical local/manual workflow modes w
       ".source-diagnostics strong",
     ),
   ).toContainText(
+    "collision-manual.json",
+  );
+  await expect(
+    selection.locator(
+      ".source-diagnostics strong",
+    ),
+  ).toContainText(
     "trust structured-complete",
   );
 
@@ -1557,6 +1564,11 @@ test("built userscript executes all four canonical local/manual workflow modes w
     collisionDialog,
   ).toBeHidden();
 
+  await dialog
+    .getByRole("tab", {
+      name: "Selection",
+    })
+    .click();
   await importInput.setInputFiles({
     name:
       "collision-timeout.json",
@@ -1577,9 +1589,21 @@ test("built userscript executes all four canonical local/manual workflow modes w
       ".source-diagnostics strong",
     ),
   ).toContainText(
+    "collision-timeout.json",
+  );
+  await expect(
+    selection.locator(
+      ".source-diagnostics strong",
+    ),
+  ).toContainText(
     "trust structured-complete",
   );
 
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
   await dialog
     .getByRole(
       "button",
