@@ -398,6 +398,87 @@ describe("signed-in ChatGPT live client", () => {
     requestScheduler.dispose();
   });
 
+  it("deduplicates concurrent initial session requests across inventory scopes", async () => {
+    let sessionCalls = 0;
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch =
+      async (input) => {
+        const url =
+          String(input);
+        calls.push(url);
+        if (
+          url ===
+          "/api/auth/session"
+        ) {
+          sessionCalls += 1;
+          return jsonResponse({
+            accessToken:
+              "shared-session-token",
+          });
+        }
+        if (
+          url.startsWith(
+            "/backend-api/conversations?",
+          )
+        ) {
+          return jsonResponse({
+            total: 0,
+            items: [],
+          });
+        }
+        if (
+          url.startsWith(
+            "/backend-api/gizmos/snorlax/sidebar?",
+          )
+        ) {
+          return jsonResponse({
+            items: [],
+            cursor: null,
+          });
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      };
+
+    const requestScheduler =
+      scheduler();
+    const client =
+      new ChatGptLiveClient({
+        scheduler:
+          requestScheduler,
+        permission:
+          createLiveChatGptRemoteRequestPermission({
+            runId:
+              "run-concurrent-session",
+            origin:
+              "foreground-user",
+          }),
+        fetchImpl,
+      });
+
+    await client.inventory([
+      "general",
+      "archived",
+      "starred",
+      "projects",
+    ]);
+
+    expect(sessionCalls).toBe(1);
+    expect(
+      calls.filter(
+        (url) =>
+          url ===
+          "/api/auth/session",
+      ),
+    ).toHaveLength(1);
+    expect(
+      requestScheduler.snapshot()
+        .totalAdmissions,
+    ).toBe(5);
+    requestScheduler.dispose();
+  });
+
   it("requests only the persisted inventory scopes selected for a scan", async () => {
     const calls: string[] = [];
     const fetchImpl: typeof fetch =
