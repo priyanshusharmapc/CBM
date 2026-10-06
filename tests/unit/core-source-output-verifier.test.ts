@@ -101,7 +101,7 @@ function conversation(nodeIds: readonly string[]) {
       {
         messageId: "m-b",
         sourceRole: "assistant",
-        content: [{ type: "text", text: "MIDDLE-TOKEN answer 🚀 𐀀" }],
+        content: [{ type: "text", text: "MIDDLE-TOKEN answer 🚀 𐀀 with math \\(x_1 + \\alpha\\) and \\[E=mc^2 + \\beta\\]" }],
         sourceExtras: { sourceNodeId: "b" },
       },
       {
@@ -396,8 +396,8 @@ describe("T038 independent core source/output verifier", () => {
     }
     const corrupted = await replaceDocumentXml(docx.bytes, (xml) =>
       xml.replaceAll(
-        "MIDDLE-TOKEN answer 🚀 𐀀",
-        "MIDDLE-TOKEN answer � �",
+        "MIDDLE-TOKEN answer 🚀 𐀀 with math",
+        "MIDDLE-TOKEN answer � � with math",
       ),
     );
     artifacts = refreshRecord(replaceArtifact(artifacts, docxPath, corrupted));
