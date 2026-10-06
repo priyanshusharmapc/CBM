@@ -45,7 +45,7 @@ debug prints:
 - manager mount/open/close/focus/tab/stage and generic control activation/change
 - archive destination selection and qualification
 - archive runtime open/close and canonical index reads/replacements/mutations
-- low-level local archive existence checks, directory creation, reads, writes, streaming writes, copies, removals, and equality comparisons, excluding the activity journal's own files to prevent recursive self-logging
+- low-level local archive existence checks, directory creation, reads, writes, streaming writes, copies, removals, and equality comparisons, excluding all `_logs/` sink I/O to prevent forensic self-logging feedback loops; logger-level events describe forensic persistence instead
 - every Archive Index worker request success/failure
 - inventory scan start/completion/failure
 - every central remote-request scheduler transition
