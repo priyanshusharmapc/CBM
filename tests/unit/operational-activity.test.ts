@@ -1,0 +1,160 @@
+import {
+  describe,
+  expect,
+  it,
+} from "vitest";
+
+import {
+  OperationalActivityJournal,
+} from "../../src/logging/operational-activity.js";
+
+describe("operational activity journal", () => {
+  it("captures ordered activity, exports NDJSON, and exposes live stats", () => {
+    const journal =
+      new OperationalActivityJournal();
+
+    const first =
+      journal.record({
+        category: "ui",
+        eventType:
+          "ui.manager-opened",
+        occurredAt:
+          "2026-10-07T00:00:00.000Z",
+        message: "opened",
+      });
+    const second =
+      journal.record({
+        category: "api",
+        eventType:
+          "api.request-started",
+        occurredAt:
+          "2026-10-07T00:00:01.000Z",
+        data: Object.freeze({
+          requestId: "req-1",
+        }),
+      });
+
+    expect(
+      first.activitySequence,
+    ).toBe(1);
+    expect(
+      second.activitySequence,
+    ).toBe(2);
+    expect(
+      journal.snapshot().map(
+        (event) => event.eventType,
+      ),
+    ).toEqual([
+      "ui.manager-opened",
+      "api.request-started",
+    ]);
+    expect(
+      journal.ndjson(),
+    ).toContain(
+      '"eventType":"api.request-started"',
+    );
+    expect(
+      journal.stats(),
+    ).toMatchObject({
+      eventCount: 2,
+      firstSequence: 1,
+      lastSequence: 2,
+      archiveSinkAttached: false,
+      forensicLoggerAttached: false,
+      persistenceFailures: 0,
+      archivePersistenceFailures: 0,
+    });
+  });
+
+  it("replays buffered events to a privacy-scrubbed local archive sink", async () => {
+    const journal =
+      new OperationalActivityJournal();
+    journal.record({
+      category: "api",
+      eventType:
+        "api.request-created",
+      occurredAt:
+        "2026-10-07T00:00:00.000Z",
+      message:
+        "Authorization: Bearer secret-token-12345678",
+      data: Object.freeze({
+        authorization:
+          "Bearer secret-token-12345678",
+        conversationId:
+          "private-conversation-id",
+        endpoint:
+          "/backend-api/conversation/:id",
+      }),
+    });
+
+    const persisted:
+      unknown[] = [];
+    const sink = async (
+      event: unknown,
+    ): Promise<void> => {
+      persisted.push(event);
+    };
+
+    await journal.attachArchiveSink(
+      sink,
+    );
+
+    expect(persisted).toHaveLength(1);
+    const text =
+      JSON.stringify(persisted[0]);
+    expect(text).not.toContain(
+      "secret-token-12345678",
+    );
+    expect(text).not.toContain(
+      "private-conversation-id",
+    );
+    expect(
+      journal.stats(),
+    ).toMatchObject({
+      archiveSinkAttached: true,
+      archiveDurableThroughActivitySequence:
+        1,
+      archivePersistenceFailures: 0,
+    });
+
+    await journal.detachArchiveSink(
+      sink,
+    );
+    expect(
+      journal.stats()
+        .archiveSinkAttached,
+    ).toBe(false);
+  });
+
+  it("keeps collecting activity if local archive persistence fails", async () => {
+    const journal =
+      new OperationalActivityJournal();
+    const sink = async (): Promise<void> => {
+      throw new Error(
+        "simulated local persistence failure",
+      );
+    };
+    await journal.attachArchiveSink(
+      sink,
+    );
+    journal.record({
+      category: "filesystem",
+      eventType:
+        "archive.write-attempted",
+      occurredAt:
+        "2026-10-07T00:00:00.000Z",
+    });
+    await journal.flush();
+
+    expect(
+      journal.snapshot(),
+    ).toHaveLength(1);
+    expect(
+      journal.stats(),
+    ).toMatchObject({
+      archivePersistenceFailures: 1,
+      archiveDurableThroughActivitySequence:
+        0,
+    });
+  });
+});
