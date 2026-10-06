@@ -305,6 +305,43 @@ for (const viewport of VIEWPORTS) {
       });
       await expect(close).toBeFocused();
 
+      await expect(
+        page.getByRole("button", {
+          name: /01 Destination/,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", {
+          name: /05 Review/,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("tab", {
+          name: "Overview",
+        }),
+      ).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await page
+        .getByRole("tab", {
+          name: "Selection",
+        })
+        .click();
+      await expect(
+        page.getByRole("tab", {
+          name: "Selection",
+        }),
+      ).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await page
+        .getByRole("tab", {
+          name: "Overview",
+        })
+        .click();
+
       const sidebar =
         page.getByTestId("sidebar");
       const sidebarBox = await sidebar.boundingBox();
@@ -511,6 +548,17 @@ test("post-convergence import UI contains invalid-input failures inside the mana
     name: "ChatGPT Backup Manager",
   });
   await expect(dialog).toBeVisible();
+  await page
+    .getByRole("tab", {
+      name: "Selection",
+    })
+    .click();
+  await page
+    .getByText(
+      "Advanced source / recovery import",
+      { exact: true },
+    )
+    .click();
 
   await page
     .getByRole("button", {
@@ -580,6 +628,11 @@ test("post-convergence selection search preserves keyboard focus across rerender
       name: "Open ChatGPT Backup Manager",
     })
     .click();
+  await page
+    .getByRole("tab", {
+      name: "Selection",
+    })
+    .click();
 
   const search = page.getByRole("searchbox", {
     name: "Search conversations",
@@ -621,6 +674,11 @@ test("post-convergence invalid date range is contained without corrupting select
   await page
     .getByRole("button", {
       name: "Open ChatGPT Backup Manager",
+    })
+    .click();
+  await page
+    .getByRole("tab", {
+      name: "Selection",
     })
     .click();
 
