@@ -177,14 +177,19 @@ function assertChunkSize(chunkSize: number): void {
   }
 }
 
-const OPERATIONAL_ACTIVITY_STORAGE_PREFIX =
-  "_logs/_activity/" as const;
+const FORENSIC_LOG_STORAGE_PREFIX =
+  "_logs/" as const;
 
 function traceArchivePath(
   relativePath: string,
 ): boolean {
+  // Logging the logger's own storage through the same journal would create a
+  // persistence feedback loop: writing a T028 event would emit a filesystem
+  // event, which would write another T028 event, and so on. Higher-level
+  // logger events cover forensic persistence itself, so all _logs/ I/O is
+  // deliberately excluded from this low-level filesystem boundary.
   return !relativePath.startsWith(
-    OPERATIONAL_ACTIVITY_STORAGE_PREFIX,
+    FORENSIC_LOG_STORAGE_PREFIX,
   );
 }
 
