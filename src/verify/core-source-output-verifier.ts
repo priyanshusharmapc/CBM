@@ -656,7 +656,12 @@ function pushBlock(
   };
   switch (block.kind) {
     case "text":
-      push("text", block.text);
+      pushSemanticTextEvidence(
+        needles,
+        label + " text",
+        block.text,
+        profiles,
+      );
       break;
     case "code":
       push("code", block.code);
@@ -671,7 +676,14 @@ function pushBlock(
       push("asset-id", block.asset.sourceId);
       break;
     case "audio-transcription":
-      push("transcript", block.transcript);
+      if (block.transcript !== null) {
+        pushSemanticTextEvidence(
+          needles,
+          label + " transcript",
+          block.transcript,
+          profiles,
+        );
+      }
       push("asset", block.asset?.originalName ?? null);
       break;
     case "citation-reference":
@@ -713,7 +725,12 @@ function pushBlock(
       }
       break;
     case "reasoning-summary":
-      push("reasoning", block.summary);
+      pushSemanticTextEvidence(
+        needles,
+        label + " reasoning",
+        block.summary,
+        profiles,
+      );
       break;
     case "unknown":
       push("unknown-type", block.sourceType);
@@ -725,6 +742,222 @@ function pushBlock(
       const unreachable: never = block;
       void unreachable;
     }
+  }
+}
+
+function tableDelimiterLine(
+  line: string,
+): boolean {
+  const trimmed =
+    line.trim();
+  if (
+    !trimmed.includes("|")
+  ) {
+    return false;
+  }
+  const cells =
+    trimmed
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map(
+        (cell) =>
+          cell.trim(),
+      );
+  return (
+    cells.length >= 2 &&
+    cells.every(
+      (cell) =>
+        /^:?-{3,}:?$/.test(
+          cell,
+        ),
+    )
+  );
+}
+
+function semanticTableCells(
+  line: string,
+): readonly string[] {
+  const trimmed =
+    line.trim();
+  const body =
+    trimmed
+      .replace(/^\|/, "")
+      .replace(/\|$/, "");
+  const cells: string[] = [];
+  let current = "";
+  let escaped = false;
+  for (const character of body) {
+    if (escaped) {
+      current += character;
+      escaped = false;
+      continue;
+    }
+    if (character === "\\") {
+      current += character;
+      escaped = true;
+      continue;
+    }
+    if (character === "|") {
+      const value =
+        current.trim();
+      if (value.length > 0) {
+        cells.push(value);
+      }
+      current = "";
+      continue;
+    }
+    current += character;
+  }
+  const tail =
+    current.trim();
+  if (tail.length > 0) {
+    cells.push(tail);
+  }
+  return Object.freeze(
+    cells,
+  );
+}
+
+function stripStructuralPrefix(
+  line: string,
+): string {
+  return line
+    .trim()
+    .replace(
+      /^#{1,6}\s+/,
+      "",
+    )
+    .replace(
+      /^>\s?/,
+      "",
+    )
+    .replace(
+      /^[-+*]\s+/,
+      "",
+    )
+    .replace(
+      /^\d{1,9}[.)]\s+/,
+      "",
+    )
+    .trim();
+}
+
+function pushSemanticTextEvidence(
+  needles: CoverageNeedle[],
+  label: string,
+  text: string,
+  profiles:
+    readonly HumanProfile[],
+): void {
+  const lines =
+    text.replace(
+      /\r\n?/g,
+      "\n",
+    ).split("\n");
+
+  for (
+    let index = 0;
+    index < lines.length;
+    index += 1
+  ) {
+    const line =
+      lines[index] ?? "";
+    const next =
+      lines[index + 1] ??
+      null;
+    const trimmed =
+      line.trim();
+    if (
+      trimmed.length === 0 ||
+      /^([-*_])(?:\s*\1){2,}$/.test(
+        trimmed,
+      )
+    ) {
+      continue;
+    }
+
+    const startsTable =
+      next !== null &&
+      tableDelimiterLine(
+        next,
+      ) &&
+      line.includes("|");
+    const withinTable =
+      index > 0 &&
+      tableDelimiterLine(
+        lines[index - 1] ?? "",
+      ) &&
+      line.includes("|");
+
+    if (
+      tableDelimiterLine(
+        line,
+      )
+    ) {
+      continue;
+    }
+
+    if (
+      startsTable ||
+      withinTable ||
+      (
+        line.includes("|") &&
+        index > 1 &&
+        tableDelimiterLine(
+          lines[index - 2] ?? "",
+        )
+      )
+    ) {
+      for (
+        const [
+          cellIndex,
+          cell,
+        ] of
+          semanticTableCells(
+            line,
+          ).entries()
+      ) {
+        const semantic =
+          stripStructuralPrefix(
+            cell,
+          );
+        if (
+          semantic.length === 0
+        ) {
+          continue;
+        }
+        needles.push({
+          label:
+            label +
+            " table-cell " +
+            String(
+              cellIndex + 1,
+            ),
+          text: semantic,
+          profiles,
+        });
+      }
+      continue;
+    }
+
+    const semantic =
+      stripStructuralPrefix(
+        line,
+      );
+    if (
+      semantic.length === 0
+    ) {
+      continue;
+    }
+    needles.push({
+      label:
+        label +
+        " line " +
+        String(index + 1),
+      text: semantic,
+      profiles,
+    });
   }
 }
 
