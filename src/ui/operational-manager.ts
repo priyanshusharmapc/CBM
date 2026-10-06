@@ -1216,6 +1216,97 @@ export function installOperationalManager(
     activateTab(STAGE_TAB[stage]);
   };
 
+  const controlDescriptor = (
+    target: Element,
+  ): Readonly<Record<string, string | null>> =>
+    Object.freeze({
+      tag:
+        target.tagName.toLowerCase(),
+      type:
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLButtonElement
+          ? target.type
+          : null,
+      name:
+        target.getAttribute("name"),
+      ariaLabel:
+        target.getAttribute("aria-label"),
+      action:
+        target.getAttribute(
+          "data-cbm-action",
+        ),
+      tab:
+        target.getAttribute(
+          "data-cbm-tab",
+        ),
+      stage:
+        target.getAttribute(
+          "data-cbm-stage",
+        ),
+      mode:
+        target.getAttribute(
+          "data-cbm-mode",
+        ),
+      quick:
+        target.getAttribute(
+          "data-cbm-quick",
+        ),
+    });
+
+  const onManagerControlClick = (
+    event: Event,
+  ): void => {
+    const target =
+      event
+        .composedPath()
+        .find(
+          (candidate) =>
+            candidate instanceof Element &&
+            candidate.matches(
+              "button, summary, a",
+            ),
+        );
+    if (!(target instanceof Element)) {
+      return;
+    }
+    recordOperationalActivity({
+      category: "ui",
+      eventType:
+        "ui.control-activated",
+      message:
+        "Backup Manager control activated.",
+      data:
+        controlDescriptor(target),
+    });
+  };
+
+  const onManagerControlChange = (
+    event: Event,
+  ): void => {
+    const target =
+      event
+        .composedPath()
+        .find(
+          (candidate) =>
+            candidate instanceof Element &&
+            candidate.matches(
+              "input, select, textarea",
+            ),
+        );
+    if (!(target instanceof Element)) {
+      return;
+    }
+    recordOperationalActivity({
+      category: "ui",
+      eventType:
+        "ui.control-changed",
+      message:
+        "Backup Manager control changed. User-entered values are intentionally omitted from this activity event.",
+      data:
+        controlDescriptor(target),
+    });
+  };
+
   const unsubscribeActivity =
     subscribeOperationalActivity(
       () => {
@@ -1398,6 +1489,14 @@ export function installOperationalManager(
     message:
       "Backup Manager UI mounted.",
   });
+  shadow.addEventListener(
+    "click",
+    onManagerControlClick,
+  );
+  shadow.addEventListener(
+    "change",
+    onManagerControlChange,
+  );
   launcher.addEventListener("click", toggleManager);
   closeButton.addEventListener("click", closeManager);
   minimizeButton.addEventListener("click", closeManager);
@@ -1483,6 +1582,14 @@ export function installOperationalManager(
       for (const button of stageButtons) {
         button.removeEventListener("click", onStageClick);
       }
+      shadow.removeEventListener(
+        "click",
+        onManagerControlClick,
+      );
+      shadow.removeEventListener(
+        "change",
+        onManagerControlChange,
+      );
       for (const button of copyActivityButtons) {
         button.removeEventListener(
           "click",
