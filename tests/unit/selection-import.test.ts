@@ -16,6 +16,7 @@ import {
   assessPastedConversationsJsonForUi,
   defaultSelectionUiState,
   projectSelectionUi,
+  reconcileConversationSelectionForInventory,
   type SelectionUiState,
 } from "../../src/ui/selection-import.js";
 
@@ -231,6 +232,33 @@ describe("T044 selection/import diagnostics UI model", () => {
           selectedConversationIds: ["not-canonical"],
         },
       }),
+    ).toThrow(/unknown canonical identity/);
+  });
+
+  it("preserves an explicit canonical conversation selection across an inventory refresh and rejects drift", async () => {
+    const fixture = await inventoryFixture();
+    expect(
+      reconcileConversationSelectionForInventory(
+        fixture.inventory,
+        [
+          String(fixture.projectConversation.id),
+          String(fixture.general.id),
+          String(fixture.general.id),
+        ],
+      ),
+    ).toEqual([
+      String(fixture.general.id),
+      String(fixture.projectConversation.id),
+    ]);
+
+    expect(() =>
+      reconcileConversationSelectionForInventory(
+        fixture.inventory,
+        [
+          String(fixture.general.id),
+          "conversation-removed-during-refresh",
+        ],
+      ),
     ).toThrow(/unknown canonical identity/);
   });
 
