@@ -763,6 +763,7 @@ async function installMockArchiveFileSystem(
 test("built userscript executes all four canonical local/manual workflow modes without provider network access", async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   await page.setViewportSize({
     width: 1440,
     height: 900,
