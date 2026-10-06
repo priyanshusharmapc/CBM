@@ -1212,6 +1212,28 @@ test("built userscript executes all four canonical local/manual workflow modes w
     );
   await expect(runSelected)
     .toBeDisabled();
+  const liveConversation =
+    selection.locator(
+      'input[data-conversation-id="entrypoint-conv"]',
+    );
+  await liveConversation.check();
+  await expect(
+    selection,
+  ).toContainText(
+    "1 selected",
+  );
+  await expect(runSelected)
+    .toBeDisabled();
+  await selection
+    .getByRole(
+      "button",
+      {
+        name: "Clear all",
+      },
+    )
+    .click();
+  await expect(runSelected)
+    .toBeDisabled();
 
   await dialog
     .getByRole("tab", {
@@ -1324,6 +1346,34 @@ test("built userscript executes all four canonical local/manual workflow modes w
   }
   await expect(runSelected)
     .toBeDisabled();
+
+  await dialog
+    .getByRole("tab", {
+      name: "Selection",
+    })
+    .click();
+  const preparedConversation =
+    selection.locator(
+      'input[data-conversation-id="entrypoint-conv"]',
+    );
+  await preparedConversation.check();
+  await expect(runSelected)
+    .toBeEnabled();
+  await selection
+    .getByRole(
+      "button",
+      {
+        name: "Clear all",
+      },
+    )
+    .click();
+  await expect(runSelected)
+    .toBeDisabled();
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
 
   await dialog
     .getByRole(
