@@ -78,6 +78,7 @@ import {
   type OperationalActivityArchiveSink,
 } from "../logging/operational-activity.js";
 import {
+  MIN_RETAINED_FORENSIC_RUNS,
   openForensicLogger,
   verifyForensicRun,
   type ForensicLogger,
@@ -682,7 +683,9 @@ export function installProductionEntrypoint(
           ),
       ),
       runtime.worker.client
-        .productionRecentRuns(7),
+        .productionRecentRuns(
+          MIN_RETAINED_FORENSIC_RUNS,
+        ),
     ]);
     if (
       destroyed ||
