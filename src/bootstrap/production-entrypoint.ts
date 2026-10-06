@@ -69,6 +69,7 @@ import {
 } from "../ui/production-collision-decision.js";
 import {
   mountSelectionImportUi,
+  reconcileConversationSelectionForInventory,
   type PreparedImportSource,
   type SelectionImportUiController,
 } from "../ui/selection-import.js";
@@ -548,6 +549,33 @@ export function installProductionEntrypoint(
     },
   });
 
+  function applyResolvedInventory(
+    nextInventory:
+      ReconciledArchiveInventory,
+    requestedConversationIds:
+      readonly string[],
+  ): readonly string[] {
+    const preserved =
+      reconcileConversationSelectionForInventory(
+        nextInventory,
+        requestedConversationIds,
+      );
+    inventory = nextInventory;
+    selection.setInventory(
+      nextInventory,
+    );
+    if (preserved.length > 0) {
+      selection.setState(
+        Object.freeze({
+          ...selection.getState(),
+          selectedConversationIds:
+            preserved,
+        }),
+      );
+    }
+    return preserved;
+  }
+
   async function scanLiveInventory(): Promise<void> {
     if (destroyed || running) {
       return;
@@ -689,6 +717,8 @@ export function installProductionEntrypoint(
   async function resolveLiveFirstSource(
     mode: ArchiveWorkflowMode,
     id: string,
+    requestedConversationIds:
+      readonly string[],
   ): Promise<{
     readonly source:
       PreparedImportSource | null;
@@ -696,12 +726,16 @@ export function installProductionEntrypoint(
       ReconciledArchiveInventory;
     readonly sourceMode:
       "live" | "prepared-fallback" | "recovery";
+    readonly selectedConversationIds:
+      readonly string[];
   }> {
     if (mode === "recovery") {
       return Object.freeze({
         source: null,
         inventory,
         sourceMode: "recovery" as const,
+        selectedConversationIds:
+          requestedConversationIds,
       });
     }
 
@@ -756,14 +790,18 @@ export function installProductionEntrypoint(
           await buildLiveInventoryFromPreparedSource(
             liveSource,
           );
-        selection.setInventory(
-          liveInventory,
-        );
+        const selectedIds =
+          applyResolvedInventory(
+            liveInventory,
+            [conversationId],
+          );
         return Object.freeze({
           source: liveSource,
           inventory:
             liveInventory,
           sourceMode: "live" as const,
+          selectedConversationIds:
+            selectedIds,
         });
       }
 
@@ -773,16 +811,11 @@ export function installProductionEntrypoint(
         await buildProductionLiveInventory(
           remoteInventory,
         );
-      inventory =
-        liveInventory;
-      selection.setInventory(
-        liveInventory,
-      );
-      const projection =
-        selection.getProjection();
       const selectedIds =
-        projection
-          .selectedConversationIds;
+        applyResolvedInventory(
+          liveInventory,
+          requestedConversationIds,
+        );
       const allIds =
         liveInventory.conversations.map(
           (record) =>
@@ -807,6 +840,8 @@ export function installProductionEntrypoint(
         inventory:
           liveInventory,
         sourceMode: "live" as const,
+        selectedConversationIds:
+          selectedIds,
       });
     } catch (error) {
       if (
@@ -818,11 +853,30 @@ export function installProductionEntrypoint(
         await buildProductionImportInventory(
           preparedSource.result,
         );
-      inventory =
-        fallbackInventory;
-      selection.setInventory(
-        fallbackInventory,
-      );
+      const fallbackRequestedIds =
+        mode === "current-thread"
+          ? (() => {
+              const conversationId =
+                currentChatConversationId(
+                  windowValue.location,
+                );
+              if (
+                conversationId === null
+              ) {
+                throw new Error(
+                  "Current Thread requires a /c/<conversation-id> ChatGPT route.",
+                );
+              }
+              return [
+                conversationId,
+              ] as const;
+            })()
+          : requestedConversationIds;
+      const selectedIds =
+        applyResolvedInventory(
+          fallbackInventory,
+          fallbackRequestedIds,
+        );
       workflowStatus(
         manager,
       ).textContent =
@@ -848,6 +902,8 @@ export function installProductionEntrypoint(
           fallbackInventory,
         sourceMode:
           "prepared-fallback" as const,
+        selectedConversationIds:
+          selectedIds,
       });
     }
   }
@@ -874,6 +930,9 @@ export function installProductionEntrypoint(
         windowValue,
         mode,
       );
+    const requestedConversationIds =
+      selection.getProjection()
+        .selectedConversationIds;
     let runStarted = false;
     let activeRuntime:
       ProductionArchiveRuntime | null =
@@ -922,13 +981,14 @@ export function installProductionEntrypoint(
         await resolveLiveFirstSource(
           mode,
           id,
+          requestedConversationIds,
         );
       inventory =
         resolvedSource.inventory;
       const source =
         resolvedSource.source;
       const selected =
-        selection.getProjection()
+        resolvedSource
           .selectedConversationIds;
       manager.host.dataset
         .cbmRunSource =
