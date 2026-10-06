@@ -534,7 +534,7 @@ function escapeTableCell(cell: string): string {
   return segmentText(cell)
     .map((segment) =>
       segment.kind === "math"
-        ? segment.text
+        ? encodeMathForMarkdown(segment.text)
         : escapeInline(segment.text).replaceAll("\n", " "),
     )
     .join("");
@@ -958,11 +958,22 @@ function isDigit(character: string): boolean {
   return character >= "0" && character <= "9";
 }
 
+function encodeMathForMarkdown(math: string): string {
+  // CommonMark consumes backslash escapes for punctuation. LaTeX-style
+  // delimiters such as \\( ... \\) and \\[ ... \\], plus commands that
+  // escape punctuation inside a formula, would therefore lose source
+  // backslashes after an independent Markdown parse. Doubling each source
+  // backslash keeps the parsed text byte-for-byte equivalent to the
+  // normalized math span while leaving dollar-delimited math unchanged
+  // except for any LaTeX backslashes inside it.
+  return math.replaceAll("\\", "\\\\");
+}
+
 function escapeProseLinePreservingMath(line: string): string {
   const escaped = segmentText(line)
     .map((segment) =>
       segment.kind === "math"
-        ? segment.text
+        ? encodeMathForMarkdown(segment.text)
         : escapeInline(segment.text),
     )
     .join("");
