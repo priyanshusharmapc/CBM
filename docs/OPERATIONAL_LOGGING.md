@@ -24,7 +24,7 @@ The session directory contains:
 - `session.json`, describing the session and storage policy.
 - `events/<activity-sequence>.json`, secret-scrubbed bootstrap, pre-run, and post-run events that are not already persisted through an active T028 run logger.
 
-During an active production run, high-volume operational events are persisted once through the segmented T028 forensic stream instead of being duplicated into thousands of one-event session files. If the run logger fails, the session activity sink is the fallback for the affected event. The per-run T028 forensic stream remains at:
+Detailed operational activity always remains local in the selected archive through the lightweight session activity stream. During an active production run, T028 remains the integrity-oriented run journal: explicit canonical run events continue to be written there directly, while the operational journal mirrors only error/fatal activity into T028. This avoids forcing every high-frequency trace event through T028's safe-replace, segment reinspection, hashing, and manifest reconciliation path while preserving full-detail local diagnostics for the UI, harness, and AI analysis. The per-run T028 forensic stream remains at:
 
 `_logs/<run-id>/`
 
@@ -98,7 +98,7 @@ It provides:
 The selected archive path for the local session activity store is also exposed
 on the Backup Manager host as `data-cbm-activity-log-path`.
 
-The in-memory Activity view and harness projection still contain the combined session stream regardless of which local persistence path stored an event. These surfaces are diagnostic/read-only. They do not grant provider
+The in-memory Activity view and harness projection contain the complete combined session stream. The local session activity store is the full-detail operational record; T028 is the bounded integrity journal for canonical run events plus high-severity operational failures. These surfaces are diagnostic/read-only. They do not grant provider
 authorization, bypass pacing, mutate the archive, or elevate completion state.
 
 ## Retention
