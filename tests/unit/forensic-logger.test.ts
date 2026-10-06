@@ -17,6 +17,10 @@ import {
   type ForensicLoggerClock,
 } from "../../src/logging/forensic-logger.js";
 import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
+import {
+  subscribeOperationalActivity,
+  type OperationalActivityEvent,
+} from "../../src/logging/operational-activity.js";
 
 class FakeClock implements ForensicLoggerClock {
   #next = 0;
@@ -175,6 +179,66 @@ describe("T028 forensic logging core", () => {
       valid: true,
       issues: [],
     });
+  });
+
+  it("does not feed forensic logger _logs I/O back into operational filesystem logging", async () => {
+    const { filesystem } = harness();
+    const observed:
+      OperationalActivityEvent[] = [];
+    const unsubscribe =
+      subscribeOperationalActivity(
+        (event) => {
+          observed.push(event);
+        },
+      );
+    try {
+      const logger =
+        await openForensicLogger(
+          filesystem,
+          {
+            runId:
+              "run-no-recursion",
+            attemptId:
+              "attempt-1",
+            attemptReason:
+              "qualification",
+            startedAt:
+              "2026-10-07T00:00:00.000Z",
+            segmentMaxBytes:
+              4096,
+            eventMaxBytes:
+              2048,
+            clock:
+              new FakeClock(),
+          },
+        );
+      await logger.record({
+        category: "processing",
+        eventType:
+          "fixture.no-recursion",
+        occurredAt:
+          "2026-10-07T00:00:01.000Z",
+        message:
+          "one durable event",
+      });
+      await logger.finalize({
+        finalizedAt:
+          "2026-10-07T00:00:02.000Z",
+        runStatus:
+          "COMPLETED",
+      });
+    } finally {
+      unsubscribe();
+    }
+
+    expect(
+      observed.filter(
+        (event) =>
+          event.eventType.startsWith(
+            "filesystem.",
+          ),
+      ),
+    ).toEqual([]);
   });
 
   it("rotates ordered NDJSON segments within the configured bound and chains hashes/ranges", async () => {
