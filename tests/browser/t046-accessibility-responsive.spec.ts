@@ -364,6 +364,50 @@ for (const viewport of VIEWPORTS) {
         sidebarBox.x + sidebarBox.width,
       );
 
+      const workflowBox = await dialog
+        .locator(".workflow-shell")
+        .boundingBox();
+      const workspaceBox = await dialog
+        .locator(".workspace")
+        .boundingBox();
+      expect(workflowBox).not.toBeNull();
+      expect(workspaceBox).not.toBeNull();
+      if (
+        workflowBox === null ||
+        workspaceBox === null
+      ) {
+        throw new Error(
+          "PS workflow geometry missing",
+        );
+      }
+      expect(
+        Math.round(workflowBox.x),
+      ).toBe(
+        Math.round(panelBox.x),
+      );
+      expect(
+        Math.round(workspaceBox.x),
+      ).toBe(
+        Math.round(panelBox.x),
+      );
+      expect(
+        Math.round(workflowBox.width),
+      ).toBe(
+        Math.round(panelBox.width),
+      );
+      expect(
+        Math.round(workspaceBox.width),
+      ).toBe(
+        Math.round(panelBox.width),
+      );
+      expect(
+        workspaceBox.y,
+      ).toBeGreaterThanOrEqual(
+        workflowBox.y +
+          workflowBox.height -
+          1,
+      );
+
       const overflow = await dialog.evaluate(
         (element) => ({
           scrollWidth: element.scrollWidth,
