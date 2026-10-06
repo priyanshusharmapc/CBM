@@ -745,7 +745,8 @@ function managerMarkup(): string {
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="activity" hidden>',
     '<div class="section-heading"><div><h2>Activity & diagnostics</h2><p>Every observable product, provider, processing, verification, filesystem, and UI event is collected here and persisted into the selected local archive run log when a forensic logger is attached.</p></div><div class="hero-actions"><button class="control" type="button" data-cbm-action="copy-activity-log">Copy log</button><button class="control" type="button" data-cbm-action="export-activity-log">Export NDJSON</button></div></div>',
-    '<section class="card" data-cbm-section="live-log" aria-label="Live forensic log" aria-live="polite" aria-atomic="false"><h2>Live forensic log</h2><p>No operational events have been observed yet.</p></section>',
+    '<section class="card" data-cbm-section="session-activity" aria-label="Current operational activity" aria-live="polite" aria-atomic="false"><h2>Current operational activity</h2><p>No operational events have been observed yet.</p></section>',
+    '<section class="card" data-cbm-section="live-log" aria-label="Run forensic log" aria-live="polite" aria-atomic="false"><h2>Run forensic log</h2><p>No durable run stream is currently projected.</p></section>',
     '<section class="card" data-cbm-section="recent-runs" aria-label="Recent forensic runs"><h2>Recent run logs</h2><p>Attach an archive to inspect at least the seven most recent indexed run logs.</p></section>',
     '</section>',
     '</section>',
@@ -846,7 +847,7 @@ export function installOperationalManager(
   const renderActivity = (): void => {
     const section =
       shadow.querySelector<HTMLElement>(
-        '[data-cbm-section="live-log"]',
+        '[data-cbm-section="session-activity"]',
       );
     if (section === null) {
       return;
@@ -856,7 +857,7 @@ export function installOperationalManager(
     const heading =
       doc.createElement("h2");
     heading.textContent =
-      "Live forensic log";
+      "Current operational activity";
     const stats =
       operationalActivityStats();
     const summary =
