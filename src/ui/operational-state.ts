@@ -666,11 +666,147 @@ export function renderWorkflowRunState(
   const heading =
     documentValue.createElement("h2");
   heading.textContent =
-    "Operational state";
+    input.phase === "starting"
+      ? "Preparing backup"
+      : input.phase === "running"
+        ? "Backup in progress"
+        : input.phase === "complete"
+          ? "Run complete"
+          : input.phase === "partial"
+            ? "Run completed with attention required"
+            : "Run failed";
+
+  const status =
+    documentValue.createElement("p");
+  status.className = "projection-note";
+  status.textContent =
+    `${input.mode} · ${input.runId}`;
+
+  const terminal =
+    (input.committed ?? 0) +
+    (input.unchanged ?? 0) +
+    (input.rejected ?? 0) +
+    (input.unavailable ?? 0) +
+    (input.failed ?? 0);
+  const selected =
+    input.selected ?? 0;
+  const terminalPercent =
+    selected > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (terminal / selected) * 100,
+          ),
+        )
+      : input.phase === "complete" ||
+          input.phase === "partial" ||
+          input.phase === "failed"
+        ? 100
+        : 0;
+
+  const progress =
+    documentValue.createElement("div");
+  progress.className = "progress-track";
+  progress.setAttribute(
+    "role",
+    "progressbar",
+  );
+  progress.setAttribute(
+    "aria-label",
+    "Backup progress",
+  );
+  progress.setAttribute(
+    "aria-valuemin",
+    "0",
+  );
+  progress.setAttribute(
+    "aria-valuemax",
+    "100",
+  );
+  if (selected > 0) {
+    progress.setAttribute(
+      "aria-valuenow",
+      String(terminalPercent),
+    );
+  }
+  const fill =
+    documentValue.createElement("span");
+  fill.className = "progress-fill";
+  if (
+    selected === 0 &&
+    (input.phase === "starting" ||
+      input.phase === "running")
+  ) {
+    fill.dataset.indeterminate = "true";
+    fill.style.width = "35%";
+  } else {
+    fill.style.width =
+      `${String(terminalPercent)}%`;
+  }
+  progress.append(fill);
+
+  const kpis =
+    documentValue.createElement("div");
+  kpis.className = "run-kpis";
+  const kpiRows: readonly [
+    string,
+    string,
+  ][] = [
+    ["Phase", input.phase],
+    [
+      "Selected",
+      input.selected === undefined
+        ? "calculating"
+        : String(input.selected),
+    ],
+    [
+      "Accounted",
+      input.selected === undefined
+        ? "pending"
+        : `${String(terminal)} / ${String(input.selected)}`,
+    ],
+    [
+      "Failed",
+      input.failed === undefined
+        ? "0"
+        : String(input.failed),
+    ],
+  ];
+  for (const [label, value] of kpiRows) {
+    const card =
+      documentValue.createElement("div");
+    card.className = "kpi";
+    const strong =
+      documentValue.createElement("strong");
+    strong.textContent = value;
+    const span =
+      documentValue.createElement("span");
+    span.textContent = label;
+    card.append(strong, span);
+    kpis.append(card);
+  }
+
+  const details =
+    documentValue.createElement("details");
+  details.className = "disclosure";
+  const detailsSummary =
+    documentValue.createElement("summary");
+  detailsSummary.textContent =
+    "Canonical engine details";
+  const detailsBody =
+    documentValue.createElement("div");
+  detailsBody.className =
+    "disclosure-body";
   const grid =
     documentValue.createElement("dl");
   grid.className = "state-grid";
-
+  const completionState =
+    input.phase === "complete"
+      ? "clean candidate"
+      : input.phase === "partial" ||
+          input.phase === "failed"
+        ? "classified"
+        : "not-classified";
   const rows: readonly [
     string,
     string,
@@ -688,8 +824,11 @@ export function renderWorkflowRunState(
     ],
     [
       "T030 completion",
-      "not-classified",
-      "T021 execution is shown here. Final clean/partial/failed completion remains owned by T030 and is not inferred from this operational projection.",
+      completionState,
+      input.phase === "starting" ||
+        input.phase === "running"
+        ? "T021 execution is active. Final clean/partial/failed completion remains owned by T030."
+        : "The production completion path has settled this operational phase; Review presents the terminal run accounting.",
     ],
     ...(input.selected === undefined
       ? []
@@ -701,7 +840,6 @@ export function renderWorkflowRunState(
           `selected ${String(input.selected)} · committed ${String(input.committed ?? 0)} · unchanged ${String(input.unchanged ?? 0)} · rejected ${String(input.rejected ?? 0)} · unavailable ${String(input.unavailable ?? 0)} · failed ${String(input.failed ?? 0)}`,
         ] as [string, string, string]]),
   ];
-
   for (const [label, state, detail] of rows) {
     const item =
       documentValue.createElement("div");
@@ -721,9 +859,21 @@ export function renderWorkflowRunState(
     item.append(term, value);
     grid.append(item);
   }
+  detailsBody.append(grid);
+  details.append(
+    detailsSummary,
+    detailsBody,
+  );
+
   replaceChildren(
     stateSection,
-    [heading, grid],
+    [
+      heading,
+      status,
+      progress,
+      kpis,
+      details,
+    ],
   );
 
   const logHeading =
@@ -735,7 +885,7 @@ export function renderWorkflowRunState(
   logMessage.className =
     "projection-note";
   logMessage.textContent =
-    "This production integration does not fabricate T028 events. Durable forensic-log projection appears only when a T028 stream is attached to the run.";
+    "Forensic evidence is shown here only when a durable T028 stream is attached. Activity remains the dedicated diagnostics surface.";
   replaceChildren(
     logSection,
     [logHeading, logMessage],
