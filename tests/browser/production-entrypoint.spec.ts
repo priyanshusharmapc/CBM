@@ -1152,9 +1152,26 @@ test("built userscript executes all four canonical local/manual workflow modes w
       ),
     ).toHaveAttribute(
       "aria-disabled",
-      "false",
+      "true",
     );
   }
+  const runSelected =
+    dialog.getByRole(
+      "button",
+      {
+        name: "Run selected",
+      },
+    );
+  await expect(runSelected)
+    .toBeDisabled();
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-workflow-actionable",
+    "false",
+  );
 
   const operational =
     dialog.locator(
@@ -1171,6 +1188,31 @@ test("built userscript executes all four canonical local/manual workflow modes w
     dialog.locator(
       '[data-cbm-section="selection-import"]',
     );
+
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Scan ChatGPT",
+      },
+    )
+    .click();
+  await expect(selection)
+    .toContainText(
+      "1/1 conversations visible",
+      { timeout: 30_000 },
+    );
+  await expect(selection)
+    .toContainText(
+      "2023-11-14T22:13:30.000Z",
+    );
+  await expect(selection)
+    .not.toContainText(
+      "date unavailable",
+    );
+  await expect(runSelected)
+    .toBeDisabled();
+
   await dialog
     .getByRole("tab", {
       name: "Selection",
@@ -1243,6 +1285,46 @@ test("built userscript executes all four canonical local/manual workflow modes w
       name: "Overview",
     })
     .click();
+  await dialog
+    .locator(
+      'button[data-cbm-action="attach-archive"]',
+    )
+    .first()
+    .click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-destination-state]",
+    ),
+  ).toContainText(
+    "Attached",
+  );
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-workflow-actionable",
+    "true",
+  );
+  for (const name of [
+    "Full Export",
+    "Incremental Sync",
+    "Current Thread",
+    "Recovery",
+  ]) {
+    await expect(
+      dialog.getByRole(
+        "button",
+        { name },
+      ),
+    ).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+  }
+  await expect(runSelected)
+    .toBeDisabled();
+
   await dialog
     .getByRole(
       "button",
