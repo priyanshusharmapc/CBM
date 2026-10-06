@@ -1342,7 +1342,7 @@ export function installOperationalManager(
         },
       );
     const href =
-      windowValue.URL.createObjectURL(
+      globalThis.URL.createObjectURL(
         blob,
       );
     const anchor =
@@ -1361,7 +1361,7 @@ export function installOperationalManager(
     anchor.remove();
     windowValue.setTimeout(
       () =>
-        windowValue.URL.revokeObjectURL(
+        globalThis.URL.revokeObjectURL(
           href,
         ),
       0,
