@@ -148,7 +148,7 @@ async function mount(): Promise<void> {
 
   const archiveProjection: ArchiveVisibilityProjection = {
     schemaVersion: 1,
-    version: "t045-1",
+    version: "ps-workflow-1",
     outputMeaning: {
       standard: "human-readable selected-path transcript",
       fullFidelity:
