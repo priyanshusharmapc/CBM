@@ -741,6 +741,123 @@ test("T046 product surfaces render active Run and persistent Settings states", a
       name: "Activity",
     });
   await activityTab.click();
+  await expect(
+    page.getByRole("button", {
+      name: "Copy log",
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: "Export NDJSON",
+    }),
+  ).toBeVisible();
+  const activityState =
+    await page.evaluate(() => {
+      const diagnostics =
+        (
+          window as Window & {
+            __CBM_DIAGNOSTICS__?: {
+              readonly snapshot: () =>
+                readonly {
+                  readonly eventType: string;
+                }[];
+              readonly stats: () => {
+                readonly eventCount: number;
+              };
+            };
+          }
+        ).__CBM_DIAGNOSTICS__;
+      return {
+        available:
+          diagnostics !== undefined,
+        count:
+          diagnostics?.stats()
+            .eventCount ?? 0,
+        eventTypes:
+          diagnostics?.snapshot()
+            .map(
+              (event) =>
+                event.eventType,
+            ) ?? [],
+      };
+    });
+  expect(
+    activityState.available,
+  ).toBe(true);
+  expect(
+    activityState.count,
+  ).toBeGreaterThan(0);
+  expect(
+    activityState.eventTypes,
+  ).toContain(
+    "ui.manager-opened",
+  );
+  await expect(
+    page.locator(
+      '#chatgpt-backup-manager-ui [data-cbm-section="session-activity"]',
+    ),
+  ).toContainText(
+    "Current operational activity",
+  );
+
+  const typography =
+    await page.evaluate(() => {
+      const host =
+        document.getElementById(
+          "chatgpt-backup-manager-ui",
+        );
+      const root =
+        host?.shadowRoot;
+      const value = (
+        selector: string,
+      ): number => {
+        const element =
+          root?.querySelector(
+            selector,
+          );
+        if (
+          !(element instanceof HTMLElement)
+        ) {
+          throw new Error(
+            "missing typography target " +
+              selector,
+          );
+        }
+        return Number.parseFloat(
+          getComputedStyle(
+            element,
+          ).fontSize,
+        );
+      };
+      return {
+        tab: value(".tab"),
+        helper:
+          value(
+            ".workflow-step small",
+          ),
+        badge:
+          value(
+            ".state-badge",
+          ),
+        body:
+          value(
+            ".card p",
+          ),
+      };
+    });
+  expect(
+    typography.tab,
+  ).toBeGreaterThanOrEqual(13);
+  expect(
+    typography.helper,
+  ).toBeGreaterThanOrEqual(12);
+  expect(
+    typography.badge,
+  ).toBeGreaterThanOrEqual(12);
+  expect(
+    typography.body,
+  ).toBeGreaterThanOrEqual(13);
+
   const liveLog = page.locator(
     "#chatgpt-backup-manager-ui .live-log",
   );
