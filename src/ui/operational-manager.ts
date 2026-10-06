@@ -746,6 +746,7 @@ function managerMarkup(): string {
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="activity" hidden>',
     '<div class="section-heading"><div><h2>Activity & diagnostics</h2><p>Every observable product, provider, processing, verification, filesystem, and UI event is collected here and persisted into the selected local archive run log when a forensic logger is attached.</p></div><div class="hero-actions"><button class="control" type="button" data-cbm-action="copy-activity-log">Copy log</button><button class="control" type="button" data-cbm-action="export-activity-log">Export NDJSON</button></div></div>',
     '<section class="card" data-cbm-section="live-log" aria-label="Live forensic log" aria-live="polite" aria-atomic="false"><h2>Live forensic log</h2><p>No operational events have been observed yet.</p></section>',
+    '<section class="card" data-cbm-section="recent-runs" aria-label="Recent forensic runs"><h2>Recent run logs</h2><p>Attach an archive to inspect at least the seven most recent indexed run logs.</p></section>',
     '</section>',
     '</section>',
     '</div>',
