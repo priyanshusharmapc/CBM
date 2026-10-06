@@ -16,6 +16,9 @@ import {
   retainPriorAcceptedRawRevision,
 } from "./revision-retention.js";
 import { CANONICAL_ARCHIVE_INDEX_PATH } from "../index/schema.js";
+import {
+  recordOperationalActivity,
+} from "../logging/operational-activity.js";
 
 export const TRANSACTION_SCHEMA_VERSION = 1 as const;
 export const TRANSACTION_ROOT = "_transactions" as const;
@@ -540,6 +543,27 @@ export async function prepareConversationTransaction(
   input: ConversationTransactionPreparation,
   guard: ConversationTransactionPreparationGuard,
 ): Promise<ConversationTransactionManifest> {
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType:
+      "transaction.prepare-started",
+    message:
+      "Conversation transaction preparation started.",
+    data: Object.freeze({
+      commitId:
+        input.commitId,
+      conversationId:
+        input.conversationId,
+      runId:
+        input.runId ?? null,
+      baseRevision:
+        input.baseRevision,
+      candidateRevision:
+        input.candidateRevision,
+      artifactCount:
+        input.artifacts.length,
+    }),
+  });
   assertCommitId(input.commitId);
   assertConversationId(input.conversationId);
   assertRevisionPair(input.baseRevision, input.candidateRevision);
@@ -685,6 +709,23 @@ export async function prepareConversationTransaction(
   });
 
   await persistManifest(filesystem, manifest);
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType:
+      "transaction.prepared",
+    message:
+      "Conversation transaction manifest prepared durably.",
+    data: Object.freeze({
+      commitId:
+        manifest.commitId,
+      conversationId:
+        manifest.conversationId,
+      artifactCount:
+        manifest.artifacts.length,
+      state:
+        manifest.state,
+    }),
+  });
   return manifest;
 }
 
@@ -712,6 +753,20 @@ export async function stageConversationTransactionArtifacts(
     commitId,
   );
   assertState(manifest, "PREPARED");
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType:
+      "transaction.artifact-staging-started",
+    message:
+      "Conversation transaction artifact staging started.",
+    data: Object.freeze({
+      commitId,
+      conversationId:
+        manifest.conversationId,
+      artifactCount:
+        manifest.artifacts.length,
+    }),
+  });
 
   const byTarget = new Map(
     sources.map((source) => [source.targetPath, source] as const),
@@ -740,6 +795,26 @@ export async function stageConversationTransactionArtifacts(
       artifactReplacePaths(artifact),
       countedChunks(source.chunks, counter),
     );
+    recordOperationalActivity({
+      category: "filesystem",
+      eventType:
+        "transaction.artifact-staged",
+      message:
+        "Conversation transaction artifact staged.",
+      data: Object.freeze({
+        commitId,
+        conversationId:
+          manifest.conversationId,
+        role:
+          artifact.role,
+        expectedByteLength:
+          artifact.expectedByteLength,
+        stagedByteLength:
+          counter.total,
+        candidateSha256:
+          artifact.candidateSha256,
+      }),
+    });
     if (counter.total !== artifact.expectedByteLength) {
       throw new ConversationTransactionError(
         "STAGE_SIZE_MISMATCH",
@@ -753,6 +828,20 @@ export async function stageConversationTransactionArtifacts(
     updatedAt: now,
   });
   await persistManifest(filesystem, next);
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType:
+      "transaction.artifact-staging-complete",
+    message:
+      "Conversation transaction artifact staging completed.",
+    data: Object.freeze({
+      commitId,
+      conversationId:
+        manifest.conversationId,
+      state:
+        next.state,
+    }),
+  });
   return next;
 }
 
@@ -790,6 +879,32 @@ export async function markConversationTransactionVerified(
     verification: freezeGate(gate),
   });
   await persistManifest(filesystem, next);
+  recordOperationalActivity({
+    category: "verification",
+    eventType:
+      "transaction.verification-gate-closed",
+    message:
+      "Conversation transaction verification gate closed.",
+    data: Object.freeze({
+      commitId,
+      conversationId:
+        manifest.conversationId,
+      state:
+        next.state,
+      evidenceCount:
+        gate.evidenceIds.length,
+      deterministicComparisonPassed:
+        gate.deterministicComparisonPassed,
+      normalizationPassed:
+        gate.normalizationPassed,
+      requiredOutputsGenerated:
+        gate.requiredOutputsGenerated,
+      independentVerificationPassed:
+        gate.independentVerificationPassed,
+      completenessPassed:
+        gate.completenessPassed,
+    }),
+  });
   return next;
 }
 
@@ -817,6 +932,22 @@ export async function stageConversationTransactionIndex(
     updatedAt: now,
   });
   await persistManifest(filesystem, next);
+  recordOperationalActivity({
+    category: "catalog",
+    eventType:
+      "transaction.index-staged",
+    message:
+      "Candidate Archive Index image staged for transaction promotion.",
+    data: Object.freeze({
+      commitId,
+      conversationId:
+        manifest.conversationId,
+      state:
+        next.state,
+      byteSize:
+        databaseBytes.byteLength,
+    }),
+  });
   return next;
 }
 
@@ -898,6 +1029,24 @@ export async function promoteConversationTransaction(
     commitId,
   );
   assertState(manifest, "INDEX_STAGED");
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType:
+      "transaction.promotion-started",
+    message:
+      "Conversation transaction promotion started.",
+    data: Object.freeze({
+      commitId,
+      conversationId:
+        manifest.conversationId,
+      artifactCount:
+        manifest.artifacts.length,
+      baseRevision:
+        manifest.baseRevision,
+      candidateRevision:
+        manifest.candidateRevision,
+    }),
+  });
 
   const observation = await guard.observeAcceptedBase(manifest);
   if (!observation.writerCoordinationValidated) {
@@ -925,6 +1074,20 @@ export async function promoteConversationTransaction(
       promoting,
       now,
     );
+    recordOperationalActivity({
+      category: "filesystem",
+      eventType:
+        "transaction.prior-raw-retention-complete",
+      message:
+        "Prior accepted Raw revision retention step completed.",
+      data: Object.freeze({
+        commitId,
+        conversationId:
+          promoting.conversationId,
+        baseRevision:
+          promoting.baseRevision,
+      }),
+    });
 
     for (const artifact of promoting.artifacts) {
       const targetPath = artifact.targetPath;
@@ -946,6 +1109,22 @@ export async function promoteConversationTransaction(
         filesystem,
         replacement,
       );
+      recordOperationalActivity({
+        category: "filesystem",
+        eventType:
+          "transaction.artifact-promoted",
+        message:
+          "Staged transaction artifact promoted to its canonical target.",
+        data: Object.freeze({
+          commitId,
+          conversationId:
+            promoting.conversationId,
+          role:
+            artifact.role,
+          candidateSha256:
+            artifact.candidateSha256,
+        }),
+      });
       promoting = manifestWith(promoting, {
         updatedAt: now,
         promotedTargets: Object.freeze([
@@ -974,6 +1153,20 @@ export async function promoteConversationTransaction(
       filesystem,
       indexReplacement,
     );
+    recordOperationalActivity({
+      category: "catalog",
+      eventType:
+        "transaction.index-promoted",
+      message:
+        "Candidate Archive Index promoted to canonical authority.",
+      data: Object.freeze({
+        commitId,
+        conversationId:
+          promoting.conversationId,
+        candidateIndexSha256:
+          promoting.candidateIndexSha256,
+      }),
+    });
     promoting = manifestWith(promoting, {
       updatedAt: now,
       indexPromoted: true,
@@ -1017,14 +1210,57 @@ export async function promoteConversationTransaction(
         filesystem,
         committed,
       );
-    return Object.freeze({
-      manifest: committed,
-      cleanupPendingPaths: Object.freeze([
+    const cleanupPendingPaths =
+      Object.freeze([
         ...stageCleanupPendingPaths,
         ...replacementCleanupPendingPaths,
-      ]),
+      ]);
+    recordOperationalActivity({
+      category: "filesystem",
+      eventType:
+        "transaction.committed",
+      message:
+        "Conversation transaction committed and canonical readback verified.",
+      data: Object.freeze({
+        commitId,
+        conversationId:
+          committed.conversationId,
+        candidateRevision:
+          committed.candidateRevision,
+        artifactCount:
+          committed.artifacts.length,
+        cleanupPendingCount:
+          cleanupPendingPaths.length,
+      }),
+    });
+    return Object.freeze({
+      manifest: committed,
+      cleanupPendingPaths,
     });
   } catch (error) {
+    recordOperationalActivity({
+      category: "error",
+      eventType:
+        "transaction.promotion-failed",
+      severity: "error",
+      message:
+        "Conversation transaction promotion failed and recovery-required state is being persisted.",
+      data: Object.freeze({
+        commitId,
+        conversationId:
+          promoting.conversationId,
+        state:
+          promoting.state,
+        errorName:
+          error instanceof Error
+            ? error.name
+            : "UnknownError",
+        errorMessage:
+          error instanceof Error
+            ? error.message
+            : String(error),
+      }),
+    });
     const recoveryRequired = manifestWith(promoting, {
       state: "RECOVERY_REQUIRED",
       updatedAt: now,
@@ -1083,6 +1319,23 @@ export async function abortConversationTransaction(
     recoveryAction: "explicit-abort",
   });
   await persistManifest(filesystem, aborted);
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType:
+      "transaction.aborted",
+    severity: "warn",
+    message:
+      "Pre-promotion conversation transaction was explicitly aborted.",
+    data: Object.freeze({
+      commitId,
+      conversationId:
+        aborted.conversationId,
+      priorState:
+        manifest.state,
+      state:
+        aborted.state,
+    }),
+  });
   return aborted;
 }
 
