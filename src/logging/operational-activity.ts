@@ -198,8 +198,11 @@ export class OperationalActivityJournal {
         this.#logger,
         event,
       );
-    }
-    if (this.#archiveSink !== null) {
+    } else if (this.#archiveSink !== null) {
+      // During a production run the T028 segmented forensic logger is the
+      // durable local sink. Avoid duplicating every high-volume run event as
+      // an individual session-activity file. Outside a run, the session sink
+      // persists activity so bootstrap/pre-run/post-run evidence remains local.
       this.#enqueueArchivePersistence(
         this.#archiveSink,
         event,
@@ -377,10 +380,26 @@ export class OperationalActivityJournal {
               this.#durableThroughActivitySequence,
               event.activitySequence,
             );
+          if (this.#archiveSink !== null) {
+            // The run logger writes under the selected local archive, so a
+            // successfully persisted T028 event also advances local archive
+            // durability without duplicating it into _logs/_activity.
+            this.#archiveDurableThroughActivitySequence =
+              Math.max(
+                this.#archiveDurableThroughActivitySequence,
+                event.activitySequence,
+              );
+          }
         } catch {
           this.#persistenceFailures += 1;
           if (this.#logger === logger) {
             this.#logger = null;
+          }
+          if (this.#archiveSink !== null) {
+            this.#enqueueArchivePersistence(
+              this.#archiveSink,
+              event,
+            );
           }
         }
       },
