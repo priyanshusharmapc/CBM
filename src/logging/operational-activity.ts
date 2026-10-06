@@ -193,16 +193,22 @@ export class OperationalActivityJournal {
       );
     }
     this.#notify(event);
-    if (this.#logger !== null) {
+    if (
+      this.#logger !== null &&
+      this.#shouldMirrorToForensic(
+        event,
+      )
+    ) {
       this.#enqueuePersistence(
         this.#logger,
         event,
       );
-    } else if (this.#archiveSink !== null) {
-      // During a production run the T028 segmented forensic logger is the
-      // durable local sink. Avoid duplicating every high-volume run event as
-      // an individual session-activity file. Outside a run, the session sink
-      // persists activity so bootstrap/pre-run/post-run evidence remains local.
+    }
+    if (this.#archiveSink !== null) {
+      // The detailed operational stream is always persisted through the
+      // lightweight local activity sink. T028 remains the integrity-oriented
+      // run journal and mirrors only high-severity operational failures in
+      // addition to its explicit canonical run events.
       this.#enqueueArchivePersistence(
         this.#archiveSink,
         event,
@@ -226,7 +232,10 @@ export class OperationalActivityJournal {
     const backlog = this.#events.filter(
       (event) =>
         event.activitySequence >
-        this.#durableThroughActivitySequence,
+          this.#durableThroughActivitySequence &&
+        this.#shouldMirrorToForensic(
+          event,
+        ),
     );
     for (const event of backlog) {
       this.#enqueuePersistence(
@@ -298,6 +307,15 @@ export class OperationalActivityJournal {
         // Diagnostics observers must never break the product workflow.
       }
     }
+  }
+
+  #shouldMirrorToForensic(
+    event: OperationalActivityEvent,
+  ): boolean {
+    return (
+      event.severity === "error" ||
+      event.severity === "fatal"
+    );
   }
 
   #archiveSafeEvent(
@@ -380,26 +398,10 @@ export class OperationalActivityJournal {
               this.#durableThroughActivitySequence,
               event.activitySequence,
             );
-          if (this.#archiveSink !== null) {
-            // The run logger writes under the selected local archive, so a
-            // successfully persisted T028 event also advances local archive
-            // durability without duplicating it into _logs/_activity.
-            this.#archiveDurableThroughActivitySequence =
-              Math.max(
-                this.#archiveDurableThroughActivitySequence,
-                event.activitySequence,
-              );
-          }
         } catch {
           this.#persistenceFailures += 1;
           if (this.#logger === logger) {
             this.#logger = null;
-          }
-          if (this.#archiveSink !== null) {
-            this.#enqueueArchivePersistence(
-              this.#archiveSink,
-              event,
-            );
           }
         }
       },
