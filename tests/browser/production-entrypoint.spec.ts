@@ -781,6 +781,18 @@ test("built userscript executes all four canonical local/manual workflow modes w
         pathValue ===
         "/api/auth/session"
       ) {
+        if (!liveSourceAvailable) {
+          await route.fulfill({
+            status: 401,
+            contentType:
+              "application/json",
+            body: JSON.stringify({
+              error:
+                "synthetic signed-in source disabled for prepared-fallback qualification",
+            }),
+          });
+          return;
+        }
         await route.fulfill({
           status: 200,
           contentType:
@@ -1521,6 +1533,15 @@ test("built userscript executes all four canonical local/manual workflow modes w
       },
     )
     .click();
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-run-source",
+    "prepared-fallback",
+    { timeout: 10_000 },
+  );
 
   const collisionDialog =
     page.getByRole(
