@@ -767,6 +767,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     width: 1440,
     height: 900,
   });
+  let liveSourceAvailable = true;
   await page.route(
     "https://chatgpt.com/**",
     async (route) => {
@@ -795,6 +796,18 @@ test("built userscript executes all four canonical local/manual workflow modes w
         pathValue ===
         "/backend-api/conversations"
       ) {
+        if (!liveSourceAvailable) {
+          await route.fulfill({
+            status: 503,
+            contentType:
+              "application/json",
+            body: JSON.stringify({
+              error:
+                "synthetic live inventory unavailable for prepared-fallback qualification",
+            }),
+          });
+          return;
+        }
         const archived =
           requestUrl.searchParams
             .get("is_archived") ===
@@ -1445,6 +1458,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     finalAuthorityEvidence.summaryPaths,
   ).toHaveLength(4);
 
+  liveSourceAvailable = false;
   await dialog
     .getByRole("tab", {
       name: "Selection",
