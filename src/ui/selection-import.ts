@@ -904,6 +904,7 @@ export function mountSelectionImportUi(input: {
   let importRequestSequence = 0;
   let focusAfterRender:
     "search" | null = null;
+  let advancedImportOpen = false;
   let destroyed = false;
 
   function projection(): SelectionUiProjection {
@@ -1444,6 +1445,15 @@ export function mountSelectionImportUi(input: {
       documentValue.createElement("details");
     advancedImport.className =
       "disclosure advanced-source";
+    advancedImport.open =
+      advancedImportOpen;
+    advancedImport.addEventListener(
+      "toggle",
+      () => {
+        advancedImportOpen =
+          advancedImport.open;
+      },
+    );
     const advancedSummary =
       documentValue.createElement("summary");
     advancedSummary.textContent =
