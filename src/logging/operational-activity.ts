@@ -128,14 +128,29 @@ export class OperationalActivityJournal {
     );
   }
 
+  sanitizedSnapshot(
+    limit = MAX_OPERATIONAL_ACTIVITY_EVENTS,
+  ): readonly OperationalActivityEvent[] {
+    return Object.freeze(
+      this.snapshot(limit).map(
+        (event) =>
+          this.#archiveSafeEvent(
+            event,
+          ),
+      ),
+    );
+  }
+
   ndjson(
     limit = MAX_OPERATIONAL_ACTIVITY_EVENTS,
   ): string {
+    const safe =
+      this.sanitizedSnapshot(limit);
     return (
-      this.snapshot(limit)
+      safe
         .map((event) => JSON.stringify(event))
         .join("\n") +
-      (this.#events.length === 0 ? "" : "\n")
+      (safe.length === 0 ? "" : "\n")
     );
   }
 
@@ -387,6 +402,16 @@ export function operationalActivitySnapshot(
   return limit === undefined
     ? JOURNAL.snapshot()
     : JOURNAL.snapshot(limit);
+}
+
+export function operationalActivitySanitizedSnapshot(
+  limit?: number,
+): readonly OperationalActivityEvent[] {
+  return limit === undefined
+    ? JOURNAL.sanitizedSnapshot()
+    : JOURNAL.sanitizedSnapshot(
+        limit,
+      );
 }
 
 export function operationalActivityNdjson(
