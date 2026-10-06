@@ -1210,6 +1210,39 @@ test("built userscript executes all four canonical local/manual workflow modes w
     .not.toContainText(
       "date unavailable",
     );
+  const scanDateEvidence =
+    await page.evaluate(() => {
+      const diagnostics =
+        (
+          window as Window & {
+            __CBM_DIAGNOSTICS__?: {
+              readonly snapshot: () =>
+                readonly {
+                  readonly eventType:
+                    string;
+                  readonly data?:
+                    Readonly<
+                      Record<
+                        string,
+                        unknown
+                      >
+                    >;
+                }[];
+            };
+          }
+        ).__CBM_DIAGNOSTICS__;
+      return diagnostics
+        ?.snapshot()
+        .find(
+          (event) =>
+            event.eventType ===
+            "scan.inventory-complete",
+        )
+        ?.data
+        ?.dateMetadataUnavailableCount ??
+        null;
+    });
+  expect(scanDateEvidence).toBe(0);
   await expect(runSelected)
     .toBeDisabled();
   const liveConversation =
