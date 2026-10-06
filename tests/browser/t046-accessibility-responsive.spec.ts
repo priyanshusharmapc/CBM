@@ -665,6 +665,74 @@ test("T046 product surfaces render active Run and persistent Settings states", a
     },
   );
 
+  const runTypography =
+    await page.evaluate(() => {
+      const host =
+        document.getElementById(
+          "chatgpt-backup-manager-ui",
+        );
+      const root =
+        host?.shadowRoot;
+      const value = (
+        selector: string,
+      ): number => {
+        const element =
+          root?.querySelector(
+            selector,
+          );
+        if (
+          !(element instanceof HTMLElement)
+        ) {
+          throw new Error(
+            "missing run typography target " +
+              selector,
+          );
+        }
+        return Number.parseFloat(
+          getComputedStyle(
+            element,
+          ).fontSize,
+        );
+      };
+      return {
+        runOutcome:
+          value(
+            ".run-outcome",
+          ),
+        telemetryLabel:
+          value(
+            ".run-telemetry-item > span",
+          ),
+        telemetryValue:
+          value(
+            ".run-telemetry-item > strong",
+          ),
+        telemetryDetail:
+          value(
+            ".run-telemetry-item > small",
+          ),
+        runLaneDetail:
+          value(
+            ".run-lane small",
+          ),
+      };
+    });
+  expect(
+    runTypography.runOutcome,
+  ).toBeGreaterThanOrEqual(11.5);
+  expect(
+    runTypography.telemetryLabel,
+  ).toBeGreaterThanOrEqual(10.5);
+  expect(
+    runTypography.telemetryValue,
+  ).toBeGreaterThanOrEqual(13);
+  expect(
+    runTypography.telemetryDetail,
+  ).toBeGreaterThanOrEqual(11.5);
+  expect(
+    runTypography.runLaneDetail,
+  ).toBeGreaterThanOrEqual(10.5);
+
   await page
     .getByRole("tab", {
       name: "Settings",
@@ -870,26 +938,6 @@ test("T046 product surfaces render active Run and persistent Settings states", a
           value(
             ".card p",
           ),
-        runOutcome:
-          value(
-            ".run-outcome",
-          ),
-        telemetryLabel:
-          value(
-            ".run-telemetry-item > span",
-          ),
-        telemetryValue:
-          value(
-            ".run-telemetry-item > strong",
-          ),
-        telemetryDetail:
-          value(
-            ".run-telemetry-item > small",
-          ),
-        runLaneDetail:
-          value(
-            ".run-lane small",
-          ),
         settingsGroupHelp:
           value(
             ".settings-group-header span",
@@ -909,6 +957,10 @@ test("T046 product surfaces render active Run and persistent Settings states", a
         settingsValue:
           value(
             ".setting-value",
+          ),
+        liveLog:
+          value(
+            ".live-log li",
           ),
       };
     });
@@ -937,21 +989,6 @@ test("T046 product surfaces render active Run and persistent Settings states", a
     typography.body,
   ).toBeGreaterThanOrEqual(13);
   expect(
-    typography.runOutcome,
-  ).toBeGreaterThanOrEqual(11.5);
-  expect(
-    typography.telemetryLabel,
-  ).toBeGreaterThanOrEqual(10.5);
-  expect(
-    typography.telemetryValue,
-  ).toBeGreaterThanOrEqual(13);
-  expect(
-    typography.telemetryDetail,
-  ).toBeGreaterThanOrEqual(11.5);
-  expect(
-    typography.runLaneDetail,
-  ).toBeGreaterThanOrEqual(10.5);
-  expect(
     typography.settingsGroupHelp,
   ).toBeGreaterThanOrEqual(11.5);
   expect(
@@ -966,6 +1003,9 @@ test("T046 product surfaces render active Run and persistent Settings states", a
   expect(
     typography.settingsValue,
   ).toBeGreaterThanOrEqual(11.5);
+  expect(
+    typography.liveLog,
+  ).toBeGreaterThanOrEqual(12.5);
 
   const liveLog = page.locator(
     "#chatgpt-backup-manager-ui .live-log",
