@@ -671,6 +671,21 @@ export function installProductionEntrypoint(
     });
   }
 
+  for (const button of actionButtons(
+    manager,
+    "run-recovery",
+  )) {
+    button.addEventListener("click", () => {
+      const recovery =
+        workflowButtons(manager).find(
+          (candidate) =>
+            candidate.dataset.cbmMode ===
+            "recovery",
+        );
+      recovery?.click();
+    });
+  }
+
   async function resolveLiveFirstSource(
     mode: ArchiveWorkflowMode,
     id: string,
