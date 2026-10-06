@@ -132,7 +132,7 @@ describe("operational activity journal", () => {
     ).toBe(false);
   });
 
-  it("uses the segmented run logger instead of duplicating high-volume run events into session files", async () => {
+  it("persists every detail locally while mirroring only high-severity operational failures into T028", async () => {
     const journal =
       new OperationalActivityJournal();
     const archiveEvents:
@@ -176,20 +176,33 @@ describe("operational activity journal", () => {
         "filesystem.write-complete",
       occurredAt:
         "2026-10-07T00:00:01.000Z",
+      severity: "info",
+    });
+    journal.record({
+      category: "api",
+      eventType:
+        "api.request-threw",
+      occurredAt:
+        "2026-10-07T00:00:02.000Z",
+      severity: "error",
+      message:
+        "provider request failed",
     });
     await journal.flush();
 
-    expect(runEvents).toHaveLength(2);
+    expect(runEvents).toHaveLength(1);
     expect(archiveEvents).toHaveLength(
-      1,
+      3,
     );
     expect(
       journal.stats(),
     ).toMatchObject({
       durableThroughActivitySequence:
-        2,
+        3,
       archiveDurableThroughActivitySequence:
-        2,
+        3,
+      persistenceFailures: 0,
+      archivePersistenceFailures: 0,
     });
 
     await journal.detachForensicLogger(
@@ -200,17 +213,17 @@ describe("operational activity journal", () => {
       eventType:
         "ui.after-run",
       occurredAt:
-        "2026-10-07T00:00:02.000Z",
+        "2026-10-07T00:00:03.000Z",
     });
     await journal.flush();
 
     expect(archiveEvents).toHaveLength(
-      2,
+      4,
     );
     expect(
       journal.stats()
         .archiveDurableThroughActivitySequence,
-    ).toBe(3);
+    ).toBe(4);
   });
 
   it("keeps collecting activity if local archive persistence fails", async () => {
