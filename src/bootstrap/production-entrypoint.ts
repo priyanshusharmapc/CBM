@@ -1271,20 +1271,36 @@ export function installProductionEntrypoint(
           remoteInventory,
         );
       inventory = liveInventory;
-      selection.setInventory(
-        liveInventory,
+      const liveMetadata =
         liveInventorySelectionMetadata(
           remoteInventory,
-        ),
+        );
+      selection.setInventory(
+        liveInventory,
+        liveMetadata,
       );
       const count =
         liveInventory.conversations.length;
+      const dateMetadataUnavailableCount =
+        liveMetadata.filter(
+          (item) =>
+            item.observedAt ===
+            null,
+        ).length;
       recordOperationalActivity({
         category: "acquisition",
         eventType:
           "scan.inventory-complete",
+        severity:
+          dateMetadataUnavailableCount >
+          0
+            ? "warn"
+            : "info",
         message:
-          "Signed-in inventory scan completed.",
+          dateMetadataUnavailableCount >
+          0
+            ? "Signed-in inventory scan completed, but some provider rows did not include a usable update/create timestamp."
+            : "Signed-in inventory scan completed with usable date metadata for every visible conversation.",
         data: Object.freeze({
           conversationCount:
             count,
@@ -1296,6 +1312,7 @@ export function installProductionEntrypoint(
             remoteInventory.archived.length,
           starredCount:
             remoteInventory.starred.length,
+          dateMetadataUnavailableCount,
         }),
       });
       setTextSlots(
