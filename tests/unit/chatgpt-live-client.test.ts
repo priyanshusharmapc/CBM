@@ -82,8 +82,20 @@ function detail(
           create_time:
             1_700_000_000,
           content: {
-            content_type: "text",
-            parts: ["Hello"],
+            content_type:
+              "multimodal_text",
+            parts: [
+              "Hello",
+              {
+                content_type:
+                  "file_attachment",
+                asset_pointer:
+                  "file-service://asset-1",
+                name: "note.txt",
+                mime_type:
+                  "text/plain",
+              },
+            ],
           },
         },
       },
@@ -334,6 +346,22 @@ describe("signed-in ChatGPT live client", () => {
     expect(
       candidate.normalized.messages,
     ).toHaveLength(2);
+    expect(
+      candidate.assetReferences,
+    ).toEqual([
+      expect.objectContaining({
+        providerId: "asset-1",
+        sourceEntryPath:
+          "asset-1",
+      }),
+    ]);
+    expect(
+      candidate.diagnostics.some(
+        (diagnostic) =>
+          diagnostic.code ===
+          "UNRESOLVED_ASSET_REFERENCE",
+      ),
+    ).toBe(false);
 
     const backendCalls =
       calls.filter((call) =>

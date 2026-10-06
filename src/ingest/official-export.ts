@@ -1485,6 +1485,15 @@ export function normalizeProviderConversationRecord(
             }),
         )
       : assetReferences;
+  const resolvedDiagnostics =
+    input.unresolvedAssetSource ===
+    "provider-id"
+      ? diagnostics.filter(
+          (diagnostic) =>
+            diagnostic.code !==
+            "UNRESOLVED_ASSET_REFERENCE",
+        )
+      : diagnostics;
 
   return createCanonicalIngestionCandidate({
     conversationId,
@@ -1500,7 +1509,8 @@ export function normalizeProviderConversationRecord(
       epochSecondsToIso(conversation.create_time),
     assetReferences:
       resolvedAssetReferences,
-    diagnostics,
+    diagnostics:
+      resolvedDiagnostics,
   });
 }
 
