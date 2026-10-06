@@ -69,10 +69,13 @@ import type {
   ProblemRecord,
 } from "../index/problem-registry.js";
 import {
+  attachOperationalActivityArchiveSink,
   attachOperationalActivityLogger,
+  detachOperationalActivityArchiveSink,
   detachOperationalActivityLogger,
   flushOperationalActivity,
   recordOperationalActivity,
+  type OperationalActivityArchiveSink,
 } from "../logging/operational-activity.js";
 import {
   openForensicLogger,
@@ -599,6 +602,24 @@ export function installProductionEntrypoint(
     RuntimeSettings | null = null;
   let destroyed = false;
   let running = false;
+  const activitySessionId =
+    "session-" +
+    Date.now().toString(36) +
+    "-" +
+    (
+      typeof windowValue.crypto?.randomUUID ===
+        "function"
+        ? windowValue.crypto
+            .randomUUID()
+            .replaceAll("-", "")
+            .slice(0, 12)
+        : Math.random()
+            .toString(36)
+            .slice(2, 14)
+    );
+  let activityArchiveSink:
+    OperationalActivityArchiveSink | null =
+    null;
   let selection:
     SelectionImportUiController;
   let settingsPanel:
@@ -736,6 +757,67 @@ export function installProductionEntrypoint(
       );
     }
     runtime = opened;
+    activityArchiveSink =
+      async (event) => {
+        const sequence =
+          String(
+            event.activitySequence,
+          ).padStart(8, "0");
+        const path =
+          "_logs/_activity/" +
+          activitySessionId +
+          "/events/" +
+          sequence +
+          ".json";
+        await opened.filesystem.writeChunks(
+          path,
+          [
+            new TextEncoder().encode(
+              JSON.stringify(event) +
+                "\n",
+            ),
+          ],
+        );
+      };
+    await attachOperationalActivityArchiveSink(
+      activityArchiveSink,
+    );
+    await opened.filesystem.writeChunks(
+      "_logs/_activity/" +
+        activitySessionId +
+        "/session.json",
+      [
+        new TextEncoder().encode(
+          JSON.stringify(
+            {
+              schemaVersion: 1,
+              sessionId:
+                activitySessionId,
+              startedAt: now(),
+              archiveUuid:
+                opened.archiveUuid,
+              retentionPolicy:
+                "run logs are retained without automatic pruning; the UI exposes at least the seven most recent indexed runs",
+              eventStorage:
+                "one privacy-scrubbed JSON event per sequence under events/",
+            },
+            null,
+            2,
+          ) + "\n",
+        ),
+      ],
+    );
+    recordOperationalActivity({
+      category: "filesystem",
+      eventType:
+        "archive.activity-sink-attached",
+      message:
+        "Privacy-scrubbed operational activity persistence attached to the selected local archive.",
+      data: Object.freeze({
+        sessionId:
+          activitySessionId,
+      }),
+    });
     recordOperationalActivity({
       category: "filesystem",
       eventType:
@@ -2543,6 +2625,15 @@ export function installProductionEntrypoint(
         selection.destroy();
         settingsPanel.destroy();
         collisionDecision.destroy();
+        if (
+          activityArchiveSink !== null
+        ) {
+          void detachOperationalActivityArchiveSink(
+            activityArchiveSink,
+          );
+          activityArchiveSink =
+            null;
+        }
         runtime?.close();
         runtime = null;
         requestScheduler.dispose();
