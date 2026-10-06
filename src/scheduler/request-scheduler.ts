@@ -1,4 +1,7 @@
 import {
+  recordOperationalActivity,
+} from "../logging/operational-activity.js";
+import {
   assertManualResumeAuthorization,
   type ManualResumeAuthorization,
 } from "../application/manual-resume.js";
@@ -443,16 +446,18 @@ export class CentralRequestScheduler {
     event: RemoteRequestSchedulerEventType,
   ): void {
     this.#eventSequence += 1;
-    this.#events.push(
+    const queueDepth =
+      this.#queue.filter((id) => {
+        const candidate = this.#jobs.get(id);
+        return candidate?.state === "QUEUED";
+      }).length;
+    const snapshot =
       Object.freeze({
         sequence: this.#eventSequence,
         event,
         requestId: job.requestId,
         kind: job.kind,
-        queueDepth: this.#queue.filter((id) => {
-          const candidate = this.#jobs.get(id);
-          return candidate?.state === "QUEUED";
-        }).length,
+        queueDepth,
         running: this.#runningCount(),
         admissionId: job.admissionId,
         phase: job.phase,
@@ -461,8 +466,45 @@ export class CentralRequestScheduler {
         jitterMs: job.jitterMs,
         adaptiveSlowdownMs:
           job.adaptiveSlowdownMs,
+      });
+    this.#events.push(snapshot);
+    recordOperationalActivity({
+      category: "api",
+      eventType:
+        "scheduler." +
+        event.toLowerCase().replaceAll("_", "-"),
+      severity:
+        event === "FAILED" ||
+        event === "TIMEOUT_REQUESTED"
+          ? "error"
+          : event === "CANCELLED" ||
+              event === "CANCEL_REQUESTED" ||
+              event === "PACING_WAIT"
+            ? "warn"
+            : "info",
+      message:
+        "Provider request scheduler state changed.",
+      data: Object.freeze({
+        requestId: job.requestId,
+        kind: job.kind,
+        queueDepth,
+        running: this.#runningCount(),
+        admissionId: job.admissionId,
+        admissionSequence:
+          job.admissionSequence,
+        phase: job.phase,
+        timeoutMs: job.timeoutMs,
+        pacingDelayMs:
+          job.pacingDelayMs,
+        jitterMs: job.jitterMs,
+        adaptiveSlowdownMs:
+          job.adaptiveSlowdownMs,
+        timedOut: job.timedOut,
+        errorName: job.errorName,
+        errorMessage:
+          job.errorMessage,
       }),
-    );
+    });
   }
 
   #clearExternalAbort(job: InternalJob): void {
