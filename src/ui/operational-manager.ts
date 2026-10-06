@@ -1312,13 +1312,31 @@ export function installOperationalManager(
     });
   };
 
+  let activityRenderTimer:
+    number | null = null;
+  const scheduleActivityRender =
+    (): void => {
+      if (
+        destroyed ||
+        activityRenderTimer !== null
+      ) {
+        return;
+      }
+      activityRenderTimer =
+        windowValue.setTimeout(
+          () => {
+            activityRenderTimer =
+              null;
+            if (!destroyed) {
+              renderActivity();
+            }
+          },
+          100,
+        );
+    };
   const unsubscribeActivity =
     subscribeOperationalActivity(
-      () => {
-        if (!destroyed) {
-          renderActivity();
-        }
-      },
+      scheduleActivityRender,
     );
   const diagnosticsHost =
     windowValue as Window & {
@@ -1608,6 +1626,15 @@ export function installOperationalManager(
         );
       }
       unsubscribeActivity();
+      if (
+        activityRenderTimer !== null
+      ) {
+        windowValue.clearTimeout(
+          activityRenderTimer,
+        );
+        activityRenderTimer =
+          null;
+      }
       if (
         diagnosticsHost.__CBM_DIAGNOSTICS__ ===
         diagnosticsApi
