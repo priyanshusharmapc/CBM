@@ -1445,6 +1445,12 @@ test("built userscript executes all four canonical local/manual workflow modes w
     finalAuthorityEvidence.summaryPaths,
   ).toHaveLength(4);
 
+  await dialog
+    .getByRole("tab", {
+      name: "Selection",
+    })
+    .click();
+
   const importInput =
     selection.getByLabel(
       "Choose official ChatGPT export ZIP or conversations JSON",
@@ -1481,6 +1487,11 @@ test("built userscript executes all four canonical local/manual workflow modes w
     "trust structured-complete",
   );
 
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
   await dialog
     .getByRole(
       "button",
