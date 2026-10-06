@@ -682,6 +682,7 @@ function managerMarkup(): string {
     '.run-pipeline-heading span { font-size: 11.5px; line-height: 1.4; }',
     '.run-lane-top strong, .run-lane-top span { font-size: 11.5px; line-height: 1.35; }',
     '.run-lane small { font-size: 10.5px; line-height: 1.45; }',
+    '@media (max-width: 520px) { .controls .control:not(.close) { font-size: 0; } }',
     '</style>',
     '<button class="launcher" type="button" aria-label="Open ChatGPT Backup Manager" aria-haspopup="dialog" aria-expanded="false" title="ChatGPT Backup Manager">',
     '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">',
