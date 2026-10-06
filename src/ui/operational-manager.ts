@@ -547,7 +547,7 @@ function managerMarkup(): string {
     '<p class="projection-note" data-cbm-workflow-status>Canonical workflow engine is not attached.</p>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="selection" hidden>',
-    '<div class="section-heading"><div><h2>Select backup content</h2><p>Search, filter, group, and inspect exactly what will enter the run.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-mode="incremental-sync" disabled>Run selected</button></div></div>',
+    '<div class="section-heading"><div><h2>Select backup content</h2><p>Search, filter, group, and inspect exactly what will enter the run.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="run-selected-sync">Run selected</button></div></div>',
     '<section class="card" data-cbm-section="selection-import" aria-label="Selection and import"><h2>Selection</h2><p>No canonical inventory projection is attached.</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="run" hidden>',
