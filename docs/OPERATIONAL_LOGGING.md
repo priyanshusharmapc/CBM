@@ -46,12 +46,14 @@ debug prints:
 - manager mount/open/close/focus/tab/stage and generic control activation/change
 - archive destination selection and qualification
 - archive runtime open/close and canonical index reads/replacements/mutations
+- low-level local archive existence checks, directory creation, reads, writes, streaming writes, copies, removals, and equality comparisons, excluding the activity journal's own files to prevent recursive self-logging
 - every Archive Index worker request success/failure
 - inventory scan start/completion/failure
 - every central remote-request scheduler transition
+- retry attempts, HTTP 429 cooldowns, HTTP 5xx retries, late retry rounds, and bounded wait periods
 - provider request creation, admission, response, response-body read, JSON parse,
   and thrown request failures
-- signed-in conversation acquisition and normalization
+- signed-in conversation acquisition and normalization, including canonical Raw SHA-256 after normalization
 - bounded local-processing pool admission, execution, success/failure,
   cancellation, and disposal
 - per-object canonical workflow start/settlement
@@ -63,7 +65,7 @@ debug prints:
 
 Raw authorization headers, cookies, credentials, bearer tokens, signed URL
 credentials, and raw provider bodies are not intentionally logged. Provider
-response bodies are represented by size and SHA-256. Diagnostic identifiers,
+response bodies are represented by status, content metadata, size, and parse outcome without duplicating raw body content; normalized candidates carry the already-computed canonical Raw SHA-256 for correlation. Diagnostic identifiers,
 including conversation or project identifiers, may remain in local logs because
 they are useful for correlating failures to archive objects. The archive
 activity sink passes events through the same secret-redaction transform used by
