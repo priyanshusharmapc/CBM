@@ -117,6 +117,7 @@
     "src/interop/archive-system/source-register.ts",
     "src/interop/external-harness.ts",
     "src/logging/forensic-logger.ts",
+    "src/logging/operational-activity.ts",
     "src/logging/index.ts",
     "src/logging/run-log-index.ts",
     "src/logging/troubleshooting-bundle.ts",
