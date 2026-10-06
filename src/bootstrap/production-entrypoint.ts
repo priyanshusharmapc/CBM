@@ -2234,6 +2234,25 @@ export function installProductionEntrypoint(
               const problem of
                 durableObjectProblems
             ) {
+              recordOperationalActivity({
+                category: "catalog",
+                eventType:
+                  "problem.recording-started",
+                severity: "warn",
+                message:
+                  "Durable problem occurrence is being recorded.",
+                data: Object.freeze({
+                  runId: id,
+                  category:
+                    problem.category,
+                  errorCode:
+                    problem.errorCode,
+                  retryState:
+                    problem.retryState,
+                  httpStatus:
+                    problem.httpStatus,
+                }),
+              });
               await activeRuntime!.worker.client
                 .recordProductionProblem(
                   problem,
@@ -2241,6 +2260,19 @@ export function installProductionEntrypoint(
             }
           },
         );
+        recordOperationalActivity({
+          category: "catalog",
+          eventType:
+            "problems.persistence-complete",
+          severity: "warn",
+          message:
+            "Durable problem records were persisted.",
+          data: Object.freeze({
+            runId: id,
+            problemCount:
+              durableObjectProblems.length,
+          }),
+        });
       }
 
       const preliminaryStatus =
