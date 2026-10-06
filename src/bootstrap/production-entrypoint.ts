@@ -312,6 +312,59 @@ function liveInventorySelectionMetadata(
   );
 }
 
+function preparedSourceSelectionMetadata(
+  source: PreparedImportSource,
+): readonly ConversationSelectionMetadata[] {
+  return Object.freeze(
+    source.result.candidates
+      .map((candidate) => {
+        const raw =
+          candidate.rawSource;
+        const record =
+          typeof raw === "object" &&
+          raw !== null &&
+          !Array.isArray(raw)
+            ? raw as Readonly<
+                Record<string, unknown>
+              >
+            : {};
+        const update =
+          typeof record.update_time ===
+            "number" &&
+          Number.isFinite(
+            record.update_time,
+          )
+            ? record.update_time
+            : null;
+        const created =
+          typeof record.create_time ===
+            "number" &&
+          Number.isFinite(
+            record.create_time,
+          )
+            ? record.create_time
+            : null;
+        return Object.freeze({
+          conversationId:
+            String(
+              candidate.identity.id,
+            ),
+          observedAt:
+            providerTimestampIso(
+              update ??
+              created,
+            ),
+        });
+      })
+      .sort(
+        (left, right) =>
+          left.conversationId.localeCompare(
+            right.conversationId,
+          ),
+      ),
+  );
+}
+
 function renderRunReview(
   manager: OperationalManagerController,
   input: {
@@ -1178,6 +1231,9 @@ export function installProductionEntrypoint(
         );
       selection.setInventory(
         inventory,
+        preparedSourceSelectionMetadata(
+          source,
+        ),
       );
       manager.host.dataset.cbmPreparedSource =
         "true";
@@ -1566,6 +1622,9 @@ export function installProductionEntrypoint(
           applyResolvedInventory(
             liveInventory,
             [conversationId],
+            preparedSourceSelectionMetadata(
+              liveSource,
+            ),
           );
         return Object.freeze({
           source: liveSource,
@@ -1658,6 +1717,9 @@ export function installProductionEntrypoint(
         applyResolvedInventory(
           fallbackInventory,
           fallbackRequestedIds,
+          preparedSourceSelectionMetadata(
+            preparedSource,
+          ),
         );
       workflowStatus(
         manager,
