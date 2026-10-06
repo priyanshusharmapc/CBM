@@ -31,6 +31,7 @@ import {
   readProductionCollisionResolutions,
   readProductionProblems,
   readProductionSemanticStatuses,
+  readRecentProductionRuns,
   recordProductionCollisionResolution,
   startProductionArchiveRun,
 } from "./production-operations.js";
@@ -311,6 +312,17 @@ export function createArchiveIndexWorkerSession(
               bindProductionRunForensicArtifacts(
                 requireDatabase(),
                 request.runId,
+              ),
+          });
+        case "production-recent-runs":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readRecentProductionRuns(
+                requireDatabase(),
+                request.limit,
               ),
           });
         case "production-conversation-state":
