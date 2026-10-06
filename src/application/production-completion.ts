@@ -131,6 +131,12 @@ export interface ProductionCompletionResult {
         ProductionArchiveRuntime["worker"]["client"]["productionSemanticStatuses"]
       >
     >;
+  readonly problems:
+    Awaited<
+      ReturnType<
+        ProductionArchiveRuntime["worker"]["client"]["productionProblems"]
+      >
+    >;
 }
 
 interface VerifiedConversation {
@@ -1041,5 +1047,6 @@ export async function finalizeProductionCompletion(
       artifact.report,
     artifact,
     semanticStatuses,
+    problems,
   });
 }

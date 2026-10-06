@@ -169,51 +169,100 @@ export async function validateRepresentativeCorpus(
         `fixture authority mismatch: ${entry.fixtureId}`,
       );
     }
+    let messageCount = 0;
     if (
-      !Array.isArray(fixture.messages) ||
-      fixture.messages.length !==
+      fixture.fixtureKind ===
+      "official-export-record"
+    ) {
+      const raw =
+        fixture.rawConversation;
+      if (
+        raw === null ||
+        typeof raw !== "object" ||
+        Array.isArray(raw) ||
+        raw.mapping === null ||
+        typeof raw.mapping !== "object" ||
+        Array.isArray(raw.mapping)
+      ) {
+        fail(
+          `raw export fixture is malformed: ${entry.fixtureId}`,
+        );
+      }
+      const nodes = Object.values(
+        raw.mapping,
+      );
+      messageCount = nodes.filter(
+        (node) =>
+          node !== null &&
+          typeof node === "object" &&
+          node.message !== null &&
+          typeof node.message === "object",
+      ).length;
+      if (
+        messageCount !==
         entry.expected.messageCount
-    ) {
-      fail(
-        `message count mismatch: ${entry.fixtureId}`,
-      );
-    }
-
-    const roles = fixture.messages.map(
-      (message) => message.role,
-    );
-    if (
-      JSON.stringify(roles) !==
-      JSON.stringify(entry.expected.roles)
-    ) {
-      fail(
-        `role sequence mismatch: ${entry.fixtureId}`,
-      );
-    }
-
-    for (const message of fixture.messages) {
-      if (
-        !Number.isSafeInteger(message.index) ||
-        message.index < 1
       ) {
         fail(
-          `invalid message index: ${entry.fixtureId}`,
+          `raw export message count mismatch: ${entry.fixtureId}`,
         );
       }
       if (
-        message.role !== "user" &&
-        message.role !== "assistant" &&
-        message.role !== "tool" &&
-        message.role !== "system"
+        typeof raw.current_node !== "string" ||
+        !(raw.current_node in raw.mapping)
       ) {
         fail(
-          `unsupported role in fixture: ${entry.fixtureId}`,
+          `raw export current_node is invalid: ${entry.fixtureId}`,
         );
       }
-      assertString(
-        message.text,
-        `${entry.fixtureId}.message.text`,
+    } else {
+      if (
+        !Array.isArray(fixture.messages) ||
+        fixture.messages.length !==
+          entry.expected.messageCount
+      ) {
+        fail(
+          `message count mismatch: ${entry.fixtureId}`,
+        );
+      }
+
+      const roles = fixture.messages.map(
+        (message) => message.role,
       );
+      if (
+        JSON.stringify(roles) !==
+        JSON.stringify(entry.expected.roles)
+      ) {
+        fail(
+          `role sequence mismatch: ${entry.fixtureId}`,
+        );
+      }
+
+      for (const message of fixture.messages) {
+        if (
+          !Number.isSafeInteger(message.index) ||
+          message.index < 1
+        ) {
+          fail(
+            `invalid message index: ${entry.fixtureId}`,
+          );
+        }
+        if (
+          message.role !== "user" &&
+          message.role !== "assistant" &&
+          message.role !== "tool" &&
+          message.role !== "system"
+        ) {
+          fail(
+            `unsupported role in fixture: ${entry.fixtureId}`,
+          );
+        }
+        assertString(
+          message.text,
+          `${entry.fixtureId}.message.text`,
+        );
+      }
+      messageCount =
+        fixture.messages.length;
     }
 
     for (const pattern of PRIVATE_PATTERNS) {
@@ -244,8 +293,7 @@ export async function validateRepresentativeCorpus(
           entry.source.sourceModifiedTime,
         fixtureSha256: sha256(bytes),
         byteLength: bytes.byteLength,
-        messageCount:
-          fixture.messages.length,
+        messageCount,
       }),
     );
   }

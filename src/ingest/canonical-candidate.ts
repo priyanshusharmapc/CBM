@@ -19,6 +19,11 @@ export interface CanonicalIngestionDiagnostic {
   readonly severity: "info" | "warning" | "error";
   readonly detail: string;
   readonly sourcePath?: string | null;
+  readonly attemptNumber?: number | null;
+  readonly httpStatus?: number | null;
+  readonly errorCode?: string | null;
+  readonly retryState?: string | null;
+  readonly retryEligible?: boolean | null;
 }
 
 export interface CanonicalIngestionAssetReference {

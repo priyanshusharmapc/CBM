@@ -15,6 +15,9 @@ import {
   type ProductionCompletionResult,
 } from "../application/production-completion.js";
 import {
+  problemInputForExecution,
+} from "../application/problem-projection.js";
+import {
   selectAndOpenProductionArchiveRuntime,
   type ProductionArchiveRuntime,
 } from "../application/production-archive-runtime.js";
@@ -36,10 +39,18 @@ import {
   createLiveChatGptRemoteRequestPermission,
 } from "../scheduler/request-scheduler.js";
 import {
+  localProcessingPoolOptionsFromSettings,
   requestTimingPolicyFromSettings,
   retryPolicyFromSettings,
   type RuntimeSettings,
 } from "../settings/settings-runtime.js";
+import {
+  createBundledLocalProcessingPool,
+  type BundledLocalProcessingPool,
+} from "../workers/bundled-local-processing.js";
+import type {
+  LocalProcessingPool,
+} from "../workers/local-processing-pool.js";
 import {
   LIVE_ACQUISITION_RELEASE_STATUS,
 } from "../compliance/live-acquisition.js";
@@ -53,6 +64,10 @@ import type {
 import {
   sha256Text,
 } from "../shared/sha256.js";
+import type {
+  ProblemOccurrenceInput,
+  ProblemRecord,
+} from "../index/problem-registry.js";
 import {
   openForensicLogger,
   verifyForensicRun,
@@ -185,6 +200,8 @@ function renderRunReview(
     readonly artifactPath: string;
     readonly semanticPending: number;
     readonly failureDetail: string;
+    readonly durableProblems:
+      readonly ProblemRecord[];
   },
 ): void {
   const shadow = manager.host.shadowRoot;
@@ -287,28 +304,15 @@ function renderRunReview(
 
   const problemHeading = doc.createElement("h2");
   problemHeading.textContent = "Problems";
-  const problemExecutions =
-    input.report.objectExecutions.filter(
-      (execution) =>
-        execution.kind === "engine-failure" ||
-        (
-          execution.kind === "engine-result" &&
-          (
-            execution.result.terminalDisposition === "REJECTED" ||
-            execution.result.terminalDisposition === "UNAVAILABLE" ||
-            execution.result.terminalDisposition === "FAILED"
-          )
-        ),
-    );
 
-  if (problemExecutions.length === 0) {
+  if (input.durableProblems.length === 0) {
     const clean = doc.createElement("div");
     clean.className = "problem problem-clean";
     const cleanTitle = doc.createElement("strong");
     cleanTitle.textContent = "No action required";
     const cleanDetail = doc.createElement("p");
     cleanDetail.textContent =
-      "No rejected, unavailable, failed, or engine-failure conversations were reported by this run.";
+      "The durable problem registry has no unresolved records for the selected conversations.";
     clean.append(cleanTitle, cleanDetail);
     problems.replaceChildren(
       problemHeading,
@@ -321,10 +325,10 @@ function renderRunReview(
   summaryBar.className = "problem-summary";
   const summaryStrong = doc.createElement("strong");
   summaryStrong.textContent =
-    `${String(problemExecutions.length)} conversation${problemExecutions.length === 1 ? "" : "s"} require attention`;
+    `${String(input.durableProblems.length)} durable problem${input.durableProblems.length === 1 ? "" : "s"} require attention`;
   const summarySpan = doc.createElement("span");
   summarySpan.textContent =
-    "Each item below is tied to the canonical workflow result. Open Activity for forensic evidence or Archive for accepted-state context.";
+    "These records survive later runs. Each item includes the latest reason, retry state, occurrence history, and affected conversation context.";
   summaryBar.append(
     summaryStrong,
     summarySpan,
@@ -332,55 +336,68 @@ function renderRunReview(
 
   const list = doc.createElement("div");
   list.className = "problem-list";
-  for (const execution of problemExecutions) {
+  for (const problem of input.durableProblems) {
     const item = doc.createElement("article");
     item.className = "problem";
+
     const title = doc.createElement("strong");
     title.className = "problem-title";
     title.textContent =
-      execution.selection.displayTitles[0] ??
-      String(execution.selection.conversationId);
+      problem.detail.context.conversationTitle ||
+      problem.detail.context.conversationId;
 
     const badge = doc.createElement("span");
     badge.className = "problem-badge";
-
-    const metadata = doc.createElement("p");
-    metadata.className = "problem-meta";
-
-    if (execution.kind === "engine-failure") {
-      badge.textContent = "Engine failure";
-      badge.dataset.tone = "danger";
-      metadata.textContent =
-        `${execution.errorName}: ${execution.errorMessage}`;
-    } else {
-      badge.textContent =
-        execution.result.terminalDisposition;
-      badge.dataset.tone =
-        execution.result.terminalDisposition === "FAILED"
-          ? "danger"
-          : "attention";
-      metadata.textContent = [
-        `comparison ${execution.result.comparisonDisposition}`,
-        `verification ${execution.result.verificationState}`,
-        `index ${execution.result.indexState}`,
-        execution.result.evidenceIds.length === 0
-          ? "evidence none"
-          : `evidence ${execution.result.evidenceIds.join(", ")}`,
-      ].join(" · ");
-    }
-
-    const identity = doc.createElement("span");
-    identity.className = "problem-identity";
-    identity.textContent =
-      String(execution.selection.conversationId);
+    badge.textContent =
+      problem.state + " · " + problem.severity;
+    badge.dataset.tone =
+      problem.severity === "ERROR" ||
+      problem.severity === "CRITICAL"
+        ? "danger"
+        : "attention";
 
     const header = doc.createElement("div");
     header.className = "problem-header";
     header.append(title, badge);
+
+    const identity = doc.createElement("span");
+    identity.className = "problem-identity";
+    identity.textContent =
+      problem.category +
+      " · " +
+      problem.detail.context.conversationId;
+
+    const reason = doc.createElement("p");
+    reason.className = "problem-meta";
+    const detail = problem.detail;
+    const latestReason =
+      detail.lastErrorMessage ??
+      detail.lastErrorCode ??
+      "No error message was recorded.";
+    reason.textContent = [
+      latestReason,
+      detail.lastErrorCode === null
+        ? null
+        : `code ${detail.lastErrorCode}`,
+      detail.lastHttpStatus === null
+        ? null
+        : `HTTP ${String(detail.lastHttpStatus)}`,
+      detail.currentRetryState === null
+        ? null
+        : `retry ${detail.currentRetryState}`,
+      `${String(problem.occurrenceCount)} occurrence(s)`,
+      `${String(detail.cumulativeAttempts)} cumulative attempt(s)`,
+      `first ${problem.firstSeenAt}`,
+      `last ${problem.lastSeenAt}`,
+    ].filter(
+      (value): value is string =>
+        value !== null,
+    ).join(" · ");
+
     item.append(
       header,
       identity,
-      metadata,
+      reason,
     );
     list.append(item);
   }
@@ -897,6 +914,8 @@ export function installProductionEntrypoint(
       readonly string[],
     activeSettings:
       RuntimeSettings,
+    localProcessingPool:
+      LocalProcessingPool,
   ): Promise<{
     readonly source:
       PreparedImportSource | null;
@@ -931,6 +950,7 @@ export function installProductionEntrypoint(
           windowValue.fetch.bind(
             windowValue,
           ),
+        localProcessingPool,
       });
 
     try {
@@ -1141,6 +1161,9 @@ export function installProductionEntrypoint(
     let forensicFinalized = false;
     let runStartedAt:
       string | null = null;
+    let localProcessing:
+      BundledLocalProcessingPool | null =
+      null;
 
     renderWorkflowRunState(
       manager,
@@ -1176,6 +1199,13 @@ export function installProductionEntrypoint(
     );
 
     try {
+      localProcessing =
+        createBundledLocalProcessingPool(
+          windowValue,
+          localProcessingPoolOptionsFromSettings(
+            activeSettings,
+          ),
+        );
       activeRuntime =
         await ensureRuntime();
       runStartedAt = now();
@@ -1215,6 +1245,7 @@ export function installProductionEntrypoint(
           id,
           requestedConversationIds,
           activeSettings,
+          localProcessing.pool,
         );
       inventory =
         resolvedSource.inventory;
@@ -1250,6 +1281,93 @@ export function installProductionEntrypoint(
         }),
       });
 
+      if (
+        source !== null
+      ) {
+        const sourceProblems =
+          source.result.diagnostics.filter(
+            (diagnostic) =>
+              diagnostic.code ===
+                "LIVE_CONVERSATION_FETCH_FAILED" ||
+              diagnostic.code ===
+                "LIVE_CONVERSATION_DEFERRED",
+          );
+        if (sourceProblems.length > 0) {
+          await activeRuntime.persistIndexMutation(
+            id + "-source-problems",
+            async () => {
+              for (
+                const diagnostic of
+                sourceProblems
+              ) {
+                const conversationId =
+                  diagnostic.sourcePath ??
+                  "unknown-conversation";
+                const httpStatus =
+                  diagnostic.httpStatus ??
+                  null;
+                const isHttp5xx =
+                  httpStatus !== null &&
+                  httpStatus >= 500 &&
+                  httpStatus <= 599;
+                await activeRuntime!.worker.client
+                  .recordProductionProblem({
+                    category:
+                      isHttp5xx
+                        ? "conversation-http-5xx"
+                        : "conversation-source-failure",
+                    severity:
+                      diagnostic.code ===
+                        "LIVE_CONVERSATION_FETCH_FAILED"
+                        ? "ERROR"
+                        : "WARNING",
+                    state:
+                      diagnostic.code ===
+                        "LIVE_CONVERSATION_DEFERRED"
+                        ? "DEFERRED"
+                        : "OPEN",
+                    retryEligible:
+                      diagnostic.retryEligible ??
+                      true,
+                    occurredAt: now(),
+                    runId: id,
+                    attemptNumber:
+                      diagnostic.attemptNumber ??
+                      1,
+                    httpStatus,
+                    errorCode:
+                      diagnostic.errorCode ??
+                      diagnostic.code,
+                    errorMessage:
+                      diagnostic.detail,
+                    retryState:
+                      diagnostic.retryState ??
+                      (
+                        diagnostic.code ===
+                          "LIVE_CONVERSATION_DEFERRED"
+                          ? "deferred"
+                          : "retry-exhausted"
+                      ),
+                    evidenceIds:
+                      Object.freeze([]),
+                    context:
+                      Object.freeze({
+                        conversationId,
+                        conversationTitle:
+                          conversationId,
+                        scope: null,
+                        projectId: null,
+                        projectName: null,
+                        archiveRelpath:
+                          null,
+                      }),
+                  });
+              }
+            },
+          );
+        }
+      }
+
       const engine =
         createProductionCanonicalEngine({
           runtime: activeRuntime,
@@ -1257,6 +1375,8 @@ export function installProductionEntrypoint(
           now,
           collisionDecision:
             collisionDecision.port,
+          localProcessingPool:
+            localProcessing.pool,
         });
 
       const providerTelemetry = () => {
@@ -1274,6 +1394,28 @@ export function installProductionEntrypoint(
             snapshot.pacingDelayMs,
           adaptiveSlowdownLevel:
             snapshot.adaptiveSlowdownLevel,
+        });
+      };
+
+      const processingTelemetry = () => {
+        const snapshot =
+          localProcessing!.pool.snapshot();
+        return Object.freeze({
+          configuredConcurrency:
+            snapshot.configuredConcurrency,
+          configuredBufferItems:
+            snapshot.configuredBufferItems,
+          configuredBufferBytes:
+            snapshot.configuredBufferBytes,
+          bufferedItems:
+            snapshot.bufferedItems,
+          bufferedBytes:
+            snapshot.bufferedBytes,
+          queued: snapshot.queued,
+          running: snapshot.running,
+          succeeded: snapshot.succeeded,
+          failed: snapshot.failed,
+          cancelled: snapshot.cancelled,
         });
       };
 
@@ -1399,6 +1541,8 @@ export function installProductionEntrypoint(
               resolvedSource.sourceMode,
             provider:
               providerTelemetry(),
+            processing:
+              processingTelemetry(),
           },
         );
       };
@@ -1422,6 +1566,8 @@ export function installProductionEntrypoint(
             resolvedSource.sourceMode,
           provider:
             providerTelemetry(),
+          processing:
+            processingTelemetry(),
         },
       );
 
@@ -1479,6 +1625,8 @@ export function installProductionEntrypoint(
             resolvedSource.sourceMode,
           provider:
             providerTelemetry(),
+          processing:
+            processingTelemetry(),
         },
       );
 
@@ -1578,6 +1726,42 @@ export function installProductionEntrypoint(
             );
           break;
         }
+      }
+
+      const durableObjectProblems =
+        report.objectExecutions
+          .map((execution) =>
+            problemInputForExecution(
+              execution,
+              id,
+              now(),
+              inventory,
+            ),
+          )
+          .filter(
+            (
+              problem,
+            ): problem is ProblemOccurrenceInput =>
+              problem !== null,
+          );
+      if (
+        durableObjectProblems.length >
+        0
+      ) {
+        await activeRuntime.persistIndexMutation(
+          id + "-object-problems",
+          async () => {
+            for (
+              const problem of
+                durableObjectProblems
+            ) {
+              await activeRuntime!.worker.client
+                .recordProductionProblem(
+                  problem,
+                );
+            }
+          },
+        );
       }
 
       const preliminaryStatus =
@@ -1743,6 +1927,8 @@ export function installProductionEntrypoint(
             resolvedSource.sourceMode,
           provider:
             providerTelemetry(),
+          processing:
+            processingTelemetry(),
         },
       );
       const semanticPending =
@@ -1762,6 +1948,8 @@ export function installProductionEntrypoint(
           completion.artifact.path,
         semanticPending,
         failureDetail,
+        durableProblems:
+          completion.problems,
       });
       manager.setWorkflowStage("review");
       manager.activateTab("review");
@@ -1898,6 +2086,8 @@ export function installProductionEntrypoint(
         }
       }
     } finally {
+      localProcessing?.dispose();
+      localProcessing = null;
       running = false;
       if (!destroyed) {
         setWorkflowBusy(

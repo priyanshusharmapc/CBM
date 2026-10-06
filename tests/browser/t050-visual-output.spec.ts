@@ -16,6 +16,9 @@ import {
   type NormalizedConversation,
 } from "../../src/domain/normalized-content.js";
 import {
+  normalizeProviderConversationRecord,
+} from "../../src/ingest/official-export.js";
+import {
   renderCanonicalMarkdown,
 } from "../../src/render/canonical-markdown.js";
 import {
@@ -239,17 +242,45 @@ async function attachTopBottomScreenshots(
 function fixtureFromRepresentative(
   raw: {
     fixtureId: string;
+    fixtureKind?: string;
     title: string;
-    messages: readonly {
+    rawConversation?: Record<string, unknown>;
+    messages?: readonly {
       index: number;
       role: string;
       text: string;
     }[];
   },
 ): NormalizedConversation {
+  if (
+    raw.fixtureKind ===
+      "official-export-record" &&
+    raw.rawConversation !== undefined
+  ) {
+    return normalizeProviderConversationRecord(
+      raw.rawConversation,
+      {
+        sourcePath:
+          "representative-corpus/" +
+          raw.fixtureId +
+          ".json",
+        sourceRef:
+          "representative-read-only-test-fixture",
+        sourceFormat:
+          "openai-official-export",
+        producerType:
+          "representative-corpus",
+        producerId: "t051-drive-corpus",
+        unresolvedAssetSource:
+          "provider-id",
+      },
+    ).normalized;
+  }
+
+  const messages = raw.messages ?? [];
   return normalizeProviderExposedConversation({
     conversationId: raw.fixtureId,
-    messages: raw.messages.map(
+    messages: messages.map(
       (message) => ({
         messageId:
           raw.fixtureId +
@@ -265,6 +296,32 @@ function fixtureFromRepresentative(
       }),
     ),
   });
+}
+
+function representativeMarkers(
+  raw: {
+    fixtureId: string;
+    title: string;
+    messages?: readonly {
+      text: string;
+    }[];
+  },
+): readonly string[] {
+  if (
+    raw.messages !== undefined &&
+    raw.messages.length > 0
+  ) {
+    return [
+      raw.messages[0]!.text.slice(0, 24),
+      raw.messages[
+        raw.messages.length - 1
+      ]!.text.slice(0, 24),
+    ];
+  }
+  return Object.freeze([
+    raw.title,
+    raw.fixtureId,
+  ]);
 }
 
 async function renderMarkdownSurface(
@@ -565,6 +622,9 @@ for (const profile of [
 for (const file of [
   "chatgpt-mantis-short.json",
   "third-party-iit-structured.json",
+  "raw-openai-tool-rich.json",
+  "raw-openai-multimodal.json",
+  "raw-openai-branching-table.json",
 ]) {
   test(
     "T050 representative corpus renders readably: " +
@@ -680,12 +740,78 @@ for (const file of [
         docxVerify.disposition,
       ).toBe("pass");
 
-      const markers = [
-        raw.messages[0].text.slice(0, 24),
-        raw.messages[
-          raw.messages.length - 1
-        ].text.slice(0, 24),
-      ];
+      const markers =
+        representativeMarkers(raw);
+
+      const readerEvidence =
+        path.join(
+          "test-results",
+          "reader-qualification",
+          raw.fixtureId,
+        );
+      await mkdir(
+        readerEvidence,
+        { recursive: true },
+      );
+      await Promise.all([
+        writeFile(
+          path.join(
+            readerEvidence,
+            "Conversation.md",
+          ),
+          markdownByProfile.standard,
+          "utf8",
+        ),
+        writeFile(
+          path.join(
+            readerEvidence,
+            "Conversation - Full Fidelity.md",
+          ),
+          markdownByProfile[
+            "full-fidelity"
+          ],
+          "utf8",
+        ),
+        writeFile(
+          path.join(
+            readerEvidence,
+            "Conversation.docx",
+          ),
+          docxByProfile.standard,
+        ),
+        writeFile(
+          path.join(
+            readerEvidence,
+            "Conversation - Full Fidelity.docx",
+          ),
+          docxByProfile[
+            "full-fidelity"
+          ],
+        ),
+        writeFile(
+          path.join(
+            readerEvidence,
+            "verification.json",
+          ),
+          JSON.stringify(
+            {
+              fixtureId:
+                raw.fixtureId,
+              fixtureKind:
+                raw.fixtureKind ??
+                "normalized-message-fixture",
+              markdown:
+                mdVerify.disposition,
+              docx:
+                docxVerify.disposition,
+              title: raw.title,
+            },
+            null,
+            2,
+          ) + "\n",
+          "utf8",
+        ),
+      ]);
 
       await renderMarkdownSurface(
         page,

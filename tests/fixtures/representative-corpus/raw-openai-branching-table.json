@@ -1,0 +1,288 @@
+{
+  "fixtureId": "raw-openai-branching-table",
+  "fixtureKind": "official-export-record",
+  "sourceAuthority": "representative-read-only-test-fixture",
+  "title": "Branching table and code raw export topology",
+  "rawConversation": {
+    "title": "Branching table and code raw export topology",
+    "create_time": 1700000000,
+    "update_time": 1700003600,
+    "mapping": {
+      "branch-node-001": {
+        "id": "branch-node-001",
+        "message": null,
+        "parent": null,
+        "children": [
+          "branch-node-002"
+        ]
+      },
+      "branch-node-002": {
+        "id": "branch-node-002",
+        "message": {
+          "id": "branch-msg-001",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1700000001,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Please compare two representative product options and keep the analysis structured."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": false,
+          "weight": 1,
+          "metadata": {},
+          "recipient": "all"
+        },
+        "parent": "branch-node-001",
+        "children": [
+          "branch-node-003"
+        ]
+      },
+      "branch-node-003": {
+        "id": "branch-node-003",
+        "message": {
+          "id": "branch-msg-002",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1700000002,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "## Comparison\\n\\n| Metric | Option A | Option B |\\n| --- | ---: | ---: |\\n| Retention | 42% | 37% |\\n| Cost | 12 | 9 |"
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "weight": 1,
+          "metadata": {},
+          "recipient": "all"
+        },
+        "parent": "branch-node-002",
+        "children": [
+          "branch-node-004"
+        ]
+      },
+      "branch-node-004": {
+        "id": "branch-node-004",
+        "message": {
+          "id": "branch-msg-003",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1700000003,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Show the calculation as well."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": false,
+          "weight": 1,
+          "metadata": {},
+          "recipient": "all"
+        },
+        "parent": "branch-node-003",
+        "children": [
+          "branch-node-005"
+        ]
+      },
+      "branch-node-005": {
+        "id": "branch-node-005",
+        "message": {
+          "id": "branch-msg-004",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1700000004,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "```python\\na = 42\\nb = 37\\nprint(a - b)\\n```\\n\\nFormula: delta = A - B = 5."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "weight": 1,
+          "metadata": {},
+          "recipient": "all"
+        },
+        "parent": "branch-node-004",
+        "children": [
+          "branch-node-006"
+        ]
+      },
+      "branch-node-006": {
+        "id": "branch-node-006",
+        "message": {
+          "id": "branch-msg-005",
+          "author": {
+            "role": "user",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1700000005,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Give me alternatives before the final recommendation."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": false,
+          "weight": 1,
+          "metadata": {},
+          "recipient": "all"
+        },
+        "parent": "branch-node-005",
+        "children": [
+          "branch-node-007",
+          "branch-node-008",
+          "branch-node-009"
+        ]
+      },
+      "branch-node-007": {
+        "id": "branch-node-007",
+        "message": {
+          "id": "branch-msg-006",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1700000006,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Alternative branch one: prioritize retention."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "weight": 1,
+          "metadata": {},
+          "recipient": "all"
+        },
+        "parent": "branch-node-006",
+        "children": []
+      },
+      "branch-node-008": {
+        "id": "branch-node-008",
+        "message": {
+          "id": "branch-msg-007",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1700000007,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Alternative branch two: prioritize cost."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "weight": 1,
+          "metadata": {},
+          "recipient": "all"
+        },
+        "parent": "branch-node-006",
+        "children": []
+      },
+      "branch-node-009": {
+        "id": "branch-node-009",
+        "message": {
+          "id": "branch-msg-008",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1700000008,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Selected branch: balance retention and cost."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "weight": 1,
+          "metadata": {},
+          "recipient": "all"
+        },
+        "parent": "branch-node-006",
+        "children": [
+          "branch-node-010"
+        ]
+      },
+      "branch-node-010": {
+        "id": "branch-node-010",
+        "message": {
+          "id": "branch-msg-009",
+          "author": {
+            "role": "assistant",
+            "name": null,
+            "metadata": {}
+          },
+          "create_time": 1700000009,
+          "update_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Final recommendation: use the balanced path and preserve both rejected alternatives as branch evidence."
+            ]
+          },
+          "status": "finished_successfully",
+          "end_turn": true,
+          "weight": 1,
+          "metadata": {},
+          "recipient": "all"
+        },
+        "parent": "branch-node-009",
+        "children": []
+      }
+    },
+    "current_node": "branch-node-010",
+    "conversation_id": "raw-openai-branching-table",
+    "id": "raw-openai-branching-table",
+    "is_archived": false,
+    "is_starred": false,
+    "default_model_slug": "representative-model",
+    "is_read_only": false
+  },
+  "expected": {
+    "mappingNodeCount": 10,
+    "messageCount": 9,
+    "branchNodeCount": 1,
+    "contentTypes": [
+      "text"
+    ],
+    "roles": [
+      "assistant",
+      "user"
+    ]
+  }
+}

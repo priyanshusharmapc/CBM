@@ -8,6 +8,7 @@ export const PROBLEM_REGISTRY_SCHEMA_VERSION = 1 as const;
 
 export const PROBLEM_CATEGORIES = [
   "conversation-http-5xx",
+  "conversation-source-failure",
   "attachment-failure",
   "project-source-failure",
   "protected-rejected-candidate",

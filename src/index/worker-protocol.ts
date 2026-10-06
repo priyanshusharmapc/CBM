@@ -22,6 +22,7 @@ import type {
   PersistProductionCollisionResolutionInput,
 } from "./production-operations.js";
 import type {
+  ProblemOccurrenceInput,
   ProblemRecord,
 } from "./problem-registry.js";
 import type {
@@ -103,6 +104,12 @@ export type ArchiveIndexWorkerRequest =
       readonly runId: string;
       readonly conversationIds:
         readonly string[];
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-record-problem";
+      readonly input:
+        ProblemOccurrenceInput;
     }
   | {
       readonly id: string;
@@ -252,6 +259,13 @@ export type ArchiveIndexWorkerSuccess =
       readonly type: "production-problems";
       readonly result:
         readonly ProblemRecord[];
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-record-problem";
+      readonly result:
+        ProblemRecord;
     }
   | {
       readonly id: string;

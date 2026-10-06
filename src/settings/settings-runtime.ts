@@ -444,6 +444,8 @@ export function localProcessingPoolOptionsFromSettings(
 ): LocalProcessingPoolOptions {
   return Object.freeze({
     concurrency: runtime.processing.workerConcurrency,
+    bufferItems: runtime.processing.bufferItems,
+    bufferBytes: runtime.processing.bufferBytes,
   });
 }
 

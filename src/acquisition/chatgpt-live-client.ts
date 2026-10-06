@@ -14,6 +14,9 @@ import type {
 import type {
   CanonicalIngestionCandidate,
 } from "../ingest/canonical-candidate.js";
+import type {
+  LocalProcessingPool,
+} from "../workers/local-processing-pool.js";
 
 export const CHATGPT_LIVE_CLIENT_VERSION =
   "chatgpt-live-client-1" as const;
@@ -66,6 +69,8 @@ export interface ChatGptLiveClientOptions {
   readonly maxPages?: number;
   readonly pageSize?: number;
   readonly maxJsonBytes?: number;
+  readonly localProcessingPool?:
+    LocalProcessingPool;
 }
 
 export class ChatGptLiveClientError extends Error {
@@ -321,6 +326,8 @@ export class ChatGptLiveClient {
   readonly #maxPages: number;
   readonly #pageSize: number;
   readonly #maxJsonBytes: number;
+  readonly #localProcessingPool:
+    LocalProcessingPool | null;
   #token: string | null = null;
   #accountId: string | null = null;
   #sequence = 0;
@@ -338,6 +345,9 @@ export class ChatGptLiveClient {
       options.pageSize ?? DEFAULT_PAGE_SIZE;
     this.#maxJsonBytes =
       options.maxJsonBytes ?? DEFAULT_MAX_JSON_BYTES;
+    this.#localProcessingPool =
+      options.localProcessingPool ??
+      null;
 
     if (
       !Number.isSafeInteger(this.#maxPages) ||
@@ -1071,23 +1081,49 @@ export class ChatGptLiveClient {
       detail.project_id =
         projectId;
     }
+    const normalizeInput = {
+      sourcePath:
+        "conversation/" +
+        conversationId,
+      sourceRef:
+        "chatgpt-web",
+      sourceFormat:
+        "chatgpt-live-web",
+      producerType:
+        "chatgpt-live-web",
+      producerId:
+        CHATGPT_LIVE_CLIENT_VERSION,
+      unresolvedAssetSource:
+        "provider-id" as const,
+    };
+    if (
+      this.#localProcessingPool !==
+      null
+    ) {
+      const handle =
+        await this.#localProcessingPool
+          .submitWhenAvailable({
+            operation:
+              "normalize-provider-record",
+            workClass: "normalization",
+            conversation: detail,
+            input: normalizeInput,
+          });
+      const result =
+        await handle.result;
+      if (
+        result.operation !==
+        "normalize-provider-record"
+      ) {
+        throw new Error(
+          "local processing returned an unexpected normalization result",
+        );
+      }
+      return result.candidate;
+    }
     return normalizeProviderConversationRecord(
       detail,
-      {
-        sourcePath:
-          "conversation/" +
-          conversationId,
-        sourceRef:
-          "chatgpt-web",
-        sourceFormat:
-          "chatgpt-live-web",
-        producerType:
-          "chatgpt-live-web",
-        producerId:
-          CHATGPT_LIVE_CLIENT_VERSION,
-        unresolvedAssetSource:
-          "provider-id",
-      },
+      normalizeInput,
     );
   }
 

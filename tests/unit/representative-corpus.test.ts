@@ -26,7 +26,7 @@ describe("T051 representative corpus fixture intake", () => {
     expect(
       result.sourceMutationPerformed,
     ).toBe(false);
-    expect(result.fixtureCount).toBe(2);
+    expect(result.fixtureCount).toBe(5);
     expect(
       result.fixtures.map(
         (fixture) => fixture.fixtureId,
@@ -34,6 +34,9 @@ describe("T051 representative corpus fixture intake", () => {
     ).toEqual([
       "chatgpt-mantis-short",
       "third-party-iit-structured",
+      "raw-openai-tool-rich",
+      "raw-openai-multimodal",
+      "raw-openai-branching-table",
     ]);
     for (const fixture of result.fixtures) {
       expect(fixture.fixtureSha256).toMatch(
@@ -71,6 +74,37 @@ describe("T051 representative corpus fixture intake", () => {
     expect(text).not.toContain(
       "drive.google.com",
     );
+  });
+
+  it("preserves official-export-shaped topology for the real normalization path", async () => {
+    for (const file of [
+      "raw-openai-tool-rich.json",
+      "raw-openai-multimodal.json",
+      "raw-openai-branching-table.json",
+    ]) {
+      const fixture = JSON.parse(
+        await readFile(
+          "tests/fixtures/representative-corpus/" +
+            file,
+          "utf8",
+        ),
+      );
+      expect(
+        fixture.fixtureKind,
+      ).toBe("official-export-record");
+      expect(
+        Object.keys(
+          fixture.rawConversation.mapping,
+        ),
+      ).toHaveLength(
+        fixture.expected.mappingNodeCount,
+      );
+      expect(
+        fixture.rawConversation.mapping[
+          fixture.rawConversation.current_node
+        ],
+      ).toBeDefined();
+    }
   });
 
   it("preserves representative structural characteristics needed by later conversion/visual qualification", async () => {

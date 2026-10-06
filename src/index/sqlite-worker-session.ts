@@ -35,6 +35,9 @@ import {
   startProductionArchiveRun,
 } from "./production-operations.js";
 import {
+  recordProblemOccurrence,
+} from "./problem-registry.js";
+import {
   exportSqliteDatabase,
   openTransientSqliteDatabase,
   type SqliteRuntimePort,
@@ -357,6 +360,17 @@ export function createArchiveIndexWorkerSession(
                   conversationIds:
                     request.conversationIds,
                 },
+              ),
+          });
+        case "production-record-problem":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              recordProblemOccurrence(
+                requireDatabase(),
+                request.input,
               ),
           });
         case "production-semantic-statuses":

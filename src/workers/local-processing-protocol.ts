@@ -2,6 +2,9 @@ import type {
   NormalizedConversation,
   ProviderExposedConversationInput,
 } from "../domain/normalized-content.js";
+import type {
+  CanonicalIngestionCandidate,
+} from "../ingest/canonical-candidate.js";
 
 export const LOCAL_PROCESSING_PROTOCOL_VERSION = 1 as const;
 
@@ -44,9 +47,25 @@ export interface LocalNormalizeConversationTask {
   readonly conversation: ProviderExposedConversationInput;
 }
 
+export interface LocalNormalizeProviderRecordTask {
+  readonly operation: "normalize-provider-record";
+  readonly workClass: "normalization";
+  readonly conversation: Record<string, unknown>;
+  readonly input: {
+    readonly sourcePath: string;
+    readonly sourceRef: string;
+    readonly sourceFormat: string;
+    readonly producerType: string;
+    readonly producerId: string;
+    readonly unresolvedAssetSource?:
+      "leave-null" | "provider-id";
+  };
+}
+
 export type LocalProcessingTask =
   | LocalSha256Task
-  | LocalNormalizeConversationTask;
+  | LocalNormalizeConversationTask
+  | LocalNormalizeProviderRecordTask;
 
 export interface LocalSha256WireTask {
   readonly operation: "sha256";
@@ -60,9 +79,17 @@ export interface LocalNormalizeConversationWireTask {
   readonly conversation: ProviderExposedConversationInput;
 }
 
+export interface LocalNormalizeProviderRecordWireTask {
+  readonly operation: "normalize-provider-record";
+  readonly workClass: "normalization";
+  readonly conversation: Record<string, unknown>;
+  readonly input: LocalNormalizeProviderRecordTask["input"];
+}
+
 export type LocalProcessingWireTask =
   | LocalSha256WireTask
-  | LocalNormalizeConversationWireTask;
+  | LocalNormalizeConversationWireTask
+  | LocalNormalizeProviderRecordWireTask;
 
 export interface LocalSha256Result {
   readonly operation: "sha256";
@@ -75,9 +102,15 @@ export interface LocalNormalizeConversationResult {
   readonly conversation: NormalizedConversation;
 }
 
+export interface LocalNormalizeProviderRecordResult {
+  readonly operation: "normalize-provider-record";
+  readonly candidate: CanonicalIngestionCandidate;
+}
+
 export type LocalProcessingResult =
   | LocalSha256Result
-  | LocalNormalizeConversationResult;
+  | LocalNormalizeConversationResult
+  | LocalNormalizeProviderRecordResult;
 
 export interface LocalProcessingWorkerRunRequest {
   readonly protocolVersion:

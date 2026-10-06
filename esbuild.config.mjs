@@ -75,6 +75,38 @@ const sqliteWorkerBase64 =
     "utf8",
   ).toString("base64");
 
+await build({
+  entryPoints: [
+    "src/workers/local-processing-worker-entry.ts",
+  ],
+  outfile:
+    "dist/local-processing-worker.js",
+  bundle: true,
+  platform: "browser",
+  format: "esm",
+  target: ["es2022"],
+  charset: "utf8",
+  legalComments: "none",
+  sourcemap: false,
+  minify: false,
+  treeShaking: true,
+  logLevel: "info",
+});
+
+const localProcessingWorkerSource =
+  await readFile(
+    new URL(
+      "./dist/local-processing-worker.js",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+const localProcessingWorkerBase64 =
+  Buffer.from(
+    localProcessingWorkerSource,
+    "utf8",
+  ).toString("base64");
+
 const userscriptBanner = `// ==UserScript==
 // @name         ChatGPT Backup Manager
 // @namespace    https://github.com/priyanshusharmapc/ChatGPT-Backup-Manager-Script
@@ -103,25 +135,9 @@ await build({
       JSON.stringify(packageJson.version),
     __CBM_SQLITE_INDEX_WORKER_BASE64__:
       JSON.stringify(sqliteWorkerBase64),
+    __CBM_LOCAL_PROCESSING_WORKER_BASE64__:
+      JSON.stringify(localProcessingWorkerBase64),
   },
-  logLevel: "info",
-});
-
-await build({
-  entryPoints: [
-    "src/workers/local-processing-worker-entry.ts",
-  ],
-  outfile:
-    "dist/local-processing-worker.js",
-  bundle: true,
-  platform: "browser",
-  format: "esm",
-  target: ["es2022"],
-  charset: "utf8",
-  legalComments: "none",
-  sourcemap: false,
-  minify: false,
-  treeShaking: true,
   logLevel: "info",
 });
 

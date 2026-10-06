@@ -350,6 +350,14 @@ describe("T027 settings schema, persistence, migration, and runtime binding", ()
       4,
     );
     await store.set(
+      "processing.bufferItems",
+      7,
+    );
+    await store.set(
+      "processing.bufferBytes",
+      8 * 1024 * 1024,
+    );
+    await store.set(
       "processing.attachmentsInheritParent",
       false,
     );
@@ -372,6 +380,9 @@ describe("T027 settings schema, persistence, migration, and runtime binding", ()
       ),
     ).toEqual({
       concurrency: 4,
+      bufferItems: 7,
+      bufferBytes:
+        8 * 1024 * 1024,
     });
 
     expect(

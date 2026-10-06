@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "qualification": "PR-10 external document reader compatibility",
+  "capturedDate": "2026-10-06",
+  "repository": "priyanshusharmapc/ChatGPT-Backup-Manager-Script",
+  "branch": "directive/pr10-product-quality-closure",
+  "sourceArtifact": {
+    "workflowRunNumber": 708,
+    "workflowRunId": 37488281269,
+    "headSha": "44072b311db2050f3b743e157816b096edf53e54",
+    "artifactId": 11423434704,
+    "artifactName": "rendered-ui-qualification",
+    "rendererUnchangedThroughSha": "e2dd8c6e5206b8fcdeb1e0466d8b0f97d4ab1eaf",
+    "rendererUnchangedEvidence": {
+      "compareBase": "44072b311db2050f3b743e157816b096edf53e54",
+      "compareHead": "e2dd8c6e5206b8fcdeb1e0466d8b0f97d4ab1eaf",
+      "sourceRendererOrVerifierFilesChanged": false,
+      "note": "GitHub comparison from run #708 head through the final PR-10 code head changes processing buffers, durable failure/problem projection, structured diagnostics, representative corpus fixtures/tests, UI telemetry, and qualification policy/evidence, but no src/render renderer, DOCX/Markdown verifier, T049 cross-reader script, or release-evidence script."
+    }
+  },
+  "readers": {
+    "independentPackageMammothDocxPreview": {
+      "status": "pass",
+      "authority": "T040/T050 automated qualification"
+    },
+    "libreOfficeWriter": {
+      "status": "pass",
+      "version": "LibreOffice 24.2.7.2 420(Build:2)",
+      "authority": "T049 automated qualification",
+      "standard": {
+        "inputSha256": "5dc7395ff66bfb0876e54c10bdc39a092059ead9336a7d50eedd7c7eacd22923",
+        "missingRequiredMarkers": []
+      },
+      "fullFidelity": {
+        "inputSha256": "4a86cf7419f3db69d6d12a64f26c6fa7d0aee57572317e73d2a20b5def2a1659",
+        "missingRequiredMarkers": []
+      }
+    },
+    "googleDocs": {
+      "status": "pass",
+      "executionMode": "authenticated native Google Docs conversion plus connector readback",
+      "evidenceFolderId": "1HtkcRKs4ShuiugCLkyoiA3qq7x6Lc0C5",
+      "standard": {
+        "sourceDocxSha256": "5dc7395ff66bfb0876e54c10bdc39a092059ead9336a7d50eedd7c7eacd22923",
+        "rawDriveFileId": "1DhMaoseU1HMhm2AmF6C_3KtVXUc_OxnP",
+        "nativeDocumentId": "1tmRWFPgzkuOGH_-t-xkfgLRs6oCKYHbJyqKFIVU2vw8",
+        "nativeDocumentUrl": "https://docs.google.com/document/d/1tmRWFPgzkuOGH_-t-xkfgLRs6oCKYHbJyqKFIVU2vw8/edit",
+        "paragraphCount": 1225,
+        "listItemCount": 99,
+        "characterCount": 92536,
+        "namedStyles": [
+          "HEADING_1",
+          "HEADING_2",
+          "HEADING_3",
+          "HEADING_4",
+          "HEADING_5",
+          "NORMAL_TEXT"
+        ],
+        "tableCount": 26,
+        "tableShapes": {
+          "2x3": 24,
+          "3x3": 1,
+          "3x2": 1
+        },
+        "requiredMarkers": [
+          "T050 Recursive Visual QA Fixture",
+          "Prompt 24 timestamp",
+          "Adversarial final prompt",
+          "Supplementary Unicode survives",
+          "Visual QA source with parentheses"
+        ],
+        "missingRequiredMarkers": []
+      },
+      "fullFidelity": {
+        "sourceDocxSha256": "4a86cf7419f3db69d6d12a64f26c6fa7d0aee57572317e73d2a20b5def2a1659",
+        "rawDriveFileId": "1WTe-_G5yuDIa6QmE10ruRIujxiFS9XVD",
+        "nativeDocumentId": "1KZJZaIL_29KSgulN-5eIjtilcAy0vby29ve5aN3EtSg",
+        "nativeDocumentUrl": "https://docs.google.com/document/d/1KZJZaIL_29KSgulN-5eIjtilcAy0vby29ve5aN3EtSg/edit",
+        "paragraphCount": 1260,
+        "listItemCount": 99,
+        "characterCount": 93757,
+        "namedStyles": [
+          "HEADING_1",
+          "HEADING_2",
+          "HEADING_3",
+          "HEADING_4",
+          "HEADING_5",
+          "NORMAL_TEXT"
+        ],
+        "tableCount": 26,
+        "tableShapes": {
+          "2x3": 24,
+          "3x3": 1,
+          "3x2": 1
+        },
+        "requiredMarkers": [
+          "T050 Recursive Visual QA Fixture",
+          "Prompt 24 timestamp",
+          "Adversarial final prompt",
+          "Supplementary Unicode survives",
+          "Visual QA source with parentheses",
+          "Deep Research visual stress",
+          "Long artifact title"
+        ],
+        "missingRequiredMarkers": []
+      }
+    },
+    "microsoftWord": {
+      "status": "not-executed-not-claimed",
+      "reason": "No controlled Microsoft Word runtime was available in the current execution environment, and no prior project evidence establishes a Word installation suitable for qualification."
+    }
+  },
+  "conclusion": {
+    "googleDocsCompatibilityProven": true,
+    "libreOfficeCompatibilityProven": true,
+    "independentDocxPackageCompatibilityProven": true,
+    "microsoftWordCompatibilityClaimed": false
+  }
+}

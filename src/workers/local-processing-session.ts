@@ -1,6 +1,9 @@
 import {
   normalizeProviderExposedConversation,
 } from "../domain/normalized-content.js";
+import {
+  normalizeProviderConversationRecord,
+} from "../ingest/official-export.js";
 import type {
   LocalProcessingResult,
   LocalProcessingWorkerFailure,
@@ -118,6 +121,15 @@ export function createLocalProcessingWorkerSession(): {
             conversation:
               normalizeProviderExposedConversation(
                 request.task.conversation,
+              ),
+          });
+        case "normalize-provider-record":
+          return success(request, {
+            operation: "normalize-provider-record",
+            candidate:
+              normalizeProviderConversationRecord(
+                request.task.conversation,
+                request.task.input,
               ),
           });
       }

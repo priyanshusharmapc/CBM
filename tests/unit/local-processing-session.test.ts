@@ -130,6 +130,90 @@ describe("T057 local processing worker session", () => {
     });
   });
 
+  it("normalizes a raw provider conversation record into a canonical candidate off the main thread", async () => {
+    const session =
+      createLocalProcessingWorkerSession();
+    const dispatch =
+      await session.handle({
+        protocolVersion:
+          LOCAL_PROCESSING_PROTOCOL_VERSION,
+        id: "normalize-provider-record-1",
+        type: "run",
+        task: {
+          operation:
+            "normalize-provider-record",
+          workClass: "normalization",
+          conversation: {
+            id: "conversation-raw-worker",
+            title: "Worker raw record",
+            current_node: "node-1",
+            mapping: {
+              "node-1": {
+                id: "node-1",
+                parent: null,
+                children: [],
+                message: {
+                  id: "message-raw-worker",
+                  author: {
+                    role: "assistant",
+                  },
+                  create_time: 1_700_000_000,
+                  content: {
+                    content_type: "text",
+                    parts: [
+                      "raw provider record normalized",
+                    ],
+                  },
+                  metadata: {},
+                },
+              },
+            },
+          },
+          input: {
+            sourcePath:
+              "conversation/conversation-raw-worker",
+            sourceRef:
+              "chatgpt-web",
+            sourceFormat:
+              "chatgpt-live-web",
+            producerType:
+              "chatgpt-live-web",
+            producerId:
+              "test-worker",
+            unresolvedAssetSource:
+              "provider-id",
+          },
+        },
+      });
+
+    expect(dispatch.response.ok).toBe(
+      true,
+    );
+    if (!dispatch.response.ok) {
+      throw new Error(
+        dispatch.response.error.message,
+      );
+    }
+    expect(
+      dispatch.response.result,
+    ).toMatchObject({
+      operation:
+        "normalize-provider-record",
+      candidate: {
+        displayTitle:
+          "Worker raw record",
+        identity: {
+          id:
+            "conversation-raw-worker",
+        },
+        normalized: {
+          conversationId:
+            "conversation-raw-worker",
+        },
+      },
+    });
+  });
+
   it("returns worker failure evidence when T015 rejects private reasoning", async () => {
     const session = createLocalProcessingWorkerSession();
     const dispatch = await session.handle({

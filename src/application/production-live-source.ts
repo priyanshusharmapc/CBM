@@ -44,6 +44,72 @@ import type {
 export const PRODUCTION_LIVE_SOURCE_VERSION =
   "production-live-source-1" as const;
 
+function failureHttpStatus(
+  failure: unknown,
+): number | null {
+  if (
+    typeof failure !== "object" ||
+    failure === null ||
+    !("status" in failure)
+  ) {
+    return null;
+  }
+  const value =
+    (failure as { readonly status?: unknown })
+      .status;
+  return typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= 100 &&
+    value <= 599
+    ? value
+    : null;
+}
+
+function failureErrorCode(
+  failure: unknown,
+): string | null {
+  if (
+    typeof failure === "object" &&
+    failure !== null &&
+    "code" in failure
+  ) {
+    const value =
+      (failure as { readonly code?: unknown })
+        .code;
+    if (
+      typeof value === "string" &&
+      value.trim().length > 0
+    ) {
+      return value;
+    }
+  }
+  return failure instanceof Error &&
+    failure.name.trim().length > 0
+    ? failure.name
+    : null;
+}
+
+function failureMessage(
+  failure: unknown,
+): string | null {
+  return failure instanceof Error
+    ? failure.message
+    : typeof failure === "object" &&
+        failure !== null &&
+        "message" in failure &&
+        typeof (
+          failure as {
+            readonly message?: unknown;
+          }
+        ).message === "string"
+      ? (
+          failure as {
+            readonly message: string;
+          }
+        ).message
+      : null;
+}
+
 function uniqueConversationSummaries(
   inventory: ChatGptLiveInventory,
 ): readonly ChatGptLiveConversationSummary[] {
@@ -280,9 +346,23 @@ export async function prepareProductionLiveSource(
         "SUCCEEDED" ||
       item.value === null
     ) {
+      const httpStatus =
+        failureHttpStatus(
+          item.lastFailure,
+        );
+      const errorCode =
+        failureErrorCode(
+          item.lastFailure,
+        );
+      const lastMessage =
+        failureMessage(
+          item.lastFailure,
+        );
+      const deferred =
+        item.state === "DEFERRED";
       diagnostics.push({
         code:
-          item.state === "DEFERRED"
+          deferred
             ? "LIVE_CONVERSATION_DEFERRED"
             : "LIVE_CONVERSATION_FETCH_FAILED",
         severity: "warning",
@@ -291,8 +371,23 @@ export async function prepareProductionLiveSource(
           item.id +
           " was not available after " +
           String(item.attempts) +
-          " bounded attempt(s); existing accepted archive state must be preserved",
+          " bounded attempt(s)" +
+          (lastMessage === null
+            ? ""
+            : "; last failure: " +
+              lastMessage) +
+          "; existing accepted archive state must be preserved",
         sourcePath: item.id,
+        attemptNumber:
+          item.attempts,
+        httpStatus,
+        errorCode,
+        retryState:
+          deferred
+            ? "deferred-after-bounded-retries"
+            : "non-retryable-failure",
+        retryEligible:
+          deferred,
       });
       continue;
     }

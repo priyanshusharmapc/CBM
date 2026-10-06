@@ -74,11 +74,20 @@ export type LocalProcessingWorkerFactory =
 
 export interface LocalProcessingPoolOptions {
   readonly concurrency?: number;
+  readonly bufferItems?: number;
+  readonly bufferBytes?: number;
 }
 
 export interface LocalProcessingPoolSnapshot {
   readonly configuredConcurrency: number;
   readonly maxConcurrency: typeof LOCAL_PROCESSING_MAX_CONCURRENCY;
+  readonly configuredBufferItems: number;
+  readonly configuredBufferBytes: number;
+  readonly bufferedItems: number;
+  readonly bufferedBytes: number;
+  readonly retainedJobs: number;
+  readonly queuedBytes: number;
+  readonly runningBytes: number;
   readonly queued: number;
   readonly running: number;
   readonly succeeded: number;
@@ -93,6 +102,15 @@ export class LocalProcessingCancelledError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "LocalProcessingCancelledError";
+  }
+}
+
+export class LocalProcessingBufferLimitError extends Error {
+  readonly code = "LOCAL_PROCESSING_BUFFER_LIMIT" as const;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "LocalProcessingBufferLimitError";
   }
 }
 
@@ -126,7 +144,10 @@ function workerConstructionFailure(
 
 interface JobRecord {
   readonly id: string;
-  readonly task: LocalProcessingTask;
+  task: LocalProcessingTask | null;
+  readonly operation: LocalProcessingTask["operation"];
+  readonly workClass: LocalProcessingTask["workClass"];
+  readonly approximateBytes: number;
   state: LocalProcessingTaskState;
   errorName: string | null;
   errorMessage: string | null;
@@ -184,6 +205,58 @@ function wireTask(
         }),
         transfer: Object.freeze([]),
       });
+    case "normalize-provider-record":
+      return Object.freeze({
+        task: Object.freeze({
+          operation: task.operation,
+          workClass: task.workClass,
+          conversation: task.conversation,
+          input: task.input,
+        }),
+        transfer: Object.freeze([]),
+      });
+  }
+}
+
+const DEFAULT_BUFFER_ITEMS = 16;
+const DEFAULT_BUFFER_BYTES = 64 * 1024 * 1024;
+
+function positiveBufferLimit(
+  value: number,
+  label: string,
+): number {
+  if (
+    !Number.isSafeInteger(value) ||
+    value < 1
+  ) {
+    throw new RangeError(
+      label + " must be a positive safe integer",
+    );
+  }
+  return value;
+}
+
+function approximateTaskBytes(
+  task: LocalProcessingTask,
+): number {
+  if (task.operation === "sha256") {
+    return task.bytes.byteLength;
+  }
+  try {
+    const payload =
+      task.operation === "normalize-provider-record"
+        ? {
+            conversation: task.conversation,
+            input: task.input,
+          }
+        : task.conversation;
+    return new TextEncoder().encode(
+      JSON.stringify(payload),
+    ).byteLength;
+  } catch {
+    throw new LocalProcessingBufferLimitError(
+      "local processing task could not be sized for bounded admission",
+    );
   }
 }
 
@@ -192,8 +265,8 @@ function snapshotOf(
 ): LocalProcessingTaskSnapshot {
   return Object.freeze({
     id: job.id,
-    operation: job.task.operation,
-    workClass: job.task.workClass,
+    operation: job.operation,
+    workClass: job.workClass,
     state: job.state,
     errorName: job.errorName,
     errorMessage: job.errorMessage,
@@ -209,10 +282,16 @@ function workerErrorMessage(event: ErrorEvent): string {
 export class LocalProcessingPool {
   readonly #factory: LocalProcessingWorkerFactory;
   readonly #concurrency: number;
+  readonly #bufferItems: number;
+  readonly #bufferBytes: number;
   readonly #slots: WorkerSlot[] = [];
   readonly #jobs = new Map<string, JobRecord>();
   readonly #queue: string[] = [];
+  readonly #capacityWaiters = new Set<() => void>();
   #nextId = 1;
+  #succeeded = 0;
+  #failed = 0;
+  #cancelled = 0;
   #disposed = false;
 
   constructor(
@@ -223,6 +302,16 @@ export class LocalProcessingPool {
     this.#concurrency = assertLocalProcessingConcurrency(
       options.concurrency ??
         LOCAL_PROCESSING_DEFAULT_CONCURRENCY,
+    );
+    this.#bufferItems = positiveBufferLimit(
+      options.bufferItems ??
+        DEFAULT_BUFFER_ITEMS,
+      "local processing bufferItems",
+    );
+    this.#bufferBytes = positiveBufferLimit(
+      options.bufferBytes ??
+        DEFAULT_BUFFER_BYTES,
+      "local processing bufferBytes",
     );
 
     try {
@@ -249,6 +338,102 @@ export class LocalProcessingPool {
 
   get concurrency(): number {
     return this.#concurrency;
+  }
+
+  #activeBufferUsage(): {
+    readonly items: number;
+    readonly bytes: number;
+    readonly queuedBytes: number;
+    readonly runningBytes: number;
+  } {
+    let items = 0;
+    let bytes = 0;
+    let queuedBytes = 0;
+    let runningBytes = 0;
+    for (const job of this.#jobs.values()) {
+      if (
+        job.state !== "QUEUED" &&
+        job.state !== "RUNNING"
+      ) {
+        continue;
+      }
+      items += 1;
+      bytes += job.approximateBytes;
+      if (job.state === "QUEUED") {
+        queuedBytes += job.approximateBytes;
+      } else {
+        runningBytes += job.approximateBytes;
+      }
+    }
+    return Object.freeze({
+      items,
+      bytes,
+      queuedBytes,
+      runningBytes,
+    });
+  }
+
+  #canAdmit(bytes: number): boolean {
+    const usage = this.#activeBufferUsage();
+    return (
+      usage.items < this.#bufferItems &&
+      usage.bytes + bytes <= this.#bufferBytes
+    );
+  }
+
+  #notifyCapacity(): void {
+    for (const waiter of this.#capacityWaiters) {
+      waiter();
+    }
+    this.#capacityWaiters.clear();
+  }
+
+  async submitWhenAvailable(
+    task: LocalProcessingTask,
+    options: {
+      readonly signal?: AbortSignal;
+    } = {},
+  ): Promise<LocalProcessingTaskHandle> {
+    const bytes = approximateTaskBytes(task);
+    if (bytes > this.#bufferBytes) {
+      throw new LocalProcessingBufferLimitError(
+        `local processing task requires ${String(bytes)} bytes but bufferBytes is ${String(this.#bufferBytes)}`,
+      );
+    }
+    while (!this.#canAdmit(bytes)) {
+      if (this.#disposed) {
+        throw new Error(
+          "local processing pool is disposed",
+        );
+      }
+      if (options.signal?.aborted === true) {
+        throw new LocalProcessingCancelledError(
+          options.signal.reason instanceof Error
+            ? options.signal.reason.message
+            : typeof options.signal.reason === "string"
+              ? options.signal.reason
+              : "local processing task cancelled before admission",
+        );
+      }
+      await new Promise<void>((resolve) => {
+        const signal = options.signal;
+        const wake = (): void => {
+          this.#capacityWaiters.delete(wake);
+          signal?.removeEventListener(
+            "abort",
+            wake,
+          );
+          resolve();
+        };
+        this.#capacityWaiters.add(wake);
+        signal?.addEventListener(
+          "abort",
+          wake,
+          { once: true },
+        );
+      });
+    }
+    return this.submit(task, options);
   }
 
   #createSlot(): WorkerSlot {
@@ -377,6 +562,23 @@ export class LocalProcessingPool {
     job.abortListener = null;
   }
 
+  #retireTerminalJob(
+    job: JobRecord,
+    state: "SUCCEEDED" | "FAILED" | "CANCELLED",
+  ): void {
+    job.state = state;
+    this.#clearAbort(job);
+    job.task = null;
+    this.#jobs.delete(job.id);
+    if (state === "SUCCEEDED") {
+      this.#succeeded += 1;
+    } else if (state === "FAILED") {
+      this.#failed += 1;
+    } else {
+      this.#cancelled += 1;
+    }
+  }
+
   #finish(
     slot: WorkerSlot,
     job: JobRecord,
@@ -391,18 +593,25 @@ export class LocalProcessingPool {
     }
 
     slot.jobId = null;
-    job.state = nextState;
-    this.#clearAbort(job);
 
     if (nextState === "SUCCEEDED") {
+      this.#retireTerminalJob(
+        job,
+        "SUCCEEDED",
+      );
       job.resolve(value as LocalProcessingResult);
     } else {
       const error = value as Error;
       job.errorName = error.name;
       job.errorMessage = error.message;
+      this.#retireTerminalJob(
+        job,
+        "FAILED",
+      );
       job.reject(error);
     }
 
+    this.#notifyCapacity();
     this.#drain();
   }
 
@@ -444,7 +653,7 @@ export class LocalProcessingPool {
     }
 
     if (
-      response.result.operation !== job.task.operation
+      response.result.operation !== job.operation
     ) {
       this.#handleWorkerFailure(
         slot,
@@ -473,15 +682,18 @@ export class LocalProcessingPool {
     if (jobId !== null) {
       const job = this.#jobs.get(jobId);
       if (job !== undefined && job.state === "RUNNING") {
-        job.state = "FAILED";
         job.errorName = error.name;
         job.errorMessage = error.message;
-        this.#clearAbort(job);
+        this.#retireTerminalJob(
+          job,
+          "FAILED",
+        );
         job.reject(error);
       }
     }
 
     this.#replaceWorker(slot);
+    this.#notifyCapacity();
     this.#drain();
   }
 
@@ -499,13 +711,15 @@ export class LocalProcessingPool {
         ? reason
         : "local processing task cancelled",
     );
-    job.state = "CANCELLED";
     job.errorName = error.name;
     job.errorMessage = error.message;
-    this.#clearAbort(job);
 
     const slot = this.#slots.find(
       (candidate) => candidate.jobId === job.id,
+    );
+    this.#retireTerminalJob(
+      job,
+      "CANCELLED",
     );
     if (slot !== undefined) {
       slot.jobId = null;
@@ -513,6 +727,7 @@ export class LocalProcessingPool {
     }
 
     job.reject(error);
+    this.#notifyCapacity();
     this.#drain();
   }
 
@@ -545,6 +760,11 @@ export class LocalProcessingPool {
         return;
       }
 
+      if (job.task === null) {
+        throw new Error(
+          "queued local processing job lost its task payload",
+        );
+      }
       const wire = wireTask(job.task);
       const request: LocalProcessingWorkerRequest = {
         protocolVersion:
@@ -585,6 +805,20 @@ export class LocalProcessingPool {
       );
     }
 
+    const approximateBytes =
+      approximateTaskBytes(task);
+    if (approximateBytes > this.#bufferBytes) {
+      throw new LocalProcessingBufferLimitError(
+        `local processing task requires ${String(approximateBytes)} bytes but bufferBytes is ${String(this.#bufferBytes)}`,
+      );
+    }
+    if (!this.#canAdmit(approximateBytes)) {
+      const usage = this.#activeBufferUsage();
+      throw new LocalProcessingBufferLimitError(
+        `local processing buffer is full: ${String(usage.items)}/${String(this.#bufferItems)} items, ${String(usage.bytes)}/${String(this.#bufferBytes)} bytes`,
+      );
+    }
+
     const id = `local-processing#${this.#nextId}`;
     this.#nextId += 1;
 
@@ -613,6 +847,9 @@ export class LocalProcessingPool {
     const job: JobRecord = {
       id,
       task,
+      operation: task.operation,
+      workClass: task.workClass,
+      approximateBytes,
       state: "QUEUED",
       errorName: null,
       errorMessage: null,
@@ -662,27 +899,33 @@ export class LocalProcessingPool {
   }
 
   snapshot(): LocalProcessingPoolSnapshot {
-    const counts = {
-      QUEUED: 0,
-      RUNNING: 0,
-      SUCCEEDED: 0,
-      FAILED: 0,
-      CANCELLED: 0,
-    };
-
+    let queued = 0;
+    let running = 0;
     for (const job of this.#jobs.values()) {
-      counts[job.state] += 1;
+      if (job.state === "QUEUED") {
+        queued += 1;
+      } else if (job.state === "RUNNING") {
+        running += 1;
+      }
     }
 
+    const usage = this.#activeBufferUsage();
     return Object.freeze({
       configuredConcurrency: this.#concurrency,
       maxConcurrency:
         LOCAL_PROCESSING_MAX_CONCURRENCY,
-      queued: counts.QUEUED,
-      running: counts.RUNNING,
-      succeeded: counts.SUCCEEDED,
-      failed: counts.FAILED,
-      cancelled: counts.CANCELLED,
+      configuredBufferItems: this.#bufferItems,
+      configuredBufferBytes: this.#bufferBytes,
+      bufferedItems: usage.items,
+      bufferedBytes: usage.bytes,
+      retainedJobs: this.#jobs.size,
+      queuedBytes: usage.queuedBytes,
+      runningBytes: usage.runningBytes,
+      queued,
+      running,
+      succeeded: this.#succeeded,
+      failed: this.#failed,
+      cancelled: this.#cancelled,
       disposed: this.#disposed,
     });
   }
@@ -693,7 +936,7 @@ export class LocalProcessingPool {
     }
     this.#disposed = true;
 
-    for (const job of this.#jobs.values()) {
+    for (const job of Array.from(this.#jobs.values())) {
       if (
         job.state === "QUEUED" ||
         job.state === "RUNNING"
@@ -702,10 +945,12 @@ export class LocalProcessingPool {
           new LocalProcessingCancelledError(
             "local processing pool disposed",
           );
-        job.state = "CANCELLED";
         job.errorName = error.name;
         job.errorMessage = error.message;
-        this.#clearAbort(job);
+        this.#retireTerminalJob(
+          job,
+          "CANCELLED",
+        );
         job.reject(error);
       }
     }
@@ -716,6 +961,7 @@ export class LocalProcessingPool {
       slot.jobId = null;
     }
     this.#queue.length = 0;
+    this.#notifyCapacity();
   }
 }
 

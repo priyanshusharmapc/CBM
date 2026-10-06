@@ -391,6 +391,20 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async recordProductionProblem(
+    input: import("./problem-registry.js").ProblemOccurrenceInput,
+  ): Promise<
+    SuccessOf<"production-record-problem">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-record-problem",
+        input,
+      })
+    ).result;
+  }
+
   async productionSemanticStatuses(
     conversationIds:
       readonly string[],

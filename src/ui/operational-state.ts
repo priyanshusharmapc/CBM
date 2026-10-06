@@ -678,6 +678,18 @@ export function renderWorkflowRunState(
       readonly pacingDelayMs: number | null;
       readonly adaptiveSlowdownLevel: number;
     };
+    readonly processing?: {
+      readonly configuredConcurrency: number;
+      readonly configuredBufferItems: number;
+      readonly configuredBufferBytes: number;
+      readonly bufferedItems: number;
+      readonly bufferedBytes: number;
+      readonly queued: number;
+      readonly running: number;
+      readonly succeeded: number;
+      readonly failed: number;
+      readonly cancelled: number;
+    };
   },
 ): void {
   const shadow = controller.host.shadowRoot;
@@ -1019,6 +1031,171 @@ export function renderWorkflowRunState(
     telemetry.append(item);
   }
 
+  const pipeline =
+    documentValue.createElement("section");
+  pipeline.className = "run-pipeline";
+  const pipelineHeading =
+    documentValue.createElement("div");
+  pipelineHeading.className =
+    "run-pipeline-heading";
+  const pipelineTitle =
+    documentValue.createElement("strong");
+  pipelineTitle.textContent =
+    "Live pipeline";
+  const pipelineCaption =
+    documentValue.createElement("span");
+  pipelineCaption.textContent =
+    "Real queue occupancy and canonical completion";
+  pipelineHeading.append(
+    pipelineTitle,
+    pipelineCaption,
+  );
+  pipeline.append(pipelineHeading);
+
+  const processing = input.processing;
+  const laneRows: readonly {
+    readonly label: string;
+    readonly value: string;
+    readonly percent: number | null;
+    readonly detail: string;
+  }[] = [
+    {
+      label: "Canonical completion",
+      value:
+        input.selected === undefined
+          ? "Preparing"
+          : `${String(completed)} / ${String(input.selected)} objects`,
+      percent:
+        input.selected !== undefined &&
+        input.selected > 0
+          ? terminalPercent
+          : null,
+      detail:
+        "Terminally accounted objects in the current run",
+    },
+    {
+      label: "Processing buffer",
+      value:
+        processing === undefined
+          ? "Not attached"
+          : `${String(processing.bufferedItems)} / ${String(processing.configuredBufferItems)} items`,
+      percent:
+        processing === undefined
+          ? null
+          : Math.min(
+              100,
+              Math.round(
+                (processing.bufferedItems /
+                  processing.configuredBufferItems) *
+                  100,
+              ),
+            ),
+      detail:
+        processing === undefined
+          ? "Local worker telemetry is not available yet"
+          : `${String(processing.queued)} queued · ${String(processing.running)} running`,
+    },
+    {
+      label: "Buffer memory",
+      value:
+        processing === undefined
+          ? "Not attached"
+          : `${(processing.bufferedBytes / (1024 * 1024)).toFixed(1)} / ${(processing.configuredBufferBytes / (1024 * 1024)).toFixed(0)} MiB`,
+      percent:
+        processing === undefined
+          ? null
+          : Math.min(
+              100,
+              Math.round(
+                (processing.bufferedBytes /
+                  processing.configuredBufferBytes) *
+                  100,
+              ),
+            ),
+      detail:
+        "Bounded in-memory local-processing admission",
+    },
+    {
+      label: "Worker utilization",
+      value:
+        processing === undefined
+          ? "Not attached"
+          : `${String(processing.running)} / ${String(processing.configuredConcurrency)} workers`,
+      percent:
+        processing === undefined
+          ? null
+          : Math.min(
+              100,
+              Math.round(
+                (processing.running /
+                  processing.configuredConcurrency) *
+                  100,
+              ),
+            ),
+      detail:
+        processing === undefined
+          ? "Worker telemetry is not available yet"
+          : `${String(processing.succeeded)} succeeded · ${String(processing.failed)} failed · ${String(processing.cancelled)} cancelled`,
+    },
+  ];
+
+  for (const lane of laneRows) {
+    const row =
+      documentValue.createElement("div");
+    row.className = "run-lane";
+    const top =
+      documentValue.createElement("div");
+    top.className = "run-lane-top";
+    const label =
+      documentValue.createElement("strong");
+    label.textContent = lane.label;
+    const value =
+      documentValue.createElement("span");
+    value.textContent = lane.value;
+    top.append(label, value);
+    const bar =
+      documentValue.createElement("div");
+    bar.className = "run-lane-track";
+    bar.setAttribute(
+      "role",
+      "progressbar",
+    );
+    bar.setAttribute(
+      "aria-label",
+      lane.label,
+    );
+    bar.setAttribute(
+      "aria-valuemin",
+      "0",
+    );
+    bar.setAttribute(
+      "aria-valuemax",
+      "100",
+    );
+    const laneFill =
+      documentValue.createElement("span");
+    laneFill.className =
+      "run-lane-fill";
+    if (lane.percent === null) {
+      laneFill.dataset.indeterminate =
+        "true";
+      laneFill.style.width = "30%";
+    } else {
+      bar.setAttribute(
+        "aria-valuenow",
+        String(lane.percent),
+      );
+      laneFill.style.width =
+        `${String(lane.percent)}%`;
+    }
+    bar.append(laneFill);
+    const detail =
+      documentValue.createElement("small");
+    detail.textContent = lane.detail;
+    row.append(top, bar, detail);
+    pipeline.append(row);
+  }
+
   const details =
     documentValue.createElement("details");
   details.className = "disclosure";
@@ -1107,6 +1284,7 @@ export function renderWorkflowRunState(
       progress,
       kpis,
       outcomes,
+      pipeline,
       telemetry,
       details,
     ],

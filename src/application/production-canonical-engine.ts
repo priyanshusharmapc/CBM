@@ -78,6 +78,9 @@ import {
   sha256Bytes,
   sha256Text,
 } from "../shared/sha256.js";
+import type {
+  LocalProcessingPool,
+} from "../workers/local-processing-pool.js";
 
 export const PRODUCTION_CANONICAL_ENGINE_VERSION =
   "production-canonical-engine-1" as const;
@@ -137,6 +140,8 @@ export interface ProductionCanonicalEngineOptions {
   ) => Promise<void>;
   readonly collisionDecision?:
     ProductionCollisionDecisionPort;
+  readonly localProcessingPool?:
+    LocalProcessingPool;
 }
 
 export class ProductionCanonicalEngineError
@@ -757,6 +762,28 @@ async function allocateAttachmentPath(
   );
 }
 
+async function productionSha256(
+  bytes: Uint8Array,
+  pool: LocalProcessingPool | null,
+): Promise<string> {
+  if (pool === null) {
+    return sha256Bytes(bytes);
+  }
+  const handle =
+    await pool.submitWhenAvailable({
+      operation: "sha256",
+      workClass: "asset-processing",
+      bytes,
+    });
+  const result = await handle.result;
+  if (result.operation !== "sha256") {
+    throw new Error(
+      "local processing returned an unexpected hashing result",
+    );
+  }
+  return result.sha256;
+}
+
 async function verifyExistingAttachment(
   runtime: ProductionArchiveRuntime,
   input: {
@@ -764,6 +791,8 @@ async function verifyExistingAttachment(
     readonly sha256: string;
     readonly byteSize: number;
   },
+  localProcessingPool:
+    LocalProcessingPool | null,
 ): Promise<void> {
   if (
     !(await runtime.filesystem.fileExists(
@@ -787,8 +816,10 @@ async function verifyExistingAttachment(
   if (
     bytes.byteLength !==
       input.byteSize ||
-    sha256Bytes(bytes) !==
-      input.sha256
+    await productionSha256(
+      bytes,
+      localProcessingPool,
+    ) !== input.sha256
   ) {
     throw new ProductionCanonicalEngineError(
       "ASSET_HASH_DRIFT",
@@ -809,6 +840,8 @@ async function prepareCandidateAttachments(
     readonly conversationRoot: string;
     readonly revisionNumber: number;
     readonly firstSeenAt: string;
+    readonly localProcessingPool:
+      LocalProcessingPool | null;
   },
 ): Promise<PreparedProductionAttachments> {
   if (
@@ -871,7 +904,10 @@ async function prepareCandidateAttachments(
         maxBytes,
       );
     const sha256 =
-      sha256Bytes(bytes);
+      await productionSha256(
+        bytes,
+        input.localProcessingPool,
+      );
     const originalFilename =
       reference.displayName ??
       sourceBasename(
@@ -960,6 +996,7 @@ async function prepareCandidateAttachments(
             byteSize:
               existing.byteSize,
           },
+          input.localProcessingPool,
         );
         acceptedRelpath =
           existing.relpath;
@@ -2354,6 +2391,9 @@ export function createProductionCanonicalEngine(
             candidateRevision,
           firstSeenAt:
             options.now(),
+          localProcessingPool:
+            options.localProcessingPool ??
+            null,
         });
 
       if (current === null) {

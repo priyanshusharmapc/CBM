@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  LocalProcessingBufferLimitError,
   LocalProcessingCancelledError,
   LocalProcessingPool,
   LocalProcessingWorkerFailureError,
@@ -176,6 +177,122 @@ describe("T057 bounded local processing pool", () => {
     pool.dispose();
   });
 
+  it("enforces configured item and byte bounds and exposes real occupancy", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      {
+        concurrency: 1,
+        bufferItems: 2,
+        bufferBytes: 2,
+      },
+    );
+
+    const first = pool.submit(hashTask(1));
+    const second = pool.submit(hashTask(2));
+
+    expect(pool.snapshot()).toMatchObject({
+      configuredBufferItems: 2,
+      configuredBufferBytes: 2,
+      bufferedItems: 2,
+      bufferedBytes: 2,
+      queued: 1,
+      running: 1,
+      queuedBytes: 1,
+      runningBytes: 1,
+    });
+
+    expect(() =>
+      pool.submit(hashTask(3)),
+    ).toThrow(LocalProcessingBufferLimitError);
+
+    expect(() =>
+      pool.submit({
+        operation: "sha256",
+        workClass: "hashing",
+        bytes: new Uint8Array([1, 2, 3]),
+      }),
+    ).toThrow(LocalProcessingBufferLimitError);
+
+    workers[0]!.emitMessage(
+      success(workers[0]!.requests[0]!),
+    );
+    await first.result;
+    workers[0]!.emitMessage(
+      success(workers[0]!.requests[1]!),
+    );
+    await second.result;
+
+    expect(pool.snapshot()).toMatchObject({
+      bufferedItems: 0,
+      bufferedBytes: 0,
+      queued: 0,
+      running: 0,
+      succeeded: 2,
+    });
+    pool.dispose();
+  });
+
+  it("applies asynchronous backpressure and admits waiting work only after capacity is released", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      {
+        concurrency: 1,
+        bufferItems: 2,
+        bufferBytes: 2,
+      },
+    );
+
+    const first = pool.submit(hashTask(1));
+    const second = pool.submit(hashTask(2));
+    let admitted = false;
+    const thirdPromise =
+      pool
+        .submitWhenAvailable(
+          hashTask(3),
+        )
+        .then((handle) => {
+          admitted = true;
+          return handle;
+        });
+
+    await Promise.resolve();
+    expect(admitted).toBe(false);
+
+    workers[0]!.emitMessage(
+      success(workers[0]!.requests[0]!),
+    );
+    await first.result;
+    const third = await thirdPromise;
+    expect(admitted).toBe(true);
+    expect(pool.snapshot()).toMatchObject({
+      bufferedItems: 2,
+      queued: 1,
+      running: 1,
+    });
+
+    workers[0]!.emitMessage(
+      success(workers[0]!.requests[1]!),
+    );
+    await second.result;
+    workers[0]!.emitMessage(
+      success(workers[0]!.requests[2]!),
+    );
+    await third.result;
+
+    expect(pool.snapshot().bufferedItems).toBe(0);
+    pool.dispose();
+  });
+
   it("never dispatches more jobs than configured concurrency", async () => {
     const workers: FakeWorker[] = [];
     const pool = new LocalProcessingPool(
@@ -244,6 +361,72 @@ describe("T057 bounded local processing pool", () => {
     await Promise.allSettled(
       handles.map((handle) => handle.result),
     );
+    pool.dispose();
+  });
+
+  it("releases terminal job records while preserving cumulative telemetry and handle snapshots", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(
+      () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker;
+      },
+      {
+        concurrency: 1,
+        bufferItems: 1,
+        bufferBytes: 1024,
+      },
+    );
+
+    const first = pool.submit(hashTask(1));
+    expect(pool.snapshot()).toMatchObject({
+      retainedJobs: 1,
+      running: 1,
+      succeeded: 0,
+    });
+    workers[0]!.emitMessage(
+      success(workers[0]!.requests[0]!),
+    );
+    await first.result;
+
+    expect(first.snapshot().state).toBe("SUCCEEDED");
+    expect(pool.snapshot()).toMatchObject({
+      retainedJobs: 0,
+      bufferedItems: 0,
+      bufferedBytes: 0,
+      queued: 0,
+      running: 0,
+      succeeded: 1,
+      failed: 0,
+      cancelled: 0,
+    });
+
+    const failed = pool.submit(hashTask(2));
+    workers[0]!.emitError("synthetic terminal failure");
+    await expect(failed.result).rejects.toBeInstanceOf(
+      LocalProcessingWorkerFailureError,
+    );
+    expect(failed.snapshot().state).toBe("FAILED");
+    expect(pool.snapshot()).toMatchObject({
+      retainedJobs: 0,
+      succeeded: 1,
+      failed: 1,
+    });
+
+    const cancelled = pool.submit(hashTask(3));
+    cancelled.cancel("synthetic terminal cancellation");
+    await expect(cancelled.result).rejects.toBeInstanceOf(
+      LocalProcessingCancelledError,
+    );
+    expect(cancelled.snapshot().state).toBe("CANCELLED");
+    expect(pool.snapshot()).toMatchObject({
+      retainedJobs: 0,
+      succeeded: 1,
+      failed: 1,
+      cancelled: 1,
+    });
+
     pool.dispose();
   });
 

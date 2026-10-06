@@ -107,6 +107,137 @@
         ],
         "privateIdentifiersRemoved": true
       }
+    },
+    {
+      "fixtureId": "raw-openai-tool-rich",
+      "fixturePath": "tests/fixtures/representative-corpus/raw-openai-tool-rich.json",
+      "source": {
+        "provider": "google-drive",
+        "sourceFileId": "1Z0_cTCEfiPTDCfm3yEWFsNhsbLWtPkUK",
+        "sourceConversationId": "68a1e4dd-1ce0-832b-a258-aef96342923a",
+        "sourceTitle": "conversations.json",
+        "sourceMimeType": "application/json",
+        "sourceModifiedTime": "2026-02-06T16:05:24.000Z",
+        "sourceSizeBytes": 18002165,
+        "corpusBranch": [
+          "LLM Conversations",
+          "ChatGPT OG Backups",
+          "ForWork_24b5f781b020611d67f64571386e79f8e07c0cbff8e60040a7151edef7bae777-2026-02-06-21-35-24-5c67c184e7294edd9cb9f5d48deb6a51"
+        ]
+      },
+      "selectionRationale": "Official ChatGPT export record chosen from the real Drive conversations.json because its provider topology contains user, assistant and tool messages plus thoughts, code, execution output and reasoning recap content types.",
+      "expected": {
+        "provider": "ChatGPT official export",
+        "messageCount": 25,
+        "roles": [
+          "assistant",
+          "tool",
+          "user"
+        ],
+        "features": [
+          "official-export-record",
+          "tool-messages",
+          "code",
+          "execution-output",
+          "provider-visible-reasoning-structure",
+          "math-and-table-text"
+        ]
+      },
+      "sanitization": {
+        "transformed": true,
+        "actions": [
+          "preserved source mapping topology for a bounded connected excerpt",
+          "replaced message text and code with deterministic representative content",
+          "removed source identifiers, URLs, personal text and provider metadata not needed for normalization qualification"
+        ],
+        "privateIdentifiersRemoved": true
+      }
+    },
+    {
+      "fixtureId": "raw-openai-multimodal",
+      "fixturePath": "tests/fixtures/representative-corpus/raw-openai-multimodal.json",
+      "source": {
+        "provider": "google-drive",
+        "sourceFileId": "1Z0_cTCEfiPTDCfm3yEWFsNhsbLWtPkUK",
+        "sourceConversationId": "68c33078-52c8-8320-ad21-316814e29f6c",
+        "sourceTitle": "conversations.json",
+        "sourceMimeType": "application/json",
+        "sourceModifiedTime": "2026-02-06T16:05:24.000Z",
+        "sourceSizeBytes": 18002165,
+        "corpusBranch": [
+          "LLM Conversations",
+          "ChatGPT OG Backups",
+          "ForWork_24b5f781b020611d67f64571386e79f8e07c0cbff8e60040a7151edef7bae777-2026-02-06-21-35-24-5c67c184e7294edd9cb9f5d48deb6a51"
+        ]
+      },
+      "selectionRationale": "Official ChatGPT export record chosen from the real Drive conversations.json because it contains multimodal_text with an image asset pointer followed by ordinary user and assistant messages.",
+      "expected": {
+        "provider": "ChatGPT official export",
+        "messageCount": 8,
+        "roles": [
+          "assistant",
+          "system",
+          "user"
+        ],
+        "features": [
+          "official-export-record",
+          "multimodal-text",
+          "image-asset-pointer",
+          "mixed-system-user-assistant"
+        ]
+      },
+      "sanitization": {
+        "transformed": true,
+        "actions": [
+          "preserved source mapping topology",
+          "replaced provider image identity with a non-routable representative file-service pointer",
+          "replaced conversational text and stripped personal/provider metadata"
+        ],
+        "privateIdentifiersRemoved": true
+      }
+    },
+    {
+      "fixtureId": "raw-openai-branching-table",
+      "fixturePath": "tests/fixtures/representative-corpus/raw-openai-branching-table.json",
+      "source": {
+        "provider": "google-drive",
+        "sourceFileId": "1Z0_cTCEfiPTDCfm3yEWFsNhsbLWtPkUK",
+        "sourceConversationId": "688cca90-7f4c-800f-8e15-dcb67650dff6",
+        "sourceTitle": "conversations.json",
+        "sourceMimeType": "application/json",
+        "sourceModifiedTime": "2026-02-06T16:05:24.000Z",
+        "sourceSizeBytes": 18002165,
+        "corpusBranch": [
+          "LLM Conversations",
+          "ChatGPT OG Backups",
+          "ForWork_24b5f781b020611d67f64571386e79f8e07c0cbff8e60040a7151edef7bae777-2026-02-06-21-35-24-5c67c184e7294edd9cb9f5d48deb6a51"
+        ]
+      },
+      "selectionRationale": "Official ChatGPT export conversation chosen from the real Drive conversations.json because the source has multiple branch points and formatting-heavy product-analysis turns; the fixture retains a compact branch topology plus literal table-like, code-fence-like, and mathematical text for preservation/readability stress.",
+      "expected": {
+        "provider": "ChatGPT official export",
+        "messageCount": 9,
+        "roles": [
+          "assistant",
+          "user"
+        ],
+        "features": [
+          "official-export-record",
+          "branching-mapping",
+          "table-like-text",
+          "code-fence-like-text",
+          "math-text"
+        ]
+      },
+      "sanitization": {
+        "transformed": true,
+        "actions": [
+          "reconstructed a compact representative branch topology from the source conversation",
+          "replaced all source text, IDs and metadata with deterministic safe equivalents",
+          "retained selected-branch semantics and table/code formatting stressors"
+        ],
+        "privateIdentifiersRemoved": true
+      }
     }
   ]
 }
