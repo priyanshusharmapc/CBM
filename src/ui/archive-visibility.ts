@@ -26,7 +26,7 @@ import type {
   OperationalManagerController,
 } from "./operational-manager.js";
 
-export const ARCHIVE_VISIBILITY_UI_VERSION = "t045-1" as const;
+export const ARCHIVE_VISIBILITY_UI_VERSION = "ps-workflow-1" as const;
 
 export interface RevisionVisibilityRow {
   readonly conversationId: string;
@@ -335,6 +335,27 @@ export function projectArchiveVisibility(input: {
   });
 }
 
+function disclosure(
+  documentValue: Document,
+  title: string,
+  rows: readonly Node[],
+  open = false,
+): HTMLDetailsElement {
+  const details =
+    documentValue.createElement("details");
+  details.className = "disclosure";
+  details.open = open;
+  const summary =
+    documentValue.createElement("summary");
+  summary.textContent = title;
+  const body =
+    documentValue.createElement("div");
+  body.className = "disclosure-body";
+  body.append(...rows);
+  details.append(summary, body);
+  return details;
+}
+
 function textRow(
   documentValue: Document,
   label: string,
@@ -492,110 +513,121 @@ export function renderArchiveVisibility(
     );
   }
   const section = queriedSection;
-  const documentValue = manager.host.ownerDocument;
-  section.dataset.cbmArchiveStatus = "projected";
+  const documentValue =
+    manager.host.ownerDocument;
+  section.dataset.cbmArchiveStatus =
+    "projected";
   section.replaceChildren();
 
-  const heading = documentValue.createElement("h2");
-  heading.textContent = "Archive visibility";
-  section.append(heading);
+  const heading =
+    documentValue.createElement("h2");
+  heading.textContent = "Archive";
+  const health =
+    documentValue.createElement("p");
+  health.className = "projection-note";
+  health.textContent =
+    projection.index.validation.valid
+      ? `Archive healthy · generation ${String(projection.index.state?.currentIndexGeneration ?? 0)} · ${String(projection.revisions.length)} indexed conversation(s)`
+      : `Archive attention required · quick_check ${projection.index.validation.quickCheck} · foreign-key issues ${String(projection.index.validation.foreignKeyIssueCount)}`;
+
+  const kpis =
+    documentValue.createElement("div");
+  kpis.className = "selection-kpis";
+  const metrics: readonly [
+    string,
+    string,
+  ][] = [
+    [
+      "Index",
+      projection.index.validation.valid
+        ? "Healthy"
+        : "Attention",
+    ],
+    [
+      "Conversations",
+      String(projection.revisions.length),
+    ],
+    [
+      "Semantic current",
+      String(projection.semantics.current),
+    ],
+    [
+      "Reports",
+      String(projection.durableReports.length),
+    ],
+  ];
+  for (const [label, value] of metrics) {
+    const card =
+      documentValue.createElement("div");
+    card.className = "kpi";
+    const strong =
+      documentValue.createElement("strong");
+    strong.textContent = value;
+    const span =
+      documentValue.createElement("span");
+    span.textContent = label;
+    card.append(strong, span);
+    kpis.append(card);
+  }
 
   section.append(
-    textRow(
-      documentValue,
-      "Standard",
-      projection.outputMeaning.standard,
-    ),
-    textRow(
-      documentValue,
-      "Full Fidelity",
-      projection.outputMeaning.fullFidelity,
-    ),
-    textRow(
-      documentValue,
-      "Authority",
-      projection.outputMeaning.rawAuthority,
-    ),
+    heading,
+    health,
+    kpis,
   );
 
-  const readerHeading =
-    documentValue.createElement("h3");
-  readerHeading.textContent = "Offline Reader";
-  section.append(readerHeading);
   section.append(
-    textRow(
+    disclosure(
       documentValue,
-      "Reader status",
-      projection.reader.enabled
-        ? "enabled · read-only · derived"
-        : "not generated",
-    ),
-    textRow(
-      documentValue,
-      "Reader capabilities",
-      projection.reader.enabled
-        ? [
-            "local search",
-            "Project grouping",
-            "Prompt outline/jump",
-            "attachments/content types",
-            "branch view",
-            "Standard/Full Fidelity",
-          ].join(" · ")
-        : "not applicable",
-    ),
-    textRow(
-      documentValue,
-      "Reader cache",
-      projection.reader.cacheRebuildableFromDerivedReaderData
-        ? "derived cache rebuild verified"
-        : "no verified rebuildable cache attached",
-    ),
-  );
-
-  const shareHeading =
-    documentValue.createElement("h3");
-  shareHeading.textContent =
-    "Derived Redacted Share Copy";
-  section.append(shareHeading);
-  section.append(
-    textRow(
-      documentValue,
-      "Share copy",
-      projection.shareCopy.enabled
-        ? `${String(projection.shareCopy.copyCount)} derived copy set(s) · review required · never canonical`
-        : "not generated · canonical outputs remain separate",
-    ),
-  );
-
-  const indexHeading =
-    documentValue.createElement("h3");
-  indexHeading.textContent = "Archive Index";
-  section.append(indexHeading);
-  section.append(
-    textRow(
-      documentValue,
-      "Index health",
+      "Archive authority and output meaning",
       [
-        projection.index.validation.valid
-          ? "valid"
-          : "invalid",
-        `quick_check ${projection.index.validation.quickCheck}`,
-        `foreign-key issues ${String(projection.index.validation.foreignKeyIssueCount)}`,
-        projection.index.state === null
-          ? "state missing"
-          : `generation ${String(projection.index.state.currentIndexGeneration)}`,
-      ].join(" · "),
+        textRow(
+          documentValue,
+          "Standard",
+          projection.outputMeaning.standard,
+        ),
+        textRow(
+          documentValue,
+          "Full Fidelity",
+          projection.outputMeaning.fullFidelity,
+        ),
+        textRow(
+          documentValue,
+          "Authority",
+          projection.outputMeaning.rawAuthority,
+        ),
+      ],
+      true,
     ),
   );
 
-  const revisionHeading =
-    documentValue.createElement("h3");
-  revisionHeading.textContent =
-    "Revision / increment state";
-  section.append(revisionHeading);
+  section.append(
+    disclosure(
+      documentValue,
+      "Archive Index",
+      [
+        textRow(
+          documentValue,
+          "Index health",
+          [
+            projection.index.validation.valid
+              ? "valid"
+              : "invalid",
+            `quick_check ${projection.index.validation.quickCheck}`,
+            `foreign-key issues ${String(projection.index.validation.foreignKeyIssueCount)}`,
+            projection.index.state === null
+              ? "state missing"
+              : `generation ${String(projection.index.state.currentIndexGeneration)}`,
+          ].join(" · "),
+        ),
+      ],
+      !projection.index.validation.valid,
+    ),
+  );
+
+  const revisionRows: Node[] = [];
   if (projection.revisions.length === 0) {
-    section.append(
+    revisionRows.push(
       textRow(
         documentValue,
         "Revisions",
@@ -604,7 +636,7 @@ export function renderArchiveVisibility(
     );
   } else {
     for (const row of projection.revisions) {
-      section.append(
+      revisionRows.push(
         textRow(
           documentValue,
           row.title,
@@ -613,25 +645,87 @@ export function renderArchiveVisibility(
       );
     }
   }
-
-  const semanticHeading =
-    documentValue.createElement("h3");
-  semanticHeading.textContent = "Semantic work";
-  section.append(semanticHeading);
   section.append(
-    textRow(
+    disclosure(
       documentValue,
-      "Semantic status",
-      `current ${String(projection.semantics.current)} · pending ${String(projection.semantics.pending)} · claimed ${String(projection.semantics.claimed)} · lagging ${String(projection.semantics.lagging)} · blocked ${String(projection.semantics.blocked)} · failed ${String(projection.semantics.failed)} · missing/stale ${String(projection.semantics.missingOrStale)} · lag increments ${String(projection.semantics.lagIncrements)}`,
+      `Revision / increment state (${String(projection.revisions.length)})`,
+      revisionRows,
     ),
   );
 
-  const reportHeading =
-    documentValue.createElement("h3");
-  reportHeading.textContent = "Durable run reports";
-  section.append(reportHeading);
+  section.append(
+    disclosure(
+      documentValue,
+      "Semantic work",
+      [
+        textRow(
+          documentValue,
+          "Semantic status",
+          `current ${String(projection.semantics.current)} · pending ${String(projection.semantics.pending)} · claimed ${String(projection.semantics.claimed)} · lagging ${String(projection.semantics.lagging)} · blocked ${String(projection.semantics.blocked)} · failed ${String(projection.semantics.failed)} · missing/stale ${String(projection.semantics.missingOrStale)} · lag increments ${String(projection.semantics.lagIncrements)}`,
+        ),
+      ],
+      projection.semantics.failed > 0 ||
+        projection.semantics.blocked > 0,
+    ),
+  );
+
+  section.append(
+    disclosure(
+      documentValue,
+      "Offline Reader",
+      [
+        textRow(
+          documentValue,
+          "Reader status",
+          projection.reader.enabled
+            ? "enabled · read-only · derived"
+            : "not generated",
+        ),
+        textRow(
+          documentValue,
+          "Reader capabilities",
+          projection.reader.enabled
+            ? [
+                "local search",
+                "Project grouping",
+                "Prompt outline/jump",
+                "attachments/content types",
+                "branch view",
+                "Standard/Full Fidelity",
+              ].join(" · ")
+            : "not applicable",
+        ),
+        textRow(
+          documentValue,
+          "Reader cache",
+          projection.reader
+            .cacheRebuildableFromDerivedReaderData
+            ? "derived cache rebuild verified"
+            : "no verified rebuildable cache attached",
+        ),
+      ],
+    ),
+  );
+
+  section.append(
+    disclosure(
+      documentValue,
+      "Derived Redacted Share Copy",
+      [
+        textRow(
+          documentValue,
+          "Share copy",
+          projection.shareCopy.enabled
+            ? `${String(projection.shareCopy.copyCount)} derived copy set(s) · review required · never canonical`
+            : "not generated · canonical outputs remain separate",
+        ),
+      ],
+    ),
+  );
+
+  const reportRows: Node[] = [];
   if (projection.durableReports.length === 0) {
-    section.append(
+    reportRows.push(
       textRow(
         documentValue,
         "Reports",
@@ -640,7 +734,7 @@ export function renderArchiveVisibility(
     );
   } else {
     for (const report of projection.durableReports) {
-      section.append(
+      reportRows.push(
         textRow(
           documentValue,
           report.runId,
@@ -649,4 +743,11 @@ export function renderArchiveVisibility(
       );
     }
   }
+  section.append(
+    disclosure(
+      documentValue,
+      `Durable run reports (${String(projection.durableReports.length)})`,
+      reportRows,
+    ),
+  );
 }
