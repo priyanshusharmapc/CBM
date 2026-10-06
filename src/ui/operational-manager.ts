@@ -396,7 +396,7 @@ function managerMarkup(): string {
     '}',
     '.mode:not([disabled]):hover { background: color-mix(in srgb, CanvasText 10%, Canvas); }',
     '.mode[disabled] { cursor: not-allowed; opacity: .62; }',
-    '.body { display: grid; grid-template-rows: auto minmax(0,1fr); min-height: 0; overflow: hidden; padding: 0; }',
+    '.body { display: grid; gap: 0; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); min-height: 0; overflow: hidden; padding: 0; }',
     '.workflow-shell { border-bottom: 1px solid var(--cbm-border); background: color-mix(in srgb, Canvas 93%, CanvasText 7%); padding: 10px 16px 11px; }',
     '.workflow-shell-top { align-items: center; display: flex; gap: 10px; justify-content: space-between; margin-bottom: 8px; }',
     '.workflow-shell-top strong { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }',
