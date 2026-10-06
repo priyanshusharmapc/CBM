@@ -1156,11 +1156,8 @@ test("built userscript executes all four canonical local/manual workflow modes w
     );
   }
   const runSelected =
-    dialog.getByRole(
-      "button",
-      {
-        name: "Run selected",
-      },
+    dialog.locator(
+      'button[data-cbm-action="run-selected-sync"]',
     );
   await expect(runSelected)
     .toBeDisabled();
