@@ -1027,6 +1027,87 @@ export function mountSelectionImportUi(input: {
       `${String(view.visibleConversationCount)}/${String(view.totalConversationCount)} conversations visible · ${String(view.selectedConversationIds.length)} selected`;
     selectedSection.append(summary);
 
+    const toolbar =
+      documentValue.createElement("div");
+    toolbar.className = "selection-toolbar";
+    const selectionCount =
+      documentValue.createElement("span");
+    selectionCount.className = "selection-count";
+    selectionCount.textContent =
+      `${String(view.selectedConversationIds.length)} selected`;
+
+    const selectVisible =
+      documentValue.createElement("button");
+    selectVisible.type = "button";
+    selectVisible.className = "control";
+    selectVisible.textContent = "Select visible";
+    selectVisible.addEventListener("click", () => {
+      replaceState({
+        selectedConversationIds: stableStrings([
+          ...state.selectedConversationIds,
+          ...view.conversations.map((row) => row.conversationId),
+        ]),
+      });
+    });
+
+    const clearVisible =
+      documentValue.createElement("button");
+    clearVisible.type = "button";
+    clearVisible.className = "control";
+    clearVisible.textContent = "Clear visible";
+    clearVisible.addEventListener("click", () => {
+      const visibleIds = new Set(
+        view.conversations.map((row) => row.conversationId),
+      );
+      replaceState({
+        selectedConversationIds: stableStrings(
+          state.selectedConversationIds.filter(
+            (id) => !visibleIds.has(id),
+          ),
+        ),
+        selectedGroupIds: Object.freeze([]),
+      });
+    });
+
+    const selectAll =
+      documentValue.createElement("button");
+    selectAll.type = "button";
+    selectAll.className = "control";
+    selectAll.textContent = "Select all";
+    selectAll.addEventListener("click", () => {
+      replaceState({
+        selectedConversationIds: stableStrings(
+          inventory.conversations.map((record) =>
+            String(record.identity.id),
+          ),
+        ),
+        selectedGroupIds: Object.freeze([]),
+      });
+    });
+
+    const clearAll =
+      documentValue.createElement("button");
+    clearAll.type = "button";
+    clearAll.className = "control";
+    clearAll.textContent = "Clear all";
+    clearAll.addEventListener("click", () => {
+      replaceState({
+        selectedConversationIds: Object.freeze([]),
+        selectedProjectSourceIds: Object.freeze([]),
+        selectedAttachmentIds: Object.freeze([]),
+        selectedGroupIds: Object.freeze([]),
+      });
+    });
+
+    toolbar.append(
+      selectionCount,
+      selectVisible,
+      clearVisible,
+      selectAll,
+      clearAll,
+    );
+    selectedSection.append(toolbar);
+
     const filters =
       documentValue.createElement("fieldset");
     filters.className = "selection-grid";
@@ -1359,11 +1440,31 @@ export function mountSelectionImportUi(input: {
       selectedSection.append(warning);
     }
 
+    const advancedImport =
+      documentValue.createElement("details");
+    advancedImport.className =
+      "disclosure advanced-source";
+    const advancedSummary =
+      documentValue.createElement("summary");
+    advancedSummary.textContent =
+      "Advanced source / recovery import";
+    const advancedBody =
+      documentValue.createElement("div");
+    advancedBody.className =
+      "disclosure-body";
     const importHeading =
       documentValue.createElement("h3");
     importHeading.textContent =
       "Official export / manual import";
-    selectedSection.append(importHeading);
+    const importIntro =
+      documentValue.createElement("p");
+    importIntro.className = "projection-note";
+    importIntro.textContent =
+      "Live signed-in ChatGPT is the normal source. Use ZIP/JSON import only as an explicit fallback or recovery source.";
+    advancedBody.append(
+      importHeading,
+      importIntro,
+    );
 
     const file =
       documentValue.createElement("input");
@@ -1427,7 +1528,7 @@ export function mountSelectionImportUi(input: {
       },
     );
 
-    selectedSection.append(
+    advancedBody.append(
       file,
       assessFile,
       manual,
@@ -1468,7 +1569,12 @@ export function mountSelectionImportUi(input: {
         diagnostic.append(line);
       }
     }
-    selectedSection.append(diagnostic);
+    advancedBody.append(diagnostic);
+    advancedImport.append(
+      advancedSummary,
+      advancedBody,
+    );
+    selectedSection.append(advancedImport);
 
     if (focusAfterRender === "search") {
       focusAfterRender = null;
