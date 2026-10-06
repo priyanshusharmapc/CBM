@@ -156,6 +156,8 @@ export interface SelectionImportUiController {
     PreparedImportSource | null;
   setInventory(
     inventory: ReconciledArchiveInventory,
+    metadata?:
+      readonly ConversationSelectionMetadata[],
   ): void;
   setState(next: SelectionUiState): void;
   refresh(): void;
@@ -893,6 +895,9 @@ export function mountSelectionImportUi(input: {
   readonly onPreparedImport?: (
     source: PreparedImportSource,
   ) => void | Promise<void>;
+  readonly onProjectionChange?: (
+    projection: SelectionUiProjection,
+  ) => void;
 }): SelectionImportUiController {
   const shadow = input.manager.host.shadowRoot;
   if (shadow === null) {
@@ -915,6 +920,10 @@ export function mountSelectionImportUi(input: {
     input.manager.host.ownerDocument;
   let inventory =
     input.inventory;
+  let metadata:
+    readonly ConversationSelectionMetadata[] =
+    input.metadata ??
+    Object.freeze([]);
   let state =
     input.initialState ??
     defaultSelectionUiState();
@@ -933,9 +942,9 @@ export function mountSelectionImportUi(input: {
   function projection(): SelectionUiProjection {
     return projectSelectionUi({
       inventory,
-      ...(input.metadata === undefined
+      ...(metadata.length === 0
         ? {}
-        : { metadata: input.metadata }),
+        : { metadata }),
       ...(input.groups === undefined
         ? {}
         : { groups: input.groups }),
@@ -1037,6 +1046,9 @@ export function mountSelectionImportUi(input: {
       return;
     }
     const view = projection();
+    input.onProjectionChange?.(
+      view,
+    );
     selectedSection.replaceChildren();
 
     const heading =
@@ -1629,8 +1641,15 @@ export function mountSelectionImportUi(input: {
       setInventory(
         nextInventory:
           ReconciledArchiveInventory,
+        nextMetadata:
+          readonly ConversationSelectionMetadata[] =
+          Object.freeze([]),
       ): void {
         inventory = nextInventory;
+        metadata =
+          Object.freeze([
+            ...nextMetadata,
+          ]);
         state =
           defaultSelectionUiState();
         selectionError = null;
