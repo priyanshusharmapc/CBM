@@ -1,4 +1,7 @@
 import {
+  recordOperationalActivity,
+} from "../logging/operational-activity.js";
+import {
   archiveRelativePathSegments,
   assertSafeArchiveRelativePath,
 } from "./path-safety.js";
@@ -174,6 +177,39 @@ function assertChunkSize(chunkSize: number): void {
   }
 }
 
+const OPERATIONAL_ACTIVITY_STORAGE_PREFIX =
+  "_logs/_activity/" as const;
+
+function traceArchivePath(
+  relativePath: string,
+): boolean {
+  return !relativePath.startsWith(
+    OPERATIONAL_ACTIVITY_STORAGE_PREFIX,
+  );
+}
+
+function traceFilesystem(
+  eventType: string,
+  relativePath: string,
+  data: Readonly<Record<string, import("../logging/forensic-logger.js").ForensicJsonValue>> = Object.freeze({}),
+  severity: "debug" | "info" | "warn" | "error" = "debug",
+): void {
+  if (!traceArchivePath(relativePath)) {
+    return;
+  }
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType,
+    severity,
+    message:
+      "Archive filesystem operation.",
+    data: Object.freeze({
+      relativePath,
+      ...data,
+    }),
+  });
+}
+
 function concatChunks(
   chunks: readonly Uint8Array[],
   totalLength: number,
@@ -277,13 +313,42 @@ export class FileSystemAccessArchiveAdapter
 
   async fileExists(relativePath: string): Promise<boolean> {
     assertSafeArchiveRelativePath(relativePath);
+    traceFilesystem(
+      "filesystem.file-exists-started",
+      relativePath,
+    );
     try {
       await this.#fileHandle(relativePath, false);
+      traceFilesystem(
+        "filesystem.file-exists-complete",
+        relativePath,
+        Object.freeze({ exists: true }),
+      );
       return true;
     } catch (error) {
       if (isNamedError(error, "NotFoundError")) {
+        traceFilesystem(
+          "filesystem.file-exists-complete",
+          relativePath,
+          Object.freeze({ exists: false }),
+        );
         return false;
       }
+      traceFilesystem(
+        "filesystem.file-exists-failed",
+        relativePath,
+        Object.freeze({
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        }),
+        "error",
+      );
       throw error;
     }
   }
@@ -292,17 +357,51 @@ export class FileSystemAccessArchiveAdapter
     const segments = archiveRelativePathSegments(relativePath, {
       allowEmpty: true,
     });
+    traceFilesystem(
+      "filesystem.directory-exists-started",
+      relativePath,
+    );
     if (segments.length === 0) {
+      traceFilesystem(
+        "filesystem.directory-exists-complete",
+        relativePath,
+        Object.freeze({ exists: true }),
+      );
       return true;
     }
 
     try {
       await this.#directory(segments, false);
+      traceFilesystem(
+        "filesystem.directory-exists-complete",
+        relativePath,
+        Object.freeze({ exists: true }),
+      );
       return true;
     } catch (error) {
       if (isNamedError(error, "NotFoundError")) {
+        traceFilesystem(
+          "filesystem.directory-exists-complete",
+          relativePath,
+          Object.freeze({ exists: false }),
+        );
         return false;
       }
+      traceFilesystem(
+        "filesystem.directory-exists-failed",
+        relativePath,
+        Object.freeze({
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        }),
+        "error",
+      );
       throw error;
     }
   }
@@ -311,7 +410,34 @@ export class FileSystemAccessArchiveAdapter
     const segments = archiveRelativePathSegments(relativePath, {
       allowEmpty: true,
     });
-    await this.#directory(segments, true);
+    traceFilesystem(
+      "filesystem.ensure-directory-started",
+      relativePath,
+    );
+    try {
+      await this.#directory(segments, true);
+      traceFilesystem(
+        "filesystem.ensure-directory-complete",
+        relativePath,
+      );
+    } catch (error) {
+      traceFilesystem(
+        "filesystem.ensure-directory-failed",
+        relativePath,
+        Object.freeze({
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        }),
+        "error",
+      );
+      throw error;
+    }
   }
 
   async *readChunks(
@@ -322,6 +448,11 @@ export class FileSystemAccessArchiveAdapter
     const chunkSize =
       options.chunkSize ?? DEFAULT_ARCHIVE_IO_CHUNK_SIZE;
     assertChunkSize(chunkSize);
+    traceFilesystem(
+      "filesystem.read-started",
+      relativePath,
+      Object.freeze({ chunkSize }),
+    );
 
     let file: ArchiveBlobLike;
     try {
@@ -329,23 +460,63 @@ export class FileSystemAccessArchiveAdapter
         await this.#fileHandle(relativePath, false)
       ).getFile();
     } catch (error) {
-      if (isNamedError(error, "NotFoundError")) {
-        throw new ArchiveFileSystemError(
-          "NOT_FOUND",
-          "archive file does not exist: " + relativePath,
-        );
-      }
-      throw error;
+      const failure =
+        isNamedError(error, "NotFoundError")
+          ? new ArchiveFileSystemError(
+              "NOT_FOUND",
+              "archive file does not exist: " + relativePath,
+            )
+          : error;
+      traceFilesystem(
+        "filesystem.read-failed",
+        relativePath,
+        Object.freeze({
+          errorName:
+            failure instanceof Error
+              ? failure.name
+              : "UnknownError",
+          errorMessage:
+            failure instanceof Error
+              ? failure.message
+              : String(failure),
+        }),
+        "error",
+      );
+      throw failure;
     }
 
-    for (
-      let offset = 0;
-      offset < file.size;
-      offset += chunkSize
-    ) {
-      const end = Math.min(file.size, offset + chunkSize);
-      const buffer = await file.slice(offset, end).arrayBuffer();
-      yield new Uint8Array(buffer);
+    let bytesRead = 0;
+    let chunksRead = 0;
+    let completed = false;
+    try {
+      for (
+        let offset = 0;
+        offset < file.size;
+        offset += chunkSize
+      ) {
+        const end = Math.min(file.size, offset + chunkSize);
+        const buffer = await file.slice(offset, end).arrayBuffer();
+        const bytes =
+          new Uint8Array(buffer);
+        bytesRead += bytes.byteLength;
+        chunksRead += 1;
+        yield bytes;
+      }
+      completed = true;
+    } finally {
+      traceFilesystem(
+        completed
+          ? "filesystem.read-complete"
+          : "filesystem.read-ended-early",
+        relativePath,
+        Object.freeze({
+          fileSize: file.size,
+          bytesRead,
+          chunksRead,
+          chunkSize,
+        }),
+        completed ? "debug" : "warn",
+      );
     }
   }
 
@@ -391,12 +562,20 @@ export class FileSystemAccessArchiveAdapter
     const chunkSize =
       options.chunkSize ?? DEFAULT_ARCHIVE_IO_CHUNK_SIZE;
     assertChunkSize(chunkSize);
+    traceFilesystem(
+      "filesystem.write-started",
+      relativePath,
+      Object.freeze({ chunkSize }),
+    );
     const handle = await this.#fileHandle(relativePath, true);
     const writable = await handle.createWritable({
       keepExistingData: false,
     });
 
     let closed = false;
+    let bytesWritten = 0;
+    let sourceChunks = 0;
+    let physicalWrites = 0;
     try {
       for await (const chunk of chunks) {
         if (!(chunk instanceof Uint8Array)) {
@@ -404,6 +583,9 @@ export class FileSystemAccessArchiveAdapter
             "archive writes accept Uint8Array chunks only",
           );
         }
+        sourceChunks += 1;
+        bytesWritten +=
+          chunk.byteLength;
         for (
           let offset = 0;
           offset < chunk.byteLength;
@@ -415,10 +597,21 @@ export class FileSystemAccessArchiveAdapter
               Math.min(offset + chunkSize, chunk.byteLength),
             ),
           );
+          physicalWrites += 1;
         }
       }
       await writable.close();
       closed = true;
+      traceFilesystem(
+        "filesystem.write-complete",
+        relativePath,
+        Object.freeze({
+          bytesWritten,
+          sourceChunks,
+          physicalWrites,
+          chunkSize,
+        }),
+      );
     } catch (error) {
       if (!closed && typeof writable.abort === "function") {
         try {
@@ -427,6 +620,24 @@ export class FileSystemAccessArchiveAdapter
           // The original write failure remains authoritative.
         }
       }
+      traceFilesystem(
+        "filesystem.write-failed",
+        relativePath,
+        Object.freeze({
+          bytesWritten,
+          sourceChunks,
+          physicalWrites,
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        }),
+        "error",
+      );
       throw error;
     }
   }
@@ -487,7 +698,16 @@ export class FileSystemAccessArchiveAdapter
   async removeFile(relativePath: string): Promise<boolean> {
     const segments = archiveRelativePathSegments(relativePath);
     const filename = segments.at(-1);
+    traceFilesystem(
+      "filesystem.remove-started",
+      relativePath,
+    );
     if (filename === undefined) {
+      traceFilesystem(
+        "filesystem.remove-complete",
+        relativePath,
+        Object.freeze({ removed: false }),
+      );
       return false;
     }
 
@@ -498,11 +718,36 @@ export class FileSystemAccessArchiveAdapter
 
     try {
       await parent.removeEntry(filename);
+      traceFilesystem(
+        "filesystem.remove-complete",
+        relativePath,
+        Object.freeze({ removed: true }),
+      );
       return true;
     } catch (error) {
       if (isNamedError(error, "NotFoundError")) {
+        traceFilesystem(
+          "filesystem.remove-complete",
+          relativePath,
+          Object.freeze({ removed: false }),
+        );
         return false;
       }
+      traceFilesystem(
+        "filesystem.remove-failed",
+        relativePath,
+        Object.freeze({
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        }),
+        "error",
+      );
       throw error;
     }
   }
@@ -517,6 +762,25 @@ export class FileSystemAccessArchiveAdapter
   ): Promise<void> {
     assertSafeArchiveRelativePath(sourcePath);
     assertSafeArchiveRelativePath(destinationPath);
+    if (
+      traceArchivePath(sourcePath) ||
+      traceArchivePath(destinationPath)
+    ) {
+      recordOperationalActivity({
+        category: "filesystem",
+        eventType:
+          "filesystem.copy-started",
+        severity: "debug",
+        message:
+          "Archive filesystem copy operation.",
+        data: Object.freeze({
+          sourcePath,
+          destinationPath,
+          overwrite:
+            options.overwrite === true,
+        }),
+      });
+    }
 
     if (
       options.overwrite !== true &&
@@ -536,6 +800,24 @@ export class FileSystemAccessArchiveAdapter
       this.readChunks(sourcePath, { chunkSize }),
       { chunkSize },
     );
+    if (
+      traceArchivePath(sourcePath) ||
+      traceArchivePath(destinationPath)
+    ) {
+      recordOperationalActivity({
+        category: "filesystem",
+        eventType:
+          "filesystem.copy-complete",
+        severity: "debug",
+        message:
+          "Archive filesystem copy completed.",
+        data: Object.freeze({
+          sourcePath,
+          destinationPath,
+          chunkSize,
+        }),
+      });
+    }
   }
 
   async filesEqual(
@@ -545,6 +827,23 @@ export class FileSystemAccessArchiveAdapter
   ): Promise<boolean> {
     assertSafeArchiveRelativePath(leftPath);
     assertSafeArchiveRelativePath(rightPath);
+    if (
+      traceArchivePath(leftPath) ||
+      traceArchivePath(rightPath)
+    ) {
+      recordOperationalActivity({
+        category: "filesystem",
+        eventType:
+          "filesystem.compare-started",
+        severity: "debug",
+        message:
+          "Archive filesystem equality comparison started.",
+        data: Object.freeze({
+          leftPath,
+          rightPath,
+        }),
+      });
+    }
     const chunkSize =
       options.chunkSize ?? DEFAULT_ARCHIVE_IO_CHUNK_SIZE;
     assertChunkSize(chunkSize);
@@ -557,6 +856,30 @@ export class FileSystemAccessArchiveAdapter
     ).getFile();
 
     if (left.size !== right.size) {
+      if (
+        traceArchivePath(leftPath) ||
+        traceArchivePath(rightPath)
+      ) {
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType:
+            "filesystem.compare-complete",
+          severity: "debug",
+          message:
+            "Archive filesystem equality comparison completed.",
+          data: Object.freeze({
+            leftPath,
+            rightPath,
+            equal: false,
+            reason:
+              "size-mismatch",
+            leftSize:
+              left.size,
+            rightSize:
+              right.size,
+          }),
+        });
+      }
       return false;
     }
 
@@ -575,11 +898,54 @@ export class FileSystemAccessArchiveAdapter
 
       for (let index = 0; index < leftBytes.byteLength; index += 1) {
         if (leftBytes[index] !== rightBytes[index]) {
+          if (
+            traceArchivePath(leftPath) ||
+            traceArchivePath(rightPath)
+          ) {
+            recordOperationalActivity({
+              category: "filesystem",
+              eventType:
+                "filesystem.compare-complete",
+              severity: "debug",
+              message:
+                "Archive filesystem equality comparison completed.",
+              data: Object.freeze({
+                leftPath,
+                rightPath,
+                equal: false,
+                reason:
+                  "byte-mismatch",
+                offset:
+                  offset +
+                  index,
+              }),
+            });
+          }
           return false;
         }
       }
     }
 
+    if (
+      traceArchivePath(leftPath) ||
+      traceArchivePath(rightPath)
+    ) {
+      recordOperationalActivity({
+        category: "filesystem",
+        eventType:
+          "filesystem.compare-complete",
+        severity: "debug",
+        message:
+          "Archive filesystem equality comparison completed.",
+        data: Object.freeze({
+          leftPath,
+          rightPath,
+          equal: true,
+          byteSize:
+            left.size,
+        }),
+      });
+    }
     return true;
   }
 }
