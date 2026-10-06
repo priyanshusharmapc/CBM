@@ -865,8 +865,12 @@ export function installOperationalManager(
       doc.createElement("p");
     summary.className =
       "projection-note";
+    const localPath =
+      host.dataset
+        .cbmActivityLogPath ??
+      "not attached";
     summary.textContent =
-      `${String(stats.eventCount)} event(s) observed · run-log durable through ${String(stats.durableThroughActivitySequence)} · local archive activity durable through ${String(stats.archiveDurableThroughActivitySequence)} · persistence failures ${String(stats.persistenceFailures + stats.archivePersistenceFailures)} · forensic logger ${stats.forensicLoggerAttached ? "attached" : "not attached"} · local activity sink ${stats.archiveSinkAttached ? "attached" : "not attached"}.`;
+      `${String(stats.eventCount)} event(s) observed · run-log durable through ${String(stats.durableThroughActivitySequence)} · local archive activity durable through ${String(stats.archiveDurableThroughActivitySequence)} · persistence failures ${String(stats.persistenceFailures + stats.archivePersistenceFailures)} · forensic logger ${stats.forensicLoggerAttached ? "attached" : "not attached"} · local activity sink ${stats.archiveSinkAttached ? "attached" : "not attached"} · local path ${localPath}.`;
     const events =
       operationalActivitySnapshot(500);
     if (events.length === 0) {
