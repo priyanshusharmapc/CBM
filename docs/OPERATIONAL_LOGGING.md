@@ -1,0 +1,107 @@
+# Operational logging
+
+## Purpose
+
+ChatGPT Backup Manager treats observability as part of the product, not as a
+developer-only console. Operator actions, provider request lifecycle, signed-in
+acquisition, local processing, verification, Archive Index work, durable
+problems, and archive runtime activity are projected into an operational
+activity journal.
+
+The journal is supplemental evidence. Canonical archive artifacts, the SQLite
+Archive Index, T028 run logs, and T030 completion authority remain the
+authorities defined by their existing contracts.
+
+## Local storage
+
+After a canonical archive is attached, privacy-scrubbed session activity is
+persisted inside that archive at:
+
+`_logs/_activity/<session-id>/`
+
+The session directory contains:
+
+- `session.json`, describing the session and storage policy.
+- `events/<activity-sequence>.json`, one privacy-scrubbed event per activity
+  sequence.
+
+The per-run T028 forensic stream remains at:
+
+`_logs/<run-id>/`
+
+with `Run Summary.md`, `run-manifest.json`, `execution-report.json`, and
+one or more `events-NNNN.ndjson` segments.
+
+No automatic run-log pruning is performed by the logger. The product contract
+sets a minimum recent-run visibility floor of seven runs. The Activity UI
+queries and displays the seven most recent indexed runs and their summary and
+manifest paths. Older run evidence remains local unless explicitly removed by
+the owner or a future documented retention policy supersedes this behavior.
+
+## Coverage
+
+The operational journal is fed from central boundaries rather than one-off
+debug prints:
+
+- manager mount/open/close/focus/tab/stage and generic control activation/change
+- archive destination selection and qualification
+- archive runtime open/close and canonical index reads/replacements/mutations
+- every Archive Index worker request success/failure
+- inventory scan start/completion/failure
+- every central remote-request scheduler transition
+- provider request creation, admission, response, response-body read, JSON parse,
+  and thrown request failures
+- signed-in conversation acquisition and normalization
+- bounded local-processing pool admission, execution, success/failure,
+  cancellation, and disposal
+- per-object canonical workflow start/settlement
+- T038/T039/T040 preliminary verification dispositions and every non-pass check
+  with its safe detail
+- acceptance blocking and durable-problem persistence
+- run forensic finalization, independent forensic verification, and T030
+  completion classification
+
+Raw authorization headers, cookies, credentials, bearer tokens, signed URL
+credentials, and raw provider bodies are not intentionally logged. Provider
+response bodies are represented by size and SHA-256. The archive activity sink
+passes events through the same privacy transformation used by the forensic
+logging boundary before writing them to disk.
+
+## UI and AI/harness access
+
+The Activity tab exposes:
+
+- Current operational activity
+- Copy log
+- Export NDJSON
+- Run forensic log
+- Recent run logs
+
+Copy and Export use the privacy-scrubbed NDJSON projection.
+
+For an authorized local browser harness, the userscript exposes a read-only
+diagnostics object:
+
+`window.__CBM_DIAGNOSTICS__`
+
+It provides:
+
+- `version`
+- `snapshot()`, returning the privacy-scrubbed activity projection
+- `ndjson()`, returning privacy-scrubbed NDJSON
+- `stats()`, returning current activity, durability, and persistence health
+
+The selected archive path for the local session activity store is also exposed
+on the Backup Manager host as `data-cbm-activity-log-path`.
+
+These surfaces are diagnostic/read-only. They do not grant provider
+authorization, bypass pacing, mutate the archive, or elevate completion state.
+
+## Retention
+
+`MIN_RETAINED_FORENSIC_RUNS` is seven. The current policy is
+`retain-all-no-automatic-pruning-with-seven-run-ui-floor`.
+
+This means seven is a guaranteed visibility floor, not a maximum. The active
+run is never pruned by this implementation, and the logger contains no
+automatic deletion path for completed run directories.
