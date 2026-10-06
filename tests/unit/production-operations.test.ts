@@ -8,6 +8,7 @@ import {
 } from "../../src/index/archive-index.js";
 import {
   readProductionSemanticStatuses,
+  readRecentProductionRuns,
 } from "../../src/index/production-operations.js";
 import {
   openTransientSqliteDatabase,
@@ -175,6 +176,93 @@ describe(
                 null,
             }),
           ]);
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    it(
+      "returns the seven most recent run-log bindings in descending start order",
+      async () => {
+        const db =
+          await database();
+        try {
+          for (
+            let index = 1;
+            index <= 9;
+            index += 1
+          ) {
+            const runId =
+              "run-history-" +
+              String(index);
+            execute(
+              db,
+              `INSERT INTO runs(
+                 run_id,
+                 mode,
+                 started_at,
+                 ended_at,
+                 status,
+                 scope_json,
+                 settings_fingerprint,
+                 archive_base_generation,
+                 archive_final_generation,
+                 summary_relpath,
+                 forensic_manifest_relpath
+               ) VALUES(
+                 ?1,
+                 'incremental-sync',
+                 ?2,
+                 ?3,
+                 'COMPLETED',
+                 '{}',
+                 'settings',
+                 0,
+                 0,
+                 ?4,
+                 ?5
+               )`,
+              [
+                runId,
+                `2026-10-0${String(index)}T00:00:00.000Z`,
+                `2026-10-0${String(index)}T00:01:00.000Z`,
+                `_logs/${runId}/Run Summary.md`,
+                `_logs/${runId}/run-manifest.json`,
+              ],
+            );
+          }
+
+          const recent =
+            readRecentProductionRuns(
+              db,
+              7,
+            );
+          expect(recent).toHaveLength(
+            7,
+          );
+          expect(
+            recent.map(
+              (run) =>
+                run.runId,
+            ),
+          ).toEqual([
+            "run-history-9",
+            "run-history-8",
+            "run-history-7",
+            "run-history-6",
+            "run-history-5",
+            "run-history-4",
+            "run-history-3",
+          ]);
+          expect(
+            recent[0],
+          ).toMatchObject({
+            summaryRelpath:
+              "_logs/run-history-9/Run Summary.md",
+            forensicManifestRelpath:
+              "_logs/run-history-9/run-manifest.json",
+          });
         } finally {
           db.close();
         }
