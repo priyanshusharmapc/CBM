@@ -1,3 +1,11 @@
+import {
+  operationalActivityNdjson,
+  operationalActivitySnapshot,
+  operationalActivityStats,
+  recordOperationalActivity,
+  subscribeOperationalActivity,
+} from "../logging/operational-activity.js";
+
 export const OPERATIONAL_MANAGER_UI_VERSION = "ps-polish-3" as const;
 
 export const CHATGPT_LAUNCHER_CONTROL_SELECTORS = Object.freeze([
@@ -274,7 +282,7 @@ function managerMarkup(): string {
     '.launcher svg { width: 18px; height: 18px; flex: 0 0 auto; }',
     '.launcher-label { font: 700 12px/1 ui-sans-serif, system-ui, sans-serif; white-space: nowrap; }',
     '.launcher-quick-row { display: grid; gap: 5px; grid-template-columns: minmax(0,1fr) minmax(0,1fr); margin: -1px 8px 4px; }',
-    '.launcher-quick { appearance: none; background: color-mix(in srgb, CanvasText 8%, Canvas); border: 1px solid color-mix(in srgb, CanvasText 15%, transparent); border-radius: 8px; color: inherit; cursor: pointer; font: 650 9px/1.2 ui-sans-serif,system-ui,sans-serif; min-height: 29px; overflow: hidden; padding: 5px 7px; text-overflow: ellipsis; white-space: nowrap; }',
+    '.launcher-quick { appearance: none; background: color-mix(in srgb, CanvasText 8%, Canvas); border: 1px solid color-mix(in srgb, CanvasText 15%, transparent); border-radius: 8px; color: inherit; cursor: pointer; font: 650 11px/1.25 ui-sans-serif,system-ui,sans-serif; min-height: 33px; overflow: hidden; padding: 6px 8px; text-overflow: ellipsis; white-space: nowrap; }',
     '.launcher-quick:hover, .launcher-quick:focus-visible { background: color-mix(in srgb, #10a37f 18%, Canvas); border-color: color-mix(in srgb, #39d0aa 42%, transparent); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, #39d0aa 30%, transparent); }',
     '.launcher--fallback {',
     '  background: Canvas;',
@@ -330,13 +338,13 @@ function managerMarkup(): string {
     '  min-height: 42px;',
     '  padding: 8px 18px;',
     '}',
-    '.status-pill { background: color-mix(in srgb,Canvas 76%,transparent); border: 1px solid color-mix(in srgb, CanvasText 14%, transparent); border-radius: 999px; display: inline-flex; gap: 7px; align-items: center; padding: 5px 9px; font-size: 11px; }',
+    '.status-pill { background: color-mix(in srgb,Canvas 76%,transparent); border: 1px solid color-mix(in srgb, CanvasText 14%, transparent); border-radius: 999px; display: inline-flex; gap: 7px; align-items: center; padding: 6px 10px; font-size: 13px; line-height: 1.3; }',
     '.status-pill::before { background: var(--cbm-accent); border-radius: 999px; box-shadow: 0 0 0 3px color-mix(in srgb,var(--cbm-accent) 13%,transparent); content: ""; height: 6px; width: 6px; }',
     '.status-pill[data-kind="safety"]::before { background: color-mix(in srgb,CanvasText 45%,Canvas); box-shadow: none; }',
-    '.status-pill strong { font-size: 10px; letter-spacing: .04em; text-transform: uppercase; opacity: .7; }',
+    '.status-pill strong { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; opacity: .72; }',
     '.title { min-width: 0; }',
-    '.title strong { display: block; font-size: 16px; line-height: 1.2; letter-spacing: -.01em; }',
-    '.title span { display: block; font-size: 12px; opacity: .72; margin-top: 3px; }',
+    '.title strong { display: block; font-size: 18px; line-height: 1.2; letter-spacing: -.01em; }',
+    '.title span { display: block; font-size: 13.5px; line-height: 1.35; opacity: .76; margin-top: 3px; }',
     '.controls { display: flex; flex: 0 0 auto; gap: 8px; flex-wrap: wrap; }',
     '.control {',
     '  appearance: none;',
@@ -370,39 +378,39 @@ function managerMarkup(): string {
     '  padding: 14px;',
     '}',
     '.card[data-cbm-section="selection-import"], .card[data-cbm-section="live-log"], .card:first-child { grid-column: 1 / -1; }',
-    '.card h2 { font-size: 13px; margin: 0 0 8px; }',
-    '.card p { font-size: 12px; line-height: 1.45; margin: 0; opacity: .78; }',
+    '.card h2 { font-size: 15px; margin: 0 0 8px; line-height: 1.3; }',
+    '.card p { font-size: 13.5px; line-height: 1.5; margin: 0; opacity: .82; }',
     '.state-grid { display: grid; gap: 8px; margin: 0; }',
     '.state-item { border-top: 1px solid color-mix(in srgb, CanvasText 12%, transparent); display: grid; gap: 4px; grid-template-columns: minmax(110px, .7fr) minmax(0, 1.3fr); padding-top: 8px; }',
     '.state-item:first-child { border-top: 0; padding-top: 0; }',
-    '.state-item dt { font-size: 11px; font-weight: 700; }',
+    '.state-item dt { font-size: 12.5px; font-weight: 700; line-height: 1.35; }',
     '.state-item dd { margin: 0; min-width: 0; }',
-    '.state-item dd strong { display: block; font-size: 12px; overflow-wrap: anywhere; }',
-    '.state-item dd span { display: block; font-size: 11px; line-height: 1.4; margin-top: 2px; opacity: .72; overflow-wrap: anywhere; }',
+    '.state-item dd strong { display: block; font-size: 13.5px; line-height: 1.35; overflow-wrap: anywhere; }',
+    '.state-item dd span { display: block; font-size: 12.5px; line-height: 1.45; margin-top: 2px; opacity: .76; overflow-wrap: anywhere; }',
     '.projection-note { margin-bottom: 8px !important; }',
     '.live-log { display: grid; gap: 6px; list-style: decimal; margin: 0; max-height: var(--cbm-log-pane-height, 35vh); overflow: auto; padding-left: 24px; }',
-    '.live-log li { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 10px; line-height: 1.45; overflow-wrap: anywhere; }',
+    '.live-log li { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }',
     '.selection-grid { border: 0; display: grid; gap: 6px; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); margin: 8px 0; min-width: 0; padding: 0; }',
-    '.selection-grid legend { font-size: 11px; font-weight: 700; grid-column: 1 / -1; margin-bottom: 4px; padding: 0; }',
-    '.selection-option { align-items: center; display: flex; font-size: 11px; gap: 6px; min-width: 0; }',
+    '.selection-grid legend { font-size: 12.5px; font-weight: 700; grid-column: 1 / -1; margin-bottom: 4px; padding: 0; }',
+    '.selection-option { align-items: center; display: flex; font-size: 12.5px; line-height: 1.4; gap: 6px; min-width: 0; }',
     '.selection-option span { overflow-wrap: anywhere; }',
     '.selection-list { border: 1px solid color-mix(in srgb, CanvasText 12%, transparent); border-radius: 8px; display: grid; gap: 6px; max-height: 180px; overflow: auto; padding: 8px; }',
-    '.card h3 { font-size: 11px; margin: 12px 0 6px; }',
+    '.card h3 { font-size: 13px; margin: 12px 0 6px; }',
     '.card input[type="search"], .card input[type="date"], .card input[type="file"], .card textarea { background: Canvas; border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); border-radius: 7px; color: CanvasText; font: inherit; max-width: 100%; min-width: 0; padding: 6px 8px; }',
     '.card textarea { display: block; margin: 8px 0; resize: vertical; width: 100%; }',
     '.selection-warning { color: CanvasText; font-weight: 600; margin-top: 8px !important; }',
     '.source-diagnostics { border-left: 3px solid color-mix(in srgb, CanvasText 25%, transparent); margin-top: 10px; padding-left: 8px; }',
-    '.source-diagnostics strong { display: block; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }',
+    '.source-diagnostics strong { display: block; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }',
     '.source-diagnostics p { margin-top: 4px !important; overflow-wrap: anywhere; }',
     '.visibility-row { border-top: 1px solid color-mix(in srgb, CanvasText 12%, transparent); display: grid; gap: 3px; grid-template-columns: minmax(110px, .65fr) minmax(0, 1.35fr); padding: 7px 0; }',
-    '.visibility-row strong { font-size: 11px; }',
-    '.visibility-row span { font-size: 11px; line-height: 1.4; opacity: .76; overflow-wrap: anywhere; }',
+    '.visibility-row strong { font-size: 12.5px; }',
+    '.visibility-row span { font-size: 12.5px; line-height: 1.45; opacity: .8; overflow-wrap: anywhere; }',
     '.modes { display: grid; gap: 8px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 12px; }',
     '.mode {',
     '  background: color-mix(in srgb, CanvasText 5%, Canvas);',
     '  border: 1px solid color-mix(in srgb, CanvasText 14%, transparent);',
     '  border-radius: 9px;',
-    '  font-size: 11px;',
+    '  font-size: 12.5px;',
     '  font-weight: 650;',
     '  min-height: 40px;',
     '  padding: 8px 10px;',
@@ -412,20 +420,20 @@ function managerMarkup(): string {
     '.body { display: grid; gap: 0; grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); min-height: 0; overflow: hidden; padding: 0; }',
     '.workflow-shell { border-bottom: 1px solid var(--cbm-border); background: linear-gradient(180deg,color-mix(in srgb,Canvas 93%,CanvasText 7%),color-mix(in srgb,Canvas 96%,CanvasText 4%)); padding: 11px 16px 12px; }',
     '.workflow-shell-top { align-items: center; display: flex; gap: 10px; justify-content: space-between; margin-bottom: 8px; }',
-    '.workflow-shell-top strong { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }',
-    '.workflow-shell-top span { font-size: 10px; opacity: .7; text-align: right; }',
+    '.workflow-shell-top strong { font-size: 12.5px; letter-spacing: .04em; text-transform: uppercase; }',
+    '.workflow-shell-top span { font-size: 12px; line-height: 1.35; opacity: .74; text-align: right; }',
     '.workflow-steps { display: grid; gap: 6px; grid-template-columns: repeat(5,minmax(0,1fr)); }',
     '.workflow-step { appearance: none; background: color-mix(in srgb,Canvas 82%,CanvasText 18%); border: 1px solid var(--cbm-border); border-radius: 11px; color: inherit; cursor: pointer; display: grid; gap: 4px; min-height: 50px; padding: 7px 9px; text-align: left; transition: background .14s ease,border-color .14s ease,transform .14s ease; }',
     '.workflow-step:hover { background: color-mix(in srgb,var(--cbm-accent) 7%,Canvas); transform: translateY(-1px); }',
-    '.workflow-step span { align-items: center; display: flex; font-size: 9px; font-weight: 800; gap: 6px; letter-spacing: .06em; text-transform: uppercase; }',
-    '.workflow-step small { font-size: 10px; opacity: .68; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+    '.workflow-step span { align-items: center; display: flex; font-size: 12px; font-weight: 800; gap: 6px; letter-spacing: .05em; text-transform: uppercase; }',
+    '.workflow-step small { font-size: 12px; line-height: 1.35; opacity: .74; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
     '.workflow-step::before { background: color-mix(in srgb, CanvasText 20%, transparent); border-radius: 99px; content: ""; height: 3px; }',
     '.workflow-step[data-stage-state="active"] { background: linear-gradient(145deg,color-mix(in srgb,#10a37f 16%,Canvas),color-mix(in srgb,#39d0aa 6%,Canvas)); border-color: color-mix(in srgb, #39d0aa 56%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, #39d0aa 12%, transparent),0 5px 18px color-mix(in srgb,#10a37f 10%,transparent); }',
     '.workflow-step[data-stage-state="active"]::before { background: #39d0aa; }',
     '.workflow-step[data-stage-state="complete"]::before { background: #10a37f; }',
-    '.workspace { display: grid; grid-template-columns: 178px minmax(0,1fr); min-height: 0; overflow: hidden; }',
+    '.workspace { display: grid; grid-template-columns: 196px minmax(0,1fr); min-height: 0; overflow: hidden; }',
     '.tabs { background: linear-gradient(180deg,color-mix(in srgb,Canvas 90%,CanvasText 10%),color-mix(in srgb,Canvas 94%,CanvasText 6%)); border-right: 1px solid var(--cbm-border); display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: auto; padding: 12px 9px; }',
-    '.tab { align-items: center; appearance: none; background: transparent; border: 1px solid transparent; border-radius: 9px; color: inherit; cursor: pointer; display: flex; font-size: 11px; font-weight: 700; gap: 8px; min-height: 37px; padding: 7px 9px; text-align: left; transition: background .14s ease,border-color .14s ease; }',
+    '.tab { align-items: center; appearance: none; background: transparent; border: 1px solid transparent; border-radius: 9px; color: inherit; cursor: pointer; display: flex; font-size: 13px; font-weight: 700; gap: 8px; min-height: 41px; padding: 8px 10px; text-align: left; transition: background .14s ease,border-color .14s ease; }',
     '.tab::before { background: color-mix(in srgb,CanvasText 24%,transparent); border-radius: 999px; content: ""; flex: 0 0 auto; height: 6px; width: 6px; }',
     '.tab[aria-selected="true"]::before { background: var(--cbm-accent); box-shadow: 0 0 0 3px color-mix(in srgb,var(--cbm-accent) 12%,transparent); }',
     '.tab:hover { background: color-mix(in srgb, CanvasText 6%, transparent); }',
@@ -437,28 +445,28 @@ function managerMarkup(): string {
     '.tab-panel > .card { margin: 0; }',
     '.hero { align-items: center; background: radial-gradient(circle at 4% 0%,color-mix(in srgb,#39d0aa 16%,transparent),transparent 35%),linear-gradient(145deg,color-mix(in srgb,#10a37f 13%,Canvas),color-mix(in srgb,CanvasText 5%,Canvas)); border: 1px solid color-mix(in srgb,#39d0aa 32%,transparent); border-radius: 15px; box-shadow: var(--cbm-card-shadow); display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; padding: 16px 17px; }',
     '.hero-copy { flex: 1 1 300px; min-width: 0; }',
-    '.hero-copy strong { display: block; font-size: 15px; }',
-    '.hero-copy span { display: block; font-size: 11px; line-height: 1.45; margin-top: 4px; opacity: .72; }',
+    '.hero-copy strong { display: block; font-size: 17px; line-height: 1.3; }',
+    '.hero-copy span { display: block; font-size: 13px; line-height: 1.5; margin-top: 4px; opacity: .78; }',
     '.hero-actions { display: flex; flex-wrap: wrap; gap: 7px; }',
     '.control.primary { background: linear-gradient(135deg,#10a37f,#08745e); border-color: color-mix(in srgb,#39d0aa 40%,transparent); color: #fff; font-weight: 750; }',
     '.overview-grid { display: grid; gap: 12px; grid-template-columns: repeat(2,minmax(0,1fr)); }',
     '.workflow-card { background: color-mix(in srgb,Canvas 91%,CanvasText 9%); border: 1px solid var(--cbm-border); border-radius: 13px; box-shadow: 0 5px 16px color-mix(in srgb,CanvasText 5%,transparent); display: grid; gap: 9px; min-height: 146px; padding: 14px; }',
     '.workflow-card h2 { margin: 0; }',
     '.workflow-card-footer { align-items: center; display: flex; flex-wrap: wrap; gap: 7px; justify-content: space-between; margin-top: auto; }',
-    '.state-badge { border: 1px solid var(--cbm-border); border-radius: 999px; font-size: 9px; font-weight: 750; padding: 4px 7px; }',
+    '.state-badge { border: 1px solid var(--cbm-border); border-radius: 999px; font-size: 12px; font-weight: 750; padding: 5px 8px; line-height: 1.25; }',
     '.mode-cards { display: grid; gap: 9px; grid-template-columns: repeat(auto-fit,minmax(220px,1fr)); }',
     '.mode-card { appearance: none; background: color-mix(in srgb,Canvas 93%,CanvasText 7%); border: 1px solid var(--cbm-border); border-radius: 13px; color: inherit; cursor: pointer; display: grid; gap: 6px; min-height: 98px; overflow: hidden; padding: 13px; position: relative; text-align: left; transition: background .14s ease,border-color .14s ease,transform .14s ease,box-shadow .14s ease; }',
     '.mode-card::before { background: linear-gradient(90deg,var(--cbm-accent),var(--cbm-accent-2)); content: ""; height: 3px; left: 0; opacity: .55; position: absolute; right: 0; top: 0; }',
     '.mode-card:not([disabled]):hover { box-shadow: var(--cbm-card-shadow); transform: translateY(-1px); }',
-    '.mode-card strong { font-size: 12px; }',
-    '.mode-card span { font-size: 10px; line-height: 1.4; opacity: .68; }',
+    '.mode-card strong { font-size: 14px; line-height: 1.3; }',
+    '.mode-card span { font-size: 12.5px; line-height: 1.48; opacity: .76; }',
     '.mode-card:not([disabled]):hover { background: color-mix(in srgb,#10a37f 10%,Canvas); border-color: color-mix(in srgb,#39d0aa 35%,transparent); }',
     '.mode-card[disabled] { cursor: not-allowed; opacity: .68; }',
     '.section-heading { align-items: flex-end; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }',
-    '.section-heading h2 { font-size: 15px; margin: 0; }',
-    '.section-heading p { font-size: 10px; margin: 0; opacity: .68; }',
+    '.section-heading h2 { font-size: 17px; line-height: 1.3; margin: 0; }',
+    '.section-heading p { font-size: 12.5px; line-height: 1.45; margin: 0; opacity: .76; }',
     '.disclosure { background: var(--cbm-surface); border: 1px solid var(--cbm-border); border-radius: 11px; overflow: clip; }',
-    '.disclosure > summary { cursor: pointer; font-size: 11px; font-weight: 750; list-style: none; padding: 10px 12px; }',
+    '.disclosure > summary { cursor: pointer; font-size: 13px; font-weight: 750; list-style: none; padding: 11px 12px; }',
     '.disclosure > summary::-webkit-details-marker { display: none; }',
     '.disclosure > summary::before { content: "›"; display: inline-block; margin-right: 7px; transform: rotate(0deg); }',
     '.disclosure[open] > summary::before { transform: rotate(90deg); }',
@@ -467,9 +475,9 @@ function managerMarkup(): string {
     '.selection-kpis, .run-kpis, .review-kpis { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(118px,1fr)); }',
     '.run-focus { align-items: center; background: linear-gradient(145deg,color-mix(in srgb,var(--cbm-accent) 15%,Canvas),color-mix(in srgb,CanvasText 5%,Canvas)); border: 1px solid color-mix(in srgb,var(--cbm-accent-2) 35%,transparent); border-radius: 13px; display: flex; gap: 14px; justify-content: space-between; padding: 13px 14px; }',
     '.run-focus > div { min-width: 0; }',
-    '.run-focus-eyebrow { display: block; font-size: 9px; font-weight: 850; letter-spacing: .08em; opacity: .68; text-transform: uppercase; }',
-    '.run-focus strong:not(.run-focus-percent) { display: block; font-size: 14px; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
-    '.run-focus-detail { display: block; font-size: 10px; line-height: 1.4; margin-top: 4px; opacity: .7; }',
+    '.run-focus-eyebrow { display: block; font-size: 12px; font-weight: 850; letter-spacing: .07em; opacity: .74; text-transform: uppercase; }',
+    '.run-focus strong:not(.run-focus-percent) { display: block; font-size: 16px; line-height: 1.3; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+    '.run-focus-detail { display: block; font-size: 12.5px; line-height: 1.48; margin-top: 4px; opacity: .76; }',
     '.run-focus-percent { flex: 0 0 auto; font-size: 24px; letter-spacing: -.04em; }',
     '.run-outcomes { display: flex; flex-wrap: wrap; gap: 6px; }',
     '.run-outcome { background: color-mix(in srgb,CanvasText 6%,Canvas); border: 1px solid var(--cbm-border); border-radius: 999px; font-size: 9px; font-weight: 750; padding: 5px 8px; }',
@@ -736,8 +744,8 @@ function managerMarkup(): string {
     '<section class="card" data-cbm-section="settings-controls" aria-label="Persistent settings"><p>Loading persistent settings…</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="activity" hidden>',
-    '<div class="section-heading"><div><h2>Activity & diagnostics</h2><p>Forensic evidence is available without dominating the normal workflow.</p></div></div>',
-    '<section class="card" data-cbm-section="live-log" aria-label="Live forensic log" aria-live="polite" aria-atomic="false"><h2>Live forensic log</h2><p>No durable forensic events are currently attached.</p></section>',
+    '<div class="section-heading"><div><h2>Activity & diagnostics</h2><p>Every observable product, provider, processing, verification, filesystem, and UI event is collected here and persisted into the selected local archive run log when a forensic logger is attached.</p></div><div class="hero-actions"><button class="control" type="button" data-cbm-action="copy-activity-log">Copy log</button><button class="control" type="button" data-cbm-action="export-activity-log">Export NDJSON</button></div></div>',
+    '<section class="card" data-cbm-section="live-log" aria-label="Live forensic log" aria-live="polite" aria-atomic="false"><h2>Live forensic log</h2><p>No operational events have been observed yet.</p></section>',
     '</section>',
     '</section>',
     '</div>',
@@ -823,6 +831,81 @@ export function installOperationalManager(
   const stageButtons = Array.from(
     shadow.querySelectorAll<HTMLButtonElement>("button[data-cbm-stage]"),
   );
+  const copyActivityButtons = Array.from(
+    shadow.querySelectorAll<HTMLButtonElement>(
+      'button[data-cbm-action="copy-activity-log"]',
+    ),
+  );
+  const exportActivityButtons = Array.from(
+    shadow.querySelectorAll<HTMLButtonElement>(
+      'button[data-cbm-action="export-activity-log"]',
+    ),
+  );
+
+  const renderActivity = (): void => {
+    const section =
+      shadow.querySelector<HTMLElement>(
+        '[data-cbm-section="live-log"]',
+      );
+    if (section === null) {
+      return;
+    }
+    const doc =
+      documentValue;
+    const heading =
+      doc.createElement("h2");
+    heading.textContent =
+      "Live forensic log";
+    const stats =
+      operationalActivityStats();
+    const summary =
+      doc.createElement("p");
+    summary.className =
+      "projection-note";
+    summary.textContent =
+      `${String(stats.eventCount)} event(s) observed · durable through activity sequence ${String(stats.durableThroughActivitySequence)} · persistence failures ${String(stats.persistenceFailures)} · forensic logger ${stats.forensicLoggerAttached ? "attached" : "not attached"}.`;
+    const events =
+      operationalActivitySnapshot(500);
+    if (events.length === 0) {
+      const empty =
+        doc.createElement("p");
+      empty.textContent =
+        "No operational events have been observed yet.";
+      section.replaceChildren(
+        heading,
+        summary,
+        empty,
+      );
+      return;
+    }
+    const list =
+      doc.createElement("ol");
+    list.className =
+      "live-log";
+    for (const event of events) {
+      const item =
+        doc.createElement("li");
+      const detail =
+        event.message === null
+          ? ""
+          : " · " + event.message;
+      item.textContent =
+        `[${event.occurredAt}] ${event.severity.toUpperCase()} · ${event.category} · ${event.eventType}${detail}`;
+      list.append(item);
+    }
+    section.replaceChildren(
+      heading,
+      summary,
+      list,
+    );
+    if (
+      host.dataset.cbmAutoScroll !==
+      "false"
+    ) {
+      list.scrollTop =
+        list.scrollHeight;
+    }
+  };
 
   let placement: LauncherPlacement = Object.freeze({
     kind: "fixed-fallback",
@@ -971,8 +1054,22 @@ export function installOperationalManager(
 
   function activateTab(tab: OperationalManagerTab): void {
     if (destroyed) return;
+    const priorTab =
+      currentTab;
     currentTab = tab;
     updateTabs();
+    if (priorTab !== tab) {
+      recordOperationalActivity({
+        category: "ui",
+        eventType: "ui.tab-activated",
+        message:
+          "Backup Manager tab changed.",
+        data: Object.freeze({
+          from: priorTab,
+          to: tab,
+        }),
+      });
+    }
     if (
       tab === "activity" &&
       host.dataset.cbmAutoScroll !== "false"
@@ -993,8 +1090,23 @@ export function installOperationalManager(
 
   function setWorkflowStage(stage: OperationalWorkflowStage): void {
     if (destroyed) return;
+    const priorStage =
+      currentStage;
     currentStage = stage;
     updateWorkflowStage();
+    if (priorStage !== stage) {
+      recordOperationalActivity({
+        category: "ui",
+        eventType:
+          "ui.workflow-stage-changed",
+        message:
+          "Backup workflow stage changed.",
+        data: Object.freeze({
+          from: priorStage,
+          to: stage,
+        }),
+      });
+    }
   }
 
   function setFocusMode(enabled: boolean): void {
@@ -1004,6 +1116,17 @@ export function installOperationalManager(
     focusButton.textContent = focusMode ? "Restore" : "Expand";
     panel.dataset.focusMode = String(focusMode);
     updatePanelViewport();
+    recordOperationalActivity({
+      category: "ui",
+      eventType: "ui.focus-mode-changed",
+      message:
+        focusMode
+          ? "Backup Manager expanded to focus mode."
+          : "Backup Manager restored sidebar-preserving mode.",
+      data: Object.freeze({
+        focusMode,
+      }),
+    });
   }
 
   function openManager(): void {
@@ -1015,6 +1138,17 @@ export function installOperationalManager(
     updateLauncherState();
     updatePanelViewport();
     closeButton.focus({ preventScroll: true });
+    recordOperationalActivity({
+      category: "ui",
+      eventType: "ui.manager-opened",
+      message:
+        "Backup Manager opened.",
+      data: Object.freeze({
+        activeTab: currentTab,
+        workflowStage:
+          currentStage,
+      }),
+    });
   }
 
   function closeManager(): void {
@@ -1025,6 +1159,17 @@ export function installOperationalManager(
     panel.hidden = true;
     updateLauncherState();
     launcher.focus({ preventScroll: true });
+    recordOperationalActivity({
+      category: "ui",
+      eventType: "ui.manager-closed",
+      message:
+        "Backup Manager minimized to the launcher.",
+      data: Object.freeze({
+        activeTab: currentTab,
+        workflowStage:
+          currentStage,
+      }),
+    });
   }
 
   function toggleManager(): void {
@@ -1069,9 +1214,171 @@ export function installOperationalManager(
     activateTab(STAGE_TAB[stage]);
   };
 
+  const unsubscribeActivity =
+    subscribeOperationalActivity(
+      () => {
+        if (!destroyed) {
+          renderActivity();
+        }
+      },
+    );
+  const diagnosticsHost =
+    windowValue as Window & {
+      __CBM_DIAGNOSTICS__?: {
+        readonly version: string;
+        readonly snapshot: () =>
+          ReturnType<
+            typeof operationalActivitySnapshot
+          >;
+        readonly ndjson: () => string;
+        readonly stats: () =>
+          ReturnType<
+            typeof operationalActivityStats
+          >;
+      };
+    };
+  const diagnosticsApi =
+    Object.freeze({
+      version:
+        "cbm-diagnostics-1",
+      snapshot: () =>
+        operationalActivitySnapshot(),
+      ndjson: () =>
+        operationalActivityNdjson(),
+      stats: () =>
+        operationalActivityStats(),
+    });
+  diagnosticsHost.__CBM_DIAGNOSTICS__ =
+    diagnosticsApi;
+
+  const copyActivity = (): void => {
+    const payload =
+      operationalActivityNdjson();
+    recordOperationalActivity({
+      category: "ui",
+      eventType:
+        "ui.activity-copy-requested",
+      message:
+        "Copy Activity log requested.",
+      data: Object.freeze({
+        byteSize:
+          new TextEncoder()
+            .encode(payload).byteLength,
+      }),
+    });
+    void windowValue.navigator.clipboard
+      ?.writeText(payload)
+      .then(
+        () =>
+          recordOperationalActivity({
+            category: "ui",
+            eventType:
+              "ui.activity-copy-complete",
+            message:
+              "Activity log copied to clipboard.",
+          }),
+        (error: unknown) =>
+          recordOperationalActivity({
+            category: "error",
+            eventType:
+              "ui.activity-copy-failed",
+            severity: "error",
+            message:
+              "Activity log copy failed.",
+            data: Object.freeze({
+              errorName:
+                error instanceof Error
+                  ? error.name
+                  : "UnknownError",
+              errorMessage:
+                error instanceof Error
+                  ? error.message
+                  : String(error),
+            }),
+          }),
+      );
+  };
+
+  const exportActivity = (): void => {
+    const payload =
+      operationalActivityNdjson();
+    recordOperationalActivity({
+      category: "ui",
+      eventType:
+        "ui.activity-export-requested",
+      message:
+        "Activity log export requested.",
+      data: Object.freeze({
+        byteSize:
+          new TextEncoder()
+            .encode(payload).byteLength,
+      }),
+    });
+    const blob =
+      new Blob(
+        [payload],
+        {
+          type:
+            "application/x-ndjson;charset=utf-8",
+        },
+      );
+    const href =
+      windowValue.URL.createObjectURL(
+        blob,
+      );
+    const anchor =
+      documentValue.createElement("a");
+    anchor.href = href;
+    anchor.download =
+      "chatgpt-backup-manager-activity-" +
+      new Date()
+        .toISOString()
+        .replaceAll(":", "-") +
+      ".ndjson";
+    anchor.style.display =
+      "none";
+    documentValue.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    windowValue.setTimeout(
+      () =>
+        windowValue.URL.revokeObjectURL(
+          href,
+        ),
+      0,
+    );
+    recordOperationalActivity({
+      category: "ui",
+      eventType:
+        "ui.activity-export-complete",
+      message:
+        "Activity log export was handed to the browser download flow.",
+    });
+  };
+
+  for (const button of copyActivityButtons) {
+    button.addEventListener(
+      "click",
+      copyActivity,
+    );
+  }
+  for (const button of exportActivityButtons) {
+    button.addEventListener(
+      "click",
+      exportActivity,
+    );
+  }
+
   updateLauncherState();
   updateTabs();
   updateWorkflowStage();
+  renderActivity();
+  recordOperationalActivity({
+    category: "ui",
+    eventType: "ui.manager-mounted",
+    message:
+      "Backup Manager UI mounted.",
+  });
   launcher.addEventListener("click", toggleManager);
   closeButton.addEventListener("click", closeManager);
   minimizeButton.addEventListener("click", closeManager);
@@ -1157,6 +1464,32 @@ export function installOperationalManager(
       for (const button of stageButtons) {
         button.removeEventListener("click", onStageClick);
       }
+      for (const button of copyActivityButtons) {
+        button.removeEventListener(
+          "click",
+          copyActivity,
+        );
+      }
+      for (const button of exportActivityButtons) {
+        button.removeEventListener(
+          "click",
+          exportActivity,
+        );
+      }
+      unsubscribeActivity();
+      if (
+        diagnosticsHost.__CBM_DIAGNOSTICS__ ===
+        diagnosticsApi
+      ) {
+        delete diagnosticsHost
+          .__CBM_DIAGNOSTICS__;
+      }
+      recordOperationalActivity({
+        category: "ui",
+        eventType: "ui.manager-destroyed",
+        message:
+          "Backup Manager UI destroyed.",
+      });
       CONTROLLERS.delete(host);
       host.remove();
     },
