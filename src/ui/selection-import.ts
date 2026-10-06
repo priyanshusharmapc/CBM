@@ -251,6 +251,29 @@ function assertSubset(
   }
 }
 
+export function reconcileConversationSelectionForInventory(
+  inventory: ReconciledArchiveInventory,
+  requestedConversationIds: readonly string[],
+): readonly string[] {
+  const requested =
+    stableStrings(
+      requestedConversationIds,
+    );
+  const known =
+    new Set(
+      inventory.conversations.map(
+        (record) =>
+          String(record.identity.id),
+      ),
+    );
+  assertSubset(
+    requested,
+    known,
+    "selectedConversationIds",
+  );
+  return requested;
+}
+
 function groupMap(
   groups: readonly ConversationSelectionGroup[],
   knownConversations: ReadonlySet<string>,
