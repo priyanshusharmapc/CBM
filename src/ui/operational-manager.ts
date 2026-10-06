@@ -865,7 +865,7 @@ export function installOperationalManager(
     summary.className =
       "projection-note";
     summary.textContent =
-      `${String(stats.eventCount)} event(s) observed · durable through activity sequence ${String(stats.durableThroughActivitySequence)} · persistence failures ${String(stats.persistenceFailures)} · forensic logger ${stats.forensicLoggerAttached ? "attached" : "not attached"}.`;
+      `${String(stats.eventCount)} event(s) observed · run-log durable through ${String(stats.durableThroughActivitySequence)} · local archive activity durable through ${String(stats.archiveDurableThroughActivitySequence)} · persistence failures ${String(stats.persistenceFailures + stats.archivePersistenceFailures)} · forensic logger ${stats.forensicLoggerAttached ? "attached" : "not attached"} · local activity sink ${stats.archiveSinkAttached ? "attached" : "not attached"}.`;
     const events =
       operationalActivitySnapshot(500);
     if (events.length === 0) {
