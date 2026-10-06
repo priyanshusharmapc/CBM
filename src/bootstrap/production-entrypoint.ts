@@ -69,6 +69,12 @@ import type {
   ProblemRecord,
 } from "../index/problem-registry.js";
 import {
+  attachOperationalActivityLogger,
+  detachOperationalActivityLogger,
+  flushOperationalActivity,
+  recordOperationalActivity,
+} from "../logging/operational-activity.js";
+import {
   openForensicLogger,
   verifyForensicRun,
   type ForensicLogger,
@@ -633,6 +639,13 @@ export function installProductionEntrypoint(
       renderNoArchiveSelected(manager);
       return;
     }
+    recordOperationalActivity({
+      category: "catalog",
+      eventType:
+        "archive.health-refresh-started",
+      message:
+        "Archive health and hierarchy refresh started.",
+    });
     const [
       validation,
       hierarchy,
@@ -654,6 +667,12 @@ export function installProductionEntrypoint(
     ) {
       return;
     }
+    const conversationCount =
+      hierarchy.filter(
+        (row) =>
+          row.node_type ===
+          "conversation",
+      ).length;
     renderSelectedArchiveRuntime(
       manager,
       {
@@ -663,14 +682,30 @@ export function installProductionEntrypoint(
         generation:
           inspected.state
             ?.currentIndexGeneration ?? 0,
-        conversationCount:
-          hierarchy.filter(
-            (row) =>
-              row.node_type ===
-              "conversation",
-          ).length,
+        conversationCount,
       },
     );
+    recordOperationalActivity({
+      category: "catalog",
+      eventType:
+        "archive.health-refresh-complete",
+      severity:
+        validation.valid
+          ? "info"
+          : "warn",
+      message:
+        "Archive health and hierarchy refresh completed.",
+      data: Object.freeze({
+        archiveUuid:
+          runtime.archiveUuid,
+        valid:
+          validation.valid,
+        generation:
+          inspected.state
+            ?.currentIndexGeneration ?? 0,
+        conversationCount,
+      }),
+    });
   }
 
   async function ensureRuntime():
@@ -678,6 +713,13 @@ export function installProductionEntrypoint(
     if (runtime !== null) {
       return runtime;
     }
+    recordOperationalActivity({
+      category: "filesystem",
+      eventType:
+        "archive.destination-picker-opened",
+      message:
+        "Canonical archive destination selection started.",
+    });
     const opened =
       await selectAndOpenProductionArchiveRuntime({
         pickerHost:
@@ -694,6 +736,19 @@ export function installProductionEntrypoint(
       );
     }
     runtime = opened;
+    recordOperationalActivity({
+      category: "filesystem",
+      eventType:
+        "archive.destination-attached",
+      message:
+        "Canonical local archive attached and qualified.",
+      data: Object.freeze({
+        archiveUuid:
+          opened.archiveUuid,
+        runtimeVersion:
+          opened.version,
+      }),
+    });
     manager.host.dataset.cbmArchiveAttached =
       "true";
     setTextSlots(
@@ -769,6 +824,13 @@ export function installProductionEntrypoint(
     }
     running = true;
     setWorkflowBusy(manager, true);
+    recordOperationalActivity({
+      category: "ui",
+      eventType:
+        "scan.user-requested",
+      message:
+        "Signed-in inventory scan requested by the user.",
+    });
     setTextSlots(
       manager,
       "[data-cbm-scan-state]",
@@ -807,6 +869,25 @@ export function installProductionEntrypoint(
       selection.setInventory(liveInventory);
       const count =
         liveInventory.conversations.length;
+      recordOperationalActivity({
+        category: "acquisition",
+        eventType:
+          "scan.inventory-complete",
+        message:
+          "Signed-in inventory scan completed.",
+        data: Object.freeze({
+          conversationCount:
+            count,
+          projectCount:
+            remoteInventory.projects.length,
+          generalCount:
+            remoteInventory.general.length,
+          archivedCount:
+            remoteInventory.archived.length,
+          starredCount:
+            remoteInventory.starred.length,
+        }),
+      });
       setTextSlots(
         manager,
         "[data-cbm-scan-state]",
@@ -823,6 +904,30 @@ export function installProductionEntrypoint(
         error instanceof Error
           ? error.message
           : String(error);
+      recordOperationalActivity({
+        category: "error",
+        eventType:
+          "scan.inventory-failed",
+        severity: "error",
+        message:
+          "Signed-in inventory scan failed.",
+        data: Object.freeze({
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            message,
+          liveClientCode:
+            error instanceof ChatGptLiveClientError
+              ? error.code
+              : null,
+          httpStatus:
+            error instanceof ChatGptLiveClientError
+              ? error.status
+              : null,
+        }),
+      });
       setTextSlots(
         manager,
         "[data-cbm-scan-state]",
@@ -1141,6 +1246,20 @@ export function installProductionEntrypoint(
       manager,
       true,
     );
+    recordOperationalActivity({
+      category: "ui",
+      eventType:
+        "run.user-requested",
+      message:
+        "Backup run requested by the user.",
+      data: Object.freeze({
+        mode,
+        selectedCount:
+          selection.getProjection()
+            .selectedConversationIds
+            .length,
+      }),
+    });
     manager.setWorkflowStage("run");
     manager.activateTab("run");
 
@@ -1223,6 +1342,20 @@ export function installProductionEntrypoint(
               startedAt,
           },
         );
+      await attachOperationalActivityLogger(
+        forensicLogger,
+      );
+      recordOperationalActivity({
+        category: "logger",
+        eventType:
+          "logger.operational-activity-attached",
+        message:
+          "Session-wide operational activity journal attached to the durable run logger.",
+        data: Object.freeze({
+          runId: id,
+          mode,
+        }),
+      });
       await forensicLogger.record({
         category: "run",
         eventType:
@@ -1257,6 +1390,25 @@ export function installProductionEntrypoint(
       manager.host.dataset
         .cbmRunSource =
         resolvedSource.sourceMode;
+      recordOperationalActivity({
+        category: "acquisition",
+        eventType:
+          "acquisition.source-resolved",
+        message:
+          "Run source resolution completed.",
+        data: Object.freeze({
+          mode,
+          sourceMode:
+            resolvedSource.sourceMode,
+          selectedCount:
+            resolvedSource
+              .selectedConversationIds
+              .length,
+          sourceRef:
+            source?.result.sourceRef ??
+            null,
+        }),
+      });
       await forensicLogger.record({
         category: "acquisition",
         eventType:
@@ -1439,6 +1591,25 @@ export function installProductionEntrypoint(
           "object-start"
         ) {
           objectStartedAtMs = nowMs;
+          recordOperationalActivity({
+            category: "processing",
+            eventType:
+              "processing.object-started",
+            message:
+              "Canonical object processing started.",
+            data: Object.freeze({
+              runId: id,
+              conversationId:
+                String(
+                  event.selection
+                    .conversationId,
+                ),
+              ordinal:
+                event.ordinal,
+              total:
+                event.total,
+            }),
+          });
         } else {
           settledDurationTotalMs +=
             Math.max(
@@ -1455,10 +1626,78 @@ export function installProductionEntrypoint(
             "engine-failure"
           ) {
             failedObjects += 1;
+            recordOperationalActivity({
+              category: "error",
+              eventType:
+                "processing.object-engine-failed",
+              severity: "error",
+              message:
+                "Canonical object engine failed.",
+              data: Object.freeze({
+                runId: id,
+                conversationId:
+                  String(
+                    event.selection
+                      .conversationId,
+                  ),
+                errorName:
+                  execution.errorName,
+                errorMessage:
+                  execution.errorMessage,
+              }),
+            });
           } else if (
             execution?.kind ===
             "engine-result"
           ) {
+            recordOperationalActivity({
+              category: "verification",
+              eventType:
+                "verification.object-settled",
+              severity:
+                execution.result
+                  .terminalDisposition ===
+                  "COMMITTED" ||
+                execution.result
+                  .terminalDisposition ===
+                  "UNCHANGED"
+                  ? "info"
+                  : "warn",
+              message:
+                "Canonical object verification and execution settled.",
+              data: Object.freeze({
+                runId: id,
+                conversationId:
+                  String(
+                    event.selection
+                      .conversationId,
+                  ),
+                terminalDisposition:
+                  execution.result
+                    .terminalDisposition,
+                comparisonDisposition:
+                  execution.result
+                    .comparisonDisposition,
+                transactionState:
+                  execution.result
+                    .transactionState,
+                outputState:
+                  execution.result
+                    .outputState,
+                indexState:
+                  execution.result
+                    .indexState,
+                verificationState:
+                  execution.result
+                    .verificationState,
+                commitId:
+                  execution.result
+                    .commitId,
+                evidenceIds:
+                  execution.result
+                    .evidenceIds,
+              }),
+            });
             switch (
               execution.result
                 .terminalDisposition
@@ -1571,6 +1810,19 @@ export function installProductionEntrypoint(
         },
       );
 
+      recordOperationalActivity({
+        category: "catalog",
+        eventType:
+          "catalog.run-index-start",
+        message:
+          "Persisting production run start into the canonical Archive Index.",
+        data: Object.freeze({
+          runId: id,
+          mode,
+          selectedCount:
+            selected.length,
+        }),
+      });
       await activeRuntime.persistIndexMutation(
         id + "-start",
         () =>
@@ -1728,6 +1980,37 @@ export function installProductionEntrypoint(
         }
       }
 
+      recordOperationalActivity({
+        category: "processing",
+        eventType:
+          "workflow.object-execution-complete",
+        severity:
+          report.summary.failed > 0
+            ? "error"
+            : report.summary.unavailable > 0 ||
+                report.summary.rejected > 0
+              ? "warn"
+              : "info",
+        message:
+          "Canonical object execution completed for the selected scope.",
+        data: Object.freeze({
+          runId: id,
+          mode,
+          selected:
+            report.summary.selected,
+          committed:
+            report.summary.committed,
+          unchanged:
+            report.summary.unchanged,
+          rejected:
+            report.summary.rejected,
+          unavailable:
+            report.summary.unavailable,
+          failed:
+            report.summary.failed,
+        }),
+      });
+
       const durableObjectProblems =
         report.objectExecutions
           .map((execution) =>
@@ -1748,6 +2031,19 @@ export function installProductionEntrypoint(
         durableObjectProblems.length >
         0
       ) {
+        recordOperationalActivity({
+          category: "catalog",
+          eventType:
+            "problems.persistence-started",
+          severity: "warn",
+          message:
+            "Persisting durable problem records for non-successful objects.",
+          data: Object.freeze({
+            runId: id,
+            problemCount:
+              durableObjectProblems.length,
+          }),
+        });
         await activeRuntime.persistIndexMutation(
           id + "-object-problems",
           async () => {
@@ -1800,6 +2096,21 @@ export function installProductionEntrypoint(
         }),
       });
 
+      recordOperationalActivity({
+        category: "logger",
+        eventType:
+          "logger.run-finalization-started",
+        message:
+          "Operational event capture is being flushed before forensic run finalization.",
+        data: Object.freeze({
+          runId: id,
+          preliminaryStatus,
+        }),
+      });
+      await flushOperationalActivity();
+      await detachOperationalActivityLogger(
+        forensicLogger,
+      );
       const forensicManifest =
         await forensicLogger.finalize({
           finalizedAt:
@@ -1817,6 +2128,30 @@ export function installProductionEntrypoint(
           activeRuntime.filesystem,
           id,
         );
+      recordOperationalActivity({
+        category: "logger",
+        eventType:
+          "logger.run-verification-complete",
+        severity:
+          forensicVerification.valid
+            ? "info"
+            : "error",
+        message:
+          "Independent forensic log verification completed.",
+        data: Object.freeze({
+          runId: id,
+          valid:
+            forensicVerification.valid,
+          issues:
+            forensicVerification.issues,
+          durableEventCount:
+            forensicVerification
+              .scan.durableEventCount,
+          segmentCount:
+            forensicVerification
+              .scan.segments.length,
+        }),
+      });
       await activeRuntime.persistIndexMutation(
         id + "-forensic-bind",
         () =>
@@ -1853,6 +2188,19 @@ export function installProductionEntrypoint(
         finalStatusFromCompletion(
           completion,
         );
+      recordOperationalActivity({
+        category: "catalog",
+        eventType:
+          "catalog.run-index-finish",
+        message:
+          "Persisting terminal production run status into the canonical Archive Index.",
+        data: Object.freeze({
+          runId: id,
+          status,
+          completionHeadline:
+            completion.report.headline,
+        }),
+      });
       await activeRuntime.persistIndexMutation(
         id + "-finish",
         () =>
@@ -1939,6 +2287,32 @@ export function installProductionEntrypoint(
         ).length;
       workflowStatus(manager).textContent =
         `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}; T030 ${completion.report.headline}; semantic non-current ${String(semanticPending)}. ${completion.artifact.path}.${failureDetail}`;
+      recordOperationalActivity({
+        category: "verification",
+        eventType:
+          "completion.t030-classified",
+        severity:
+          completion.report.headline ===
+          "clean-complete"
+            ? "info"
+            : completion.report.headline ===
+                "failed"
+              ? "error"
+              : "warn",
+        message:
+          "T030 final completion authority classified the run.",
+        data: Object.freeze({
+          runId: id,
+          headline:
+            completion.report.headline,
+          artifactPath:
+            completion.artifact.path,
+          semanticPending,
+          blockingReasons:
+            completion.report
+              .blockingReasons,
+        }),
+      });
       renderRunReview(manager, {
         mode,
         headline:
@@ -1966,6 +2340,28 @@ export function installProductionEntrypoint(
         try {
           const failedAt =
             now();
+          recordOperationalActivity({
+            category: "error",
+            eventType:
+              "workflow.production-failed",
+            severity: "error",
+            message:
+              "Production workflow failed before normal terminal completion.",
+            data: Object.freeze({
+              runId: id,
+              mode,
+              errorName:
+                error instanceof Error
+                  ? error.name
+                  : "UnknownError",
+              errorMessage:
+                message,
+            }),
+          });
+          await flushOperationalActivity();
+          await detachOperationalActivityLogger(
+            forensicLogger,
+          );
           await forensicLogger.record({
             category: "error",
             eventType:
@@ -2086,6 +2482,19 @@ export function installProductionEntrypoint(
         }
       }
     } finally {
+      if (
+        forensicLogger !== null &&
+        !forensicFinalized
+      ) {
+        try {
+          await flushOperationalActivity();
+          await detachOperationalActivityLogger(
+            forensicLogger,
+          );
+        } catch {
+          // The primary workflow state remains authoritative.
+        }
+      }
       localProcessing?.dispose();
       localProcessing = null;
       running = false;
