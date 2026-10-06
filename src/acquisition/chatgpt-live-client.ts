@@ -9,6 +9,9 @@ import {
   normalizeProviderConversationRecord,
 } from "../ingest/official-export.js";
 import type {
+  SupportedArchiveScanScope,
+} from "../domain/archive-inventory.js";
+import type {
   CanonicalIngestionCandidate,
 } from "../ingest/canonical-candidate.js";
 
@@ -928,36 +931,62 @@ export class ChatGptLiveClient {
     );
   }
 
-  async inventory():
-    Promise<ChatGptLiveInventory> {
+  async inventory(
+    scopes: readonly SupportedArchiveScanScope[] = [
+      "general",
+      "projects",
+      "starred",
+      "archived",
+    ],
+  ): Promise<ChatGptLiveInventory> {
+    const selected =
+      new Set<SupportedArchiveScanScope>(
+        scopes,
+      );
+    if (selected.size === 0) {
+      throw new TypeError(
+        "inventory scopes must contain at least one supported scope",
+      );
+    }
+
     const [
       general,
       archived,
       starred,
       projects,
     ] = await Promise.all([
-      this.listGeneralConversations(),
-      this.listGeneralConversations({
-        archived: true,
-      }),
-      this.listGeneralConversations({
-        starred: true,
-      }),
-      this.listProjects(),
+      selected.has("general")
+        ? this.listGeneralConversations()
+        : Promise.resolve([]),
+      selected.has("archived")
+        ? this.listGeneralConversations({
+            archived: true,
+          })
+        : Promise.resolve([]),
+      selected.has("starred")
+        ? this.listGeneralConversations({
+            starred: true,
+          })
+        : Promise.resolve([]),
+      selected.has("projects")
+        ? this.listProjects()
+        : Promise.resolve([]),
     ]);
     const projectConversations =
       new Map<
         string,
         readonly ChatGptLiveConversationSummary[]
       >();
-    for (const project of projects) {
-      projectConversations.set(
-        project.id,
-        await this
-          .listProjectConversations(
-            project.id,
-          ),
-      );
+    if (selected.has("projects")) {
+      for (const project of projects) {
+        projectConversations.set(
+          project.id,
+          await this
+            .listProjectConversations(
+              project.id,
+            ),
+        );
+      }
     }
     return Object.freeze({
       general,

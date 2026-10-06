@@ -225,6 +225,74 @@ describe("T021 canonical archive workflow orchestration", () => {
     }
   });
 
+  it("emits deterministic per-object progress without changing canonical execution ordering", async () => {
+    const events: Array<{
+      phase: string;
+      ordinal: number;
+      total: number;
+      completed: number;
+      conversationId: string;
+      executionKind: string | null;
+    }> = [];
+
+    const report = await runFullExport(
+      {
+        runId: "run-progress",
+        inventory: inventory(),
+      },
+      recordingEngine([]),
+      (event) => {
+        events.push({
+          phase: event.phase,
+          ordinal: event.ordinal,
+          total: event.total,
+          completed: event.completed,
+          conversationId: String(
+            event.selection.conversationId,
+          ),
+          executionKind:
+            event.execution?.kind ?? null,
+        });
+      },
+    );
+
+    expect(report.summary.selected).toBe(2);
+    expect(events).toEqual([
+      {
+        phase: "object-start",
+        ordinal: 0,
+        total: 2,
+        completed: 0,
+        conversationId: "conversation-a",
+        executionKind: null,
+      },
+      {
+        phase: "object-settled",
+        ordinal: 0,
+        total: 2,
+        completed: 1,
+        conversationId: "conversation-a",
+        executionKind: "engine-result",
+      },
+      {
+        phase: "object-start",
+        ordinal: 1,
+        total: 2,
+        completed: 1,
+        conversationId: "conversation-b",
+        executionKind: null,
+      },
+      {
+        phase: "object-settled",
+        ordinal: 1,
+        total: 2,
+        completed: 2,
+        conversationId: "conversation-b",
+        executionKind: "engine-result",
+      },
+    ]);
+  });
+
   it("uses deterministic canonical selection for Full Export and Incremental Sync instead of scope membership as identity", () => {
     const sourceInventory = inventory();
 

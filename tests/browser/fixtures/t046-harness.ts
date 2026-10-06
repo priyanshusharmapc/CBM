@@ -15,6 +15,7 @@ import {
 } from "../../../src/ui/operational-manager.js";
 import {
   renderOperationalProjection,
+  renderWorkflowRunState,
   type OperationalStateProjection,
 } from "../../../src/ui/operational-state.js";
 import {
@@ -26,10 +27,15 @@ import {
   renderArchiveVisibility,
   type ArchiveVisibilityProjection,
 } from "../../../src/ui/archive-visibility.js";
+import {
+  mountSettingsPanel,
+} from "../../../src/ui/settings-panel.js";
 
 declare global {
   interface Window {
     __cbmQualificationReady?: boolean;
+    __cbmRenderActiveRun?: () => void;
+    __cbmRenderOperationalState?: () => void;
   }
 }
 
@@ -69,7 +75,51 @@ async function mount(): Promise<void> {
     completionSource: "T030",
     unexplainedGenericStateCount: 0,
   };
-  renderOperationalProjection(manager, projection);
+  const renderOperationalState = (): void => {
+    renderOperationalProjection(
+      manager,
+      projection,
+    );
+  };
+  renderOperationalState();
+  window.__cbmRenderOperationalState =
+    renderOperationalState;
+
+  window.__cbmRenderActiveRun = () => {
+    renderWorkflowRunState(
+      manager,
+      {
+        runId: "run-t046-live",
+        mode: "incremental-sync",
+        phase: "running",
+        detail:
+          "Canonical comparison, transaction, output, index, and independent verification are active.",
+        selected: 12,
+        completed: 5,
+        currentObject:
+          "Qualification conversation 6 with a deliberately long but readable title",
+        currentOrdinal: 6,
+        elapsedMs: 55_000,
+        etaMs: 77_000,
+        committed: 4,
+        unchanged: 1,
+        rejected: 0,
+        unavailable: 0,
+        failed: 0,
+        sourceMode: "live",
+        provider: {
+          queued: 2,
+          running: 1,
+          succeeded: 17,
+          failed: 1,
+          cancelled: 0,
+          totalAdmissions: 21,
+          pacingDelayMs: 1_250,
+          adaptiveSlowdownLevel: 1,
+        },
+      },
+    );
+  };
 
   const project = projectIdentity("project-t046");
   const source = projectSourceIdentity("source-t046");
@@ -243,6 +293,14 @@ async function mount(): Promise<void> {
     ]),
   };
   renderArchiveVisibility(manager, archiveProjection);
+
+  const settings =
+    mountSettingsPanel({
+      manager,
+      windowValue: window,
+      isBusy: () => false,
+    });
+  await settings.ready;
 
   manager.refreshPlacement();
   window.__cbmQualificationReady = true;

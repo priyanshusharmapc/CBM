@@ -338,6 +338,27 @@ for (const viewport of VIEWPORTS) {
       );
       await page
         .getByRole("tab", {
+          name: "Settings",
+        })
+        .click();
+      await expect(
+        page.getByText(
+          "Persistent preferences",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByLabel(
+          "Minimum request spacing",
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByLabel(
+          "Density",
+        ),
+      ).toBeVisible();
+      await page
+        .getByRole("tab", {
           name: "Overview",
         })
         .click();
@@ -419,7 +440,7 @@ for (const viewport of VIEWPORTS) {
       );
 
       const interactive = dialog.locator(
-        "button, input, textarea",
+        "button, input, select, textarea",
       );
       const count = await interactive.count();
       expect(count).toBeGreaterThan(5);
@@ -541,6 +562,302 @@ for (const viewport of VIEWPORTS) {
     },
   );
 }
+
+
+test("T046 product surfaces render active Run and persistent Settings states", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({
+    width: 1440,
+    height: 900,
+  });
+  await page.emulateMedia({
+    reducedMotion: "reduce",
+    colorScheme: "light",
+  });
+  await page.setContent(hostHtml());
+  const harness = await readFile(
+    harnessPath,
+    "utf8",
+  );
+  await page.addScriptTag({
+    content: harness,
+  });
+  await waitForHarness(page);
+
+  await page
+    .getByRole("button", {
+      name: "Open ChatGPT Backup Manager",
+    })
+    .click();
+
+  const dialog = page.getByRole("dialog", {
+    name: "ChatGPT Backup Manager",
+  });
+  await expect(dialog).toBeVisible();
+
+  await page.evaluate(() => {
+    (
+      window as Window & {
+        __cbmRenderActiveRun?: () => void;
+      }
+    ).__cbmRenderActiveRun?.();
+  });
+  await page
+    .getByRole("tab", {
+      name: "Run",
+    })
+    .click();
+
+  const runFocus = page.locator(
+    "#chatgpt-backup-manager-ui .run-focus",
+  );
+  await expect(runFocus).toContainText(
+    "Qualification conversation 6",
+  );
+  await expect(
+    page.getByRole("progressbar", {
+      name: "Backup progress",
+    }),
+  ).toHaveAttribute(
+    "aria-valuenow",
+    "42",
+  );
+  await expect(runFocus).toContainText(
+    "42%",
+  );
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui .run-outcomes",
+    ),
+  ).toContainText(
+    "Committed 4",
+  );
+  const telemetry = page.locator(
+    "#chatgpt-backup-manager-ui .run-telemetry",
+  );
+  await expect(telemetry).toContainText(
+    "Signed-in live",
+  );
+  await expect(telemetry).toContainText(
+    "1 running · 2 queued",
+  );
+  await expect(telemetry).toContainText(
+    "17 ok · 1 failed",
+  );
+  await expect(telemetry).toContainText(
+    "adaptive slowdown level 1",
+  );
+
+  const runScreenshot =
+    testInfo.outputPath(
+      "t046-active-run.png",
+    );
+  await page.screenshot({
+    path: runScreenshot,
+    fullPage: false,
+  });
+  await testInfo.attach(
+    "T046 active Run dashboard",
+    {
+      path: runScreenshot,
+      contentType: "image/png",
+    },
+  );
+
+  await page
+    .getByRole("tab", {
+      name: "Settings",
+    })
+    .click();
+  await expect(
+    page.getByText(
+      "Persistent preferences",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByLabel(
+      "Minimum request spacing",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByLabel("Density"),
+  ).toBeVisible();
+  const scopes = page.getByRole(
+    "group",
+    { name: "Scan scopes" },
+  );
+  await expect(scopes).toBeVisible();
+  await expect(
+    scopes.locator(
+      'input[type="checkbox"]:checked',
+    ),
+  ).toHaveCount(4);
+  await expect(
+    page.getByLabel(
+      "Immediate retry count",
+    ),
+  ).toHaveValue("2");
+  await expect(
+    page.getByLabel(
+      "Late retry rounds",
+    ),
+  ).toHaveValue("1");
+  await expect(
+    page.locator(
+      '#chatgpt-backup-manager-ui [data-setting-id="acquisition.requestSpacingMs"]',
+    ),
+  ).toContainText("ms");
+  await expect(
+    page.locator(
+      '#chatgpt-backup-manager-ui [data-setting-id="ui.logPanePercent"]',
+    ),
+  ).toContainText("%");
+
+  const logPaneSize =
+    page.getByLabel(
+      "Log pane size",
+    );
+  await logPaneSize.fill("20");
+  await logPaneSize.press("Tab");
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui .settings-status",
+    ),
+  ).toContainText(
+    "Log pane size updated.",
+  );
+
+  await page.evaluate(() => {
+    (
+      window as Window & {
+        __cbmRenderOperationalState?: () => void;
+      }
+    ).__cbmRenderOperationalState?.();
+  });
+  const activityTab =
+    page.getByRole("tab", {
+      name: "Activity",
+    });
+  await activityTab.click();
+  const liveLog = page.locator(
+    "#chatgpt-backup-manager-ui .live-log",
+  );
+  await expect(liveLog).toBeVisible();
+  const logGeometry =
+    await liveLog.evaluate(
+      (element) => {
+        const style =
+          getComputedStyle(element);
+        return {
+          maxHeight:
+            style.maxHeight,
+          scrollHeight:
+            element.scrollHeight,
+          clientHeight:
+            element.clientHeight,
+          scrollTop:
+            element.scrollTop,
+        };
+      },
+    );
+  expect(logGeometry.maxHeight).toBe(
+    "180px",
+  );
+  expect(
+    logGeometry.scrollHeight,
+  ).toBeGreaterThan(
+    logGeometry.clientHeight,
+  );
+  expect(
+    logGeometry.scrollTop,
+  ).toBeGreaterThan(0);
+
+  await page
+    .getByRole("tab", {
+      name: "Settings",
+    })
+    .click();
+  const autoScroll =
+    page.getByLabel(
+      "Auto-scroll",
+    );
+  await autoScroll.uncheck();
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui .settings-status",
+    ),
+  ).toContainText(
+    "Auto-scroll updated.",
+  );
+  await activityTab.click();
+  await expect(liveLog).toBeVisible();
+  await liveLog.evaluate(
+    (element) => {
+      element.scrollTop = 0;
+    },
+  );
+  await expect
+    .poll(() =>
+      liveLog.evaluate(
+        (element) =>
+          element.scrollTop,
+      ),
+    )
+    .toBe(0);
+  await page
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await activityTab.click();
+  await expect
+    .poll(() =>
+      liveLog.evaluate(
+        (element) =>
+          element.scrollTop,
+      ),
+    )
+    .toBe(0);
+
+  await page
+    .getByRole("tab", {
+      name: "Settings",
+    })
+    .click();
+
+  const settingsScreenshot =
+    testInfo.outputPath(
+      "t046-settings.png",
+    );
+  await page.screenshot({
+    path: settingsScreenshot,
+    fullPage: false,
+  });
+  await testInfo.attach(
+    "T046 Settings surface",
+    {
+      path: settingsScreenshot,
+      contentType: "image/png",
+    },
+  );
+
+  const overflow =
+    await dialog.evaluate(
+      (element) => ({
+        scrollWidth:
+          element.scrollWidth,
+        clientWidth:
+          element.clientWidth,
+      }),
+    );
+  expect(
+    overflow.scrollWidth,
+  ).toBeLessThanOrEqual(
+    overflow.clientWidth,
+  );
+});
 
 
 test("post-convergence import UI contains invalid-input failures inside the manager", async ({

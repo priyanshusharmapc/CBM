@@ -25,6 +25,7 @@ import {
   liveLogCategoryVisible,
   localProcessingPoolOptionsFromSettings,
   projectSourceSelectedBySettings,
+  retryPolicyFromSettings,
   runtimeValueForSetting,
 } from "../../src/settings/settings-runtime.js";
 
@@ -408,6 +409,41 @@ describe("T027 settings schema, persistence, migration, and runtime binding", ()
         "acquisition",
       ),
     ).toBe(false);
+  });
+
+  it("binds persisted retry budgets into the production retry policy without changing fixed cooldown semantics", async () => {
+    const persistence =
+      new MemorySettingsPersistence();
+    const store =
+      new SettingsStore(persistence);
+    await store.load();
+    await store.set(
+      "acquisition.immediateRetryCount",
+      4,
+    );
+    await store.set(
+      "acquisition.lateRetryRounds",
+      3,
+    );
+
+    const policy =
+      retryPolicyFromSettings(
+        buildRuntimeSettings(
+          store.snapshot(),
+        ),
+      );
+
+    expect(policy).toMatchObject({
+      version: 1,
+      immediateRetryCount: 4,
+      lateRetryRounds: 3,
+    });
+    expect(
+      policy.default429CooldownMs,
+    ).toBeGreaterThan(0);
+    expect(
+      policy.lateRetryDelayMs,
+    ).toBeGreaterThan(0);
   });
 
   it("migrates v0 settings, drops dead/unknown keys, and rewrites one clean v1 envelope", async () => {

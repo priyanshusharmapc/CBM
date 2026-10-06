@@ -4,6 +4,7 @@ import {
   runIncrementalSync,
   runRecovery,
   type ArchiveWorkflowMode,
+  type ArchiveWorkflowProgressEvent,
   type ArchiveWorkflowRunReport,
 } from "../application/archive-workflows.js";
 import {
@@ -34,6 +35,11 @@ import {
   CentralRequestScheduler,
   createLiveChatGptRemoteRequestPermission,
 } from "../scheduler/request-scheduler.js";
+import {
+  requestTimingPolicyFromSettings,
+  retryPolicyFromSettings,
+  type RuntimeSettings,
+} from "../settings/settings-runtime.js";
 import {
   LIVE_ACQUISITION_RELEASE_STATUS,
 } from "../compliance/live-acquisition.js";
@@ -73,6 +79,10 @@ import {
   type PreparedImportSource,
   type SelectionImportUiController,
 } from "../ui/selection-import.js";
+import {
+  mountSettingsPanel,
+  type SettingsPanelController,
+} from "../ui/settings-panel.js";
 
 export const PRODUCTION_ENTRYPOINT_VERSION =
   "production-entrypoint-1" as const;
@@ -184,19 +194,26 @@ function renderRunReview(
   const problems = shadow?.querySelector<HTMLElement>(
     '[data-cbm-section="problems"]',
   );
-  if (section === null || section === undefined ||
-      problems === null || problems === undefined) {
+  if (
+    section === null ||
+    section === undefined ||
+    problems === null ||
+    problems === undefined
+  ) {
     return;
   }
+
   const doc = manager.host.ownerDocument;
   const heading = doc.createElement("h2");
-  heading.textContent = input.headline === "clean-complete"
-    ? "Backup complete"
-    : input.headline === "partial"
-      ? "Backup completed with attention required"
-      : input.headline === "cancelled"
-        ? "Backup cancelled"
-        : "Backup failed";
+  heading.textContent =
+    input.headline === "clean-complete"
+      ? "Backup complete"
+      : input.headline === "partial"
+        ? "Backup completed with attention required"
+        : input.headline === "cancelled"
+          ? "Backup cancelled"
+          : "Backup failed";
+
   const note = doc.createElement("p");
   note.className = "projection-note";
   note.textContent =
@@ -222,6 +239,32 @@ function renderRunReview(
     card.append(strong, span);
     kpis.append(card);
   }
+
+  const actions = doc.createElement("div");
+  actions.className = "review-actions";
+  const archiveButton =
+    doc.createElement("button");
+  archiveButton.type = "button";
+  archiveButton.className = "control";
+  archiveButton.textContent = "Inspect archive";
+  archiveButton.addEventListener(
+    "click",
+    () => manager.activateTab("archive"),
+  );
+  const activityButton =
+    doc.createElement("button");
+  activityButton.type = "button";
+  activityButton.className = "control";
+  activityButton.textContent = "Open activity";
+  activityButton.addEventListener(
+    "click",
+    () => manager.activateTab("activity"),
+  );
+  actions.append(
+    archiveButton,
+    activityButton,
+  );
+
   const detail = doc.createElement("details");
   detail.className = "disclosure";
   const summary = doc.createElement("summary");
@@ -233,50 +276,143 @@ function renderRunReview(
     `T030 completion: ${input.headline} · semantic non-current: ${String(input.semanticPending)}.${input.failureDetail}`;
   body.append(archiveState);
   detail.append(summary, body);
+
   section.replaceChildren(
     heading,
     note,
     kpis,
+    actions,
     detail,
   );
 
   const problemHeading = doc.createElement("h2");
   problemHeading.textContent = "Problems";
-  const problemCount =
-    input.report.summary.rejected +
-    input.report.summary.unavailable +
-    input.report.summary.failed;
-  if (problemCount === 0) {
-    const none = doc.createElement("p");
-    none.className = "projection-note";
-    none.textContent =
-      "No rejected, unavailable, or failed conversations were reported by this run.";
-    problems.replaceChildren(problemHeading, none);
+  const problemExecutions =
+    input.report.objectExecutions.filter(
+      (execution) =>
+        execution.kind === "engine-failure" ||
+        (
+          execution.kind === "engine-result" &&
+          (
+            execution.result.terminalDisposition === "REJECTED" ||
+            execution.result.terminalDisposition === "UNAVAILABLE" ||
+            execution.result.terminalDisposition === "FAILED"
+          )
+        ),
+    );
+
+  if (problemExecutions.length === 0) {
+    const clean = doc.createElement("div");
+    clean.className = "problem problem-clean";
+    const cleanTitle = doc.createElement("strong");
+    cleanTitle.textContent = "No action required";
+    const cleanDetail = doc.createElement("p");
+    cleanDetail.textContent =
+      "No rejected, unavailable, failed, or engine-failure conversations were reported by this run.";
+    clean.append(cleanTitle, cleanDetail);
+    problems.replaceChildren(
+      problemHeading,
+      clean,
+    );
     return;
   }
+
+  const summaryBar = doc.createElement("div");
+  summaryBar.className = "problem-summary";
+  const summaryStrong = doc.createElement("strong");
+  summaryStrong.textContent =
+    `${String(problemExecutions.length)} conversation${problemExecutions.length === 1 ? "" : "s"} require attention`;
+  const summarySpan = doc.createElement("span");
+  summarySpan.textContent =
+    "Each item below is tied to the canonical workflow result. Open Activity for forensic evidence or Archive for accepted-state context.";
+  summaryBar.append(
+    summaryStrong,
+    summarySpan,
+  );
+
   const list = doc.createElement("div");
   list.className = "problem-list";
-  const problemRows = [
-    ["Rejected", input.report.summary.rejected],
-    ["Unavailable", input.report.summary.unavailable],
-    ["Failed", input.report.summary.failed],
-  ] as const;
-  for (const [label, value] of problemRows) {
-    if (value === 0) continue;
-    const item = doc.createElement("div");
+  for (const execution of problemExecutions) {
+    const item = doc.createElement("article");
     item.className = "problem";
-    const strong = doc.createElement("strong");
-    strong.textContent =
-      `${label}: ${String(value)}`;
-    const span = doc.createElement("p");
-    span.textContent =
-      "Open Activity for forensic evidence and use Recovery only where the canonical engine reports a recoverable state.";
-    item.append(strong, span);
+    const title = doc.createElement("strong");
+    title.className = "problem-title";
+    title.textContent =
+      execution.selection.displayTitles[0] ??
+      String(execution.selection.conversationId);
+
+    const badge = doc.createElement("span");
+    badge.className = "problem-badge";
+
+    const metadata = doc.createElement("p");
+    metadata.className = "problem-meta";
+
+    if (execution.kind === "engine-failure") {
+      badge.textContent = "Engine failure";
+      badge.dataset.tone = "danger";
+      metadata.textContent =
+        `${execution.errorName}: ${execution.errorMessage}`;
+    } else {
+      badge.textContent =
+        execution.result.terminalDisposition;
+      badge.dataset.tone =
+        execution.result.terminalDisposition === "FAILED"
+          ? "danger"
+          : "attention";
+      metadata.textContent = [
+        `comparison ${execution.result.comparisonDisposition}`,
+        `verification ${execution.result.verificationState}`,
+        `index ${execution.result.indexState}`,
+        execution.result.evidenceIds.length === 0
+          ? "evidence none"
+          : `evidence ${execution.result.evidenceIds.join(", ")}`,
+      ].join(" · ");
+    }
+
+    const identity = doc.createElement("span");
+    identity.className = "problem-identity";
+    identity.textContent =
+      String(execution.selection.conversationId);
+
+    const header = doc.createElement("div");
+    header.className = "problem-header";
+    header.append(title, badge);
+    item.append(
+      header,
+      identity,
+      metadata,
+    );
     list.append(item);
   }
+
+  const problemActions = doc.createElement("div");
+  problemActions.className = "problem-actions";
+  const openActivity = doc.createElement("button");
+  openActivity.type = "button";
+  openActivity.className = "control primary";
+  openActivity.textContent = "Open Activity";
+  openActivity.addEventListener(
+    "click",
+    () => manager.activateTab("activity"),
+  );
+  const inspectArchive = doc.createElement("button");
+  inspectArchive.type = "button";
+  inspectArchive.className = "control";
+  inspectArchive.textContent = "Inspect Archive";
+  inspectArchive.addEventListener(
+    "click",
+    () => manager.activateTab("archive"),
+  );
+  problemActions.append(
+    openActivity,
+    inspectArchive,
+  );
+
   problems.replaceChildren(
     problemHeading,
+    summaryBar,
     list,
+    problemActions,
   );
 }
 
@@ -434,15 +570,45 @@ export function installProductionEntrypoint(
     reconcileArchiveInventory([]);
   let runtime:
     ProductionArchiveRuntime | null = null;
-  const requestScheduler =
+  let requestScheduler =
     new CentralRequestScheduler();
+  let runtimeSettings:
+    RuntimeSettings | null = null;
   let destroyed = false;
   let running = false;
   let selection:
     SelectionImportUiController;
+  let settingsPanel:
+    SettingsPanelController;
 
   const now = (): string =>
     new Date().toISOString();
+
+  function applyRuntimeSettings(
+    next: RuntimeSettings,
+  ): void {
+    runtimeSettings = next;
+    if (running || destroyed) {
+      return;
+    }
+    requestScheduler.dispose();
+    requestScheduler =
+      new CentralRequestScheduler({
+        timingPolicy:
+          requestTimingPolicyFromSettings(
+            next,
+          ),
+      });
+  }
+
+  settingsPanel =
+    mountSettingsPanel({
+      manager,
+      windowValue,
+      isBusy: () => running,
+      onRuntimeSettingsChange:
+        applyRuntimeSettings,
+    });
 
   async function refreshArchiveVisibility():
     Promise<void> {
@@ -580,6 +746,10 @@ export function installProductionEntrypoint(
     if (destroyed || running) {
       return;
     }
+    await settingsPanel.ready;
+    if (destroyed || running) {
+      return;
+    }
     running = true;
     setWorkflowBusy(manager, true);
     setTextSlots(
@@ -604,8 +774,14 @@ export function installProductionEntrypoint(
         fetchImpl:
           windowValue.fetch.bind(windowValue),
       });
+      const activeSettings =
+        runtimeSettings ??
+        settingsPanel.runtimeSettings();
       const remoteInventory =
-        await client.inventory();
+        await client.inventory(
+          activeSettings.acquisition
+            .scanScopes,
+        );
       const liveInventory =
         await buildProductionLiveInventory(
           remoteInventory,
@@ -719,6 +895,8 @@ export function installProductionEntrypoint(
     id: string,
     requestedConversationIds:
       readonly string[],
+    activeSettings:
+      RuntimeSettings,
   ): Promise<{
     readonly source:
       PreparedImportSource | null;
@@ -785,6 +963,10 @@ export function installProductionEntrypoint(
             conversationIds: [
               conversationId,
             ],
+            retryPolicy:
+              retryPolicyFromSettings(
+                activeSettings,
+              ),
           });
         const liveInventory =
           await buildLiveInventoryFromPreparedSource(
@@ -806,7 +988,10 @@ export function installProductionEntrypoint(
       }
 
       const remoteInventory =
-        await client.inventory();
+        await client.inventory(
+          activeSettings.acquisition
+            .scanScopes,
+        );
       const liveInventory =
         await buildProductionLiveInventory(
           remoteInventory,
@@ -834,6 +1019,10 @@ export function installProductionEntrypoint(
             remoteInventory,
           conversationIds:
             requestedIds,
+          retryPolicy:
+            retryPolicyFromSettings(
+              activeSettings,
+            ),
         });
       return Object.freeze({
         source: liveSource,
@@ -917,6 +1106,16 @@ export function installProductionEntrypoint(
     ) {
       return;
     }
+    await settingsPanel.ready;
+    if (
+      destroyed ||
+      running
+    ) {
+      return;
+    }
+    const activeSettings =
+      runtimeSettings ??
+      settingsPanel.runtimeSettings();
     running = true;
     setWorkflowBusy(
       manager,
@@ -942,6 +1141,39 @@ export function installProductionEntrypoint(
     let forensicFinalized = false;
     let runStartedAt:
       string | null = null;
+
+    renderWorkflowRunState(
+      manager,
+      {
+        runId: id,
+        mode,
+        phase: "starting",
+        detail:
+          mode === "recovery"
+            ? "Opening the canonical local archive and preparing recovery scope."
+            : "Preparing the archive and resolving the signed-in ChatGPT source before canonical object execution begins.",
+        ...(requestedConversationIds.length > 0
+          ? {
+              selected:
+                requestedConversationIds.length,
+            }
+          : {}),
+        completed: 0,
+        currentObject:
+          mode === "recovery"
+            ? "Opening local recovery state"
+            : "Resolving signed-in source",
+        currentOrdinal: 0,
+        elapsedMs: 0,
+        etaMs: null,
+        ...(mode === "recovery"
+          ? {
+              sourceMode:
+                "recovery" as const,
+            }
+          : {}),
+      },
+    );
 
     try {
       activeRuntime =
@@ -982,6 +1214,7 @@ export function installProductionEntrypoint(
           mode,
           id,
           requestedConversationIds,
+          activeSettings,
         );
       inventory =
         resolvedSource.inventory;
@@ -1026,6 +1259,150 @@ export function installProductionEntrypoint(
             collisionDecision.port,
         });
 
+      const providerTelemetry = () => {
+        const snapshot =
+          requestScheduler.snapshot();
+        return Object.freeze({
+          queued: snapshot.queued,
+          running: snapshot.running,
+          succeeded: snapshot.succeeded,
+          failed: snapshot.failed,
+          cancelled: snapshot.cancelled,
+          totalAdmissions:
+            snapshot.totalAdmissions,
+          pacingDelayMs:
+            snapshot.pacingDelayMs,
+          adaptiveSlowdownLevel:
+            snapshot.adaptiveSlowdownLevel,
+        });
+      };
+
+      const runStartedAtMs = Date.now();
+      let objectStartedAtMs =
+        runStartedAtMs;
+      let completedObjects = 0;
+      let committedObjects = 0;
+      let unchangedObjects = 0;
+      let rejectedObjects = 0;
+      let unavailableObjects = 0;
+      let failedObjects = 0;
+      let settledDurationTotalMs = 0;
+
+      const observeWorkflowProgress = (
+        event: ArchiveWorkflowProgressEvent,
+      ): void => {
+        const nowMs = Date.now();
+        if (
+          event.phase ===
+          "object-start"
+        ) {
+          objectStartedAtMs = nowMs;
+        } else {
+          settledDurationTotalMs +=
+            Math.max(
+              0,
+              nowMs -
+                objectStartedAtMs,
+            );
+          completedObjects =
+            event.completed;
+          const execution =
+            event.execution;
+          if (
+            execution?.kind ===
+            "engine-failure"
+          ) {
+            failedObjects += 1;
+          } else if (
+            execution?.kind ===
+            "engine-result"
+          ) {
+            switch (
+              execution.result
+                .terminalDisposition
+            ) {
+              case "COMMITTED":
+                committedObjects += 1;
+                break;
+              case "UNCHANGED":
+                unchangedObjects += 1;
+                break;
+              case "REJECTED":
+                rejectedObjects += 1;
+                break;
+              case "UNAVAILABLE":
+                unavailableObjects += 1;
+                break;
+              case "FAILED":
+                failedObjects += 1;
+                break;
+            }
+          }
+        }
+        const elapsedMs =
+          Math.max(
+            0,
+            nowMs -
+              runStartedAtMs,
+          );
+        const averageMs =
+          completedObjects > 0
+            ? settledDurationTotalMs /
+              completedObjects
+            : null;
+        const etaMs =
+          averageMs === null
+            ? null
+            : Math.max(
+                0,
+                averageMs *
+                  (event.total -
+                    completedObjects),
+              );
+        renderWorkflowRunState(
+          manager,
+          {
+            runId: id,
+            mode,
+            phase: "running",
+            detail:
+              "Canonical object execution is flowing through comparison, transaction, outputs, index, and independent verification.",
+            selected:
+              event.total,
+            completed:
+              completedObjects,
+            currentObject:
+              event.selection
+                .displayTitles[0] ??
+              String(
+                event.selection
+                  .conversationId,
+              ),
+            currentOrdinal:
+              Math.min(
+                event.total,
+                event.ordinal + 1,
+              ),
+            elapsedMs,
+            etaMs,
+            committed:
+              committedObjects,
+            unchanged:
+              unchangedObjects,
+            rejected:
+              rejectedObjects,
+            unavailable:
+              unavailableObjects,
+            failed:
+              failedObjects,
+            sourceMode:
+              resolvedSource.sourceMode,
+            provider:
+              providerTelemetry(),
+          },
+        );
+      };
+
       renderWorkflowRunState(
         manager,
         {
@@ -1034,6 +1411,17 @@ export function installProductionEntrypoint(
           phase: "starting",
           detail:
             "Opening canonical run state under the archive-wide writer lease.",
+          selected:
+            selected.length,
+          completed: 0,
+          currentObject: null,
+          currentOrdinal: 0,
+          elapsedMs: 0,
+          etaMs: null,
+          sourceMode:
+            resolvedSource.sourceMode,
+          provider:
+            providerTelemetry(),
         },
       );
 
@@ -1060,7 +1448,11 @@ export function installProductionEntrypoint(
                 }),
               settingsFingerprint:
                 sha256Text(
-                  "production-entrypoint-default-settings-v1",
+                  "production-entrypoint-settings-v2:" +
+                    JSON.stringify(
+                      runtimeSettings ??
+                        settingsPanel.runtimeSettings(),
+                    ),
                 ),
             }),
       );
@@ -1074,6 +1466,19 @@ export function installProductionEntrypoint(
           phase: "running",
           detail:
             "Canonical T021 object execution is active through T018 comparison, T052 coordination, T006 promotion, independent verification, and the SQLite worker.",
+          selected:
+            selected.length,
+          completed: 0,
+          currentObject: null,
+          currentOrdinal: 0,
+          elapsedMs:
+            Date.now() -
+            runStartedAtMs,
+          etaMs: null,
+          sourceMode:
+            resolvedSource.sourceMode,
+          provider:
+            providerTelemetry(),
         },
       );
 
@@ -1094,6 +1499,7 @@ export function installProductionEntrypoint(
                     }),
               },
               engine,
+              observeWorkflowProgress,
             );
           break;
         case "incremental-sync":
@@ -1110,6 +1516,7 @@ export function installProductionEntrypoint(
                     }),
               },
               engine,
+              observeWorkflowProgress,
             );
           break;
         case "current-thread": {
@@ -1132,6 +1539,7 @@ export function installProductionEntrypoint(
                 conversationId,
               },
               engine,
+              observeWorkflowProgress,
             );
           break;
         }
@@ -1166,6 +1574,7 @@ export function installProductionEntrypoint(
                 conversations,
               },
               engine,
+              observeWorkflowProgress,
             );
           break;
         }
@@ -1321,6 +1730,19 @@ export function installProductionEntrypoint(
             report.summary.unavailable,
           failed:
             report.summary.failed,
+          completed:
+            report.summary.selected,
+          currentObject: null,
+          currentOrdinal:
+            report.summary.selected,
+          elapsedMs:
+            Date.now() -
+            runStartedAtMs,
+          etaMs: 0,
+          sourceMode:
+            resolvedSource.sourceMode,
+          provider:
+            providerTelemetry(),
         },
       );
       const semanticPending =
@@ -1520,6 +1942,7 @@ export function installProductionEntrypoint(
         }
         destroyed = true;
         selection.destroy();
+        settingsPanel.destroy();
         collisionDecision.destroy();
         runtime?.close();
         runtime = null;

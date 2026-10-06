@@ -546,6 +546,34 @@ export function projectOperationalState(input: {
   });
 }
 
+function formatDurationMs(
+  value: number | null | undefined,
+): string {
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(value) ||
+    value < 0
+  ) {
+    return "—";
+  }
+  const totalSeconds =
+    Math.max(0, Math.round(value / 1000));
+  const hours =
+    Math.floor(totalSeconds / 3600);
+  const minutes =
+    Math.floor((totalSeconds % 3600) / 60);
+  const seconds =
+    totalSeconds % 60;
+  if (hours > 0) {
+    return `${String(hours)}h ${String(minutes)}m`;
+  }
+  if (minutes > 0) {
+    return `${String(minutes)}m ${String(seconds)}s`;
+  }
+  return `${String(seconds)}s`;
+}
+
 function replaceChildren(
   element: Element,
   children: readonly Node[],
@@ -631,6 +659,25 @@ export function renderWorkflowRunState(
     readonly rejected?: number;
     readonly unavailable?: number;
     readonly failed?: number;
+    readonly completed?: number;
+    readonly currentObject?: string | null;
+    readonly currentOrdinal?: number;
+    readonly elapsedMs?: number;
+    readonly etaMs?: number | null;
+    readonly sourceMode?:
+      | "live"
+      | "prepared-fallback"
+      | "recovery";
+    readonly provider?: {
+      readonly queued: number;
+      readonly running: number;
+      readonly succeeded: number;
+      readonly failed: number;
+      readonly cancelled: number;
+      readonly totalAdmissions: number;
+      readonly pacingDelayMs: number | null;
+      readonly adaptiveSlowdownLevel: number;
+    };
   },
 ): void {
   const shadow = controller.host.shadowRoot;
@@ -690,12 +737,14 @@ export function renderWorkflowRunState(
     (input.failed ?? 0);
   const selected =
     input.selected ?? 0;
+  const completed =
+    input.completed ?? terminal;
   const terminalPercent =
     selected > 0
       ? Math.min(
           100,
           Math.round(
-            (terminal / selected) * 100,
+            (completed / selected) * 100,
           ),
         )
       : input.phase === "complete" ||
@@ -745,6 +794,56 @@ export function renderWorkflowRunState(
   }
   progress.append(fill);
 
+  const focus =
+    documentValue.createElement("div");
+  focus.className = "run-focus";
+  const focusCopy =
+    documentValue.createElement("div");
+  const focusEyebrow =
+    documentValue.createElement("span");
+  focusEyebrow.className =
+    "run-focus-eyebrow";
+  focusEyebrow.textContent =
+    input.phase === "running"
+      ? "Processing now"
+      : input.phase === "starting"
+        ? "Preparing"
+        : "Run state";
+  const focusTitle =
+    documentValue.createElement("strong");
+  focusTitle.textContent =
+    input.currentObject?.trim().length
+      ? input.currentObject
+      : input.phase === "running"
+        ? "Waiting for the next canonical object"
+        : input.phase === "starting"
+          ? "Opening the canonical execution pipeline"
+          : "Canonical run settled";
+  const focusDetail =
+    documentValue.createElement("span");
+  focusDetail.className =
+    "run-focus-detail";
+  focusDetail.textContent =
+    input.currentOrdinal !== undefined &&
+    input.selected !== undefined
+      ? `Object ${String(input.currentOrdinal)} of ${String(input.selected)} · comparison → transaction → outputs → index → verification`
+      : "Comparison → transaction → outputs → index → verification";
+  focusCopy.append(
+    focusEyebrow,
+    focusTitle,
+    focusDetail,
+  );
+  const focusPercent =
+    documentValue.createElement("strong");
+  focusPercent.className =
+    "run-focus-percent";
+  focusPercent.textContent =
+    `${String(terminalPercent)}%`;
+  focus.append(
+    focusCopy,
+    focusPercent,
+  );
+
   const kpis =
     documentValue.createElement("div");
   kpis.className = "run-kpis";
@@ -752,18 +851,25 @@ export function renderWorkflowRunState(
     string,
     string,
   ][] = [
-    ["Phase", input.phase],
     [
-      "Selected",
+      "Progress",
       input.selected === undefined
-        ? "calculating"
-        : String(input.selected),
+        ? "Preparing"
+        : `${String(completed)} / ${String(input.selected)}`,
     ],
     [
-      "Accounted",
-      input.selected === undefined
-        ? "pending"
-        : `${String(terminal)} / ${String(input.selected)}`,
+      "Elapsed",
+      formatDurationMs(input.elapsedMs),
+    ],
+    [
+      "ETA",
+      input.phase === "complete" ||
+      input.phase === "partial" ||
+      input.phase === "failed"
+        ? "Done"
+        : input.etaMs === null
+          ? "Calculating"
+          : formatDurationMs(input.etaMs),
     ],
     [
       "Failed",
@@ -784,6 +890,133 @@ export function renderWorkflowRunState(
     span.textContent = label;
     card.append(strong, span);
     kpis.append(card);
+  }
+
+  const outcomes =
+    documentValue.createElement("div");
+  outcomes.className = "run-outcomes";
+  const outcomeRows: readonly [
+    string,
+    number,
+  ][] = [
+    ["Committed", input.committed ?? 0],
+    ["Unchanged", input.unchanged ?? 0],
+    ["Rejected", input.rejected ?? 0],
+    ["Unavailable", input.unavailable ?? 0],
+    ["Failed", input.failed ?? 0],
+  ];
+  for (const [label, value] of outcomeRows) {
+    const chip =
+      documentValue.createElement("span");
+    chip.className =
+      "run-outcome";
+    if (
+      label === "Failed" ||
+      label === "Rejected" ||
+      label === "Unavailable"
+    ) {
+      chip.dataset.tone =
+        value > 0 ? "attention" : "neutral";
+    } else if (value > 0) {
+      chip.dataset.tone = "good";
+    }
+    chip.textContent =
+      `${label} ${String(value)}`;
+    outcomes.append(chip);
+  }
+
+  const telemetry =
+    documentValue.createElement("div");
+  telemetry.className =
+    "run-telemetry";
+  const sourceLabel =
+    input.sourceMode === "live"
+      ? "Signed-in live"
+      : input.sourceMode ===
+          "prepared-fallback"
+        ? "Prepared fallback"
+        : input.sourceMode ===
+            "recovery"
+          ? "Local recovery"
+          : "Resolving";
+  const provider =
+    input.provider;
+  const telemetryRows: readonly [
+    string,
+    string,
+    string,
+  ][] = [
+    [
+      "Source",
+      sourceLabel,
+      input.sourceMode === "live"
+        ? "Current signed-in ChatGPT session"
+        : input.sourceMode === "prepared-fallback"
+          ? "Explicit imported source after live acquisition was unavailable"
+          : input.sourceMode === "recovery"
+            ? "Canonical local archive state"
+            : "Source acquisition has not settled yet",
+    ],
+    [
+      "Provider lane",
+      provider === undefined
+        ? "—"
+        : `${String(provider.running)} running · ${String(provider.queued)} queued`,
+      provider === undefined
+        ? "Remote request scheduler state is not available yet"
+        : `single-request lane · ${String(provider.totalAdmissions)} admission(s)`,
+    ],
+    [
+      "Requests",
+      provider === undefined
+        ? "—"
+        : `${String(provider.succeeded)} ok · ${String(provider.failed)} failed`,
+      provider === undefined
+        ? "No request accounting yet"
+        : `${String(provider.cancelled)} cancelled`,
+    ],
+    [
+      "Pacing",
+      provider === undefined
+        ? "—"
+        : provider.pacingDelayMs === null
+          ? "Ready"
+          : formatDurationMs(
+              provider.pacingDelayMs,
+            ),
+      provider === undefined
+        ? "Scheduler timing not available yet"
+        : provider.adaptiveSlowdownLevel > 0
+          ? `adaptive slowdown level ${String(provider.adaptiveSlowdownLevel)}`
+          : "normal bounded pacing",
+    ],
+  ];
+  for (
+    const [
+      label,
+      value,
+      description,
+    ] of telemetryRows
+  ) {
+    const item =
+      documentValue.createElement("div");
+    item.className =
+      "run-telemetry-item";
+    const span =
+      documentValue.createElement("span");
+    span.textContent = label;
+    const strong =
+      documentValue.createElement("strong");
+    strong.textContent = value;
+    const small =
+      documentValue.createElement("small");
+    small.textContent = description;
+    item.append(
+      span,
+      strong,
+      small,
+    );
+    telemetry.append(item);
   }
 
   const details =
@@ -870,8 +1103,11 @@ export function renderWorkflowRunState(
     [
       heading,
       status,
+      focus,
       progress,
       kpis,
+      outcomes,
+      telemetry,
       details,
     ],
   );

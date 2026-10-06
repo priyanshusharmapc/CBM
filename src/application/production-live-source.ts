@@ -29,6 +29,7 @@ import type {
 import {
   DEFAULT_RETRY_POLICY,
   RetryCoordinator,
+  type RetryPolicy,
 } from "../scheduler/retry-policy.js";
 import {
   SYSTEM_REQUEST_TIMING_PORT,
@@ -211,6 +212,8 @@ export async function prepareProductionLiveSource(
       ChatGptLiveInventory | null;
     readonly conversationIds:
       readonly string[];
+    readonly retryPolicy?:
+      RetryPolicy;
   },
 ): Promise<PreparedImportSource> {
   const projectByConversation =
@@ -250,7 +253,8 @@ export async function prepareProductionLiveSource(
 
   const retry =
     await new RetryCoordinator(
-      DEFAULT_RETRY_POLICY,
+      input.retryPolicy ??
+        DEFAULT_RETRY_POLICY,
       SYSTEM_REQUEST_TIMING_PORT,
     ).runBatch(
       uniqueIds.map((id) => {

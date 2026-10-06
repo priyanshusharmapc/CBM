@@ -398,6 +398,108 @@ describe("signed-in ChatGPT live client", () => {
     requestScheduler.dispose();
   });
 
+  it("requests only the persisted inventory scopes selected for a scan", async () => {
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch =
+      async (input) => {
+        const url = String(input);
+        calls.push(url);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (
+          url.startsWith(
+            "/backend-api/conversations?",
+          )
+        ) {
+          const parsed =
+            new URL(
+              "https://chatgpt.test" +
+                url,
+            );
+          const starred =
+            parsed.searchParams.get(
+              "is_starred",
+            ) === "true";
+          return jsonResponse({
+            total: 1,
+            items: [
+              {
+                id: starred
+                  ? "starred-only"
+                  : "general-only",
+                title: starred
+                  ? "Starred"
+                  : "General",
+                is_starred: starred,
+              },
+            ],
+          });
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      };
+
+    const requestScheduler =
+      scheduler();
+    const client =
+      new ChatGptLiveClient({
+        scheduler:
+          requestScheduler,
+        permission:
+          createLiveChatGptRemoteRequestPermission({
+            runId:
+              "run-scope-filter",
+            origin:
+              "foreground-user",
+          }),
+        fetchImpl,
+      });
+
+    const inventory =
+      await client.inventory([
+        "general",
+        "starred",
+      ]);
+    expect(
+      inventory.general.map(
+        (item) => item.id,
+      ),
+    ).toEqual([
+      "general-only",
+    ]);
+    expect(
+      inventory.starred.map(
+        (item) => item.id,
+      ),
+    ).toEqual([
+      "starred-only",
+    ]);
+    expect(inventory.archived).toEqual([]);
+    expect(inventory.projects).toEqual([]);
+    expect(
+      inventory.projectConversations.size,
+    ).toBe(0);
+    expect(
+      calls.some((url) =>
+        url.includes(
+          "is_archived=true",
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      calls.some((url) =>
+        url.includes(
+          "/backend-api/gizmos/",
+        ),
+      ),
+    ).toBe(false);
+    requestScheduler.dispose();
+  });
+
   it("refreshes the in-memory session once on 401 without exposing a bypass path", async () => {
     let sessionCalls = 0;
     let detailCalls = 0;

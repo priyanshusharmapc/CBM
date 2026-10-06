@@ -189,6 +189,25 @@ export type WorkflowObjectExecution =
   | WorkflowEngineResult
   | WorkflowEngineFailure;
 
+export type ArchiveWorkflowProgressPhase =
+  | "object-start"
+  | "object-settled";
+
+export interface ArchiveWorkflowProgressEvent {
+  readonly phase: ArchiveWorkflowProgressPhase;
+  readonly runId: string;
+  readonly mode: ArchiveWorkflowMode;
+  readonly ordinal: number;
+  readonly total: number;
+  readonly completed: number;
+  readonly selection: WorkflowConversationSelection;
+  readonly execution: WorkflowObjectExecution | null;
+}
+
+export type ArchiveWorkflowProgressObserver = (
+  event: ArchiveWorkflowProgressEvent,
+) => void;
+
 export interface ArchiveWorkflowRunSummary {
   readonly selected: number;
   readonly engineResults: number;
@@ -598,6 +617,7 @@ function summarize(
 export async function executeArchiveWorkflow(
   request: ArchiveWorkflowRequest,
   engine: CanonicalArchiveObjectEnginePort,
+  onProgress?: ArchiveWorkflowProgressObserver,
 ): Promise<ArchiveWorkflowRunReport> {
   const runId = nonEmpty(
     request.runId,
@@ -613,6 +633,16 @@ export async function executeArchiveWorkflow(
     ordinal += 1
   ) {
     const selection = selections[ordinal]!;
+    onProgress?.(Object.freeze({
+      phase: "object-start",
+      runId,
+      mode: request.mode,
+      ordinal,
+      total: selections.length,
+      completed: executions.length,
+      selection,
+      execution: null,
+    }));
     try {
       const result =
         await engine.processConversation({
@@ -628,17 +658,36 @@ export async function executeArchiveWorkflow(
         selection,
         result,
       );
-      executions.push(
-        Object.freeze({
-          kind: "engine-result",
-          selection,
-          result,
-        }),
-      );
+      const execution = Object.freeze({
+        kind: "engine-result" as const,
+        selection,
+        result,
+      });
+      executions.push(execution);
+      onProgress?.(Object.freeze({
+        phase: "object-settled",
+        runId,
+        mode: request.mode,
+        ordinal,
+        total: selections.length,
+        completed: executions.length,
+        selection,
+        execution,
+      }));
     } catch (error) {
-      executions.push(
-        failureFrom(selection, error),
-      );
+      const execution =
+        failureFrom(selection, error);
+      executions.push(execution);
+      onProgress?.(Object.freeze({
+        phase: "object-settled",
+        runId,
+        mode: request.mode,
+        ordinal,
+        total: selections.length,
+        completed: executions.length,
+        selection,
+        execution,
+      }));
     }
   }
 
@@ -667,6 +716,7 @@ export function runFullExport(
     "mode"
   >,
   engine: CanonicalArchiveObjectEnginePort,
+  onProgress?: ArchiveWorkflowProgressObserver,
 ): Promise<ArchiveWorkflowRunReport> {
   return executeArchiveWorkflow(
     {
@@ -674,6 +724,7 @@ export function runFullExport(
       mode: "full-export",
     },
     engine,
+    onProgress,
   );
 }
 
@@ -683,6 +734,7 @@ export function runIncrementalSync(
     "mode"
   >,
   engine: CanonicalArchiveObjectEnginePort,
+  onProgress?: ArchiveWorkflowProgressObserver,
 ): Promise<ArchiveWorkflowRunReport> {
   return executeArchiveWorkflow(
     {
@@ -690,6 +742,7 @@ export function runIncrementalSync(
       mode: "incremental-sync",
     },
     engine,
+    onProgress,
   );
 }
 
@@ -699,6 +752,7 @@ export function runCurrentThread(
     "mode"
   >,
   engine: CanonicalArchiveObjectEnginePort,
+  onProgress?: ArchiveWorkflowProgressObserver,
 ): Promise<ArchiveWorkflowRunReport> {
   return executeArchiveWorkflow(
     {
@@ -706,6 +760,7 @@ export function runCurrentThread(
       mode: "current-thread",
     },
     engine,
+    onProgress,
   );
 }
 
@@ -715,6 +770,7 @@ export function runRecovery(
     "mode"
   >,
   engine: CanonicalArchiveObjectEnginePort,
+  onProgress?: ArchiveWorkflowProgressObserver,
 ): Promise<ArchiveWorkflowRunReport> {
   return executeArchiveWorkflow(
     {
@@ -722,5 +778,6 @@ export function runRecovery(
       mode: "recovery",
     },
     engine,
+    onProgress,
   );
 }

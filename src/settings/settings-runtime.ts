@@ -5,6 +5,11 @@ import {
   PROVIDER_REQUEST_CONCURRENCY,
 } from "../scheduler/request-scheduler.js";
 import {
+  DEFAULT_RETRY_POLICY,
+  RETRY_POLICY_VERSION,
+  type RetryPolicy,
+} from "../scheduler/retry-policy.js";
+import {
   REQUEST_TIMING_POLICY_VERSION,
   type RequestTimingPolicy,
 } from "../scheduler/request-timing.js";
@@ -394,6 +399,22 @@ export function runtimeValueForSetting(
     case "ui.reducedMotion":
       return runtime.ui.reducedMotion;
   }
+}
+
+export function retryPolicyFromSettings(
+  runtime: RuntimeSettings,
+): RetryPolicy {
+  return Object.freeze({
+    version: RETRY_POLICY_VERSION,
+    immediateRetryCount:
+      runtime.acquisition.immediateRetryCount,
+    lateRetryRounds:
+      runtime.acquisition.lateRetryRounds,
+    default429CooldownMs:
+      DEFAULT_RETRY_POLICY.default429CooldownMs,
+    lateRetryDelayMs:
+      DEFAULT_RETRY_POLICY.lateRetryDelayMs,
+  });
 }
 
 export function requestTimingPolicyFromSettings(
