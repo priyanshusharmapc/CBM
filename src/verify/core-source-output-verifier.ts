@@ -819,6 +819,53 @@ function semanticTableCells(
   );
 }
 
+function semanticTableRow(
+  lines: readonly string[],
+  index: number,
+): boolean {
+  const line =
+    lines[index] ?? "";
+  if (!line.includes("|")) {
+    return false;
+  }
+
+  for (
+    let cursor =
+      index - 1;
+    cursor >= 0;
+    cursor -= 1
+  ) {
+    const previous =
+      lines[cursor] ?? "";
+    if (
+      previous.trim().length ===
+      0
+    ) {
+      break;
+    }
+    if (
+      tableDelimiterLine(
+        previous,
+      )
+    ) {
+      return true;
+    }
+    if (
+      !previous.includes("|")
+    ) {
+      break;
+    }
+  }
+
+  return (
+    index + 1 <
+      lines.length &&
+    tableDelimiterLine(
+      lines[index + 1] ?? "",
+    )
+  );
+}
+
 function stripStructuralPrefix(
   line: string,
 ): string {
@@ -863,9 +910,6 @@ function pushSemanticTextEvidence(
   ) {
     const line =
       lines[index] ?? "";
-    const next =
-      lines[index + 1] ??
-      null;
     const trimmed =
       line.trim();
     if (
@@ -877,19 +921,6 @@ function pushSemanticTextEvidence(
       continue;
     }
 
-    const startsTable =
-      next !== null &&
-      tableDelimiterLine(
-        next,
-      ) &&
-      line.includes("|");
-    const withinTable =
-      index > 0 &&
-      tableDelimiterLine(
-        lines[index - 1] ?? "",
-      ) &&
-      line.includes("|");
-
     if (
       tableDelimiterLine(
         line,
@@ -899,14 +930,9 @@ function pushSemanticTextEvidence(
     }
 
     if (
-      startsTable ||
-      withinTable ||
-      (
-        line.includes("|") &&
-        index > 1 &&
-        tableDelimiterLine(
-          lines[index - 2] ?? "",
-        )
+      semanticTableRow(
+        lines,
+        index,
       )
     ) {
       for (
