@@ -1,3 +1,6 @@
+import {
+  recordOperationalActivity,
+} from "../logging/operational-activity.js";
 import type { RequestTimingPort } from "./request-timing.js";
 
 export const RETRY_POLICY_VERSION = 1 as const;
@@ -150,8 +153,30 @@ export class RetryCoordinator {
 
   async #wait(delayMs: number): Promise<void> {
     if (delayMs <= 0) return;
+    recordOperationalActivity({
+      category: "api",
+      eventType:
+        "retry.wait-started",
+      severity: "debug",
+      message:
+        "Retry coordinator wait started.",
+      data: Object.freeze({
+        delayMs,
+      }),
+    });
     await new Promise<void>((resolve) => {
       this.#timing.setTimeout(resolve, delayMs);
+    });
+    recordOperationalActivity({
+      category: "api",
+      eventType:
+        "retry.wait-complete",
+      severity: "debug",
+      message:
+        "Retry coordinator wait completed.",
+      data: Object.freeze({
+        delayMs,
+      }),
     });
   }
 
@@ -170,6 +195,25 @@ export class RetryCoordinator {
   async runBatch<T>(
     items: readonly RetryWorkItem<T>[],
   ): Promise<RetryBatchResult<T>> {
+    recordOperationalActivity({
+      category: "api",
+      eventType:
+        "retry.batch-started",
+      message:
+        "Retry coordinator batch started.",
+      data: Object.freeze({
+        itemCount:
+          items.length,
+        immediateRetryCount:
+          this.#policy.immediateRetryCount,
+        lateRetryRounds:
+          this.#policy.lateRetryRounds,
+        default429CooldownMs:
+          this.#policy.default429CooldownMs,
+        lateRetryDelayMs:
+          this.#policy.lateRetryDelayMs,
+      }),
+    });
     const ids = new Set<string>();
     const work: MutableWork<T>[] = items.map((item) => {
       const id = item.id.trim();
@@ -195,6 +239,23 @@ export class RetryCoordinator {
     const attempt = async (entry: MutableWork<T>): Promise<void> => {
       await this.#honorGlobalCooldown();
       entry.attempts += 1;
+      recordOperationalActivity({
+        category: "api",
+        eventType:
+          "retry.attempt-started",
+        message:
+          "Retryable work attempt started.",
+        data: Object.freeze({
+          workId:
+            entry.item.id,
+          attemptNumber:
+            entry.attempts,
+          lateRound:
+            entry.lateRound,
+          immediateRetriesUsed:
+            entry.immediateRetriesUsed,
+        }),
+      });
       try {
         entry.value = await entry.item.execute(entry.attempts);
         entry.state = "SUCCEEDED";
@@ -206,6 +267,21 @@ export class RetryCoordinator {
           retryAfterMs: null,
           lateRound: entry.lateRound,
         }));
+        recordOperationalActivity({
+          category: "api",
+          eventType:
+            "retry.attempt-succeeded",
+          message:
+            "Retryable work attempt succeeded.",
+          data: Object.freeze({
+            workId:
+              entry.item.id,
+            attemptNumber:
+              entry.attempts,
+            lateRound:
+              entry.lateRound,
+          }),
+        });
       } catch (error) {
         const failure = isRetryableHttpFailure(error)
           ? error
@@ -223,6 +299,26 @@ export class RetryCoordinator {
             retryAfterMs: null,
             lateRound: entry.lateRound,
           }));
+          recordOperationalActivity({
+            category: "error",
+            eventType:
+              "retry.attempt-failed",
+            severity: "error",
+            message:
+              "Retryable work attempt failed with a non-retryable error.",
+            data: Object.freeze({
+              workId:
+                entry.item.id,
+              attemptNumber:
+                entry.attempts,
+              lateRound:
+                entry.lateRound,
+              errorName:
+                failure.name,
+              errorMessage:
+                failure.message,
+            }),
+          });
           return;
         }
 
@@ -245,6 +341,26 @@ export class RetryCoordinator {
             retryAfterMs: delay,
             lateRound: entry.lateRound,
           }));
+          recordOperationalActivity({
+            category: "api",
+            eventType:
+              "retry.http-429-deferred",
+            severity: "warn",
+            message:
+              "HTTP 429 deferred work and extended the global cooldown.",
+            data: Object.freeze({
+              workId:
+                entry.item.id,
+              attemptNumber:
+                entry.attempts,
+              lateRound:
+                entry.lateRound,
+              retryAfterMs:
+                delay,
+              globalCooldownUntilMs:
+                this.#globalCooldownUntilMs,
+            }),
+          });
           return;
         }
 
@@ -255,6 +371,28 @@ export class RetryCoordinator {
           retryAfterMs: null,
           lateRound: entry.lateRound,
         }));
+        recordOperationalActivity({
+          category: "api",
+          eventType:
+            "retry.http-5xx",
+          severity: "warn",
+          message:
+            "HTTP 5xx encountered by retry coordinator.",
+          data: Object.freeze({
+            workId:
+              entry.item.id,
+            attemptNumber:
+              entry.attempts,
+            lateRound:
+              entry.lateRound,
+            httpStatus:
+              failure.status,
+            immediateRetriesUsed:
+              entry.immediateRetriesUsed,
+            immediateRetryBudget:
+              this.#policy.immediateRetryCount,
+          }),
+        });
 
         if (entry.immediateRetriesUsed < this.#policy.immediateRetryCount) {
           entry.immediateRetriesUsed += 1;
@@ -275,6 +413,19 @@ export class RetryCoordinator {
     for (let round = 1; round <= this.#policy.lateRetryRounds; round += 1) {
       const deferred = work.filter((entry) => entry.state === "DEFERRED");
       if (deferred.length === 0) break;
+      recordOperationalActivity({
+        category: "api",
+        eventType:
+          "retry.late-round-started",
+        severity: "warn",
+        message:
+          "Late retry round started.",
+        data: Object.freeze({
+          round,
+          deferredCount:
+            deferred.length,
+        }),
+      });
       await this.#honorGlobalCooldown();
       await this.#wait(this.#policy.lateRetryDelayMs);
       for (const entry of deferred) {
@@ -298,14 +449,42 @@ export class RetryCoordinator {
       }),
     );
 
-    return Object.freeze({
-      results: Object.freeze(results),
-      evidence: Object.freeze(evidence),
-      unresolvedIds: Object.freeze(
+    const unresolvedIds =
+      Object.freeze(
         results
           .filter((result) => result.state !== "SUCCEEDED")
           .map((result) => result.id),
-      ),
+      );
+    recordOperationalActivity({
+      category: "api",
+      eventType:
+        "retry.batch-complete",
+      severity:
+        unresolvedIds.length === 0
+          ? "info"
+          : "warn",
+      message:
+        "Retry coordinator batch completed.",
+      data: Object.freeze({
+        itemCount:
+          items.length,
+        succeededCount:
+          results.filter(
+            (result) =>
+              result.state === "SUCCEEDED",
+          ).length,
+        unresolvedCount:
+          unresolvedIds.length,
+        evidenceCount:
+          evidence.length,
+        globalCooldownUntilMs:
+          this.#globalCooldownUntilMs,
+      }),
+    });
+    return Object.freeze({
+      results: Object.freeze(results),
+      evidence: Object.freeze(evidence),
+      unresolvedIds,
       globalCooldownUntilMs: this.#globalCooldownUntilMs,
     });
   }
