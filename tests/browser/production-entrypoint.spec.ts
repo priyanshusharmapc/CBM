@@ -1159,6 +1159,11 @@ test("built userscript executes all four canonical local/manual workflow modes w
     );
 
   await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await dialog
     .getByRole(
       "button",
       {
@@ -1179,6 +1184,11 @@ test("built userscript executes all four canonical local/manual workflow modes w
   );
 
   await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await dialog
     .getByRole(
       "button",
       {
@@ -1194,6 +1204,11 @@ test("built userscript executes all four canonical local/manual workflow modes w
     );
 
   await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await dialog
     .getByRole(
       "button",
       {
@@ -1208,6 +1223,11 @@ test("built userscript executes all four canonical local/manual workflow modes w
       { timeout: 30_000 },
     );
 
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
   await dialog
     .getByRole(
       "button",
