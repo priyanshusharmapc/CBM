@@ -66,7 +66,7 @@ describe("operational activity journal", () => {
     });
   });
 
-  it("replays buffered events to a privacy-scrubbed local archive sink", async () => {
+  it("replays buffered events to a secret-scrubbed local archive sink while preserving diagnostic identifiers", async () => {
     const journal =
       new OperationalActivityJournal();
     journal.record({
@@ -105,7 +105,10 @@ describe("operational activity journal", () => {
     expect(text).not.toContain(
       "secret-token-12345678",
     );
-    expect(text).not.toContain(
+    expect(text).toContain(
+      "[REDACTED_SECRET]",
+    );
+    expect(text).toContain(
       "private-conversation-id",
     );
     expect(
