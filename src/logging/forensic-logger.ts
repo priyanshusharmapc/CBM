@@ -23,6 +23,9 @@ export const DEFAULT_FORENSIC_SEGMENT_MAX_BYTES =
 export const DEFAULT_FORENSIC_EVENT_MAX_BYTES =
   1024 * 1024;
 export const MAX_FORENSIC_SEGMENTS = 10_000;
+export const MIN_RETAINED_FORENSIC_RUNS = 7 as const;
+export const FORENSIC_RUN_RETENTION_POLICY =
+  "retain-all-no-automatic-pruning-with-seven-run-ui-floor" as const;
 
 export const FORENSIC_EVENT_CATEGORIES = [
   "run",
