@@ -247,6 +247,7 @@ export function verifyMarkdownFidelity(
       input,
       selected,
       parsed,
+      markdown,
       checks,
     );
   }
@@ -283,6 +284,7 @@ function compareProfile(
     readonly omittedMessageIds: readonly string[];
   },
   parsed: ParsedDocument,
+  markdown: string,
   checks: MarkdownFidelityCheck[],
 ): void {
   const transcript = section(parsed, "transcript");
@@ -300,7 +302,7 @@ function compareProfile(
   checkFences(profile, included, transcript, checks);
   checkTables(profile, included, transcript, checks);
   checkLinks(profile, included, parsed, checks);
-  checkMath(profile, included, transcript, checks);
+  checkMath(profile, included, markdown, checks);
   checkAssets(profile, included, transcript, checks);
   checkArtifacts(profile, included, transcript, checks);
   checkAuxiliary(profile, selected.messages, included, transcript, checks);
@@ -608,10 +610,23 @@ function checkMath(
   included: readonly {
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
-  transcript: SectionFacts,
+  markdown: string,
   checks: MarkdownFidelityCheck[],
 ): void {
   const problems: string[] = [];
+  const transcriptMarker = "## Transcript";
+  const transcriptStart = markdown.indexOf(transcriptMarker);
+  const transcriptTail =
+    transcriptStart < 0
+      ? ""
+      : markdown.slice(transcriptStart + transcriptMarker.length);
+  const nextSection = /\n##\s+/.exec(transcriptTail);
+  const rawTranscript =
+    nextSection === null
+      ? transcriptTail
+      : transcriptTail.slice(0, nextSection.index);
+  const expected = new Map<string, number>();
+
   for (const entry of included) {
     for (const block of entry.blocks) {
       const texts: string[] = [];
@@ -626,16 +641,28 @@ function checkMath(
       }
       for (const text of texts) {
         for (const span of mathSpans(text)) {
-          if (!transcript.text.includes(span)) {
-            problems.push("math source was dropped or rewritten");
-          }
+          expected.set(span, (expected.get(span) ?? 0) + 1);
         }
       }
     }
   }
-  pushGroup(checks, `math:${profile}`, problems, "math delimiters survive in parsed text");
-}
 
+  for (const [span, required] of expected) {
+    const observed = countOccurrences(rawTranscript, span);
+    if (observed < required) {
+      problems.push(
+        `math source ${JSON.stringify(span)} occurred ${String(observed)} time(s) in raw Transcript but ${String(required)} were required`,
+      );
+    }
+  }
+
+  pushGroup(
+    checks,
+    `math:${profile}`,
+    problems,
+    "math source spans remain verbatim in the raw Transcript while the independent CommonMark tree validates surrounding structure",
+  );
+}
 function checkAssets(
   profile: MarkdownFidelityProfile,
   included: readonly {
