@@ -1266,8 +1266,25 @@ export function installOperationalManager(
             .encode(payload).byteLength,
       }),
     });
-    void windowValue.navigator.clipboard
-      ?.writeText(payload)
+    const clipboard =
+      windowValue.navigator.clipboard;
+    if (
+      clipboard === undefined ||
+      typeof clipboard.writeText !==
+        "function"
+    ) {
+      recordOperationalActivity({
+        category: "error",
+        eventType:
+          "ui.activity-copy-unavailable",
+        severity: "warn",
+        message:
+          "Clipboard API is unavailable; use Export NDJSON instead.",
+      });
+      return;
+    }
+    void clipboard
+      .writeText(payload)
       .then(
         () =>
           recordOperationalActivity({
