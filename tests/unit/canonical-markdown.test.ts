@@ -170,7 +170,7 @@ describe("T032 canonical markdown serializer", () => {
       "| :--- | ---: | :---: |",
     );
     expect(markdown).toContain(
-      "| a\\\\\\|b | long value | $\\alpha+\\beta$ |",
+      "| a\\\\\\|b | long value | $\\\\alpha+\\\\beta$ |",
     );
   });
 
