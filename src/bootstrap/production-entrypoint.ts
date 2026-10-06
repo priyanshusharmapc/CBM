@@ -671,6 +671,7 @@ export function installProductionEntrypoint(
       validation,
       hierarchy,
       inspected,
+      recentRuns,
     ] = await Promise.all([
       runtime.worker.client.validate(),
       runtime.worker.client.hierarchy(),
@@ -680,6 +681,8 @@ export function installProductionEntrypoint(
             bytes,
           ),
       ),
+      runtime.worker.client
+        .productionRecentRuns(7),
     ]);
     if (
       destroyed ||
@@ -706,6 +709,95 @@ export function installProductionEntrypoint(
         conversationCount,
       },
     );
+    const recentRunsSection =
+      manager.host.shadowRoot?.querySelector<HTMLElement>(
+        '[data-cbm-section="recent-runs"]',
+      );
+    if (
+      recentRunsSection !== null &&
+      recentRunsSection !== undefined
+    ) {
+      const doc =
+        manager.host.ownerDocument;
+      const heading =
+        doc.createElement("h2");
+      heading.textContent =
+        "Recent run logs";
+      const policy =
+        doc.createElement("p");
+      policy.className =
+        "projection-note";
+      policy.textContent =
+        "Run logs are retained without automatic pruning. This view exposes the seven most recent indexed runs; failed and problem-bearing evidence remains in the local archive unless the owner removes it.";
+      if (recentRuns.length === 0) {
+        const empty =
+          doc.createElement("p");
+        empty.textContent =
+          "No indexed runs are available yet.";
+        recentRunsSection.replaceChildren(
+          heading,
+          policy,
+          empty,
+        );
+      } else {
+        const list =
+          doc.createElement("div");
+        list.className =
+          "problem-list";
+        for (const run of recentRuns) {
+          const item =
+            doc.createElement("article");
+          item.className =
+            "problem";
+          const title =
+            doc.createElement("strong");
+          title.className =
+            "problem-title";
+          title.textContent =
+            run.mode +
+            " · " +
+            run.status;
+          const identity =
+            doc.createElement("span");
+          identity.className =
+            "problem-identity";
+          identity.textContent =
+            run.runId;
+          const detail =
+            doc.createElement("p");
+          detail.className =
+            "problem-meta";
+          detail.textContent = [
+            "started " +
+              run.startedAt,
+            run.endedAt === null
+              ? "still running / not finalized"
+              : "ended " +
+                run.endedAt,
+            run.summaryRelpath === null
+              ? "summary not bound"
+              : "summary " +
+                run.summaryRelpath,
+            run.forensicManifestRelpath ===
+              null
+              ? "manifest not bound"
+              : "manifest " +
+                run.forensicManifestRelpath,
+          ].join(" · ");
+          item.append(
+            title,
+            identity,
+            detail,
+          );
+          list.append(item);
+        }
+        recentRunsSection.replaceChildren(
+          heading,
+          policy,
+          list,
+        );
+      }
+    }
     recordOperationalActivity({
       category: "catalog",
       eventType:
@@ -725,6 +817,8 @@ export function installProductionEntrypoint(
           inspected.state
             ?.currentIndexGeneration ?? 0,
         conversationCount,
+        recentRunCount:
+          recentRuns.length,
       }),
     });
   }
