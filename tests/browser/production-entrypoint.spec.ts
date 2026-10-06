@@ -1173,6 +1173,68 @@ test("built userscript executes all four canonical local/manual workflow modes w
     "false",
   );
 
+  await dialog
+    .locator(
+      'button.mode-card[data-cbm-mode="incremental-sync"]',
+    )
+    .evaluate((element) => {
+      element.dispatchEvent(
+        new MouseEvent(
+          "click",
+          {
+            bubbles: true,
+          },
+        ),
+      );
+    });
+  await expect(
+    dialog.locator(
+      "[data-cbm-workflow-status]",
+    ),
+  ).toContainText(
+    "Choose or reconnect the canonical local archive",
+  );
+  const preflightEvidence =
+    await page.evaluate(() => {
+      const diagnostics =
+        (
+          window as Window & {
+            __CBM_DIAGNOSTICS__?: {
+              readonly snapshot: () =>
+                readonly {
+                  readonly eventType:
+                    string;
+                  readonly data?:
+                    Readonly<
+                      Record<
+                        string,
+                        unknown
+                      >
+                    >;
+                }[];
+            };
+          }
+        ).__CBM_DIAGNOSTICS__;
+      return diagnostics
+        ?.snapshot()
+        .filter(
+          (event) =>
+            event.eventType ===
+            "run.preflight-blocked",
+        )
+        .map(
+          (event) =>
+            event.data?.reason ??
+            null,
+        ) ??
+        [];
+    });
+  expect(
+    preflightEvidence,
+  ).toContain(
+    "archive-not-attached",
+  );
+
   const operational =
     dialog.locator(
       '[data-cbm-section="operational-state"]',
