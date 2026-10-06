@@ -656,6 +656,21 @@ export function installProductionEntrypoint(
     });
   }
 
+  for (const button of actionButtons(
+    manager,
+    "run-selected-sync",
+  )) {
+    button.addEventListener("click", () => {
+      const incremental =
+        workflowButtons(manager).find(
+          (candidate) =>
+            candidate.dataset.cbmMode ===
+            "incremental-sync",
+        );
+      incremental?.click();
+    });
+  }
+
   async function resolveLiveFirstSource(
     mode: ArchiveWorkflowMode,
     id: string,
