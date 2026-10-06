@@ -16,7 +16,7 @@ import type {
 } from "../ingest/source-trust.js";
 import { sha256Bytes } from "../shared/sha256.js";
 
-export const CORE_SOURCE_OUTPUT_VERIFIER_VERSION = "t038-1" as const;
+export const CORE_SOURCE_OUTPUT_VERIFIER_VERSION = "t038-2" as const;
 
 const RAW_PATH = "Raw Conversation.json";
 const NORMALIZED_PATH = "Normalized Conversation.json";
@@ -802,12 +802,49 @@ function representativeIndexes(
   return regions;
 }
 
-function containsNeedle(output: OpenedHumanOutput, needle: string): boolean {
-  if (output.format === "docx") {
-    return output.text.includes(xmlSafeText(needle));
+function normalizeEvidenceText(
+  text: string,
+): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/\u00a0/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function containsNeedle(
+  output: OpenedHumanOutput,
+  needle: string,
+): boolean {
+  const outputText =
+    output.format === "markdown"
+      ? unescapeMarkdown(
+          output.text,
+        )
+      : output.text;
+  const needleText =
+    output.format === "markdown"
+      ? unescapeMarkdown(
+          needle,
+        )
+      : xmlSafeText(
+          needle,
+        );
+  const normalizedNeedle =
+    normalizeEvidenceText(
+      needleText,
+    );
+  if (
+    normalizedNeedle.length ===
+    0
+  ) {
+    return true;
   }
-  return output.text.includes(needle) ||
-    unescapeMarkdown(output.text).includes(needle);
+  return normalizeEvidenceText(
+    outputText,
+  ).includes(
+    normalizedNeedle,
+  );
 }
 
 function sameNumbers(actual: readonly number[], expected: readonly number[]): boolean {
@@ -1164,8 +1201,53 @@ async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-function unescapeMarkdown(text: string): string {
-  return text.replace(/\\([\\`*_[\]<>|])/g, "$1");
+function unescapeMarkdown(
+  text: string,
+): string {
+  let result = "";
+  for (
+    let index = 0;
+    index < text.length;
+    index += 1
+  ) {
+    const character =
+      text[index] ?? "";
+    const next =
+      text[index + 1] ?? "";
+    if (
+      character === "\\" &&
+      next.length > 0
+    ) {
+      const code =
+        next.charCodeAt(0);
+      const commonMarkEscapable =
+        (
+          code >= 0x21 &&
+          code <= 0x2f
+        ) ||
+        (
+          code >= 0x3a &&
+          code <= 0x40
+        ) ||
+        (
+          code >= 0x5b &&
+          code <= 0x60
+        ) ||
+        (
+          code >= 0x7b &&
+          code <= 0x7e
+        );
+      if (
+        commonMarkEscapable
+      ) {
+        result += next;
+        index += 1;
+        continue;
+      }
+    }
+    result += character;
+  }
+  return result;
 }
 
 function xmlSafeText(text: string): string {
