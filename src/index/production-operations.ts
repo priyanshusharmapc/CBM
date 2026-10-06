@@ -58,6 +58,17 @@ export interface ProductionArchiveRunFinish {
     | "CANCELLED";
 }
 
+export interface ProductionRunHistoryEntry {
+  readonly runId: string;
+  readonly mode: string;
+  readonly startedAt: string;
+  readonly endedAt: string | null;
+  readonly status: string;
+  readonly summaryRelpath: string | null;
+  readonly forensicManifestRelpath: string | null;
+}
+
+
 export type ProductionAttachmentIndexState =
   AcceptedAttachmentRecord;
 
@@ -190,6 +201,59 @@ export function startProductionArchiveRun(
     );
   }
   return state;
+}
+
+export function readRecentProductionRuns(
+  database: SqliteDatabasePort,
+  limit = 7,
+): readonly ProductionRunHistoryEntry[] {
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 100
+  ) {
+    throw new TypeError(
+      "recent production run limit must be an integer from 1 to 100",
+    );
+  }
+  const rows = queryRows<{
+    run_id: string;
+    mode: string;
+    started_at: string;
+    ended_at: string | null;
+    status: string;
+    summary_relpath: string | null;
+    forensic_manifest_relpath: string | null;
+  }>(
+    database,
+    `SELECT
+       run_id,
+       mode,
+       started_at,
+       ended_at,
+       status,
+       summary_relpath,
+       forensic_manifest_relpath
+     FROM runs
+     ORDER BY started_at DESC, run_id DESC
+     LIMIT ?1`,
+    [limit],
+  );
+  return Object.freeze(
+    rows.map((row) =>
+      Object.freeze({
+        runId: row.run_id,
+        mode: row.mode,
+        startedAt: row.started_at,
+        endedAt: row.ended_at,
+        status: row.status,
+        summaryRelpath:
+          row.summary_relpath,
+        forensicManifestRelpath:
+          row.forensic_manifest_relpath,
+      }),
+    ),
+  );
 }
 
 export function bindProductionRunForensicArtifacts(
