@@ -1,4 +1,7 @@
 import {
+  recordOperationalActivity,
+} from "../logging/operational-activity.js";
+import {
   assertCentralSchedulerAdmission,
   type CentralRequestScheduler,
   type LiveChatGptRemoteRequestPermission,
@@ -300,6 +303,61 @@ function accountIdFromToken(
   }
 }
 
+function safeEndpointShape(
+  raw: string,
+): string {
+  let path = raw;
+  let query = "";
+  try {
+    const url = raw.startsWith("/")
+      ? new URL(raw, "https://chatgpt.com")
+      : new URL(raw);
+    const sameChatGpt =
+      url.hostname === "chatgpt.com" ||
+      url.hostname.endsWith(".chatgpt.com");
+    path = sameChatGpt
+      ? url.pathname
+      : "/external-resource";
+    query = url.search;
+  } catch {
+    const index = raw.indexOf("?");
+    path =
+      index >= 0
+        ? raw.slice(0, index)
+        : raw;
+    query =
+      index >= 0
+        ? raw.slice(index)
+        : "";
+  }
+
+  const shapedPath = path
+    .replace(
+      /[0-9a-f]{8}-[0-9a-f-]{27,}/gi,
+      ":id",
+    )
+    .replace(
+      /\/[A-Za-z0-9_-]{20,}(?=\/|$)/g,
+      "/:id",
+    );
+  const keys = Array.from(
+    new URLSearchParams(
+      query.startsWith("?")
+        ? query.slice(1)
+        : query,
+    ).keys(),
+  ).sort();
+  return keys.length === 0
+    ? shapedPath
+    : shapedPath +
+        "?" +
+        keys
+          .map((key) =>
+            encodeURIComponent(key),
+          )
+          .join("&");
+}
+
 function projectItems(
   response: JsonRecord,
 ): readonly unknown[] {
@@ -381,10 +439,27 @@ export class ChatGptLiveClient {
     input: RequestInit,
     kind: RemoteRequestKind,
   ): Promise<Response> {
+    const requestId =
+      this.#requestId(kind);
+    const endpoint =
+      safeEndpointShape(path);
+    const method =
+      (input.method ?? "GET").toUpperCase();
+    recordOperationalActivity({
+      category: "api",
+      eventType: "api.request-created",
+      message:
+        "Provider request created.",
+      data: Object.freeze({
+        requestId,
+        kind,
+        method,
+        endpoint,
+      }),
+    });
     const handle =
       this.#scheduler.submit({
-        requestId:
-          this.#requestId(kind),
+        requestId,
         kind,
         permission:
           this.#permission,
@@ -395,13 +470,112 @@ export class ChatGptLiveClient {
           assertCentralSchedulerAdmission(
             context,
           );
+          recordOperationalActivity({
+            category: "api",
+            eventType: "api.request-started",
+            message:
+              "Provider request admitted and started.",
+            data: Object.freeze({
+              requestId,
+              kind,
+              method,
+              endpoint,
+              admissionId:
+                context.admissionId,
+              admissionSequence:
+                context.admissionSequence,
+              phase: context.phase,
+              timeoutMs:
+                context.timeoutMs,
+              pacingDelayMs:
+                context.pacingDelayMs,
+              jitterMs:
+                context.jitterMs,
+              adaptiveSlowdownMs:
+                context.adaptiveSlowdownMs,
+            }),
+          });
           const headers =
             new Headers(input.headers);
-          return this.#fetch(path, {
-            ...input,
-            headers,
-            signal: context.signal,
-          });
+          const startedAt =
+            Date.now();
+          try {
+            const response =
+              await this.#fetch(path, {
+                ...input,
+                headers,
+                signal: context.signal,
+              });
+            recordOperationalActivity({
+              category: "api",
+              eventType: "api.response-received",
+              severity:
+                response.ok
+                  ? "info"
+                  : response.status >= 500
+                    ? "error"
+                    : "warn",
+              message:
+                "Provider response received.",
+              data: Object.freeze({
+                requestId,
+                kind,
+                method,
+                endpoint,
+                status:
+                  response.status,
+                ok: response.ok,
+                durationMs:
+                  Math.max(
+                    0,
+                    Date.now() -
+                      startedAt,
+                  ),
+                retryAfter:
+                  response.headers.get(
+                    "retry-after",
+                  ),
+                contentType:
+                  response.headers.get(
+                    "content-type",
+                  ),
+                contentLength:
+                  response.headers.get(
+                    "content-length",
+                  ),
+              }),
+            });
+            return response;
+          } catch (error) {
+            recordOperationalActivity({
+              category: "api",
+              eventType: "api.request-threw",
+              severity: "error",
+              message:
+                "Provider request threw before a response was returned.",
+              data: Object.freeze({
+                requestId,
+                kind,
+                method,
+                endpoint,
+                durationMs:
+                  Math.max(
+                    0,
+                    Date.now() -
+                      startedAt,
+                  ),
+                errorName:
+                  error instanceof Error
+                    ? error.name
+                    : "UnknownError",
+                errorMessage:
+                  error instanceof Error
+                    ? error.message
+                    : String(error),
+              }),
+            });
+            throw error;
+          }
         },
       });
     return handle.result;
@@ -434,6 +608,21 @@ export class ChatGptLiveClient {
     let text: string;
     try {
       text = await response.text();
+      recordOperationalActivity({
+        category: "api",
+        eventType: "api.response-body-read",
+        message:
+          "Provider response body was read.",
+        data: Object.freeze({
+          endpoint:
+            safeEndpointShape(path),
+          status:
+            response.status,
+          byteSize:
+            new TextEncoder()
+              .encode(text).byteLength,
+        }),
+      });
     } catch (cause) {
       throw new ChatGptLiveClientError(
         "INVALID_JSON",
@@ -460,7 +649,24 @@ export class ChatGptLiveClient {
       );
     }
     try {
-      return JSON.parse(text);
+      const parsed =
+        JSON.parse(text);
+      recordOperationalActivity({
+        category: "api",
+        eventType: "api.response-json-parsed",
+        message:
+          "Provider JSON response parsed.",
+        data: Object.freeze({
+          endpoint:
+            safeEndpointShape(path),
+          status:
+            response.status,
+          byteSize:
+            new TextEncoder()
+              .encode(text).byteLength,
+        }),
+      });
+      return parsed;
     } catch (cause) {
       throw new ChatGptLiveClientError(
         "INVALID_JSON",
@@ -1069,6 +1275,17 @@ export class ChatGptLiveClient {
     conversationId: string,
     projectId: string | null = null,
   ): Promise<CanonicalIngestionCandidate> {
+    recordOperationalActivity({
+      category: "acquisition",
+      eventType:
+        "acquisition.conversation-started",
+      message:
+        "Conversation acquisition started.",
+      data: Object.freeze({
+        conversationId,
+        projectId,
+      }),
+    });
     const detail =
       await this.fetchConversation(
         conversationId,
@@ -1119,12 +1336,44 @@ export class ChatGptLiveClient {
           "local processing returned an unexpected normalization result",
         );
       }
+      recordOperationalActivity({
+        category: "processing",
+        eventType:
+          "processing.normalization-complete",
+        message:
+          "Provider conversation normalization completed in the bounded local-processing pool.",
+        data: Object.freeze({
+          conversationId,
+          projectId,
+          candidateId:
+            String(
+              result.candidate.identity.id,
+            ),
+        }),
+      });
       return result.candidate;
     }
-    return normalizeProviderConversationRecord(
-      detail,
-      normalizeInput,
-    );
+    const candidate =
+      normalizeProviderConversationRecord(
+        detail,
+        normalizeInput,
+      );
+    recordOperationalActivity({
+      category: "processing",
+      eventType:
+        "processing.normalization-complete",
+      message:
+        "Provider conversation normalization completed.",
+      data: Object.freeze({
+        conversationId,
+        projectId,
+        candidateId:
+          String(
+            candidate.identity.id,
+          ),
+      }),
+    });
+    return candidate;
   }
 
   async downloadFile(
