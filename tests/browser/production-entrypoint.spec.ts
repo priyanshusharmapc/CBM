@@ -1388,6 +1388,14 @@ test("built userscript executes all four canonical local/manual workflow modes w
     "data-cbm-prepared-source",
     "true",
   );
+  await expect(selection)
+    .toContainText(
+      "2023-11-14T22:13:30.000Z",
+    );
+  await expect(selection)
+    .not.toContainText(
+      "date unavailable",
+    );
 
   const status =
     dialog.locator(
@@ -1526,6 +1534,19 @@ test("built userscript executes all four canonical local/manual workflow modes w
     .toContainText(
       "current-thread settled: committed 0, unchanged 1",
       { timeout: 30_000 },
+    );
+  await dialog
+    .getByRole("tab", {
+      name: "Selection",
+    })
+    .click();
+  await expect(selection)
+    .toContainText(
+      "2023-11-14T22:13:30.000Z",
+    );
+  await expect(selection)
+    .not.toContainText(
+      "date unavailable",
     );
 
   await dialog
