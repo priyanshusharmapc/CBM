@@ -101,7 +101,7 @@ function conversation(nodeIds: readonly string[]) {
       {
         messageId: "m-b",
         sourceRole: "assistant",
-        content: [{ type: "text", text: "MIDDLE-TOKEN answer 🚀 𐀀 with math \\(x_1 + \\alpha\\) and \\[E=mc^2 + \\beta\\]" }],
+        content: [{ type: "text", text: "MIDDLE-TOKEN answer 🚀 𐀀 with math \\(x_1 + \\alpha\\) and \\[E=mc^2 + \\beta\\]\n\n# Markdown-shaped source heading\n- semantic bullet | with [brackets] and + punctuation" }],
         sourceExtras: { sourceNodeId: "b" },
       },
       {
@@ -313,6 +313,20 @@ describe("T038 independent core source/output verifier", () => {
     expect(result.docxPackageVerifierImplemented).toBe(false);
     expect(result.completionEvaluatorImplemented).toBe(false);
     expect(result.failCount).toBe(0);
+    expect(
+      result.checks
+        .filter(
+          (item) =>
+            item.id.startsWith(
+              "coverage:evidence:",
+            ),
+        )
+        .every(
+          (item) =>
+            item.disposition ===
+            "pass",
+        ),
+    ).toBe(true);
     expect(result.checks.some((item) => item.detail.includes("OFFPATH-UNIQUE-TOKEN"))).toBe(false);
   });
 
