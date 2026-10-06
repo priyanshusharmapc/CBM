@@ -2246,11 +2246,14 @@ export function installProductionEntrypoint(
                   category:
                     problem.category,
                   errorCode:
-                    problem.errorCode,
+                    problem.errorCode ??
+                    null,
                   retryState:
-                    problem.retryState,
+                    problem.retryState ??
+                    null,
                   httpStatus:
-                    problem.httpStatus,
+                    problem.httpStatus ??
+                    null,
                 }),
               });
               await activeRuntime!.worker.client
