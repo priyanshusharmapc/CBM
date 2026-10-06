@@ -253,6 +253,77 @@ describe("T039 independent markdown fidelity verifier", () => {
     expect(failed("math:standard", math)).toBe(true);
   });
 
+  it("preserves LaTeX backslashes for parenthesized and bracketed math through Markdown parsing", () => {
+    const source = normalizeProviderExposedConversation({
+      conversationId:
+        "conv-backslash-math",
+      messages: [
+        {
+          messageId:
+            "m-user-backslash-math",
+          sourceRole: "user",
+          content: [
+            {
+              type: "text",
+              text:
+                "Inline \\(x_1 + \\alpha + \\{y\\}\\) and display \\[E = mc^2 + \\beta\\] plus dollar $z\\_1 + \\gamma$.",
+            },
+          ],
+        },
+      ],
+    });
+
+    const result = verifyMarkdownFidelity({
+      conversation: source,
+      title: "Backslash math",
+      documents: (
+        ["standard", "full-fidelity"] as const
+      ).map((profile) => ({
+        profile,
+        bytes:
+          new TextEncoder().encode(
+            renderCanonicalMarkdown({
+              conversation: source,
+              profile,
+              title:
+                "Backslash math",
+            }),
+          ),
+      })),
+    });
+
+    expect(result.disposition).toBe(
+      "pass",
+    );
+    expect(
+      result.cleanFidelityAllowed,
+    ).toBe(true);
+    expect(
+      failed(
+        "math:standard",
+        result,
+      ),
+    ).toBe(false);
+    expect(
+      failed(
+        "math:full-fidelity",
+        result,
+      ),
+    ).toBe(false);
+    expect(
+      failed(
+        "round-trip:standard",
+        result,
+      ),
+    ).toBe(false);
+    expect(
+      failed(
+        "round-trip:full-fidelity",
+        result,
+      ),
+    ).toBe(false);
+  });
+
   it("accepts intact GFM tables containing escaped pipes and inline math", () => {
     const source = normalizeProviderExposedConversation({
       conversationId: "conv-table-math",
