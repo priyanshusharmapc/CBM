@@ -1091,6 +1091,17 @@ test("built userscript executes all four canonical local/manual workflow modes w
     dialog.locator(
       '[data-cbm-section="selection-import"]',
     );
+  await dialog
+    .getByRole("tab", {
+      name: "Selection",
+    })
+    .click();
+  await selection
+    .getByText(
+      "Advanced source / recovery import",
+      { exact: true },
+    )
+    .click();
   await selection
     .getByLabel(
       "Choose official ChatGPT export ZIP or conversations JSON",
