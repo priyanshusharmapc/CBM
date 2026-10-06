@@ -684,6 +684,17 @@ test("T046 product surfaces render active Run and persistent Settings states", a
   await expect(
     page.getByLabel("Density"),
   ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Forensic retention",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      /seven most recent indexed runs/i,
+    ),
+  ).toBeVisible();
   const scopes = page.getByRole(
     "group",
     { name: "Scan scopes" },
@@ -830,6 +841,22 @@ test("T046 product surfaces render active Run and persistent Settings states", a
         );
       };
       return {
+        brandEyebrow:
+          value(
+            ".brand-eyebrow",
+          ),
+        headerControl:
+          value(
+            ".controls .control",
+          ),
+        statusLabel:
+          value(
+            ".status-pill strong",
+          ),
+        workflowTop:
+          value(
+            ".workflow-shell-top span",
+          ),
         tab: value(".tab"),
         helper:
           value(
@@ -843,8 +870,60 @@ test("T046 product surfaces render active Run and persistent Settings states", a
           value(
             ".card p",
           ),
+        runOutcome:
+          value(
+            ".run-outcome",
+          ),
+        telemetryLabel:
+          value(
+            ".run-telemetry-item > span",
+          ),
+        telemetryValue:
+          value(
+            ".run-telemetry-item > strong",
+          ),
+        telemetryDetail:
+          value(
+            ".run-telemetry-item > small",
+          ),
+        runLaneDetail:
+          value(
+            ".run-lane small",
+          ),
+        settingsGroupHelp:
+          value(
+            ".settings-group-header span",
+          ),
+        settingsControlLabel:
+          value(
+            ".setting-control-copy strong",
+          ),
+        settingsControlHelp:
+          value(
+            ".setting-control-copy span",
+          ),
+        settingsChoice:
+          value(
+            ".setting-multi-option",
+          ),
+        settingsValue:
+          value(
+            ".setting-value",
+          ),
       };
     });
+  expect(
+    typography.brandEyebrow,
+  ).toBeGreaterThanOrEqual(10.5);
+  expect(
+    typography.headerControl,
+  ).toBeGreaterThanOrEqual(12);
+  expect(
+    typography.statusLabel,
+  ).toBeGreaterThanOrEqual(10.5);
+  expect(
+    typography.workflowTop,
+  ).toBeGreaterThanOrEqual(11.5);
   expect(
     typography.tab,
   ).toBeGreaterThanOrEqual(13);
@@ -857,6 +936,36 @@ test("T046 product surfaces render active Run and persistent Settings states", a
   expect(
     typography.body,
   ).toBeGreaterThanOrEqual(13);
+  expect(
+    typography.runOutcome,
+  ).toBeGreaterThanOrEqual(11.5);
+  expect(
+    typography.telemetryLabel,
+  ).toBeGreaterThanOrEqual(10.5);
+  expect(
+    typography.telemetryValue,
+  ).toBeGreaterThanOrEqual(13);
+  expect(
+    typography.telemetryDetail,
+  ).toBeGreaterThanOrEqual(11.5);
+  expect(
+    typography.runLaneDetail,
+  ).toBeGreaterThanOrEqual(10.5);
+  expect(
+    typography.settingsGroupHelp,
+  ).toBeGreaterThanOrEqual(11.5);
+  expect(
+    typography.settingsControlLabel,
+  ).toBeGreaterThanOrEqual(12.5);
+  expect(
+    typography.settingsControlHelp,
+  ).toBeGreaterThanOrEqual(11.5);
+  expect(
+    typography.settingsChoice,
+  ).toBeGreaterThanOrEqual(11.5);
+  expect(
+    typography.settingsValue,
+  ).toBeGreaterThanOrEqual(11.5);
 
   const liveLog = page.locator(
     "#chatgpt-backup-manager-ui .live-log",
