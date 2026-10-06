@@ -14,7 +14,7 @@ authorities defined by their existing contracts.
 
 ## Local storage
 
-After a canonical archive is attached, privacy-scrubbed session activity is
+After a canonical archive is attached, secret-scrubbed session activity is
 persisted inside that archive at:
 
 `_logs/_activity/<session-id>/`
@@ -22,7 +22,7 @@ persisted inside that archive at:
 The session directory contains:
 
 - `session.json`, describing the session and storage policy.
-- `events/<activity-sequence>.json`, one privacy-scrubbed event per activity
+- `events/<activity-sequence>.json`, one secret-scrubbed event per activity
   sequence.
 
 The per-run T028 forensic stream remains at:
@@ -63,9 +63,12 @@ debug prints:
 
 Raw authorization headers, cookies, credentials, bearer tokens, signed URL
 credentials, and raw provider bodies are not intentionally logged. Provider
-response bodies are represented by size and SHA-256. The archive activity sink
-passes events through the same privacy transformation used by the forensic
-logging boundary before writing them to disk.
+response bodies are represented by size and SHA-256. Diagnostic identifiers,
+including conversation or project identifiers, may remain in local logs because
+they are useful for correlating failures to archive objects. The archive
+activity sink passes events through the same secret-redaction transform used by
+the forensic logging boundary before writing them to disk. Copy/Export is an
+explicit owner action and carries that same diagnostic identifier detail.
 
 ## UI and AI/harness access
 
@@ -77,7 +80,7 @@ The Activity tab exposes:
 - Run forensic log
 - Recent run logs
 
-Copy and Export use the privacy-scrubbed NDJSON projection.
+Copy and Export use the secret-scrubbed NDJSON projection.
 
 For an authorized local browser harness, the userscript exposes a read-only
 diagnostics object:
@@ -87,8 +90,8 @@ diagnostics object:
 It provides:
 
 - `version`
-- `snapshot()`, returning the privacy-scrubbed activity projection
-- `ndjson()`, returning privacy-scrubbed NDJSON
+- `snapshot()`, returning the secret-scrubbed activity projection
+- `ndjson()`, returning secret-scrubbed NDJSON
 - `stats()`, returning current activity, durability, and persistence health
 
 The selected archive path for the local session activity store is also exposed
