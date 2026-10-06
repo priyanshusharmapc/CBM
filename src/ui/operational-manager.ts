@@ -1,4 +1,4 @@
-export const OPERATIONAL_MANAGER_UI_VERSION = "t042-2" as const;
+export const OPERATIONAL_MANAGER_UI_VERSION = "ps-workflow-1" as const;
 
 export const CHATGPT_LAUNCHER_CONTROL_SELECTORS = Object.freeze([
   '[data-testid="sidebar-profile-section"]',
@@ -15,6 +15,52 @@ export const CHATGPT_SIDEBAR_SELECTORS = Object.freeze([
   'aside',
   'nav',
 ] as const);
+
+export type OperationalManagerTab =
+  | "overview"
+  | "selection"
+  | "run"
+  | "review"
+  | "archive"
+  | "problems"
+  | "settings"
+  | "activity";
+
+export type OperationalWorkflowStage =
+  | "destination"
+  | "scan"
+  | "select"
+  | "run"
+  | "review";
+
+const WORKFLOW_STAGES = Object.freeze([
+  "destination",
+  "scan",
+  "select",
+  "run",
+  "review",
+] as const);
+
+const TABS = Object.freeze([
+  "overview",
+  "selection",
+  "run",
+  "review",
+  "archive",
+  "problems",
+  "settings",
+  "activity",
+] as const);
+
+const STAGE_TAB: Readonly<
+  Record<OperationalWorkflowStage, OperationalManagerTab>
+> = Object.freeze({
+  destination: "overview",
+  scan: "overview",
+  select: "selection",
+  run: "run",
+  review: "review",
+});
 
 export interface SemanticDomQueryPort {
   querySelector(selector: string): Element | null;
@@ -57,8 +103,14 @@ export interface OperationalManagerController {
   readonly launcher: HTMLButtonElement;
   readonly panel: HTMLElement;
   readonly isOpen: () => boolean;
+  readonly activeTab: () => OperationalManagerTab;
+  readonly workflowStage: () => OperationalWorkflowStage;
+  readonly isFocusMode: () => boolean;
   open(): void;
   close(): void;
+  activateTab(tab: OperationalManagerTab): void;
+  setWorkflowStage(stage: OperationalWorkflowStage): void;
+  setFocusMode(enabled: boolean): void;
   refreshPlacement(): void;
   destroy(): void;
 }
@@ -220,7 +272,10 @@ function managerMarkup(): string {
     '  outline-offset: 2px;',
     '}',
     '.launcher svg { width: 18px; height: 18px; flex: 0 0 auto; }',
-    '.launcher-label { font: 600 12px/1 ui-sans-serif, system-ui, sans-serif; white-space: nowrap; }',
+    '.launcher-label { font: 700 12px/1 ui-sans-serif, system-ui, sans-serif; white-space: nowrap; }',
+    '.launcher-quick-row { display: grid; gap: 5px; grid-template-columns: minmax(0,1fr) minmax(0,1fr); margin: -1px 8px 4px; }',
+    '.launcher-quick { appearance: none; background: color-mix(in srgb, CanvasText 8%, Canvas); border: 1px solid color-mix(in srgb, CanvasText 15%, transparent); border-radius: 8px; color: inherit; cursor: pointer; font: 650 9px/1.2 ui-sans-serif,system-ui,sans-serif; min-height: 29px; overflow: hidden; padding: 5px 7px; text-overflow: ellipsis; white-space: nowrap; }',
+    '.launcher-quick:hover, .launcher-quick:focus-visible { background: color-mix(in srgb, #10a37f 18%, Canvas); border-color: color-mix(in srgb, #39d0aa 42%, transparent); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, #39d0aa 30%, transparent); }',
     '.launcher--fallback {',
     '  background: Canvas;',
     '  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);',
@@ -232,7 +287,13 @@ function managerMarkup(): string {
     '  z-index: 2147483001;',
     '}',
     '.manager {',
-    '  background: color-mix(in srgb, Canvas 96%, CanvasText 4%);',
+    '  --cbm-accent: #10a37f;',
+    '  --cbm-accent-2: #39d0aa;',
+    '  --cbm-surface: color-mix(in srgb, CanvasText 5%, Canvas);',
+    '  --cbm-surface-2: color-mix(in srgb, CanvasText 8%, Canvas);',
+    '  --cbm-border: color-mix(in srgb, CanvasText 15%, transparent);',
+    '  --cbm-muted: color-mix(in srgb, CanvasText 68%, Canvas);',
+    '  background: radial-gradient(circle at 12% 0%, color-mix(in srgb, #10a37f 12%, transparent), transparent 28%), color-mix(in srgb, Canvas 96%, CanvasText 4%);',
     '  color: CanvasText;',
     '  display: grid;',
     '  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;',
@@ -244,7 +305,7 @@ function managerMarkup(): string {
     '.manager[hidden] { display: none; }',
     '.header {',
     '  align-items: center;',
-    '  background: Canvas;',
+    '  background: color-mix(in srgb, Canvas 94%, CanvasText 6%);',
     '  border-bottom: 1px solid color-mix(in srgb, CanvasText 14%, transparent);',
     '  display: flex;',
     '  flex-wrap: wrap;',
@@ -335,12 +396,85 @@ function managerMarkup(): string {
     '}',
     '.mode:not([disabled]):hover { background: color-mix(in srgb, CanvasText 10%, Canvas); }',
     '.mode[disabled] { cursor: not-allowed; opacity: .62; }',
+    '.body { display: block; min-height: 0; overflow: hidden; padding: 0; }',
+    '.workflow-shell { border-bottom: 1px solid var(--cbm-border); background: color-mix(in srgb, Canvas 93%, CanvasText 7%); padding: 10px 16px 11px; }',
+    '.workflow-shell-top { align-items: center; display: flex; gap: 10px; justify-content: space-between; margin-bottom: 8px; }',
+    '.workflow-shell-top strong { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }',
+    '.workflow-shell-top span { font-size: 10px; opacity: .7; text-align: right; }',
+    '.workflow-steps { display: grid; gap: 6px; grid-template-columns: repeat(5,minmax(0,1fr)); }',
+    '.workflow-step { appearance: none; background: var(--cbm-surface); border: 1px solid var(--cbm-border); border-radius: 10px; color: inherit; cursor: pointer; display: grid; gap: 4px; min-height: 48px; padding: 7px 9px; text-align: left; }',
+    '.workflow-step span { align-items: center; display: flex; font-size: 9px; font-weight: 800; gap: 6px; letter-spacing: .06em; text-transform: uppercase; }',
+    '.workflow-step small { font-size: 10px; opacity: .68; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
+    '.workflow-step::before { background: color-mix(in srgb, CanvasText 20%, transparent); border-radius: 99px; content: ""; height: 3px; }',
+    '.workflow-step[data-stage-state="active"] { background: color-mix(in srgb, #10a37f 12%, Canvas); border-color: color-mix(in srgb, #39d0aa 48%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, #39d0aa 10%, transparent); }',
+    '.workflow-step[data-stage-state="active"]::before { background: #39d0aa; }',
+    '.workflow-step[data-stage-state="complete"]::before { background: #10a37f; }',
+    '.workspace { display: grid; grid-template-columns: 166px minmax(0,1fr); height: 100%; min-height: 0; }',
+    '.tabs { background: color-mix(in srgb, Canvas 92%, CanvasText 8%); border-right: 1px solid var(--cbm-border); display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: auto; padding: 11px 8px; }',
+    '.tab { appearance: none; background: transparent; border: 1px solid transparent; border-radius: 9px; color: inherit; cursor: pointer; font-size: 11px; font-weight: 650; min-height: 36px; padding: 7px 9px; text-align: left; }',
+    '.tab:hover { background: color-mix(in srgb, CanvasText 6%, transparent); }',
+    '.tab[aria-selected="true"] { background: color-mix(in srgb, #10a37f 15%, Canvas); border-color: color-mix(in srgb, #39d0aa 35%, transparent); color: CanvasText; }',
+    '.tab[data-cbm-tab="problems"] { margin-top: auto; }',
+    '.content { min-height: 0; overflow: auto; padding: 15px 17px 24px; }',
+    '.tab-panel[hidden] { display: none; }',
+    '.tab-panel { display: grid; gap: 12px; min-width: 0; }',
+    '.tab-panel > .card { margin: 0; }',
+    '.hero { align-items: center; background: linear-gradient(145deg,color-mix(in srgb,#10a37f 13%,Canvas),color-mix(in srgb,CanvasText 5%,Canvas)); border: 1px solid color-mix(in srgb,#39d0aa 28%,transparent); border-radius: 14px; display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; padding: 14px 15px; }',
+    '.hero-copy { flex: 1 1 300px; min-width: 0; }',
+    '.hero-copy strong { display: block; font-size: 15px; }',
+    '.hero-copy span { display: block; font-size: 11px; line-height: 1.45; margin-top: 4px; opacity: .72; }',
+    '.hero-actions { display: flex; flex-wrap: wrap; gap: 7px; }',
+    '.control.primary { background: linear-gradient(135deg,#10a37f,#08745e); border-color: color-mix(in srgb,#39d0aa 40%,transparent); color: #fff; font-weight: 750; }',
+    '.overview-grid { display: grid; gap: 12px; grid-template-columns: repeat(2,minmax(0,1fr)); }',
+    '.workflow-card { background: var(--cbm-surface); border: 1px solid var(--cbm-border); border-radius: 12px; display: grid; gap: 9px; padding: 13px; }',
+    '.workflow-card h2 { margin: 0; }',
+    '.workflow-card-footer { align-items: center; display: flex; flex-wrap: wrap; gap: 7px; justify-content: space-between; margin-top: auto; }',
+    '.state-badge { border: 1px solid var(--cbm-border); border-radius: 999px; font-size: 9px; font-weight: 750; padding: 4px 7px; }',
+    '.mode-cards { display: grid; gap: 9px; grid-template-columns: repeat(3,minmax(0,1fr)); }',
+    '.mode-card { appearance: none; background: var(--cbm-surface); border: 1px solid var(--cbm-border); border-radius: 12px; color: inherit; cursor: pointer; display: grid; gap: 5px; min-height: 92px; padding: 12px; text-align: left; }',
+    '.mode-card strong { font-size: 12px; }',
+    '.mode-card span { font-size: 10px; line-height: 1.4; opacity: .68; }',
+    '.mode-card:not([disabled]):hover { background: color-mix(in srgb,#10a37f 10%,Canvas); border-color: color-mix(in srgb,#39d0aa 35%,transparent); }',
+    '.mode-card[disabled] { cursor: not-allowed; opacity: .56; }',
+    '.section-heading { align-items: flex-end; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }',
+    '.section-heading h2 { font-size: 15px; margin: 0; }',
+    '.section-heading p { font-size: 10px; margin: 0; opacity: .68; }',
+    '.disclosure { background: var(--cbm-surface); border: 1px solid var(--cbm-border); border-radius: 11px; overflow: clip; }',
+    '.disclosure > summary { cursor: pointer; font-size: 11px; font-weight: 750; list-style: none; padding: 10px 12px; }',
+    '.disclosure > summary::-webkit-details-marker { display: none; }',
+    '.disclosure > summary::before { content: "›"; display: inline-block; margin-right: 7px; transform: rotate(0deg); }',
+    '.disclosure[open] > summary::before { transform: rotate(90deg); }',
+    '.disclosure-body { border-top: 1px solid var(--cbm-border); padding: 11px 12px; }',
+    '.selection-toolbar { align-items: center; backdrop-filter: blur(12px); background: color-mix(in srgb,Canvas 88%,transparent); border: 1px solid var(--cbm-border); border-radius: 10px; display: flex; flex-wrap: wrap; gap: 7px; position: sticky; top: -4px; z-index: 4; padding: 8px; }',
+    '.selection-kpis, .run-kpis, .review-kpis { display: grid; gap: 7px; grid-template-columns: repeat(auto-fit,minmax(110px,1fr)); }',
+    '.kpi { background: var(--cbm-surface); border: 1px solid var(--cbm-border); border-radius: 10px; padding: 9px 10px; }',
+    '.kpi strong { display: block; font-size: 15px; }',
+    '.kpi span { display: block; font-size: 9px; margin-top: 2px; opacity: .66; text-transform: uppercase; }',
+    '.selection-list { max-height: 340px; }',
+    '.state-grid { gap: 7px; }',
+    '.state-item { background: var(--cbm-surface); border: 1px solid var(--cbm-border); border-radius: 9px; padding: 9px 10px; }',
+    '.state-item:first-child { border-top: 1px solid var(--cbm-border); padding-top: 9px; }',
+    '.progress-track { background: color-mix(in srgb,CanvasText 11%,Canvas); border-radius: 999px; height: 8px; overflow: hidden; }',
+    '.progress-fill { background: linear-gradient(90deg,#10a37f,#39d0aa); border-radius: inherit; height: 100%; min-width: 2px; }',
+    '.progress-fill[data-indeterminate="true"] { width: 35% !important; }',
+    '.review-summary { display: grid; gap: 12px; }',
+    '.problem-list { display: grid; gap: 7px; }',
+    '.problem { background: var(--cbm-surface); border: 1px solid var(--cbm-border); border-left: 3px solid color-mix(in srgb,#ff7a70 78%,transparent); border-radius: 9px; padding: 9px 10px; }',
+    '.settings-grid { display: grid; gap: 10px; grid-template-columns: repeat(2,minmax(0,1fr)); }',
+    '.setting { background: var(--cbm-surface); border: 1px solid var(--cbm-border); border-radius: 10px; padding: 11px; }',
+    '.setting strong { display: block; font-size: 11px; }',
+    '.setting span { display: block; font-size: 10px; line-height: 1.45; margin-top: 4px; opacity: .7; }',
+    '.focus[aria-pressed="true"] { border-color: color-mix(in srgb,#39d0aa 48%,transparent); background: color-mix(in srgb,#10a37f 14%,Canvas); }',
+    '@media (max-width: 980px) { .workspace { grid-template-columns: 1fr; grid-template-rows: auto minmax(0,1fr); } .tabs { border-bottom: 1px solid var(--cbm-border); border-right: 0; flex-direction: row; overflow-x: auto; padding: 7px 9px; } .tab { flex: 0 0 auto; min-height: 32px; white-space: nowrap; } .tab[data-cbm-tab="problems"] { margin-top: 0; } .overview-grid,.settings-grid { grid-template-columns: 1fr; } }',
     '@media (max-width: 820px) {',
-    '  .body { grid-template-columns: 1fr; padding: 12px; }',
+    '  .content { padding: 12px; }',
+    '  .workflow-steps { gap: 4px; }',
+    '  .workflow-step { min-height: 42px; padding: 6px 7px; }',
+    '  .workflow-step small { display: none; }',
+    '  .mode-cards { grid-template-columns: 1fr; }',
     '  .card, .card[data-cbm-section="selection-import"], .card[data-cbm-section="live-log"], .card:first-child { grid-column: 1; }',
-    '  .modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }',
     '}',
-    '@media (max-width: 520px) { .modes { grid-template-columns: 1fr; } .statusbar { align-items: stretch; } .status-pill { width: 100%; justify-content: space-between; } }',
+    '@media (max-width: 520px) { .statusbar { align-items: stretch; } .status-pill { width: 100%; justify-content: space-between; } .header { padding: 9px 10px; } .controls .control:not(.close) { font-size: 0; width: 34px; padding: 0; } .workflow-shell { padding: 8px 10px; } .workflow-shell-top span { display: none; } .content { padding: 10px; } .hero { padding: 11px; } }',
     '@media (prefers-reduced-motion: reduce) {',
     '  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }',
     '}',
@@ -351,6 +485,10 @@ function managerMarkup(): string {
     '</svg>',
     '<span class="launcher-label">Backup</span>',
     '</button>',
+    '<div class="launcher-quick-row" aria-label="Backup quick actions">',
+    '<button class="launcher-quick" type="button" data-cbm-mode="current-thread" data-cbm-quick="current-thread">Current Thread</button>',
+    '<button class="launcher-quick" type="button" data-cbm-quick="archive">Archive</button>',
+    '</div>',
     '<section class="manager" role="dialog" aria-modal="false" aria-labelledby="cbm-manager-title" aria-describedby="cbm-manager-description" hidden>',
     '<header class="header">',
     '<div class="title">',
@@ -358,6 +496,8 @@ function managerMarkup(): string {
     '<span id="cbm-manager-description">Signed-in live backup with local canonical archive integrity</span>',
     '</div>',
     '<div class="controls">',
+    '<button class="control minimize" type="button" title="Minimize to the launcher">Minimize</button>',
+    '<button class="control focus" type="button" aria-pressed="false" title="Expand over the full viewport">Expand</button>',
     '<button class="control close" type="button">Close</button>',
     '</div>',
     '</header>',
@@ -367,33 +507,80 @@ function managerMarkup(): string {
     '<span class="status-pill"><strong>Safety</strong><span>Manual run · paced · no bypass</span></span>',
     '</div>',
     '<main class="body">',
-    '<section class="card" aria-label="Workflow modes">',
-    '<h2>Workflow modes</h2>',
-    '<p>Choose the backup operation. Live ChatGPT is the normal source; prepared export input is retained only as a recovery/fallback path.</p>',
-    '<div class="modes" aria-label="Available workflow modes">',
-    '<button class="control mode" type="button" data-cbm-mode="full-export" aria-disabled="true" disabled>Full Export</button>',
-    '<button class="control mode" type="button" data-cbm-mode="incremental-sync" aria-disabled="true" disabled>Incremental Sync</button>',
-    '<button class="control mode" type="button" data-cbm-mode="current-thread" aria-disabled="true" disabled>Current Thread</button>',
-    '<button class="control mode" type="button" data-cbm-mode="recovery" aria-disabled="true" disabled>Recovery</button>',
+    '<section class="workflow-shell" aria-label="Backup workflow">',
+    '<div class="workflow-shell-top"><strong>Backup workflow</strong><span data-cbm-stage-description>Choose or reconnect the canonical local archive.</span></div>',
+    '<div class="workflow-steps" role="list" aria-label="Destination Scan Select Run Review">',
+    '<button class="workflow-step" type="button" data-cbm-stage="destination"><span>01 Destination</span><small>Canonical local archive</small></button>',
+    '<button class="workflow-step" type="button" data-cbm-stage="scan"><span>02 Scan</span><small>Signed-in ChatGPT</small></button>',
+    '<button class="workflow-step" type="button" data-cbm-stage="select"><span>03 Select</span><small>Scope and objects</small></button>',
+    '<button class="workflow-step" type="button" data-cbm-stage="run"><span>04 Run</span><small>Live operation</small></button>',
+    '<button class="workflow-step" type="button" data-cbm-stage="review"><span>05 Review</span><small>Outcome and health</small></button>',
+    '</div>',
+    '</section>',
+    '<div class="workspace">',
+    '<nav class="tabs" role="tablist" aria-label="Backup Manager sections">',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="overview" aria-selected="true">Overview</button>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="selection" aria-selected="false">Selection</button>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="run" aria-selected="false">Run</button>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="review" aria-selected="false">Review</button>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="archive" aria-selected="false">Archive</button>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="problems" aria-selected="false">Problems</button>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="settings" aria-selected="false">Settings</button>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="activity" aria-selected="false">Activity</button>',
+    '</nav>',
+    '<section class="content">',
+    '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="overview">',
+    '<div class="hero">',
+    '<div class="hero-copy"><strong>Back up ChatGPT with a local canonical archive</strong><span>Choose a destination, scan the signed-in account, select scope, run, then review terminal accounting and archive health.</span></div>',
+    '<div class="hero-actions"><button class="control primary" type="button" data-cbm-action="attach-archive">Choose archive</button><button class="control" type="button" data-cbm-action="scan-live">Scan ChatGPT</button></div>',
+    '</div>',
+    '<div class="overview-grid">',
+    '<section class="workflow-card"><h2>Destination</h2><p>File System Access archive used as canonical local authority.</p><div class="workflow-card-footer"><span class="state-badge" data-cbm-destination-state>Not attached</span><button class="control" type="button" data-cbm-action="attach-archive">Attach</button></div></section>',
+    '<section class="workflow-card"><h2>Signed-in scan</h2><p>Refresh conversations, Projects, sources, and attachment inventory from the current ChatGPT session.</p><div class="workflow-card-footer"><span class="state-badge" data-cbm-scan-state>Not scanned</span><button class="control" type="button" data-cbm-action="scan-live">Scan</button></div></section>',
+    '</div>',
+    '<div class="section-heading"><div><h2>Backup modes</h2><p>Live signed-in acquisition is primary. Import is an advanced fallback.</p></div></div>',
+    '<div class="mode-cards" aria-label="Available workflow modes">',
+    '<button class="mode-card" type="button" data-cbm-mode="full-export" aria-disabled="true" disabled><strong>Full Backup</strong><span>Acquire the selected live inventory and reconcile every chosen object into the canonical archive.</span></button>',
+    '<button class="mode-card" type="button" data-cbm-mode="incremental-sync" aria-disabled="true" disabled><strong>Incremental Sync</strong><span>Reconcile changed and selected content while preserving revision semantics and verification.</span></button>',
+    '<button class="mode-card" type="button" data-cbm-mode="current-thread" aria-disabled="true" disabled><strong>Current Thread</strong><span>Back up the conversation currently open at /c/&lt;conversation-id&gt;.</span></button>',
     '</div>',
     '<p class="projection-note" data-cbm-workflow-status>Canonical workflow engine is not attached.</p>',
     '</section>',
-    '<section class="card" data-cbm-section="operational-state" aria-label="Operational state" aria-live="polite" aria-atomic="false">',
-    '<h2>Operational state</h2>',
-    '<p>No canonical runtime projection is attached. T043 never substitutes a generic working state.</p>',
+    '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="selection" hidden>',
+    '<div class="section-heading"><div><h2>Select backup content</h2><p>Search, filter, group, and inspect exactly what will enter the run.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-mode="incremental-sync" disabled>Run selected</button></div></div>',
+    '<section class="card" data-cbm-section="selection-import" aria-label="Selection and import"><h2>Selection</h2><p>No canonical inventory projection is attached.</p></section>',
     '</section>',
-    '<section class="card" data-cbm-section="live-log" aria-label="Live forensic log" aria-live="polite" aria-atomic="false">',
-    '<h2>Live forensic log</h2>',
-    '<p>No durable forensic events are currently attached.</p>',
+    '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="run" hidden>',
+    '<div class="section-heading"><div><h2>Live operation</h2><p>Acquisition, processing, retries, verification, and commit state.</p></div></div>',
+    '<section class="card" data-cbm-section="operational-state" aria-label="Operational state" aria-live="polite" aria-atomic="false"><h2>Operational state</h2><p>No canonical runtime projection is attached.</p></section>',
     '</section>',
-    '<section class="card" data-cbm-section="selection-import" aria-label="Selection and import">',
-    '<h2>Selection and import</h2>',
-    '<p>No canonical inventory/import projection is attached. T044 never infers selection or source completeness from page appearance.</p>',
+    '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="review" hidden>',
+    '<div class="section-heading"><div><h2>Review</h2><p>Terminal accounting and explicit next actions.</p></div></div>',
+    '<section class="card" data-cbm-section="review" aria-label="Backup review" aria-live="polite"><p>No completed run is available for review.</p></section>',
     '</section>',
-    '<section class="card" data-cbm-section="archive-visibility" aria-label="Archive visibility">',
-    '<h2>Archive visibility</h2>',
-    '<p>No canonical Archive Index/reader/report projection is attached. Derived reader/share outputs never become archive authority.</p>',
+    '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="archive" hidden>',
+    '<div class="section-heading"><div><h2>Archive</h2><p>Canonical index, revisions, reader, semantics, reports, and verification.</p></div></div>',
+    '<section class="card" data-cbm-section="archive-visibility" aria-label="Archive visibility"><h2>Archive visibility</h2><p>No canonical Archive Index projection is attached.</p></section>',
     '</section>',
+    '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="problems" hidden>',
+    '<div class="section-heading"><div><h2>Problems</h2><p>Failures, unavailable objects, collisions, retries, and integrity warnings.</p></div><button class="control" type="button" data-cbm-mode="recovery" disabled>Recovery</button></div>',
+    '<section class="card" data-cbm-section="problems" aria-label="Problems" aria-live="polite"><p>No active problems.</p></section>',
+    '</section>',
+    '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="settings" hidden>',
+    '<div class="section-heading"><div><h2>Settings</h2><p>Persistent homes for destination and advanced source behavior.</p></div></div>',
+    '<div class="settings-grid">',
+    '<section class="setting"><strong>Archive destination</strong><span data-cbm-settings-archive-state>No local archive attached.</span><div class="hero-actions"><button class="control" type="button" data-cbm-action="attach-archive">Choose / reconnect</button><button class="control" type="button" data-cbm-action="refresh-archive">Refresh health</button></div></section>',
+    '<section class="setting"><strong>Primary source</strong><span>Signed-in ChatGPT live inventory and conversation acquisition. Manual ZIP/JSON import remains an explicit advanced fallback.</span></section>',
+    '<section class="setting"><strong>Archive behavior</strong><span>Canonical comparison, staged promotion, SQLite index, independent verification, revisions, and durable reports remain owned by the greenfield engine.</span></section>',
+    '<section class="setting"><strong>Interface guarantees</strong><span>Shadow DOM isolation, sidebar preservation, keyboard operation, focus restoration, responsive reflow, and reduced-motion behavior remain qualified.</span></section>',
+    '</div>',
+    '</section>',
+    '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="activity" hidden>',
+    '<div class="section-heading"><div><h2>Activity & diagnostics</h2><p>Forensic evidence is available without dominating the normal workflow.</p></div></div>',
+    '<section class="card" data-cbm-section="live-log" aria-label="Live forensic log" aria-live="polite" aria-atomic="false"><h2>Live forensic log</h2><p>No durable forensic events are currently attached.</p></section>',
+    '</section>',
+    '</section>',
+    '</div>',
     '</main>',
     '</section>',
   ].join("");
@@ -437,16 +624,45 @@ export function installOperationalManager(
     shadow.querySelector<HTMLElement>(".manager");
   const queriedCloseButton =
     shadow.querySelector<HTMLButtonElement>(".close");
+  const queriedMinimizeButton =
+    shadow.querySelector<HTMLButtonElement>(".minimize");
+  const queriedFocusButton =
+    shadow.querySelector<HTMLButtonElement>(".focus");
+  const queriedQuickCurrentThread =
+    shadow.querySelector<HTMLButtonElement>('[data-cbm-quick="current-thread"]');
+  const queriedArchiveLauncher =
+    shadow.querySelector<HTMLButtonElement>('[data-cbm-quick="archive"]');
+  const queriedStageDescription =
+    shadow.querySelector<HTMLElement>("[data-cbm-stage-description]");
   if (
     queriedLauncher === null ||
     queriedPanel === null ||
-    queriedCloseButton === null
+    queriedCloseButton === null ||
+    queriedMinimizeButton === null ||
+    queriedFocusButton === null ||
+    queriedQuickCurrentThread === null ||
+    queriedArchiveLauncher === null ||
+    queriedStageDescription === null
   ) {
     throw new Error("T042 operational manager template is incomplete");
   }
   const launcher = queriedLauncher;
   const panel = queriedPanel;
   const closeButton = queriedCloseButton;
+  const minimizeButton = queriedMinimizeButton;
+  const focusButton = queriedFocusButton;
+  const quickCurrentThread = queriedQuickCurrentThread;
+  const archiveLauncher = queriedArchiveLauncher;
+  const stageDescription = queriedStageDescription;
+  const tabButtons = Array.from(
+    shadow.querySelectorAll<HTMLButtonElement>("button[data-cbm-tab]"),
+  );
+  const tabPanels = Array.from(
+    shadow.querySelectorAll<HTMLElement>("[data-cbm-tab-panel]"),
+  );
+  const stageButtons = Array.from(
+    shadow.querySelectorAll<HTMLButtonElement>("button[data-cbm-stage]"),
+  );
 
   let placement: LauncherPlacement = Object.freeze({
     kind: "fixed-fallback",
@@ -455,9 +671,25 @@ export function installOperationalManager(
   });
   let destroyed = false;
   let open = false;
+  let focusMode = false;
+  let currentTab: OperationalManagerTab = "overview";
+  let currentStage: OperationalWorkflowStage = "destination";
+
+  const isTab = (value: string | undefined): value is OperationalManagerTab =>
+    value !== undefined && (TABS as readonly string[]).includes(value);
+  const isStage = (value: string | undefined): value is OperationalWorkflowStage =>
+    value !== undefined && (WORKFLOW_STAGES as readonly string[]).includes(value);
 
   function updatePanelViewport(): void {
     if (destroyed) {
+      return;
+    }
+    if (focusMode) {
+      panel.style.left = "0px";
+      panel.style.top = "0px";
+      panel.style.width = `${String(finiteNonNegative(windowValue.innerWidth))}px`;
+      panel.style.height = `${String(finiteNonNegative(windowValue.innerHeight))}px`;
+      panel.dataset.preservesSidebar = "false";
       return;
     }
     const sidebar = resolveVisibleSidebar(
@@ -532,8 +764,70 @@ export function installOperationalManager(
       "Open ChatGPT Backup Manager",
     );
     launcher.title = open
-      ? "Close ChatGPT Backup Manager"
+      ? "Minimize ChatGPT Backup Manager"
       : "ChatGPT Backup Manager";
+  }
+
+  function updateTabs(): void {
+    for (const button of tabButtons) {
+      const tab = button.dataset.cbmTab;
+      if (!isTab(tab)) continue;
+      const selected = tab === currentTab;
+      button.setAttribute("aria-selected", String(selected));
+      button.tabIndex = selected ? 0 : -1;
+    }
+    for (const content of tabPanels) {
+      const tab = content.dataset.cbmTabPanel;
+      if (!isTab(tab)) continue;
+      content.hidden = tab !== currentTab;
+    }
+    host.dataset.cbmActiveTab = currentTab;
+  }
+
+  function updateWorkflowStage(): void {
+    const activeIndex = WORKFLOW_STAGES.indexOf(currentStage);
+    for (const button of stageButtons) {
+      const stage = button.dataset.cbmStage;
+      if (!isStage(stage)) continue;
+      const index = WORKFLOW_STAGES.indexOf(stage);
+      button.dataset.stageState =
+        index < activeIndex ? "complete" : index === activeIndex ? "active" : "pending";
+      if (index === activeIndex) {
+        button.setAttribute("aria-current", "step");
+      } else {
+        button.removeAttribute("aria-current");
+      }
+    }
+    const descriptions: Record<OperationalWorkflowStage, string> = {
+      destination: "Choose or reconnect the canonical local archive.",
+      scan: "Refresh inventory from the signed-in ChatGPT session.",
+      select: "Filter and choose conversations, Projects, sources, and attachments.",
+      run: "Observe acquisition, processing, retry, verification, and archive commit state.",
+      review: "Inspect terminal accounting, problems, archive health, and durable evidence.",
+    };
+    stageDescription.textContent = descriptions[currentStage];
+    host.dataset.cbmWorkflowStage = currentStage;
+  }
+
+  function activateTab(tab: OperationalManagerTab): void {
+    if (destroyed) return;
+    currentTab = tab;
+    updateTabs();
+  }
+
+  function setWorkflowStage(stage: OperationalWorkflowStage): void {
+    if (destroyed) return;
+    currentStage = stage;
+    updateWorkflowStage();
+  }
+
+  function setFocusMode(enabled: boolean): void {
+    if (destroyed) return;
+    focusMode = enabled;
+    focusButton.setAttribute("aria-pressed", String(focusMode));
+    focusButton.textContent = focusMode ? "Restore" : "Expand";
+    panel.dataset.focusMode = String(focusMode);
+    updatePanelViewport();
   }
 
   function openManager(): void {
@@ -568,9 +862,60 @@ export function installOperationalManager(
     }
   }
 
+  const onTabClick = (event: Event): void => {
+    const button = event.currentTarget as HTMLButtonElement;
+    const tab = button.dataset.cbmTab;
+    if (isTab(tab)) activateTab(tab);
+  };
+  const onTabKeyDown = (event: KeyboardEvent): void => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    const current = event.currentTarget as HTMLButtonElement;
+    const index = tabButtons.indexOf(current);
+    if (index < 0) return;
+    event.preventDefault();
+    let nextIndex = index;
+    if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = tabButtons.length - 1;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") nextIndex = (index - 1 + tabButtons.length) % tabButtons.length;
+    else nextIndex = (index + 1) % tabButtons.length;
+    const next = tabButtons[nextIndex];
+    const tab = next?.dataset.cbmTab;
+    if (next !== undefined && isTab(tab)) {
+      activateTab(tab);
+      next.focus();
+    }
+  };
+  const onStageClick = (event: Event): void => {
+    const button = event.currentTarget as HTMLButtonElement;
+    const stage = button.dataset.cbmStage;
+    if (!isStage(stage)) return;
+    setWorkflowStage(stage);
+    activateTab(STAGE_TAB[stage]);
+  };
+
   updateLauncherState();
+  updateTabs();
+  updateWorkflowStage();
   launcher.addEventListener("click", toggleManager);
   closeButton.addEventListener("click", closeManager);
+  minimizeButton.addEventListener("click", closeManager);
+  focusButton.addEventListener("click", () => setFocusMode(!focusMode));
+  archiveLauncher.addEventListener("click", () => {
+    openManager();
+    activateTab("archive");
+  });
+  quickCurrentThread.addEventListener("click", () => {
+    openManager();
+    setWorkflowStage("run");
+    activateTab("run");
+  });
+  for (const button of tabButtons) {
+    button.addEventListener("click", onTabClick);
+    button.addEventListener("keydown", onTabKeyDown);
+  }
+  for (const button of stageButtons) {
+    button.addEventListener("click", onStageClick);
+  }
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (open && event.key === "Escape") {
@@ -609,8 +954,14 @@ export function installOperationalManager(
     launcher,
     panel,
     isOpen: () => open,
+    activeTab: () => currentTab,
+    workflowStage: () => currentStage,
+    isFocusMode: () => focusMode,
     open: openManager,
     close: closeManager,
+    activateTab,
+    setWorkflowStage,
+    setFocusMode,
     refreshPlacement: applyPlacement,
     destroy(): void {
       if (destroyed) {
@@ -622,6 +973,14 @@ export function installOperationalManager(
       windowValue.removeEventListener("resize", onResize);
       launcher.removeEventListener("click", toggleManager);
       closeButton.removeEventListener("click", closeManager);
+      minimizeButton.removeEventListener("click", closeManager);
+      for (const button of tabButtons) {
+        button.removeEventListener("click", onTabClick);
+        button.removeEventListener("keydown", onTabKeyDown);
+      }
+      for (const button of stageButtons) {
+        button.removeEventListener("click", onStageClick);
+      }
       CONTROLLERS.delete(host);
       host.remove();
     },
