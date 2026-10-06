@@ -809,6 +809,7 @@ function normalizeEvidenceText(
     .replace(/\r\n?/g, "\n")
     .replace(/\u00a0/g, " ")
     .replace(/\s+/g, " ")
+    .replace(/\s*\|\s*/g, "|")
     .trim();
 }
 
