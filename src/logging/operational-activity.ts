@@ -1,3 +1,6 @@
+import {
+  createForensicPrivacyTransform,
+} from "../security/privacy-redaction.js";
 import type {
   ForensicEventCategory,
   ForensicEventSeverity,
@@ -37,12 +40,19 @@ export interface OperationalActivityStats {
   readonly durableThroughActivitySequence: number;
   readonly persistenceFailures: number;
   readonly forensicLoggerAttached: boolean;
+  readonly archiveDurableThroughActivitySequence: number;
+  readonly archivePersistenceFailures: number;
+  readonly archiveSinkAttached: boolean;
 }
 
 export type OperationalActivityListener = (
   event: OperationalActivityEvent,
   stats: OperationalActivityStats,
 ) => void;
+
+export type OperationalActivityArchiveSink = (
+  event: OperationalActivityEvent,
+) => Promise<void>;
 
 function nonEmpty(value: string, label: string): void {
   if (value.trim().length === 0) {
@@ -73,6 +83,14 @@ export class OperationalActivityJournal {
   #persistenceFailures = 0;
   #logger: ForensicLogger | null = null;
   #tail: Promise<void> = Promise.resolve();
+  #archiveSink:
+    OperationalActivityArchiveSink | null = null;
+  #archiveTail: Promise<void> =
+    Promise.resolve();
+  #archiveDurableThroughActivitySequence = 0;
+  #archivePersistenceFailures = 0;
+  readonly #privacyTransform =
+    createForensicPrivacyTransform();
 
   stats(): OperationalActivityStats {
     return Object.freeze({
@@ -88,6 +106,12 @@ export class OperationalActivityJournal {
         this.#persistenceFailures,
       forensicLoggerAttached:
         this.#logger !== null,
+      archiveDurableThroughActivitySequence:
+        this.#archiveDurableThroughActivitySequence,
+      archivePersistenceFailures:
+        this.#archivePersistenceFailures,
+      archiveSinkAttached:
+        this.#archiveSink !== null,
     });
   }
 
@@ -160,6 +184,12 @@ export class OperationalActivityJournal {
         event,
       );
     }
+    if (this.#archiveSink !== null) {
+      this.#enqueueArchivePersistence(
+        this.#archiveSink,
+        event,
+      );
+    }
     return event;
   }
 
@@ -198,8 +228,45 @@ export class OperationalActivityJournal {
     }
   }
 
+  async attachArchiveSink(
+    sink: OperationalActivityArchiveSink,
+  ): Promise<void> {
+    this.#archiveSink = sink;
+    const backlog = this.#events.filter(
+      (event) =>
+        event.activitySequence >
+        this.#archiveDurableThroughActivitySequence,
+    );
+    for (const event of backlog) {
+      this.#enqueueArchivePersistence(
+        sink,
+        event,
+      );
+    }
+    await this.flushArchive();
+  }
+
+  async detachArchiveSink(
+    sink?: OperationalActivityArchiveSink,
+  ): Promise<void> {
+    await this.flushArchive();
+    if (
+      sink === undefined ||
+      this.#archiveSink === sink
+    ) {
+      this.#archiveSink = null;
+    }
+  }
+
+  async flushArchive(): Promise<void> {
+    await this.#archiveTail;
+  }
+
   async flush(): Promise<void> {
-    await this.#tail;
+    await Promise.all([
+      this.#tail,
+      this.#archiveTail,
+    ]);
   }
 
   #notify(
@@ -213,6 +280,59 @@ export class OperationalActivityJournal {
         // Diagnostics observers must never break the product workflow.
       }
     }
+  }
+
+  #archiveSafeEvent(
+    event: OperationalActivityEvent,
+  ): OperationalActivityEvent {
+    const payload =
+      this.#privacyTransform(
+        Object.freeze({
+          message: event.message,
+          data: event.data,
+        }),
+        Object.freeze({
+          runId: "operational-activity",
+          attemptId: "archive-session",
+          attemptNumber: 1,
+          sequence:
+            event.activitySequence,
+          category: event.category,
+          eventType:
+            event.eventType,
+        }),
+      );
+    return Object.freeze({
+      ...event,
+      message: payload.message,
+      data: payload.data,
+    });
+  }
+
+  #enqueueArchivePersistence(
+    sink: OperationalActivityArchiveSink,
+    event: OperationalActivityEvent,
+  ): void {
+    const safeEvent =
+      this.#archiveSafeEvent(event);
+    this.#archiveTail =
+      this.#archiveTail.then(
+        async () => {
+          if (this.#archiveSink !== sink) {
+            return;
+          }
+          try {
+            await sink(safeEvent);
+            this.#archiveDurableThroughActivitySequence =
+              Math.max(
+                this.#archiveDurableThroughActivitySequence,
+                event.activitySequence,
+              );
+          } catch {
+            this.#archivePersistenceFailures += 1;
+          }
+        },
+      );
   }
 
   #enqueuePersistence(
@@ -304,3 +424,21 @@ export async function flushOperationalActivity():
   Promise<void> {
   await JOURNAL.flush();
 }
+
+export async function attachOperationalActivityArchiveSink(
+  sink: OperationalActivityArchiveSink,
+): Promise<void> {
+  await JOURNAL.attachArchiveSink(sink);
+}
+
+export async function detachOperationalActivityArchiveSink(
+  sink?: OperationalActivityArchiveSink,
+): Promise<void> {
+  await JOURNAL.detachArchiveSink(sink);
+}
+
+export async function flushOperationalActivityArchive():
+  Promise<void> {
+  await JOURNAL.flushArchive();
+}
+
