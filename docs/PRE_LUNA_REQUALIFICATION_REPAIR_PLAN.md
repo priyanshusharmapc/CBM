@@ -4,8 +4,9 @@
 
 **Implemented and repository-green as of 2026-10-07 IST.**
 
-- exact branch head: `84d1454d839bf31ba58d76181784a70cfa16e647`
-- CI: **#823 GREEN**
+- validated product-code checkpoint: `84d1454d839bf31ba58d76181784a70cfa16e647`
+- CI: **#823 GREEN** on that product-code checkpoint
+- later edits to this plan are documentation-only; use PR #139's current-state block for the exact branch head
 - typecheck: PASS
 - unit/contract: **74/74 files, 453/453 tests PASS**
 - Suite A: **13/13 PASS**
@@ -27,7 +28,7 @@
 - P5 forensic-retention disclosure: **DONE**
 - P6 repository revalidation: **DONE**
 
-The next Luna run must not reuse the old build. It must qualify `84d1454d839bf31ba58d76181784a70cfa16e647` (or a later explicitly reconciled head) and must have access to a browser environment capable of invoking the real File System Access destination picker.
+The next Luna run must not reuse the old `5917e1dd...` build. It must qualify a fresh build from PR #139's current reconciled head, whose product code contains checkpoint `84d1454d839bf31ba58d76181784a70cfa16e647` or later, and it must have access to a browser environment capable of invoking the real File System Access destination picker.
 
 Target branch: `directive/pr7-ps-workflow-uiux`
 
