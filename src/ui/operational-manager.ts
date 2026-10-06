@@ -1,5 +1,6 @@
 import {
   operationalActivityNdjson,
+  operationalActivitySanitizedSnapshot,
   operationalActivitySnapshot,
   operationalActivityStats,
   recordOperationalActivity,
@@ -1335,7 +1336,7 @@ export function installOperationalManager(
       version:
         "cbm-diagnostics-1",
       snapshot: () =>
-        operationalActivitySnapshot(),
+        operationalActivitySanitizedSnapshot(),
       ndjson: () =>
         operationalActivityNdjson(),
       stats: () =>
