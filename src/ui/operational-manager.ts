@@ -540,7 +540,7 @@ function managerMarkup(): string {
     '</div>',
     '<div class="section-heading"><div><h2>Backup modes</h2><p>Live signed-in acquisition is primary. Import is an advanced fallback.</p></div></div>',
     '<div class="mode-cards" aria-label="Available workflow modes">',
-    '<button class="mode-card" type="button" data-cbm-mode="full-export" aria-disabled="true" disabled><strong>Full Backup</strong><span>Acquire the selected live inventory and reconcile every chosen object into the canonical archive.</span></button>',
+    '<button class="mode-card" type="button" data-cbm-mode="full-export" aria-disabled="true" disabled><strong>Full Export</strong><span>Acquire the selected live inventory and reconcile every chosen object into the canonical archive.</span></button>',
     '<button class="mode-card" type="button" data-cbm-mode="incremental-sync" aria-disabled="true" disabled><strong>Incremental Sync</strong><span>Reconcile changed and selected content while preserving revision semantics and verification.</span></button>',
     '<button class="mode-card" type="button" data-cbm-mode="current-thread" aria-disabled="true" disabled><strong>Current Thread</strong><span>Back up the conversation currently open at /c/&lt;conversation-id&gt;.</span></button>',
     '</div>',
