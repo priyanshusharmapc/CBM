@@ -7,6 +7,9 @@ import {
 import {
   OperationalActivityJournal,
 } from "../../src/logging/operational-activity.js";
+import type {
+  ForensicLogger,
+} from "../../src/logging/forensic-logger.js";
 
 describe("operational activity journal", () => {
   it("captures ordered activity, exports NDJSON, and exposes live stats", () => {
@@ -127,6 +130,87 @@ describe("operational activity journal", () => {
       journal.stats()
         .archiveSinkAttached,
     ).toBe(false);
+  });
+
+  it("uses the segmented run logger instead of duplicating high-volume run events into session files", async () => {
+    const journal =
+      new OperationalActivityJournal();
+    const archiveEvents:
+      unknown[] = [];
+    const sink = async (
+      event: unknown,
+    ): Promise<void> => {
+      archiveEvents.push(event);
+    };
+
+    journal.record({
+      category: "ui",
+      eventType:
+        "ui.before-run",
+      occurredAt:
+        "2026-10-07T00:00:00.000Z",
+    });
+    await journal.attachArchiveSink(
+      sink,
+    );
+    expect(archiveEvents).toHaveLength(
+      1,
+    );
+
+    const runEvents:
+      unknown[] = [];
+    const logger = {
+      async record(
+        event: unknown,
+      ): Promise<void> {
+        runEvents.push(event);
+      },
+    } as unknown as ForensicLogger;
+
+    await journal.attachForensicLogger(
+      logger,
+    );
+    journal.record({
+      category: "filesystem",
+      eventType:
+        "filesystem.write-complete",
+      occurredAt:
+        "2026-10-07T00:00:01.000Z",
+    });
+    await journal.flush();
+
+    expect(runEvents).toHaveLength(2);
+    expect(archiveEvents).toHaveLength(
+      1,
+    );
+    expect(
+      journal.stats(),
+    ).toMatchObject({
+      durableThroughActivitySequence:
+        2,
+      archiveDurableThroughActivitySequence:
+        2,
+    });
+
+    await journal.detachForensicLogger(
+      logger,
+    );
+    journal.record({
+      category: "ui",
+      eventType:
+        "ui.after-run",
+      occurredAt:
+        "2026-10-07T00:00:02.000Z",
+    });
+    await journal.flush();
+
+    expect(archiveEvents).toHaveLength(
+      2,
+    );
+    expect(
+      journal.stats()
+        .archiveDurableThroughActivitySequence,
+    ).toBe(3);
   });
 
   it("keeps collecting activity if local archive persistence fails", async () => {
