@@ -1,3 +1,6 @@
+import {
+  recordOperationalActivity,
+} from "../logging/operational-activity.js";
 import type {
   ArchiveIndexWorkerRequest,
   ArchiveIndexWorkerResponse,
@@ -162,11 +165,73 @@ export class ArchiveIndexWorkerClient {
       return Promise.reject(this.#terminalError);
     }
 
+    const startedAt =
+      Date.now();
+    recordOperationalActivity({
+      category: "catalog",
+      eventType:
+        "index.worker-request-started",
+      message:
+        "Archive Index worker request started.",
+      data: Object.freeze({
+        requestId: request.id,
+        requestType:
+          request.type,
+      }),
+    });
     return new Promise((resolve, reject) => {
       this.#pending.set(request.id, {
-        resolve: (response) =>
-          resolve(response as SuccessOf<T>),
-        reject,
+        resolve: (response) => {
+          recordOperationalActivity({
+            category: "catalog",
+            eventType:
+              "index.worker-request-succeeded",
+            message:
+              "Archive Index worker request succeeded.",
+            data: Object.freeze({
+              requestId:
+                request.id,
+              requestType:
+                request.type,
+              durationMs:
+                Math.max(
+                  0,
+                  Date.now() -
+                    startedAt,
+                ),
+            }),
+          });
+          resolve(
+            response as SuccessOf<T>,
+          );
+        },
+        reject: (error) => {
+          recordOperationalActivity({
+            category: "error",
+            eventType:
+              "index.worker-request-failed",
+            severity: "error",
+            message:
+              "Archive Index worker request failed.",
+            data: Object.freeze({
+              requestId:
+                request.id,
+              requestType:
+                request.type,
+              durationMs:
+                Math.max(
+                  0,
+                  Date.now() -
+                    startedAt,
+                ),
+              errorName:
+                error.name,
+              errorMessage:
+                error.message,
+            }),
+          });
+          reject(error);
+        },
         expectedType: request.type,
       });
 
@@ -174,11 +239,29 @@ export class ArchiveIndexWorkerClient {
         this.#worker.postMessage(request, transfer);
       } catch (error) {
         this.#pending.delete(request.id);
-        reject(
+        const failure =
           error instanceof Error
             ? error
-            : new Error(String(error)),
-        );
+            : new Error(String(error));
+        recordOperationalActivity({
+          category: "error",
+          eventType:
+            "index.worker-request-post-failed",
+          severity: "error",
+          message:
+            "Archive Index worker request could not be posted.",
+          data: Object.freeze({
+            requestId:
+              request.id,
+            requestType:
+              request.type,
+            errorName:
+              failure.name,
+            errorMessage:
+              failure.message,
+          }),
+        });
+        reject(failure);
       }
     });
   }
