@@ -388,6 +388,8 @@ export class ChatGptLiveClient {
     LocalProcessingPool | null;
   #token: string | null = null;
   #accountId: string | null = null;
+  #sessionPromise:
+    Promise<ChatGptLiveSession> | null = null;
   #sequence = 0;
 
   constructor(
@@ -680,20 +682,8 @@ export class ChatGptLiveClient {
     }
   }
 
-  async #session(
-    force = false,
-  ): Promise<ChatGptLiveSession> {
-    if (
-      !force &&
-      this.#token !== null
-    ) {
-      return Object.freeze({
-        authenticated: true as const,
-        accountId:
-          this.#accountId,
-      });
-    }
-
+  async #loadSession():
+    Promise<ChatGptLiveSession> {
     const path = "/api/auth/session";
     const response =
       await this.#scheduledFetch(
@@ -757,6 +747,52 @@ export class ChatGptLiveClient {
     });
   }
 
+  async #session(
+    force = false,
+  ): Promise<ChatGptLiveSession> {
+    if (
+      !force &&
+      this.#token !== null
+    ) {
+      return Object.freeze({
+        authenticated: true as const,
+        accountId:
+          this.#accountId,
+      });
+    }
+
+    if (
+      !force &&
+      this.#sessionPromise !== null
+    ) {
+      recordOperationalActivity({
+        category: "api",
+        eventType:
+          "auth.session-inflight-reused",
+        severity: "debug",
+        message:
+          "Concurrent provider work reused the in-flight signed-in session request.",
+      });
+      return this.#sessionPromise;
+    }
+
+    const pending =
+      this.#loadSession();
+    if (force) {
+      return pending;
+    }
+
+    this.#sessionPromise = pending;
+    try {
+      return await pending;
+    } finally {
+      if (
+        this.#sessionPromise === pending
+      ) {
+        this.#sessionPromise = null;
+      }
+    }
+  }
   async session():
     Promise<ChatGptLiveSession> {
     return this.#session(false);
