@@ -81,6 +81,9 @@ import {
 import type {
   LocalProcessingPool,
 } from "../workers/local-processing-pool.js";
+import {
+  recordOperationalActivity,
+} from "../logging/operational-activity.js";
 
 export const PRODUCTION_CANONICAL_ENGINE_VERSION =
   "production-canonical-engine-1" as const;
@@ -2276,6 +2279,28 @@ export function createProductionCanonicalEngine(
       const candidateRevision =
         (current?.currentRevision ?? 0) +
         1;
+      recordOperationalActivity({
+        category: "verification",
+        eventType:
+          "verification.preliminary-started",
+        message:
+          "Independent preliminary derivative verification started before canonical acceptance.",
+        data: Object.freeze({
+          runId:
+            request.runId,
+          conversationId:
+            String(
+              candidate.identity.id,
+            ),
+          candidateRevision,
+          trustClass:
+            preliminaryAssessment
+              .trustClass,
+          completenessState:
+            preliminaryAssessment
+              .completenessState,
+        }),
+      });
       const preliminaryVerification =
         await verifyCandidateDerivatives(
           baseline,
@@ -2289,6 +2314,97 @@ export function createProductionCanonicalEngine(
             paginationProof: null,
           },
         );
+      const failedCoreChecks =
+        preliminaryVerification.core.checks
+          .filter(
+            (check) =>
+              check.disposition !==
+              "pass",
+          )
+          .map((check) =>
+            Object.freeze({
+              id: check.id,
+              disposition:
+                check.disposition,
+              detail:
+                check.detail,
+            }),
+          );
+      const failedMarkdownChecks =
+        preliminaryVerification.markdown.checks
+          .filter(
+            (check) =>
+              check.disposition !==
+              "pass",
+          )
+          .map((check) =>
+            Object.freeze({
+              id: check.id,
+              disposition:
+                check.disposition,
+              detail:
+                check.detail,
+            }),
+          );
+      const failedDocxChecks =
+        preliminaryVerification.docx.checks
+          .filter(
+            (check) =>
+              check.disposition !==
+              "pass",
+          )
+          .map((check) =>
+            Object.freeze({
+              id: check.id,
+              disposition:
+                check.disposition,
+              detail:
+                check.detail,
+            }),
+          );
+      recordOperationalActivity({
+        category: "verification",
+        eventType:
+          "verification.preliminary-complete",
+        severity:
+          allRequiredVerificationPassed(
+            preliminaryVerification,
+          )
+            ? "info"
+            : "warn",
+        message:
+          "Independent preliminary derivative verification completed.",
+        data: Object.freeze({
+          runId:
+            request.runId,
+          conversationId:
+            String(
+              candidate.identity.id,
+            ),
+          candidateRevision,
+          coreDisposition:
+            preliminaryVerification
+              .core.disposition,
+          markdownDisposition:
+            preliminaryVerification
+              .markdown.disposition,
+          docxDisposition:
+            preliminaryVerification
+              .docx.disposition,
+          failedCoreChecks:
+            Object.freeze(
+              failedCoreChecks,
+            ),
+          failedMarkdownChecks:
+            Object.freeze(
+              failedMarkdownChecks,
+            ),
+          failedDocxChecks:
+            Object.freeze(
+              failedDocxChecks,
+            ),
+        }),
+      });
       const sourceAssessment =
         assessOfficialExportIngestion(
           singleCandidateSource(
@@ -2313,6 +2429,47 @@ export function createProductionCanonicalEngine(
         !sourceAssessment
           .eligibleForOrdinaryAcceptance
       ) {
+        recordOperationalActivity({
+          category: "verification",
+          eventType:
+            "verification.acceptance-blocked",
+          severity: "error",
+          message:
+            "Candidate was blocked before canonical transaction promotion because mandatory verification or source acceptance did not pass.",
+          data: Object.freeze({
+            runId:
+              request.runId,
+            conversationId:
+              String(
+                candidate.identity.id,
+              ),
+            candidateRevision,
+            existingAcceptedRevision:
+              current?.currentRevision ??
+              null,
+            coreDisposition:
+              preliminaryVerification
+                .core.disposition,
+            markdownDisposition:
+              preliminaryVerification
+                .markdown.disposition,
+            docxDisposition:
+              preliminaryVerification
+                .docx.disposition,
+            failedCoreChecks:
+              Object.freeze(
+                failedCoreChecks,
+              ),
+            failedMarkdownChecks:
+              Object.freeze(
+                failedMarkdownChecks,
+              ),
+            failedDocxChecks:
+              Object.freeze(
+                failedDocxChecks,
+              ),
+          }),
+        });
         return Object.freeze({
           conversationId:
             candidate.identity.id,
