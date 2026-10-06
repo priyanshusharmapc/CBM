@@ -20,6 +20,9 @@ import type {
 import type {
   LocalProcessingPool,
 } from "../workers/local-processing-pool.js";
+import {
+  sha256Text,
+} from "../shared/sha256.js";
 
 export const CHATGPT_LIVE_CLIENT_VERSION =
   "chatgpt-live-client-1" as const;
@@ -621,6 +624,8 @@ export class ChatGptLiveClient {
           byteSize:
             new TextEncoder()
               .encode(text).byteLength,
+          sha256:
+            sha256Text(text),
         }),
       });
     } catch (cause) {
@@ -664,6 +669,8 @@ export class ChatGptLiveClient {
           byteSize:
             new TextEncoder()
               .encode(text).byteLength,
+          sha256:
+            sha256Text(text),
         }),
       });
       return parsed;
