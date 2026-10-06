@@ -650,11 +650,19 @@ export class FileSystemAccessArchiveAdapter
     const chunkSize =
       options.chunkSize ?? DEFAULT_ARCHIVE_IO_CHUNK_SIZE;
     assertChunkSize(chunkSize);
+    traceFilesystem(
+      "filesystem.stream-write-opened",
+      relativePath,
+      Object.freeze({ chunkSize }),
+    );
     const handle = await this.#fileHandle(relativePath, true);
     const writable = await handle.createWritable({
       keepExistingData: false,
     });
     let closed = false;
+    let bytesWritten = 0;
+    let sourceChunks = 0;
+    let physicalWrites = 0;
 
     return new WritableStream<Uint8Array>({
       async write(chunk) {
@@ -663,6 +671,9 @@ export class FileSystemAccessArchiveAdapter
             "archive writes accept Uint8Array chunks only",
           );
         }
+        sourceChunks += 1;
+        bytesWritten +=
+          chunk.byteLength;
         for (
           let offset = 0;
           offset < chunk.byteLength;
@@ -674,16 +685,43 @@ export class FileSystemAccessArchiveAdapter
               Math.min(offset + chunkSize, chunk.byteLength),
             ),
           );
+          physicalWrites += 1;
         }
       },
       async close() {
         await writable.close();
         closed = true;
+        traceFilesystem(
+          "filesystem.stream-write-complete",
+          relativePath,
+          Object.freeze({
+            bytesWritten,
+            sourceChunks,
+            physicalWrites,
+            chunkSize,
+          }),
+        );
       },
       async abort(reason) {
         if (!closed && typeof writable.abort === "function") {
           await writable.abort(reason);
         }
+        traceFilesystem(
+          "filesystem.stream-write-aborted",
+          relativePath,
+          Object.freeze({
+            bytesWritten,
+            sourceChunks,
+            physicalWrites,
+            reason:
+              reason instanceof Error
+                ? reason.message
+                : reason === undefined
+                  ? null
+                  : String(reason),
+          }),
+          "warn",
+        );
       },
     });
   }
