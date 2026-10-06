@@ -332,6 +332,21 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async productionRecentRuns(
+    limit = 7,
+  ): Promise<
+    SuccessOf<"production-recent-runs">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-recent-runs",
+        limit,
+      })
+    ).result;
+  }
+
+
   async productionConversationState(
     conversationId: string,
   ): Promise<
