@@ -1,4 +1,7 @@
 import {
+  recordOperationalActivity,
+} from "../logging/operational-activity.js";
+import {
   LOCAL_PROCESSING_DEFAULT_CONCURRENCY,
   LOCAL_PROCESSING_MAX_CONCURRENCY,
   LOCAL_PROCESSING_PROTOCOL_VERSION,
@@ -329,11 +332,50 @@ export class LocalProcessingPool {
       }
       this.#slots.length = 0;
       this.#disposed = true;
+      recordOperationalActivity({
+        category: "error",
+        eventType:
+          "processing.pool-initialization-failed",
+        severity: "error",
+        message:
+          "Local processing worker pool initialization failed.",
+        data: Object.freeze({
+          configuredConcurrency:
+            this.#concurrency,
+          configuredBufferItems:
+            this.#bufferItems,
+          configuredBufferBytes:
+            this.#bufferBytes,
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        }),
+      });
       throw workerConstructionFailure(
         error,
         "local processing worker pool initialization failed",
       );
     }
+    recordOperationalActivity({
+      category: "processing",
+      eventType:
+        "processing.pool-initialized",
+      message:
+        "Local processing worker pool initialized.",
+      data: Object.freeze({
+        configuredConcurrency:
+          this.#concurrency,
+        configuredBufferItems:
+          this.#bufferItems,
+        configuredBufferBytes:
+          this.#bufferBytes,
+      }),
+    });
   }
 
   get concurrency(): number {
@@ -599,6 +641,22 @@ export class LocalProcessingPool {
         job,
         "SUCCEEDED",
       );
+      recordOperationalActivity({
+        category: "processing",
+        eventType:
+          "processing.local-task-succeeded",
+        message:
+          "Local processing task succeeded.",
+        data: Object.freeze({
+          taskId: job.id,
+          operation:
+            job.operation,
+          workClass:
+            job.workClass,
+          approximateBytes:
+            job.approximateBytes,
+        }),
+      });
       job.resolve(value as LocalProcessingResult);
     } else {
       const error = value as Error;
@@ -608,6 +666,27 @@ export class LocalProcessingPool {
         job,
         "FAILED",
       );
+      recordOperationalActivity({
+        category: "error",
+        eventType:
+          "processing.local-task-failed",
+        severity: "error",
+        message:
+          "Local processing task failed.",
+        data: Object.freeze({
+          taskId: job.id,
+          operation:
+            job.operation,
+          workClass:
+            job.workClass,
+          approximateBytes:
+            job.approximateBytes,
+          errorName:
+            error.name,
+          errorMessage:
+            error.message,
+        }),
+      });
       job.reject(error);
     }
 
@@ -688,6 +767,25 @@ export class LocalProcessingPool {
           job,
           "FAILED",
         );
+        recordOperationalActivity({
+          category: "error",
+          eventType:
+            "processing.local-worker-failed",
+          severity: "error",
+          message:
+            "Local processing worker failed.",
+          data: Object.freeze({
+            taskId: job.id,
+            operation:
+              job.operation,
+            workClass:
+              job.workClass,
+            errorName:
+              error.name,
+            errorMessage:
+              error.message,
+          }),
+        });
         job.reject(error);
       }
     }
@@ -721,6 +819,23 @@ export class LocalProcessingPool {
       job,
       "CANCELLED",
     );
+    recordOperationalActivity({
+      category: "processing",
+      eventType:
+        "processing.local-task-cancelled",
+      severity: "warn",
+      message:
+        "Local processing task cancelled.",
+      data: Object.freeze({
+        taskId: job.id,
+        operation:
+          job.operation,
+        workClass:
+          job.workClass,
+        reason:
+          error.message,
+      }),
+    });
     if (slot !== undefined) {
       slot.jobId = null;
       this.#replaceWorker(slot);
@@ -776,6 +891,24 @@ export class LocalProcessingPool {
 
       job.state = "RUNNING";
       slot.jobId = job.id;
+      recordOperationalActivity({
+        category: "processing",
+        eventType:
+          "processing.local-task-started",
+        message:
+          "Local processing task started.",
+        data: Object.freeze({
+          taskId: job.id,
+          operation:
+            job.operation,
+          workClass:
+            job.workClass,
+          approximateBytes:
+            job.approximateBytes,
+          queueDepth:
+            this.#queue.length,
+        }),
+      });
 
       try {
         slot.worker.postMessage(
@@ -862,6 +995,27 @@ export class LocalProcessingPool {
 
     this.#jobs.set(id, job);
     this.#queue.push(id);
+    recordOperationalActivity({
+      category: "processing",
+      eventType:
+        "processing.local-task-enqueued",
+      message:
+        "Local processing task admitted to the bounded pool.",
+      data: Object.freeze({
+        taskId: id,
+        operation:
+          task.operation,
+        workClass:
+          task.workClass,
+        approximateBytes,
+        queueDepth:
+          this.#queue.length,
+        bufferItems:
+          this.#activeBufferUsage().items,
+        bufferBytes:
+          this.#activeBufferUsage().bytes,
+      }),
+    });
 
     if (options.signal !== undefined) {
       const abort = (): void => {
@@ -962,6 +1116,21 @@ export class LocalProcessingPool {
     }
     this.#queue.length = 0;
     this.#notifyCapacity();
+    recordOperationalActivity({
+      category: "processing",
+      eventType:
+        "processing.pool-disposed",
+      message:
+        "Local processing worker pool disposed.",
+      data: Object.freeze({
+        succeeded:
+          this.#succeeded,
+        failed:
+          this.#failed,
+        cancelled:
+          this.#cancelled,
+      }),
+    });
   }
 }
 
