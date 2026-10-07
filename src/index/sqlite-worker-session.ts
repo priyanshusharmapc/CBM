@@ -163,6 +163,7 @@ export function createArchiveIndexWorkerSession(
               ),
             );
           try {
+            inspected.exec("PRAGMA foreign_keys = ON;");
             return success({
               id: request.id,
               ok: true,

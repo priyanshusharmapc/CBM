@@ -69,6 +69,59 @@ describe("T011 SQLite dedicated-worker session protocol", () => {
     session.close();
   });
 
+  it("inspects a healthy exported archive image with foreign-key enforcement enabled on the transient connection", async () => {
+    const session = createArchiveIndexWorkerSession(runtime);
+
+    const initialized = await session.handle({
+      id: "init-inspect-existing",
+      type: "initialize",
+      archiveUuid: "archive-inspect-existing",
+      now: "2026-10-07T03:30:00.000Z",
+    });
+    expect(initialized.response).toMatchObject({
+      ok: true,
+      type: "initialize",
+      result: { valid: true },
+    });
+
+    const exported = await session.handle({
+      id: "export-inspect-existing",
+      type: "export",
+    });
+    if (
+      !exported.response.ok ||
+      exported.response.type !== "export"
+    ) {
+      throw new Error("expected exported healthy index image");
+    }
+
+    const inspected = await session.handle({
+      id: "inspect-existing",
+      type: "inspect",
+      databaseBytes:
+        exported.response.result.databaseBytes.slice(0),
+    });
+    expect(inspected.response).toMatchObject({
+      ok: true,
+      type: "inspect",
+      result: {
+        state: {
+          archiveUuid: "archive-inspect-existing",
+          currentIndexGeneration: 0,
+        },
+        validation: {
+          valid: true,
+          quickCheck: "ok",
+          foreignKeyIssueCount: 0,
+          foreignKeysEnabled: true,
+          archiveStateCount: 1,
+        },
+      },
+    });
+
+    session.close();
+  });
+
   it("preserves the last healthy database when replacement initialization fails", async () => {
     const session = createArchiveIndexWorkerSession(runtime);
 
