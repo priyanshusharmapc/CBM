@@ -336,6 +336,18 @@ describe("signed-in ChatGPT live client", () => {
     ).toEqual([
       "project-conv-1",
     ]);
+    expect(
+      inventory.paginationProofs,
+    ).toHaveLength(5);
+    expect(
+      inventory.paginationProofs.every(
+        (proof) =>
+          proof.state === "COMPLETE" &&
+          proof.terminationReason ===
+            "SOURCE_EXHAUSTED" &&
+          proof.terminalCursorObserved,
+      ),
+    ).toBe(true);
 
     const candidate =
       await client.fetchCandidate(
@@ -399,6 +411,78 @@ describe("signed-in ChatGPT live client", () => {
       requestScheduler.snapshot()
         .totalAdmissions,
     ).toBe(calls.length);
+    requestScheduler.dispose();
+  });
+
+  it("fails closed when offset pagination returns a non-terminal page with no new logical items", async () => {
+    const fetchImpl: typeof fetch =
+      async (input) => {
+        const url =
+          String(input);
+        if (
+          url ===
+          "/api/auth/session"
+        ) {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (
+          url.startsWith(
+            "/backend-api/conversations?",
+          )
+        ) {
+          const parsed =
+            new URL(
+              "https://chatgpt.test" +
+                url,
+            );
+          const offset =
+            Number(
+              parsed.searchParams.get(
+                "offset",
+              ) ?? "0",
+            );
+          return jsonResponse({
+            total: 2,
+            items: [
+              {
+                id:
+                  offset === 0
+                    ? "duplicate-1"
+                    : "duplicate-1",
+                title: "Duplicate",
+              },
+            ],
+          });
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      };
+
+    const requestScheduler =
+      scheduler();
+    const client =
+      new ChatGptLiveClient({
+        scheduler:
+          requestScheduler,
+        permission:
+          createLiveChatGptRemoteRequestPermission({
+            runId:
+              "run-pagination-non-progress",
+            origin:
+              "foreground-user",
+          }),
+        fetchImpl,
+        pageSize: 1,
+      });
+
+    await expect(
+      client.listGeneralConversations(),
+    ).rejects.toMatchObject({
+      code: "PAGINATION_LIMIT",
+    });
     requestScheduler.dispose();
   });
 

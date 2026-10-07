@@ -50,6 +50,8 @@ export interface CoreSourceCompletenessInput {
   readonly completenessState: SourceCompletenessState;
   readonly trustClass: SourceTrustClass;
   readonly paginationProof: PaginationProof | null;
+  readonly paginationProofs?: readonly PaginationProof[];
+  readonly paginationRequired?: boolean;
 }
 
 export interface CoreVerifierInput {
@@ -430,15 +432,36 @@ function compareSourceCompleteness(
     ));
     return false;
   }
-  const paginationOk = source.paginationProof === null ||
-    paginationTerminationProven(source.paginationProof);
+  const paginationProofs =
+    source.paginationProofs ??
+    (source.paginationProof === null
+      ? Object.freeze([] as PaginationProof[])
+      : Object.freeze([
+          source.paginationProof,
+        ]));
+  const paginationRequired =
+    source.paginationRequired === true;
+  const paginationOk =
+    paginationProofs.length === 0
+      ? !paginationRequired
+      : paginationProofs.every(
+          paginationTerminationProven,
+        );
   const classifiedComplete =
     source.completenessState === "COMPLETE" &&
     source.trustClass === "structured-complete";
   if (!classifiedComplete || !paginationOk) {
-    const paginationDetail = source.paginationProof === null
-      ? "no pagination proof"
-      : `pagination ${source.paginationProof.state}/${String(source.paginationProof.terminationReason)}`;
+    const paginationDetail =
+      paginationProofs.length === 0
+        ? paginationRequired
+          ? "required pagination proof missing"
+          : "no pagination proof"
+        : paginationProofs
+            .map(
+              (proof) =>
+                `pagination ${proof.state}/${String(proof.terminationReason)}`,
+            )
+            .join(", ");
     checks.push(check(
       "source-completeness",
       "fail",
@@ -449,8 +472,8 @@ function compareSourceCompleteness(
   checks.push(check(
     "source-completeness",
     "pass",
-    source.paginationProof === null
-      ? "structured-complete source has no pagination proof; a non-paginated complete classification is accepted"
+    paginationProofs.length === 0
+      ? "structured-complete source is explicitly non-paginated"
       : "structured-complete source has explicit pagination termination",
   ));
   return true;

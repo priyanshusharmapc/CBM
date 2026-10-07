@@ -17,7 +17,11 @@ import {
 } from "../domain/identity.js";
 import {
   assessOfficialExportIngestion,
+  constrainStructuredSourceDiscovery,
 } from "../ingest/source-trust.js";
+import {
+  paginationTerminationProven,
+} from "../ingest/pagination-progress.js";
 import type {
   OfficialExportAssetCatalogEntry,
   OfficialExportIngestionResult,
@@ -485,9 +489,56 @@ export async function prepareProductionLiveSource(
         ),
     });
 
+  const paginationRequired =
+    input.inventory !== null;
+  const paginationProofs =
+    input.inventory?.paginationProofs ??
+    Object.freeze([]);
+  const paginationComplete =
+    !paginationRequired ||
+    (
+      paginationProofs.length > 0 &&
+      paginationProofs.every(
+        paginationTerminationProven,
+      )
+    );
+  const detailTerminationProven =
+    retry.results.length ===
+      uniqueIds.length &&
+    retry.results.every(
+      (item) =>
+        item.state === "SUCCEEDED" &&
+        item.value !== null,
+    );
+  const discovery =
+    Object.freeze({
+      inventoryComplete:
+        input.inventory === null
+          ? true
+          : paginationComplete,
+      paginationComplete,
+      detailTerminationProven,
+      detailCompleteConversationIds:
+        Object.freeze(
+          candidates.map(
+            (candidate) =>
+              String(
+                candidate.identity.id,
+              ),
+          ),
+        ),
+      paginationRequired,
+      paginationProofs:
+        Object.freeze([
+          ...paginationProofs,
+        ]),
+    });
   const assessment =
-    assessOfficialExportIngestion(
-      result,
+    constrainStructuredSourceDiscovery(
+      assessOfficialExportIngestion(
+        result,
+      ),
+      discovery,
     );
   const projection =
     Object.freeze({
@@ -529,6 +580,7 @@ export async function prepareProductionLiveSource(
     result,
     assessment,
     projection,
+    discovery,
     async readEntryBytes(
       path: string,
       maxBytes: number,

@@ -289,6 +289,94 @@ function assessment(input: {
   });
 }
 
+export function withIndependentVerification(
+  base: SourceTrustAssessment,
+  independentVerification:
+    SourceIndependentVerification,
+): SourceTrustAssessment {
+  return assessment({
+    trustClass: base.trustClass,
+    completenessState:
+      base.completenessState,
+    authorityClass:
+      base.authorityClass,
+    sourceCompleteClaimAllowed:
+      base.sourceCompleteClaimAllowed,
+    canonicalCandidatesValid:
+      base.canonicalCandidatesValid,
+    independentVerification,
+    diagnostics:
+      base.diagnostics,
+  });
+}
+
+export function constrainStructuredSourceDiscovery(
+  base: SourceTrustAssessment,
+  input: {
+    readonly inventoryComplete: boolean;
+    readonly paginationComplete: boolean;
+    readonly detailTerminationProven: boolean;
+  },
+): SourceTrustAssessment {
+  const discoveryComplete =
+    input.inventoryComplete &&
+    input.paginationComplete &&
+    input.detailTerminationProven;
+  if (discoveryComplete) {
+    return base;
+  }
+
+  const diagnostics: SourceTrustDiagnostic[] = [
+    ...base.diagnostics,
+  ];
+  if (!input.inventoryComplete) {
+    diagnostics.push({
+      code: "LIVE_INVENTORY_INCOMPLETE",
+      severity: "warning",
+      detail:
+        "live source inventory discovery did not prove complete coverage",
+    });
+  }
+  if (!input.paginationComplete) {
+    diagnostics.push({
+      code: "LIVE_PAGINATION_INCOMPLETE",
+      severity: "warning",
+      detail:
+        "one or more live pagination chains lack explicit source-exhaustion proof",
+    });
+  }
+  if (!input.detailTerminationProven) {
+    diagnostics.push({
+      code: "LIVE_DETAIL_DISCOVERY_INCOMPLETE",
+      severity: "warning",
+      detail:
+        "one or more selected live conversation detail reads failed or were deferred",
+    });
+  }
+
+  const trustClass: SourceTrustClass =
+    base.canonicalCandidatesValid
+      ? "structured-partial"
+      : "unknown";
+  const completenessState:
+    SourceCompletenessState =
+    base.canonicalCandidatesValid
+      ? "PARTIAL"
+      : "UNKNOWN";
+  return assessment({
+    trustClass,
+    completenessState,
+    authorityClass:
+      trustClass === "unknown"
+        ? "unknown-input"
+        : "structured-source",
+    sourceCompleteClaimAllowed: false,
+    canonicalCandidatesValid:
+      base.canonicalCandidatesValid,
+    diagnostics,
+  });
+}
+
 export function assessStructuredSource(
   input: StructuredSourceAssessmentInput,
 ): SourceTrustAssessment {

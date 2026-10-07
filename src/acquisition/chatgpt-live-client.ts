@@ -18,6 +18,10 @@ import type {
 import type {
   CanonicalIngestionCandidate,
 } from "../ingest/canonical-candidate.js";
+import {
+  PaginationProgressTracker,
+  type PaginationProof,
+} from "../ingest/pagination-progress.js";
 import type {
   LocalProcessingPool,
 } from "../workers/local-processing-pool.js";
@@ -64,6 +68,8 @@ export interface ChatGptLiveInventory {
     readonly ChatGptLiveProjectSummary[];
   readonly projectConversations:
     ReadonlyMap<string, readonly ChatGptLiveConversationSummary[]>;
+  readonly paginationProofs:
+    readonly PaginationProof[];
 }
 
 export interface ChatGptLiveClientOptions {
@@ -431,6 +437,23 @@ export class ChatGptLiveClient {
     }
   }
 
+  #paginationLimits(): {
+    readonly maxPages: number;
+    readonly maxBytes: number;
+  } {
+    const candidate =
+      this.#maxPages *
+      this.#maxJsonBytes;
+    return Object.freeze({
+      maxPages:
+        this.#maxPages,
+      maxBytes:
+        Number.isSafeInteger(candidate)
+          ? candidate
+          : Number.MAX_SAFE_INTEGER,
+    });
+  }
+
   #requestId(
     kind: RemoteRequestKind,
   ): string {
@@ -597,10 +620,13 @@ export class ChatGptLiveClient {
     return handle.result;
   }
 
-  async #readJson(
+  async #readJsonWithByteCount(
     response: Response,
     path: string,
-  ): Promise<unknown> {
+  ): Promise<{
+    readonly value: unknown;
+    readonly byteCount: number;
+  }> {
     const declaredLength =
       Number(
         response.headers.get(
@@ -624,21 +650,6 @@ export class ChatGptLiveClient {
     let text: string;
     try {
       text = await response.text();
-      recordOperationalActivity({
-        category: "api",
-        eventType: "api.response-body-read",
-        message:
-          "Provider response body was read.",
-        data: Object.freeze({
-          endpoint:
-            safeEndpointShape(path),
-          status:
-            response.status,
-          byteSize:
-            new TextEncoder()
-              .encode(text).byteLength,
-        }),
-      });
     } catch (cause) {
       throw new ChatGptLiveClientError(
         "INVALID_JSON",
@@ -650,9 +661,25 @@ export class ChatGptLiveClient {
         },
       );
     }
-    if (
+    const byteCount =
       new TextEncoder()
-        .encode(text).byteLength >
+        .encode(text).byteLength;
+    recordOperationalActivity({
+      category: "api",
+      eventType: "api.response-body-read",
+      message:
+        "Provider response body was read.",
+      data: Object.freeze({
+        endpoint:
+          safeEndpointShape(path),
+        status:
+          response.status,
+        byteSize:
+          byteCount,
+      }),
+    });
+    if (
+      byteCount >
       this.#maxJsonBytes
     ) {
       throw new ChatGptLiveClientError(
@@ -678,11 +705,13 @@ export class ChatGptLiveClient {
           status:
             response.status,
           byteSize:
-            new TextEncoder()
-              .encode(text).byteLength,
+            byteCount,
         }),
       });
-      return parsed;
+      return Object.freeze({
+        value: parsed,
+        byteCount,
+      });
     } catch (cause) {
       throw new ChatGptLiveClientError(
         "INVALID_JSON",
@@ -694,6 +723,18 @@ export class ChatGptLiveClient {
         },
       );
     }
+  }
+
+  async #readJson(
+    response: Response,
+    path: string,
+  ): Promise<unknown> {
+    return (
+      await this.#readJsonWithByteCount(
+        response,
+        path,
+      )
+    ).value;
   }
 
   async #loadSession():
@@ -904,12 +945,15 @@ export class ChatGptLiveClient {
     return response;
   }
 
-  async #json(
+  async #jsonWithByteCount(
     path: string,
     kind: RemoteRequestKind,
     headers:
       Readonly<Record<string, string>> = {},
-  ): Promise<JsonRecord> {
+  ): Promise<{
+    readonly data: JsonRecord;
+    readonly byteCount: number;
+  }> {
     const response =
       await this.#request(
         path,
@@ -918,18 +962,37 @@ export class ChatGptLiveClient {
         headers,
       );
     const parsed =
-      await this.#readJson(
+      await this.#readJsonWithByteCount(
         response,
         path,
       );
-    if (!isRecord(parsed)) {
+    if (!isRecord(parsed.value)) {
       throw new ChatGptLiveClientError(
         "INVALID_RESPONSE",
         "ChatGPT JSON response is not an object",
         { path },
       );
     }
-    return parsed;
+    return Object.freeze({
+      data: parsed.value,
+      byteCount:
+        parsed.byteCount,
+    });
+  }
+
+  async #json(
+    path: string,
+    kind: RemoteRequestKind,
+    headers:
+      Readonly<Record<string, string>> = {},
+  ): Promise<JsonRecord> {
+    return (
+      await this.#jsonWithByteCount(
+        path,
+        kind,
+        headers,
+      )
+    ).data;
   }
 
   async listGeneralConversations(
@@ -937,6 +1000,7 @@ export class ChatGptLiveClient {
       readonly archived?: boolean;
       readonly starred?: boolean;
     } = {},
+    proofSink?: PaginationProof[],
   ): Promise<
     readonly ChatGptLiveConversationSummary[]
   > {
@@ -947,6 +1011,10 @@ export class ChatGptLiveClient {
     const combined:
       ChatGptLiveConversationSummary[] =
       [];
+    const tracker =
+      new PaginationProgressTracker(
+        this.#paginationLimits(),
+      );
     let offset = 0;
     let expectedTotal: number | null =
       null;
@@ -956,6 +1024,10 @@ export class ChatGptLiveClient {
       page <= this.#maxPages;
       page += 1
     ) {
+      const requestCursor =
+        page === 1
+          ? null
+          : String(offset);
       const params =
         new URLSearchParams({
           offset: String(offset),
@@ -970,11 +1042,13 @@ export class ChatGptLiveClient {
       const path =
         "/backend-api/conversations?" +
         params.toString();
-      const data =
-        await this.#json(
+      const pageResult =
+        await this.#jsonWithByteCount(
           path,
           "inventory",
         );
+      const data =
+        pageResult.data;
       const total =
         optionalNumber(data.total);
       if (
@@ -991,6 +1065,10 @@ export class ChatGptLiveClient {
         Array.isArray(data.items)
           ? data.items
           : [];
+      const previousUniqueCount =
+        dedupeConversations(
+          combined,
+        ).length;
       for (const item of items) {
         combined.push(
           conversationSummary(
@@ -1000,24 +1078,90 @@ export class ChatGptLiveClient {
           ),
         );
       }
-      offset += items.length;
       const unique =
         dedupeConversations(
           combined,
         );
+      const nextOffset =
+        offset + items.length;
       if (
-        items.length === 0 ||
+        items.length === 0 &&
+        expectedTotal !== null &&
+        unique.length <
+          expectedTotal
+      ) {
+        const proof =
+          tracker
+            .upstreamEndedWithoutTerminal(
+              "general conversation pagination ended before the provider-reported total was discovered",
+            );
+        proofSink?.push(proof);
+        throw new ChatGptLiveClientError(
+          "INVALID_RESPONSE",
+          "general conversation pagination ended before the provider-reported total was discovered",
+          { path },
+        );
+      }
+      const terminal =
         (expectedTotal !== null &&
           unique.length >=
             expectedTotal) ||
         (expectedTotal === null &&
           items.length <
-            this.#pageSize)
+            this.#pageSize);
+      const proof =
+        tracker.observePage({
+          requestCursor,
+          nextCursor:
+            terminal
+              ? null
+              : String(
+                  nextOffset,
+                ),
+          itemCount:
+            items.length,
+          newItemCount:
+            unique.length -
+            previousUniqueCount,
+          byteCount:
+            pageResult.byteCount,
+        });
+      if (
+        proof.state ===
+        "INCOMPLETE"
       ) {
+        proofSink?.push(proof);
+        throw new ChatGptLiveClientError(
+          proof.terminationReason ===
+            "REPEATED_CURSOR"
+            ? "PAGINATION_CYCLE"
+            : "PAGINATION_LIMIT",
+          "general conversation pagination did not prove source exhaustion: " +
+            String(
+              proof.terminationReason,
+            ),
+          { path },
+        );
+      }
+      if (
+        proof.state ===
+        "COMPLETE"
+      ) {
+        proofSink?.push(proof);
         return unique;
       }
+      offset =
+        nextOffset;
     }
 
+    const proof =
+      tracker.state === "ACTIVE"
+        ? tracker
+            .upstreamEndedWithoutTerminal(
+              "general conversation pagination loop ended without explicit termination",
+            )
+        : tracker.proof();
+    proofSink?.push(proof);
     throw new ChatGptLiveClientError(
       "PAGINATION_LIMIT",
       "general conversation pagination exceeded safety limit",
@@ -1028,15 +1172,18 @@ export class ChatGptLiveClient {
     );
   }
 
-  async listProjects():
-    Promise<
-      readonly ChatGptLiveProjectSummary[]
-    > {
+  async listProjects(
+    proofSink?: PaginationProof[],
+  ): Promise<
+    readonly ChatGptLiveProjectSummary[]
+  > {
     const projects:
       ChatGptLiveProjectSummary[] =
       [];
-    const seen =
-      new Set<string>();
+    const tracker =
+      new PaginationProgressTracker(
+        this.#paginationLimits(),
+      );
     let cursor: string | null =
       null;
 
@@ -1060,15 +1207,20 @@ export class ChatGptLiveClient {
       const path =
         "/backend-api/gizmos/snorlax/sidebar?" +
         params.toString();
-      const data =
-        await this.#json(
+      const pageResult =
+        await this.#jsonWithByteCount(
           path,
           "inventory",
         );
-      for (
-        const item of
-          projectItems(data)
-      ) {
+      const data =
+        pageResult.data;
+      const items =
+        projectItems(data);
+      const previousUniqueCount =
+        dedupeProjects(
+          projects,
+        ).length;
+      for (const item of items) {
         const parsed =
           projectSummary(
             item,
@@ -1078,24 +1230,62 @@ export class ChatGptLiveClient {
           projects.push(parsed);
         }
       }
-      const next =
-        optionalString(data.cursor);
-      if (next === null) {
-        return dedupeProjects(
+      const unique =
+        dedupeProjects(
           projects,
         );
-      }
-      if (seen.has(next)) {
+      const next =
+        optionalString(data.cursor);
+      const proof =
+        tracker.observePage({
+          requestCursor:
+            cursor,
+          nextCursor:
+            next,
+          itemCount:
+            items.length,
+          newItemCount:
+            unique.length -
+            previousUniqueCount,
+          byteCount:
+            pageResult.byteCount,
+        });
+      if (
+        proof.state ===
+        "INCOMPLETE"
+      ) {
+        proofSink?.push(proof);
         throw new ChatGptLiveClientError(
-          "PAGINATION_CYCLE",
-          "project pagination returned a repeated cursor",
+          proof.terminationReason ===
+            "REPEATED_CURSOR"
+            ? "PAGINATION_CYCLE"
+            : "PAGINATION_LIMIT",
+          "project pagination did not prove source exhaustion: " +
+            String(
+              proof.terminationReason,
+            ),
           { path },
         );
       }
-      seen.add(next);
-      cursor = next;
+      if (
+        proof.state ===
+        "COMPLETE"
+      ) {
+        proofSink?.push(proof);
+        return unique;
+      }
+      cursor =
+        next;
     }
 
+    const proof =
+      tracker.state === "ACTIVE"
+        ? tracker
+            .upstreamEndedWithoutTerminal(
+              "project pagination loop ended without explicit termination",
+            )
+        : tracker.proof();
+    proofSink?.push(proof);
     throw new ChatGptLiveClientError(
       "PAGINATION_LIMIT",
       "project pagination exceeded safety limit",
@@ -1108,6 +1298,7 @@ export class ChatGptLiveClient {
 
   async listProjectConversations(
     projectId: string,
+    proofSink?: PaginationProof[],
   ): Promise<
     readonly ChatGptLiveConversationSummary[]
   > {
@@ -1119,8 +1310,11 @@ export class ChatGptLiveClient {
     const conversations:
       ChatGptLiveConversationSummary[] =
       [];
-    const seen =
-      new Set<string>();
+    const tracker =
+      new PaginationProgressTracker(
+        this.#paginationLimits(),
+        "0",
+      );
     let cursor: string | null = "0";
 
     for (
@@ -1143,8 +1337,8 @@ export class ChatGptLiveClient {
         ) +
         "/conversations?" +
         params.toString();
-      const data =
-        await this.#json(
+      const pageResult =
+        await this.#jsonWithByteCount(
           path,
           "conversation-page",
           {
@@ -1152,10 +1346,16 @@ export class ChatGptLiveClient {
               projectId,
           },
         );
+      const data =
+        pageResult.data;
       const items =
         Array.isArray(data.items)
           ? data.items
           : [];
+      const previousUniqueCount =
+        dedupeConversations(
+          conversations,
+        ).length;
       for (const item of items) {
         conversations.push(
           conversationSummary(
@@ -1165,24 +1365,62 @@ export class ChatGptLiveClient {
           ),
         );
       }
-      const next =
-        optionalString(data.cursor);
-      if (next === null) {
-        return dedupeConversations(
+      const unique =
+        dedupeConversations(
           conversations,
         );
-      }
-      if (seen.has(next)) {
+      const next =
+        optionalString(data.cursor);
+      const proof =
+        tracker.observePage({
+          requestCursor:
+            cursor,
+          nextCursor:
+            next,
+          itemCount:
+            items.length,
+          newItemCount:
+            unique.length -
+            previousUniqueCount,
+          byteCount:
+            pageResult.byteCount,
+        });
+      if (
+        proof.state ===
+        "INCOMPLETE"
+      ) {
+        proofSink?.push(proof);
         throw new ChatGptLiveClientError(
-          "PAGINATION_CYCLE",
-          "project conversation pagination returned a repeated cursor",
+          proof.terminationReason ===
+            "REPEATED_CURSOR"
+            ? "PAGINATION_CYCLE"
+            : "PAGINATION_LIMIT",
+          "project conversation pagination did not prove source exhaustion: " +
+            String(
+              proof.terminationReason,
+            ),
           { path },
         );
       }
-      seen.add(next);
-      cursor = next;
+      if (
+        proof.state ===
+        "COMPLETE"
+      ) {
+        proofSink?.push(proof);
+        return unique;
+      }
+      cursor =
+        next;
     }
 
+    const proof =
+      tracker.state === "ACTIVE"
+        ? tracker
+            .upstreamEndedWithoutTerminal(
+              "project conversation pagination loop ended without explicit termination",
+            )
+        : tracker.proof();
+    proofSink?.push(proof);
     throw new ChatGptLiveClientError(
       "PAGINATION_LIMIT",
       "project conversation pagination exceeded safety limit",
@@ -1215,6 +1453,16 @@ export class ChatGptLiveClient {
       );
     }
 
+    const generalProofs:
+      PaginationProof[] = [];
+    const archivedProofs:
+      PaginationProof[] = [];
+    const starredProofs:
+      PaginationProof[] = [];
+    const projectProofs:
+      PaginationProof[] = [];
+    const projectConversationProofs:
+      PaginationProof[] = [];
     const [
       general,
       archived,
@@ -1222,20 +1470,31 @@ export class ChatGptLiveClient {
       projects,
     ] = await Promise.all([
       selected.has("general")
-        ? this.listGeneralConversations()
+        ? this.listGeneralConversations(
+            {},
+            generalProofs,
+          )
         : Promise.resolve([]),
       selected.has("archived")
-        ? this.listGeneralConversations({
-            archived: true,
-          })
+        ? this.listGeneralConversations(
+            {
+              archived: true,
+            },
+            archivedProofs,
+          )
         : Promise.resolve([]),
       selected.has("starred")
-        ? this.listGeneralConversations({
-            starred: true,
-          })
+        ? this.listGeneralConversations(
+            {
+              starred: true,
+            },
+            starredProofs,
+          )
         : Promise.resolve([]),
       selected.has("projects")
-        ? this.listProjects()
+        ? this.listProjects(
+            projectProofs,
+          )
         : Promise.resolve([]),
     ]);
     const projectConversations =
@@ -1250,6 +1509,7 @@ export class ChatGptLiveClient {
           await this
             .listProjectConversations(
               project.id,
+              projectConversationProofs,
             ),
         );
       }
@@ -1260,6 +1520,14 @@ export class ChatGptLiveClient {
       starred,
       projects,
       projectConversations,
+      paginationProofs:
+        Object.freeze([
+          ...generalProofs,
+          ...archivedProofs,
+          ...starredProofs,
+          ...projectProofs,
+          ...projectConversationProofs,
+        ]),
     });
   }
 

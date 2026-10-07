@@ -13,6 +13,9 @@ import {
   type SourceTrustAssessment,
 } from "../ingest/source-trust.js";
 import type {
+  PaginationProof,
+} from "../ingest/pagination-progress.js";
+import type {
   OperationalManagerController,
 } from "./operational-manager.js";
 
@@ -135,10 +138,23 @@ export interface ImportAssessmentProjection {
   }[];
 }
 
+export interface PreparedSourceDiscoveryEvidence {
+  readonly inventoryComplete: boolean;
+  readonly paginationComplete: boolean;
+  readonly detailTerminationProven: boolean;
+  readonly detailCompleteConversationIds:
+    readonly string[];
+  readonly paginationRequired: boolean;
+  readonly paginationProofs:
+    readonly PaginationProof[];
+}
+
 export interface PreparedImportSource {
   readonly result: OfficialExportIngestionResult;
   readonly assessment: SourceTrustAssessment;
   readonly projection: ImportAssessmentProjection;
+  readonly discovery:
+    PreparedSourceDiscoveryEvidence;
   readEntryBytes(
     path: string,
     maxBytes: number,
@@ -750,6 +766,23 @@ async function prepareSource(
       result,
       assessment,
       projection,
+      discovery: Object.freeze({
+        inventoryComplete: true,
+        paginationComplete: true,
+        detailTerminationProven: true,
+        detailCompleteConversationIds:
+          Object.freeze(
+            result.candidates.map(
+              (candidate) =>
+                String(
+                  candidate.identity.id,
+                ),
+            ),
+          ),
+        paginationRequired: false,
+        paginationProofs:
+          Object.freeze([]),
+      }),
       readEntryBytes(
         path: string,
         maxBytes: number,

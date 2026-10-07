@@ -61,9 +61,15 @@ import {
 } from "../ingest/official-export.js";
 import {
   assessOfficialExportIngestion,
+  constrainStructuredSourceDiscovery,
+  withIndependentVerification,
   type SourceCompletenessState,
+  type SourceTrustAssessment,
   type SourceTrustClass,
 } from "../ingest/source-trust.js";
+import type {
+  PaginationProof,
+} from "../ingest/pagination-progress.js";
 import {
   baselineArtifact,
   buildRawNormalizedBaseline,
@@ -84,6 +90,9 @@ import type {
 import {
   recordOperationalActivity,
 } from "../logging/operational-activity.js";
+import type {
+  CoreSourceCompletenessInput,
+} from "../verify/core-source-output-verifier.js";
 
 export const PRODUCTION_CANONICAL_ENGINE_VERSION =
   "production-canonical-engine-1" as const;
@@ -109,6 +118,18 @@ const MAX_PRODUCTION_ATTACHMENT_BYTES =
 export interface ProductionCanonicalSource {
   readonly result:
     OfficialExportIngestionResult;
+  readonly assessment:
+    SourceTrustAssessment;
+  readonly discovery: {
+    readonly inventoryComplete: boolean;
+    readonly paginationComplete: boolean;
+    readonly detailTerminationProven: boolean;
+    readonly detailCompleteConversationIds:
+      readonly string[];
+    readonly paginationRequired: boolean;
+    readonly paginationProofs:
+      readonly PaginationProof[];
+  };
   readEntryBytes(
     path: string,
     maxBytes: number,
@@ -1093,6 +1114,44 @@ function singleCandidateSource(
     ...result,
     candidates:
       Object.freeze([candidate]),
+  });
+}
+
+function candidateDiscovery(
+  source: ProductionCanonicalSource,
+  conversationId: string,
+) {
+  return Object.freeze({
+    inventoryComplete:
+      source.discovery.inventoryComplete,
+    paginationComplete:
+      source.discovery.paginationComplete,
+    detailTerminationProven:
+      source.discovery
+        .detailCompleteConversationIds
+        .includes(conversationId),
+  });
+}
+
+function sourceCompletenessInput(
+  source: ProductionCanonicalSource,
+  assessment: SourceTrustAssessment,
+): CoreSourceCompletenessInput {
+  const proofs =
+    source.discovery.paginationProofs;
+  return Object.freeze({
+    completenessState:
+      assessment.completenessState,
+    trustClass:
+      assessment.trustClass,
+    paginationProof:
+      proofs[0] ?? null,
+    paginationProofs:
+      Object.freeze([
+        ...proofs,
+      ]),
+    paginationRequired:
+      source.discovery.paginationRequired,
   });
 }
 
@@ -2270,11 +2329,24 @@ export function createProductionCanonicalEngine(
             candidate.normalized,
         });
       const preliminaryAssessment =
-        assessOfficialExportIngestion(
-          singleCandidateSource(
-            options.source.result,
-            candidate,
+        constrainStructuredSourceDiscovery(
+          assessOfficialExportIngestion(
+            singleCandidateSource(
+              options.source.result,
+              candidate,
+            ),
           ),
+          candidateDiscovery(
+            options.source,
+            String(
+              candidate.identity.id,
+            ),
+          ),
+        );
+      const sourceCompleteness =
+        sourceCompletenessInput(
+          options.source,
+          preliminaryAssessment,
         );
       const candidateRevision =
         (current?.currentRevision ?? 0) +
@@ -2304,15 +2376,7 @@ export function createProductionCanonicalEngine(
       const preliminaryVerification =
         await verifyCandidateDerivatives(
           baseline,
-          {
-            completenessState:
-              preliminaryAssessment
-                .completenessState,
-            trustClass:
-              preliminaryAssessment
-                .trustClass,
-            paginationProof: null,
-          },
+          sourceCompleteness,
         );
       const failedCoreChecks =
         preliminaryVerification.core.checks
@@ -2406,11 +2470,8 @@ export function createProductionCanonicalEngine(
         }),
       });
       const sourceAssessment =
-        assessOfficialExportIngestion(
-          singleCandidateSource(
-            options.source.result,
-            candidate,
-          ),
+        withIndependentVerification(
+          preliminaryAssessment,
           {
             passed:
               allRequiredVerificationPassed(
@@ -2656,10 +2717,12 @@ export function createProductionCanonicalEngine(
           candidateSource:
             sourceAssessment,
           discovery: {
-            inventoryComplete: true,
-            paginationComplete: true,
-            detailTerminationProven:
-              true,
+            ...candidateDiscovery(
+              options.source,
+              String(
+                candidate.identity.id,
+              ),
+            ),
             acceptedObservedAt:
               current.sourceObservedAt,
             candidateObservedAt:

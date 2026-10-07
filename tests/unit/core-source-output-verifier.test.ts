@@ -357,6 +357,25 @@ describe("T038 independent core source/output verifier", () => {
     expect(paginated.cleanVerifiedCompleteAllowed).toBe(false);
     expect(paginated.completenessPassed).toBe(false);
 
+    const missingRequiredPagination =
+      await verifyCoreSourceOutput({
+        artifacts,
+        sourceCompleteness: {
+          completenessState: "COMPLETE",
+          trustClass: "structured-complete",
+          paginationProof: null,
+          paginationRequired: true,
+        },
+      });
+    expect(
+      missingRequiredPagination
+        .cleanVerifiedCompleteAllowed,
+    ).toBe(false);
+    expect(
+      missingRequiredPagination
+        .completenessPassed,
+    ).toBe(false);
+
     const omitted = await verifyCoreSourceOutput({
       artifacts,
       sourceCompleteness: null,
