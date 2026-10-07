@@ -17,6 +17,10 @@ import {
 } from "./revision-retention.js";
 import { CANONICAL_ARCHIVE_INDEX_PATH } from "../index/schema.js";
 import {
+  IncrementalSha256,
+  sha256Bytes,
+} from "../shared/sha256.js";
+import {
   recordOperationalActivity,
 } from "../logging/operational-activity.js";
 
@@ -155,6 +159,7 @@ export class ConversationTransactionError extends Error {
     | "TRANSACTION_NOT_FOUND"
     | "INVALID_STATE"
     | "STAGE_SIZE_MISMATCH"
+    | "STAGE_HASH_MISMATCH"
     | "VERIFICATION_GATE_FAILED"
     | "WRITER_COORDINATION_REQUIRED"
     | "CONCURRENT_BASE_CHANGED"
@@ -732,12 +737,14 @@ export async function prepareConversationTransaction(
 async function* countedChunks(
   source: Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   counter: { total: number },
+  hasher: IncrementalSha256,
 ): AsyncIterable<Uint8Array> {
   for await (const chunk of source) {
     if (!(chunk instanceof Uint8Array)) {
       throw new TypeError("transaction artifact chunks must be Uint8Array");
     }
     counter.total += chunk.byteLength;
+    hasher.update(chunk);
     yield chunk;
   }
 }
@@ -790,10 +797,11 @@ export async function stageConversationTransactionArtifacts(
       );
     }
     const counter = { total: 0 };
+    const hasher = new IncrementalSha256();
     await stageReplacement(
       filesystem,
       artifactReplacePaths(artifact),
-      countedChunks(source.chunks, counter),
+      countedChunks(source.chunks, counter, hasher),
     );
     recordOperationalActivity({
       category: "filesystem",
@@ -816,9 +824,18 @@ export async function stageConversationTransactionArtifacts(
       }),
     });
     if (counter.total !== artifact.expectedByteLength) {
+      await removeIfExists(filesystem, artifact.stagedPath);
       throw new ConversationTransactionError(
         "STAGE_SIZE_MISMATCH",
         `staged byte length mismatch for ${artifact.targetPath}`,
+      );
+    }
+    const stagedSha256 = hasher.digestHex();
+    if (stagedSha256 !== artifact.candidateSha256) {
+      await removeIfExists(filesystem, artifact.stagedPath);
+      throw new ConversationTransactionError(
+        "STAGE_HASH_MISMATCH",
+        `staged SHA-256 mismatch for ${artifact.targetPath}`,
       );
     }
   }
@@ -923,6 +940,15 @@ export async function stageConversationTransactionIndex(
     throw new ConversationTransactionError(
       "VERIFICATION_GATE_FAILED",
       "candidate Archive Index image must be non-empty",
+    );
+  }
+  if (
+    sha256Bytes(databaseBytes) !==
+    manifest.candidateIndexSha256
+  ) {
+    throw new ConversationTransactionError(
+      "STAGE_HASH_MISMATCH",
+      "candidate Archive Index SHA-256 does not match the prepared manifest",
     );
   }
 
@@ -1402,10 +1428,15 @@ export async function recoverConversationTransaction(
     commitId,
   );
 
-  if (
-    manifest.state === "COMMITTED" ||
-    manifest.state === "ABORTED"
-  ) {
+  if (manifest.state === "COMMITTED") {
+    await cleanupCommittedStages(filesystem, manifest);
+    await cleanupCommittedReplacementEvidence(
+      filesystem,
+      manifest,
+    );
+    return manifest;
+  }
+  if (manifest.state === "ABORTED") {
     return manifest;
   }
 

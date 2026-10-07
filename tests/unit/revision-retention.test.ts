@@ -30,13 +30,11 @@ import {
   type SqliteRuntimePort,
 } from "../../src/index/sqlite-runtime.js";
 import { CANONICAL_ARCHIVE_INDEX_PATH } from "../../src/index/schema.js";
+import { sha256Bytes } from "../../src/shared/sha256.js";
 import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
 
 const bytes = (...values: number[]): Uint8Array =>
   new Uint8Array(values);
-const sha = (character: string): string =>
-  character.repeat(64);
-
 const ROOT = "General/Retention Test";
 const REJECTED_RAW =
   ROOT + "/Revisions/Rejected Candidates/Raw Conversation.json";
@@ -59,14 +57,11 @@ function targetsFor(root: string) {
 }
 
 function revisionHash(revision: number): string {
-  const digit = String(revision % 10);
-  return sha(digit);
+  return sha256Bytes(bytes(revision));
 }
 
 function indexHash(revision: number): string {
-  const digits = "abcdef0123456789";
-  const character = digits[revision % digits.length] ?? "a";
-  return sha(character);
+  return sha256Bytes(bytes(revision, revision));
 }
 
 function preparation(

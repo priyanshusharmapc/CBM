@@ -16,6 +16,7 @@ import {
 } from "../../src/archive/conversation-transaction.js";
 import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system-access.js";
 import { CANONICAL_ARCHIVE_INDEX_PATH } from "../../src/index/schema.js";
+import { sha256Bytes } from "../../src/shared/sha256.js";
 import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
 
 const bytes = (...values: number[]): Uint8Array =>
@@ -50,6 +51,7 @@ function preparation(
     readonly baseRevision?: number | null;
     readonly baseRawSha256?: string | null;
     readonly baseIndexSha256?: string | null;
+    readonly candidateValue?: number;
     readonly candidateIndexSha256?: string;
   } = {},
 ): ConversationTransactionPreparation {
@@ -67,6 +69,12 @@ function preparation(
         : sha("2")
       : options.baseIndexSha256;
   const targets = targetsFor(root);
+  const candidateValue = options.candidateValue ?? 2;
+  const candidateArtifactSha256 =
+    sha256Bytes(bytes(candidateValue));
+  const candidateIndexSha256 =
+    options.candidateIndexSha256 ??
+    sha256Bytes(bytes(candidateValue, candidateValue));
 
   return {
     commitId,
@@ -76,14 +84,13 @@ function preparation(
     baseRevision,
     candidateRevision: (baseRevision ?? 0) + 1,
     baseRawSha256,
-    candidateRawSha256: sha("a"),
+    candidateRawSha256: candidateArtifactSha256,
     baseIndexSha256,
-    candidateIndexSha256:
-      options.candidateIndexSha256 ?? sha("9"),
-    artifacts: targets.map(([role, targetPath, hash]) => ({
+    candidateIndexSha256,
+    artifacts: targets.map(([role, targetPath]) => ({
       role,
       targetPath,
-      candidateSha256: sha(hash),
+      candidateSha256: candidateArtifactSha256,
       expectedByteLength: 1,
     })),
   };
@@ -250,6 +257,94 @@ describe("T006 conversation transaction state machine", () => {
     }
   });
 
+  it("rejects same-size staged artifact bytes whose SHA-256 does not match the prepared manifest", async () => {
+    const root = "General/HashMismatch";
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-artifact-hash-mismatch",
+      "conversation-hash-mismatch",
+      root,
+      { candidateValue: 3 },
+    );
+    await prepareConversationTransaction(
+      filesystem,
+      input,
+      guardFor(input),
+    );
+
+    await expect(
+      stageConversationTransactionArtifacts(
+        filesystem,
+        input.commitId,
+        candidates(root, 2),
+        "2026-10-03T18:11:00Z",
+      ),
+    ).rejects.toMatchObject({
+      code: "STAGE_HASH_MISMATCH",
+    });
+
+    expect(
+      (
+        await readConversationTransactionManifest(
+          filesystem,
+          input.commitId,
+        )
+      ).state,
+    ).toBe("PREPARED");
+  });
+
+  it("rejects a candidate Archive Index image whose SHA-256 does not match the prepared manifest", async () => {
+    const root = "General/IndexHashMismatch";
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-index-hash-mismatch",
+      "conversation-index-hash-mismatch",
+      root,
+    );
+    await prepareConversationTransaction(
+      filesystem,
+      input,
+      guardFor(input),
+    );
+    await stageConversationTransactionArtifacts(
+      filesystem,
+      input.commitId,
+      candidates(root, 2),
+      "2026-10-03T18:11:00Z",
+    );
+    await markConversationTransactionVerified(
+      filesystem,
+      input.commitId,
+      verifiedGate,
+      "2026-10-03T18:12:00Z",
+    );
+
+    await expect(
+      stageConversationTransactionIndex(
+        filesystem,
+        input.commitId,
+        bytes(3, 3),
+        "2026-10-03T18:13:00Z",
+      ),
+    ).rejects.toMatchObject({
+      code: "STAGE_HASH_MISMATCH",
+    });
+
+    expect(
+      (
+        await readConversationTransactionManifest(
+          filesystem,
+          input.commitId,
+        )
+      ).state,
+    ).toBe("VERIFIED");
+    expect(
+      memory.getFile(`${CANONICAL_ARCHIVE_INDEX_PATH}.next`),
+    ).toBeUndefined();
+  });
+
   it("refuses verification closure until every required gate passes with evidence", async () => {
     const root = "General/C";
     const memory = new MemoryFileSystemAccess();
@@ -393,6 +488,85 @@ describe("T006 conversation transaction state machine", () => {
     ).toBe("INDEX_STAGED");
   });
 
+  it("cleans safe-replace residue when recovery reopens an already COMMITTED transaction", async () => {
+    const root = "General/CommittedResidue";
+    const targets = targetsFor(root);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    memory.setFile(CANONICAL_ARCHIVE_INDEX_PATH, bytes(7, 7));
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-committed-residue",
+      "conversation-committed-residue",
+      root,
+      { baseRevision: 1 },
+    );
+    const guard = await advanceToIndexStaged(
+      filesystem,
+      input,
+      root,
+      2,
+    );
+    const committed = await promoteConversationTransaction(
+      filesystem,
+      input.commitId,
+      guard,
+      "2026-10-03T18:14:00Z",
+    );
+    expect(committed.manifest.state).toBe("COMMITTED");
+
+    const nonRawArtifact =
+      committed.manifest.artifacts.find(
+        (artifact) => artifact.role === "normalized",
+      );
+    expect(nonRawArtifact).toBeDefined();
+
+    memory.setFile(
+      committed.manifest.artifacts[0]!.stagedPath,
+      bytes(2),
+    );
+    memory.setFile(
+      nonRawArtifact!.previousPath,
+      bytes(1),
+    );
+    memory.setFile(
+      `${CANONICAL_ARCHIVE_INDEX_PATH}.next`,
+      bytes(2, 2),
+    );
+    memory.setFile(
+      `${CANONICAL_ARCHIVE_INDEX_PATH}.prev`,
+      bytes(7, 7),
+    );
+
+    const recovered = await recoverConversationTransaction(
+      filesystem,
+      input.commitId,
+      "2026-10-03T18:15:00Z",
+    );
+
+    expect(recovered.state).toBe("COMMITTED");
+    expect(
+      memory.getFile(
+        committed.manifest.artifacts[0]!.stagedPath,
+      ),
+    ).toBeUndefined();
+    expect(
+      memory.getFile(nonRawArtifact!.previousPath),
+    ).toBeUndefined();
+    expect(
+      memory.getFile(
+        `${CANONICAL_ARCHIVE_INDEX_PATH}.next`,
+      ),
+    ).toBeUndefined();
+    expect(
+      memory.getFile(
+        `${CANONICAL_ARCHIVE_INDEX_PATH}.prev`,
+      ),
+    ).toBeUndefined();
+  });
+
   it("recovers an interrupted promotion back to the prior accepted state", async () => {
     const root = "General/C";
     const targets = targetsFor(root);
@@ -468,7 +642,6 @@ describe("T006 conversation transaction state machine", () => {
       "tx-first",
       "conversation-1",
       firstRoot,
-      { candidateIndexSha256: sha("9") },
     );
     const firstGuard = await advanceToIndexStaged(
       filesystem,
@@ -492,8 +665,9 @@ describe("T006 conversation transaction state machine", () => {
       "conversation-2",
       laterRoot,
       {
-        baseIndexSha256: sha("9"),
-        candidateIndexSha256: sha("8"),
+        baseIndexSha256:
+          sha256Bytes(bytes(2, 2)),
+        candidateValue: 3,
       },
     );
     const laterGuard = await advanceToIndexStaged(
