@@ -2944,13 +2944,33 @@ export function installProductionEntrypoint(
         error instanceof Error
           ? error.message
           : String(error);
+      const failureAt = now();
+      const failureCode =
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        typeof (
+          error as {
+            readonly code?: unknown;
+          }
+        ).code === "string"
+          ? (
+              error as {
+                readonly code: string;
+              }
+            ).code
+          : error instanceof Error
+            ? error.name
+            : "UNKNOWN_WORKFLOW_FAILURE";
+      let terminalFailurePersisted =
+        !runStarted;
+      let durableFailureProblemPersisted =
+        false;
       if (
         forensicLogger !== null &&
         !forensicFinalized
       ) {
         try {
-          const failedAt =
-            now();
           recordOperationalActivity({
             category: "error",
             eventType:
@@ -2965,6 +2985,8 @@ export function installProductionEntrypoint(
                 error instanceof Error
                   ? error.name
                   : "UnknownError",
+              errorCode:
+                failureCode,
               errorMessage:
                 message,
             }),
@@ -2973,32 +2995,48 @@ export function installProductionEntrypoint(
           await detachOperationalActivityLogger(
             forensicLogger,
           );
-          await forensicLogger.record({
-            category: "error",
-            eventType:
-              "workflow.production-failed",
-            occurredAt:
-              failedAt,
-            severity: "error",
-            message,
-            data: Object.freeze({
-              mode,
-            }),
-          });
-          await forensicLogger.finalize({
-            finalizedAt:
-              failedAt,
-            runStatus: "FAILED",
-            importantPoints: [
-              "Production workflow failed before T030 could classify a successful terminal run.",
-              message,
-            ],
-          });
-          forensicFinalized = true;
+        } catch {
+          // Preserve the primary workflow failure.
+        }
+        try {
           if (
-            activeRuntime !==
-            null
+            forensicLogger.snapshot()
+              .acceptingEvents
           ) {
+            await forensicLogger.record({
+              category: "error",
+              eventType:
+                "workflow.production-failed",
+              occurredAt:
+                failureAt,
+              severity: "error",
+              message,
+              data: Object.freeze({
+                mode,
+                failureCode,
+              }),
+            });
+            await forensicLogger.finalize({
+              finalizedAt:
+                failureAt,
+              runStatus: "FAILED",
+              importantPoints: [
+                "Production workflow failed before T030 could classify a successful terminal run.",
+                message,
+              ],
+            });
+          }
+          forensicFinalized =
+            !forensicLogger.snapshot()
+              .acceptingEvents;
+        } catch {
+          // A failed forensic finalization already persists its own FAILED evidence best-effort.
+        }
+        if (
+          activeRuntime !==
+          null
+        ) {
+          try {
             await activeRuntime
               .persistIndexMutation(
                 id +
@@ -3009,9 +3047,62 @@ export function installProductionEntrypoint(
                       id,
                     ),
               );
+          } catch {
+            // Run failure terminalization must continue even if log binding cannot be refreshed.
           }
+        }
+      }
+      if (activeRuntime !== null) {
+        try {
+          await activeRuntime
+            .persistIndexMutation(
+              id +
+                "-workflow-failure-problem",
+              () =>
+                activeRuntime!.worker.client
+                  .recordProductionProblem({
+                    category:
+                      "integrity-failure",
+                    severity: "ERROR",
+                    state: "BLOCKED",
+                    retryEligible: true,
+                    occurredAt:
+                      failureAt,
+                    runId: id,
+                    attemptNumber:
+                      forensicLogger
+                        ?.attemptNumber ??
+                      1,
+                    httpStatus: null,
+                    errorCode:
+                      failureCode,
+                    errorMessage:
+                      message,
+                    retryState:
+                      "manual-resume-required",
+                    evidenceIds:
+                      Object.freeze([
+                        "workflow.production-failed",
+                      ]),
+                    context:
+                      Object.freeze({
+                        conversationId:
+                          "run:" + id,
+                        conversationTitle:
+                          mode +
+                          " run finalization",
+                        scope: null,
+                        projectId: null,
+                        projectName: null,
+                        archiveRelpath:
+                          null,
+                      }),
+                  }),
+            );
+          durableFailureProblemPersisted =
+            true;
         } catch {
-          // Preserve the primary workflow failure.
+          // Terminalization must still be attempted if problem persistence fails.
         }
       }
       if (
@@ -3026,25 +3117,42 @@ export function installProductionEntrypoint(
                 activeRuntime!.worker.client
                   .finishProductionRun({
                     runId: id,
-                    endedAt: now(),
+                    endedAt:
+                      failureAt,
                     status: "FAILED",
                   }),
             );
+          runStarted = false;
+          terminalFailurePersisted =
+            true;
         } catch {
           // The primary workflow failure remains authoritative.
         }
       }
+      const failureGuidance =
+        terminalFailurePersisted
+          ? durableFailureProblemPersisted
+            ? "The run was marked FAILED and a durable problem record was saved. Review Problems, then retry or use Recovery after correcting the cause."
+            : "The run was marked FAILED, but the detailed problem record could not be saved. Inspect Activity and the archive logs before retrying."
+          : "The terminal run state could not be persisted. Reconnect this archive and use Recovery before starting another backup.";
+      const visibleFailureDetail =
+        failureCode +
+        ": " +
+        message +
+        " " +
+        failureGuidance;
       renderWorkflowRunState(
         manager,
         {
           runId: id,
           mode,
           phase: "failed",
-          detail: message,
+          detail:
+            visibleFailureDetail,
         },
       );
       workflowStatus(manager).textContent =
-        `${mode} did not complete: ${message}`;
+        `${mode} did not complete: ${visibleFailureDetail}`;
       const reviewSection =
         manager.host.shadowRoot?.querySelector<HTMLElement>(
           '[data-cbm-section="review"]',
@@ -3058,12 +3166,15 @@ export function installProductionEntrypoint(
         const heading =
           documentValue.createElement("h2");
         heading.textContent =
-          "Backup did not complete";
+          terminalFailurePersisted
+            ? "Backup failed"
+            : "Backup needs recovery";
         const detail =
           documentValue.createElement("p");
         detail.className =
           "projection-note";
-        detail.textContent = message;
+        detail.textContent =
+          visibleFailureDetail;
         reviewSection.replaceChildren(
           heading,
           detail,
@@ -3077,7 +3188,8 @@ export function installProductionEntrypoint(
         const item =
           documentValue.createElement("div");
         item.className = "problem";
-        item.textContent = message;
+        item.textContent =
+          visibleFailureDetail;
         problemsSection.replaceChildren(
           heading,
           item,

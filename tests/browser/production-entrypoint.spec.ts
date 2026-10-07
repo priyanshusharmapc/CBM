@@ -2,6 +2,12 @@ import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
+import { queryRows } from "../../src/index/archive-index.js";
+import {
+  openTransientSqliteDatabase,
+  type SqliteRuntimePort,
+} from "../../src/index/sqlite-runtime.js";
 import {
   expect,
   test,
@@ -511,6 +517,8 @@ async function installMockArchiveFileSystem(
       new Map<string, Uint8Array>();
     const directories =
       new Set<string>([""]);
+    const failWriteSuffixes =
+      new Set<string>();
 
     const normalize = (
       prefix: string,
@@ -576,6 +584,20 @@ async function installMockArchiveFileSystem(
         if (this.aborted) {
           throw new Error(
             "write after abort",
+          );
+        }
+        if (
+          Array.from(
+            failWriteSuffixes,
+          ).some((suffix) =>
+            this.path.endsWith(
+              suffix,
+            ),
+          )
+        ) {
+          throw new Error(
+            "injected write failure: " +
+              this.path,
           );
         }
         this.chunks.push(
@@ -808,16 +830,81 @@ async function installMockArchiveFileSystem(
             string,
             Uint8Array
           >;
+        __cbmMockFailWriteSuffixes:
+          Set<string>;
       }
     ).__cbmMockFiles =
       files;
+    (
+      window as unknown as {
+        __cbmMockFailWriteSuffixes:
+          Set<string>;
+      }
+    ).__cbmMockFailWriteSuffixes =
+      failWriteSuffixes;
   });
+}
+
+async function inspectMockArchiveIndex(
+  page: Page,
+): Promise<{
+  readonly runs: readonly {
+    readonly run_id: string;
+    readonly status: string;
+    readonly ended_at: string | null;
+  }[];
+  readonly problems: readonly {
+    readonly run_id: string | null;
+    readonly category: string;
+    readonly severity: string;
+    readonly state: string;
+    readonly detail_json: string;
+  }[];
+}> {
+  const bytes =
+    await page.evaluate(() =>
+      Array.from(
+        (
+          window as unknown as {
+            __cbmMockFiles:
+              Map<
+                string,
+                Uint8Array
+              >;
+          }
+        ).__cbmMockFiles.get(
+          "Index/Archive Index.sqlite",
+        ) ?? [],
+      ),
+    );
+  const sqlite =
+    (await sqlite3InitModule()) as unknown as
+      SqliteRuntimePort;
+  const database =
+    openTransientSqliteDatabase(
+      sqlite,
+      Uint8Array.from(bytes),
+    );
+  try {
+    return {
+      runs: queryRows(
+        database,
+        "SELECT run_id, status, ended_at FROM runs ORDER BY started_at DESC",
+      ),
+      problems: queryRows(
+        database,
+        "SELECT run_id, category, severity, state, detail_json FROM problems ORDER BY rowid DESC",
+      ),
+    };
+  } finally {
+    database.close();
+  }
 }
 
 test("built userscript executes all four canonical local/manual workflow modes without provider network access", async ({
   page,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   await page.setViewportSize({
     width: 1440,
     height: 900,
@@ -1770,6 +1857,97 @@ test("built userscript executes all four canonical local/manual workflow modes w
   expect(
     finalAuthorityEvidence.summaryPaths,
   ).toHaveLength(4);
+
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __cbmMockFailWriteSuffixes:
+          Set<string>;
+      }
+    ).__cbmMockFailWriteSuffixes.add(
+      "/Run Summary.md.next",
+    );
+  });
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Incremental Sync",
+      },
+    )
+    .click();
+  await expectWorkflowStatusWithDiagnostics(
+    page,
+    status,
+    "did not complete",
+    30_000,
+  );
+  await expect(
+    operational,
+  ).toHaveAttribute(
+    "data-cbm-runtime-status",
+    "failed",
+  );
+  await expect(
+    dialog.getByRole("heading", {
+      name: "Backup failed",
+    }),
+  ).toBeVisible();
+  await expect(status)
+    .toContainText(
+      "durable problem record was saved",
+    );
+  await expect(status)
+    .toContainText(
+      "Review Problems",
+    );
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __cbmMockFailWriteSuffixes:
+          Set<string>;
+      }
+    ).__cbmMockFailWriteSuffixes.clear();
+  });
+  const finalizationFailureIndex =
+    await inspectMockArchiveIndex(page);
+  const finalizationFailureRun =
+    finalizationFailureIndex.runs[0];
+  expect(finalizationFailureRun).toMatchObject({
+    status: "FAILED",
+  });
+  expect(
+    finalizationFailureRun?.ended_at,
+  ).not.toBeNull();
+  const durableFinalizationProblem =
+    finalizationFailureIndex.problems.find(
+      (problem) =>
+        problem.run_id ===
+          finalizationFailureRun?.run_id &&
+        problem.category ===
+          "integrity-failure" &&
+        problem.state ===
+          "BLOCKED" &&
+        problem.detail_json.includes(
+          "FINAL_FLUSH_FAILED",
+        ),
+    );
+  expect(
+    durableFinalizationProblem,
+  ).toBeDefined();
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-workflow-actionable",
+    "true",
+  );
 
   liveSourceAvailable = false;
   await dialog
