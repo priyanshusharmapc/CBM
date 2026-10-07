@@ -1,7 +1,10 @@
 
 import { describe, expect, it } from "vitest";
 
-import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system-access.js";
+import {
+  FileSystemAccessArchiveAdapter,
+  type ArchiveFileSystem,
+} from "../../src/filesystem/file-system-access.js";
 import {
   DEFAULT_FORENSIC_SEGMENT_MAX_BYTES,
   FORENSIC_EVENT_CATEGORIES,
@@ -66,6 +69,105 @@ function textFile(
     throw new Error("expected file: " + path);
   }
   return new TextDecoder().decode(bytes);
+}
+
+class GatedArchiveFileSystem implements ArchiveFileSystem {
+  readonly authority = "selected-local-archive-root" as const;
+  readonly browserPrivateStateAuthoritative = false as const;
+  readonly cachedHandleAuthoritative = false as const;
+
+  readonly #delegate: ArchiveFileSystem;
+  #targetPath: string | null = null;
+  #pausedResolve: (() => void) | null = null;
+  #releaseResolve: (() => void) | null = null;
+  #paused = Promise.resolve();
+  #release = Promise.resolve();
+
+  constructor(delegate: ArchiveFileSystem) {
+    this.#delegate = delegate;
+  }
+
+  gateNextWrite(path: string): void {
+    this.#targetPath = path;
+    this.#paused = new Promise<void>((resolve) => {
+      this.#pausedResolve = resolve;
+    });
+    this.#release = new Promise<void>((resolve) => {
+      this.#releaseResolve = resolve;
+    });
+  }
+
+  async waitUntilWritePaused(): Promise<void> {
+    await this.#paused;
+  }
+
+  releaseWrite(): void {
+    this.#releaseResolve?.();
+    this.#releaseResolve = null;
+  }
+
+  fileExists(path: string): Promise<boolean> {
+    return this.#delegate.fileExists(path);
+  }
+
+  directoryExists(path: string): Promise<boolean> {
+    return this.#delegate.directoryExists(path);
+  }
+
+  ensureDirectory(path: string): Promise<void> {
+    return this.#delegate.ensureDirectory(path);
+  }
+
+  readChunks(
+    path: string,
+    options?: { readonly chunkSize?: number },
+  ): AsyncIterable<Uint8Array> {
+    return this.#delegate.readChunks(path, options);
+  }
+
+  async writeChunks(
+    path: string,
+    chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
+    options?: { readonly chunkSize?: number },
+  ): Promise<void> {
+    if (path === this.#targetPath) {
+      this.#targetPath = null;
+      this.#pausedResolve?.();
+      this.#pausedResolve = null;
+      await this.#release;
+    }
+    await this.#delegate.writeChunks(path, chunks, options);
+  }
+
+  createWritableStream(
+    path: string,
+    options?: { readonly chunkSize?: number },
+  ): Promise<WritableStream<Uint8Array>> {
+    return this.#delegate.createWritableStream(path, options);
+  }
+
+  removeFile(path: string): Promise<boolean> {
+    return this.#delegate.removeFile(path);
+  }
+
+  copyFile(
+    sourcePath: string,
+    destinationPath: string,
+    options?: {
+      readonly overwrite?: boolean;
+      readonly chunkSize?: number;
+    },
+  ): Promise<void> {
+    return this.#delegate.copyFile(sourcePath, destinationPath, options);
+  }
+
+  filesEqual(
+    leftPath: string,
+    rightPath: string,
+    options?: { readonly chunkSize?: number },
+  ): Promise<boolean> {
+    return this.#delegate.filesEqual(leftPath, rightPath, options);
+  }
 }
 
 describe("T028 forensic logging core", () => {
@@ -179,6 +281,70 @@ describe("T028 forensic logging core", () => {
       valid: true,
       issues: [],
     });
+  });
+
+  it("never reuses an assigned sequence when an older manifest write completes after a newer record was captured", async () => {
+    const { filesystem } = harness();
+    const gated = new GatedArchiveFileSystem(filesystem);
+    const runId = "run-sequence-concurrency";
+    const logger = await openForensicLogger(gated, {
+      runId,
+      attemptId: "attempt-1",
+      attemptReason: "sequence-concurrency-regression",
+      startedAt: "2026-10-07T02:00:00.000Z",
+      segmentMaxBytes: 4096,
+      eventMaxBytes: 2048,
+      clock: new FakeClock(),
+    });
+
+    gated.gateNextWrite(
+      forensicRunManifestPath(runId) + ".next",
+    );
+
+    const first = logger.record({
+      category: "processing",
+      eventType: "processing.first",
+      occurredAt: "2026-10-07T02:00:01.000Z",
+    });
+
+    await gated.waitUntilWritePaused();
+
+    const second = logger.record({
+      category: "run",
+      eventType: "workflow.concurrent-mirror",
+      occurredAt: "2026-10-07T02:00:02.000Z",
+      severity: "warn",
+    });
+
+    expect(logger.snapshot().lastAssignedSequence).toBe(3);
+
+    gated.releaseWrite();
+    await first;
+
+    const third = logger.record({
+      category: "verification",
+      eventType: "verification.after-stale-write",
+      occurredAt: "2026-10-07T02:00:03.000Z",
+    });
+
+    await Promise.all([second, third]);
+
+    const final = await logger.finalize({
+      finalizedAt: "2026-10-07T02:00:10.000Z",
+      runStatus: "COMPLETED",
+    });
+
+    const sequences = (await events(filesystem, runId)).map(
+      (event) => event.sequence,
+    );
+    expect(sequences).toEqual([1, 2, 3, 4]);
+    expect(new Set(sequences).size).toBe(sequences.length);
+    expect(final.lastAssignedSequence).toBe(4);
+    expect(final.state).toBe("FINALIZED");
+    expect(final.finalFlush?.sequenceReconciled).toBe(true);
+    expect(
+      (await verifyForensicRun(filesystem, runId)).valid,
+    ).toBe(true);
   });
 
   it("does not feed forensic logger _logs I/O back into operational filesystem logging", async () => {

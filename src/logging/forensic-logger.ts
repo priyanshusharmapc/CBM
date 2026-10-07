@@ -1406,6 +1406,7 @@ export class ForensicLogger {
   readonly #eventMaxBytes: number;
 
   #manifest: ForensicRunManifest;
+  #lastAssignedSequence: number;
   #accepting = true;
   #tail: Promise<void> = Promise.resolve();
   #currentSegmentNumber: number;
@@ -1421,6 +1422,8 @@ export class ForensicLogger {
   ) {
     this.#filesystem = filesystem;
     this.#manifest = manifest;
+    this.#lastAssignedSequence =
+      manifest.lastAssignedSequence;
     this.#runId = manifest.runId;
     this.#attemptId = attempt.attemptId;
     this.#attemptNumber = attempt.attemptNumber;
@@ -1455,7 +1458,7 @@ export class ForensicLogger {
       state: this.#manifest.state,
       loggerHealth: this.#manifest.loggerHealth,
       lastAssignedSequence:
-        this.#manifest.lastAssignedSequence,
+        this.#lastAssignedSequence,
       durableEventCount:
         this.#manifest.durableEventCount,
       indexedEventCount:
@@ -1491,7 +1494,8 @@ export class ForensicLogger {
     assertNonEmpty(input.eventType, "eventType");
     assertNonEmpty(input.occurredAt, "occurredAt");
     const sequence =
-      this.#manifest.lastAssignedSequence + 1;
+      this.#lastAssignedSequence + 1;
+    this.#lastAssignedSequence = sequence;
     const capturedAt = this.#clock.now();
     const message =
       input.message === undefined
@@ -1525,6 +1529,9 @@ export class ForensicLogger {
     now = this.#clock.now(),
   ): Promise<ForensicRunManifest> {
     await this.#tail;
+    this.#manifest = manifestWith(this.#manifest, {
+      lastAssignedSequence: this.#lastAssignedSequence,
+    });
     return this.#reconcileAndPersist(
       "ACTIVE",
       now,
@@ -1542,6 +1549,9 @@ export class ForensicLogger {
     }
     this.#accepting = false;
     await this.#tail;
+    this.#manifest = manifestWith(this.#manifest, {
+      lastAssignedSequence: this.#lastAssignedSequence,
+    });
     return this.#reconcileAndPersist(
       "PAUSED",
       pausedAt,
@@ -1561,6 +1571,9 @@ export class ForensicLogger {
     assertNonEmpty(input.runStatus, "runStatus");
     this.#accepting = false;
     await this.#tail;
+    this.#manifest = manifestWith(this.#manifest, {
+      lastAssignedSequence: this.#lastAssignedSequence,
+    });
 
     let scan: ForensicRunScan;
     try {
@@ -2032,7 +2045,12 @@ export class ForensicLogger {
         this.#filesystem,
         indexed,
       );
-      this.#manifest = indexed;
+      this.#manifest = manifestWith(indexed, {
+        lastAssignedSequence: Math.max(
+          indexed.lastAssignedSequence,
+          this.#lastAssignedSequence,
+        ),
+      });
       return Object.freeze({
         sequence: input.sequence,
         state: "INDEXED" as const,
@@ -2077,7 +2095,12 @@ export class ForensicLogger {
         this.#filesystem,
         updated,
       );
-      this.#manifest = updated;
+      this.#manifest = manifestWith(updated, {
+        lastAssignedSequence: Math.max(
+          updated.lastAssignedSequence,
+          this.#lastAssignedSequence,
+        ),
+      });
     } catch {
       this.#manifest = manifestWith(
         updated,
