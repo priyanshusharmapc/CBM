@@ -7,6 +7,8 @@ import {
   type ArchiveWorkflowMode,
   type ArchiveWorkflowProgressEvent,
   type ArchiveWorkflowRunReport,
+  type CanonicalArchiveObjectEnginePort,
+  type CanonicalArchiveObjectResult,
 } from "../application/archive-workflows.js";
 import {
   createProductionCanonicalEngine,
@@ -18,6 +20,12 @@ import {
   finalizeProductionCompletion,
   type ProductionCompletionResult,
 } from "../application/production-completion.js";
+import {
+  authorizeManualResume,
+  type ManualResumeAuthorization,
+  type ResumableRunItemSnapshot,
+  type ResumableRunSnapshot,
+} from "../application/manual-resume.js";
 import {
   problemInputForExecution,
 } from "../application/problem-projection.js";
@@ -624,6 +632,7 @@ function describeInitialWorkflowAvailability(
   for (const action of [
     "run-selected-sync",
     "run-recovery",
+    "resume-run",
   ]) {
     for (const button of actionButtons(
       manager,
@@ -654,6 +663,7 @@ function setWorkflowBusy(
   for (const action of [
     "run-selected-sync",
     "run-recovery",
+    "resume-run",
   ]) {
     for (const button of actionButtons(
       manager,
@@ -692,6 +702,130 @@ function runId(
     "-" +
     nonce
   ).slice(0, 128);
+}
+
+function preservedResumeResult(
+  item: ResumableRunItemSnapshot,
+  conversationId:
+    CanonicalArchiveObjectResult["conversationId"],
+): CanonicalArchiveObjectResult {
+  const base = {
+    conversationId,
+    archiveAuthority:
+      "canonical-filesystem-and-index" as const,
+    indexState:
+      "PRESERVED" as const,
+    evidenceIds:
+      Object.freeze([
+        "manual-resume-preserved-prior-terminal:" +
+          item.status,
+      ]),
+  };
+
+  switch (item.status) {
+    case "ACCEPTED_NEW":
+      return Object.freeze({
+        ...base,
+        terminalDisposition:
+          "COMMITTED" as const,
+        comparisonDisposition:
+          "NEW_OBJECT" as const,
+        transactionState:
+          "COMMITTED" as const,
+        outputState:
+          "PRESERVED" as const,
+        verificationState:
+          "PASS" as const,
+        commitId:
+          item.commitId,
+      });
+    case "REPAIRED":
+      return Object.freeze({
+        ...base,
+        terminalDisposition:
+          "COMMITTED" as const,
+        comparisonDisposition:
+          "PROCEED_REPAIR" as const,
+        transactionState:
+          "COMMITTED" as const,
+        outputState:
+          "PRESERVED" as const,
+        verificationState:
+          "PASS" as const,
+        commitId:
+          item.commitId,
+      });
+    case "ACCEPTED":
+    case "COMMITTED":
+      return Object.freeze({
+        ...base,
+        terminalDisposition:
+          "COMMITTED" as const,
+        comparisonDisposition:
+          item.candidateClass ===
+            "PROCEED_REPAIR"
+            ? "PROCEED_REPAIR" as const
+            : item.candidateClass ===
+                "NEW_OBJECT"
+              ? "NEW_OBJECT" as const
+              : "PROCEED_INCREMENT" as const,
+        transactionState:
+          "COMMITTED" as const,
+        outputState:
+          "PRESERVED" as const,
+        verificationState:
+          "PASS" as const,
+        commitId:
+          item.commitId,
+      });
+    case "UNCHANGED":
+      return Object.freeze({
+        ...base,
+        terminalDisposition:
+          "UNCHANGED" as const,
+        comparisonDisposition:
+          "SKIP_IDENTICAL" as const,
+        transactionState: null,
+        outputState:
+          "PRESERVED" as const,
+        verificationState:
+          "PASS" as const,
+        commitId: null,
+      });
+    case "REJECTED":
+      return Object.freeze({
+        ...base,
+        terminalDisposition:
+          "REJECTED" as const,
+        comparisonDisposition:
+          "REJECT_PRESERVE_ACCEPTED" as const,
+        transactionState: null,
+        outputState:
+          "PRESERVED" as const,
+        verificationState:
+          "WARN" as const,
+        commitId: null,
+      });
+    case "UNAVAILABLE":
+      return Object.freeze({
+        ...base,
+        terminalDisposition:
+          "UNAVAILABLE" as const,
+        comparisonDisposition:
+          "NOT_APPLICABLE" as const,
+        transactionState: null,
+        outputState:
+          "PRESERVED" as const,
+        verificationState:
+          "WARN" as const,
+        commitId: null,
+      });
+    default:
+      throw new Error(
+        "manual Resume cannot preserve non-terminal run item status " +
+          item.status,
+      );
+  }
 }
 
 function finalRunStatus(
@@ -802,6 +936,8 @@ export function installProductionEntrypoint(
   let destroyed = false;
   let running = false;
   let reviewedRunId: string | null = null;
+  let resumableRun:
+    ResumableRunSnapshot | null = null;
   const activitySessionId =
     "session-" +
     Date.now().toString(36) +
@@ -916,6 +1052,23 @@ export function installProductionEntrypoint(
       );
     }
 
+    const resumeReady =
+      workflowEnabled &&
+      resumableRun !== null;
+    for (const button of actionButtons(
+      manager,
+      "resume-run",
+    )) {
+      button.disabled =
+        !resumeReady;
+      button.setAttribute(
+        "aria-disabled",
+        String(
+          !resumeReady,
+        ),
+      );
+    }
+
     manager.host.dataset
       .cbmWorkflowActionable =
       String(
@@ -946,6 +1099,7 @@ export function installProductionEntrypoint(
       hierarchy,
       inspected,
       recentRuns,
+      resumableRuns,
     ] = await Promise.all([
       runtime.worker.client.validate(),
       runtime.worker.client.hierarchy(),
@@ -959,6 +1113,8 @@ export function installProductionEntrypoint(
         .productionRecentRuns(
           MIN_RETAINED_FORENSIC_RUNS,
         ),
+      runtime.worker.client
+        .productionResumableRuns(),
     ]);
     if (
       destroyed ||
@@ -985,6 +1141,46 @@ export function installProductionEntrypoint(
         conversationCount,
       },
     );
+    resumableRun =
+      resumableRuns[0] ?? null;
+    const resumeState =
+      manager.host.shadowRoot?.querySelector<HTMLElement>(
+        "[data-cbm-resume-state]",
+      );
+    if (
+      resumeState !== null &&
+      resumeState !== undefined
+    ) {
+      if (resumableRun === null) {
+        resumeState.textContent =
+          "No resumable interrupted run is currently detected.";
+        delete manager.host.dataset
+          .cbmResumableRunId;
+      } else {
+        resumeState.textContent =
+          "Interrupted " +
+          resumableRun.mode +
+          " run " +
+          resumableRun.runId +
+          " detected. Completed " +
+          String(
+            resumableRun.counts.completed,
+          ) +
+          ", failed " +
+          String(
+            resumableRun.counts.failed,
+          ) +
+          ", pending " +
+          String(
+            resumableRun.counts.pending,
+          ) +
+          ". Provider requests remain blocked until you explicitly choose Resume interrupted run.";
+        manager.host.dataset
+          .cbmResumableRunId =
+          resumableRun.runId;
+      }
+    }
+    refreshWorkflowActionability();
     const recentRunsSection =
       manager.host.shadowRoot?.querySelector<HTMLElement>(
         '[data-cbm-section="recent-runs"]',
@@ -1229,6 +1425,8 @@ export function installProductionEntrypoint(
         conversationCount,
         recentRunCount:
           recentRuns.length,
+        resumableRunCount:
+          resumableRuns.length,
       }),
     });
   }
@@ -1694,6 +1892,8 @@ export function installProductionEntrypoint(
       RuntimeSettings,
     localProcessingPool:
       LocalProcessingPool,
+    resumeAuthorization:
+      ManualResumeAuthorization | null = null,
   ): Promise<{
     readonly source:
       PreparedImportSource | null;
@@ -1724,6 +1924,15 @@ export function installProductionEntrypoint(
         scheduler:
           requestScheduler,
         permission,
+        ...(resumeAuthorization === null
+          ? {}
+          : {
+              resume: {
+                runId: id,
+                authorization:
+                  resumeAuthorization,
+              },
+            }),
         fetchImpl:
           windowValue.fetch.bind(
             windowValue,
@@ -1744,9 +1953,12 @@ export function installProductionEntrypoint(
         "current-thread"
       ) {
         const conversationId =
-          currentChatConversationId(
-            windowValue.location,
-          );
+          resumeAuthorization === null
+            ? currentChatConversationId(
+                windowValue.location,
+              )
+            : requestedConversationIds[0] ??
+              null;
         if (
           conversationId === null
         ) {
@@ -1850,9 +2062,12 @@ export function installProductionEntrypoint(
         mode === "current-thread"
           ? (() => {
               const conversationId =
-                currentChatConversationId(
-                  windowValue.location,
-                );
+                resumeAuthorization === null
+                  ? currentChatConversationId(
+                      windowValue.location,
+                    )
+                  : requestedConversationIds[0] ??
+                    null;
               if (
                 conversationId === null
               ) {
@@ -1906,6 +2121,14 @@ export function installProductionEntrypoint(
 
   async function executeMode(
     mode: ArchiveWorkflowMode,
+    resumeContext:
+      | {
+          readonly run:
+            ResumableRunSnapshot;
+          readonly authorization:
+            ManualResumeAuthorization;
+        }
+      | null = null,
   ): Promise<void> {
     if (
       destroyed ||
@@ -1923,9 +2146,100 @@ export function installProductionEntrypoint(
     const activeSettings =
       runtimeSettings ??
       settingsPanel.runtimeSettings();
+    const activeSettingsFingerprint =
+      sha256Text(
+        "production-entrypoint-settings-v2:" +
+          JSON.stringify(
+            activeSettings,
+          ),
+      );
+    if (
+      resumeContext !== null &&
+      activeSettingsFingerprint !==
+        resumeContext.run
+          .settingsFingerprint
+    ) {
+      workflowStatus(
+        manager,
+      ).textContent =
+        "Resume is blocked because the current runtime settings do not match the interrupted run. Restore the prior settings or use Recovery.";
+      manager.activateTab(
+        "settings",
+      );
+      return;
+    }
+
+    const unfinishedResumeIds =
+      resumeContext === null
+        ? Object.freeze(
+            [] as string[],
+          )
+        : Object.freeze(
+            resumeContext.run.items
+              .filter(
+                (item) =>
+                  item.classification !==
+                  "completed",
+              )
+              .map(
+                (item) =>
+                  item.conversationId,
+              ),
+          );
     const requestedConversationIds =
-      selection.getProjection()
-        .selectedConversationIds;
+      resumeContext === null
+        ? selection.getProjection()
+            .selectedConversationIds
+        : resumeContext.run.items.length ===
+            0
+          ? (() => {
+              try {
+                const parsed =
+                  JSON.parse(
+                    resumeContext.run
+                      .scopeJson,
+                  ) as {
+                    readonly selectedConversationIds?:
+                      unknown;
+                  };
+                return Array.isArray(
+                  parsed.selectedConversationIds,
+                )
+                  ? Object.freeze(
+                      parsed.selectedConversationIds.filter(
+                        (
+                          id,
+                        ): id is string =>
+                          typeof id ===
+                            "string" &&
+                          id.length > 0,
+                      ),
+                    )
+                  : Object.freeze(
+                      [] as string[],
+                    );
+              } catch {
+                return Object.freeze(
+                  [] as string[],
+                );
+              }
+            })()
+          : unfinishedResumeIds;
+
+    if (
+      resumeContext !== null &&
+      requestedConversationIds.length ===
+        0
+    ) {
+      workflowStatus(
+        manager,
+      ).textContent =
+        "The interrupted run has no unfinished objects to reacquire. Use Recovery to reconcile local finalization state without replaying completed objects.";
+      manager.activateTab(
+        "problems",
+      );
+      return;
+    }
 
     if (runtime === null) {
       recordOperationalActivity({
@@ -1982,6 +2296,7 @@ export function installProductionEntrypoint(
     manager.activateTab("run");
 
     const id =
+      resumeContext?.run.runId ??
       runId(
         windowValue,
         mode,
@@ -2006,9 +2321,11 @@ export function installProductionEntrypoint(
         mode,
         phase: "starting",
         detail:
-          mode === "recovery"
-            ? "Opening the canonical local archive and preparing recovery scope."
-            : "Preparing the archive and resolving the signed-in ChatGPT source before canonical object execution begins.",
+          resumeContext !== null
+            ? "Manual Resume authorized. Reopening the interrupted run lineage and reacquiring only unfinished objects."
+            : mode === "recovery"
+              ? "Opening the canonical local archive and preparing recovery scope."
+              : "Preparing the archive and resolving the signed-in ChatGPT source before canonical object execution begins.",
         ...(requestedConversationIds.length > 0
           ? {
               selected:
@@ -2017,9 +2334,11 @@ export function installProductionEntrypoint(
           : {}),
         completed: 0,
         currentObject:
-          mode === "recovery"
-            ? "Opening local recovery state"
-            : "Resolving signed-in source",
+          resumeContext !== null
+            ? "Revalidating interrupted run state"
+            : mode === "recovery"
+              ? "Opening local recovery state"
+              : "Resolving signed-in source",
         currentOrdinal: 0,
         elapsedMs: 0,
         etaMs: null,
@@ -2042,19 +2361,50 @@ export function installProductionEntrypoint(
         );
       activeRuntime =
         runtime;
-      runStartedAt = now();
+      if (
+        resumeContext !== null
+      ) {
+        const liveResume =
+          (
+            await activeRuntime
+              .worker.client
+              .productionResumableRuns()
+          ).find(
+            (candidate) =>
+              candidate.runId === id,
+          ) ?? null;
+        if (liveResume === null) {
+          throw new Error(
+            "Interrupted run is no longer resumable. Refresh Archive before retrying.",
+          );
+        }
+        runStarted = true;
+      }
+      const attemptStartedAt =
+        now();
+      runStartedAt =
+        attemptStartedAt;
       const startedAt =
-        runStartedAt;
+        resumeContext?.run.startedAt ??
+        attemptStartedAt;
       forensicLogger =
         await openForensicLogger(
           activeRuntime.filesystem,
           {
             runId: id,
             attemptId:
-              "attempt-1",
-            attemptReason: mode,
+              resumeContext === null
+                ? "attempt-1"
+                : resumeContext
+                    .authorization
+                    .interactionId,
+            attemptReason:
+              resumeContext === null
+                ? mode
+                : "manual-resume:" +
+                  mode,
             startedAt:
-              startedAt,
+              attemptStartedAt,
           },
         );
       await attachOperationalActivityLogger(
@@ -2094,6 +2444,9 @@ export function installProductionEntrypoint(
           requestedConversationIds,
           activeSettings,
           localProcessing.pool,
+          resumeContext
+            ?.authorization ??
+            null,
         );
       inventory =
         resolvedSource.inventory;
@@ -2245,6 +2598,65 @@ export function installProductionEntrypoint(
           localProcessingPool:
             localProcessing.pool,
         });
+      const preservedResumeItems =
+        new Map(
+          (
+            resumeContext?.run.items ??
+            []
+          )
+            .filter(
+              (item) =>
+                item.classification ===
+                "completed",
+            )
+            .map((item) => [
+              item.conversationId,
+              item,
+            ]),
+        );
+      const workflowSelectedConversationIds =
+        resumeContext === null
+          ? selected
+          : Object.freeze(
+              resumeContext.run.items.map(
+                (item) =>
+                  item.conversationId,
+              ),
+            );
+      const workflowEngine:
+        CanonicalArchiveObjectEnginePort =
+        resumeContext === null
+          ? engine
+          : Object.freeze({
+              async processConversation(
+                request:
+                  Parameters<
+                    CanonicalArchiveObjectEnginePort[
+                      "processConversation"
+                    ]
+                  >[0],
+              ) {
+                const prior =
+                  preservedResumeItems.get(
+                    String(
+                      request.selection
+                        .conversationId,
+                    ),
+                  );
+                if (
+                  prior !== undefined
+                ) {
+                  return preservedResumeResult(
+                    prior,
+                    request.selection
+                      .conversationId,
+                  );
+                }
+                return engine.processConversation(
+                  request,
+                );
+              },
+            });
 
       const providerTelemetry = () => {
         const snapshot =
@@ -2510,8 +2922,10 @@ export function installProductionEntrypoint(
           detail:
             "Opening canonical run state under the archive-wide writer lease.",
           selected:
-            selected.length,
-          completed: 0,
+            workflowSelectedConversationIds.length,
+          completed:
+            resumeContext?.run.counts.completed ??
+            0,
           currentObject: null,
           currentOrdinal: 0,
           elapsedMs: 0,
@@ -2525,51 +2939,72 @@ export function installProductionEntrypoint(
         },
       );
 
-      recordOperationalActivity({
-        category: "catalog",
-        eventType:
-          "catalog.run-index-start",
-        message:
-          "Persisting production run start into the canonical Archive Index.",
-        data: Object.freeze({
-          runId: id,
-          mode,
-          selectedCount:
-            selected.length,
-        }),
-      });
-      await activeRuntime.persistIndexMutation(
-        id + "-start",
-        () =>
-          activeRuntime!.worker.client
-            .startProductionRun({
-              runId: id,
-              mode,
-              startedAt,
-              scopeJson:
-                JSON.stringify({
-                  mode,
-                  selectedConversationIds:
-                    selected,
-                  sourceRef:
-                    source?.result.sourceRef ??
-                    null,
-                  liveAcquisition:
-                    LIVE_ACQUISITION_RELEASE_STATUS,
-                  sourceMode:
-                    resolvedSource.sourceMode,
-                }),
-              settingsFingerprint:
-                sha256Text(
-                  "production-entrypoint-settings-v2:" +
-                    JSON.stringify(
-                      runtimeSettings ??
-                        settingsPanel.runtimeSettings(),
-                    ),
-                ),
-            }),
-      );
-      runStarted = true;
+      if (
+        resumeContext === null
+      ) {
+        recordOperationalActivity({
+          category: "catalog",
+          eventType:
+            "catalog.run-index-start",
+          message:
+            "Persisting production run start into the canonical Archive Index.",
+          data: Object.freeze({
+            runId: id,
+            mode,
+            selectedCount:
+              selected.length,
+          }),
+        });
+        await activeRuntime.persistIndexMutation(
+          id + "-start",
+          () =>
+            activeRuntime!.worker.client
+              .startProductionRun({
+                runId: id,
+                mode,
+                startedAt,
+                scopeJson:
+                  JSON.stringify({
+                    mode,
+                    selectedConversationIds:
+                      selected,
+                    sourceRef:
+                      source?.result.sourceRef ??
+                      null,
+                    liveAcquisition:
+                      LIVE_ACQUISITION_RELEASE_STATUS,
+                    sourceMode:
+                      resolvedSource.sourceMode,
+                  }),
+                settingsFingerprint:
+                  activeSettingsFingerprint,
+              }),
+        );
+        runStarted = true;
+      } else {
+        recordOperationalActivity({
+          category: "catalog",
+          eventType:
+            "catalog.run-index-resume",
+          message:
+            "Manual Resume preserved the existing canonical run row and lineage.",
+          data: Object.freeze({
+            runId: id,
+            mode,
+            selectedCount:
+              selected.length,
+            priorCompleted:
+              resumeContext.run.counts
+                .completed,
+            priorFailed:
+              resumeContext.run.counts
+                .failed,
+            priorPending:
+              resumeContext.run.counts
+                .pending,
+          }),
+        });
+      }
 
       renderWorkflowRunState(
         manager,
@@ -2580,8 +3015,10 @@ export function installProductionEntrypoint(
           detail:
             "Canonical T021 object execution is active through T018 comparison, T052 coordination, T006 promotion, independent verification, and the SQLite worker.",
           selected:
-            selected.length,
-          completed: 0,
+            workflowSelectedConversationIds.length,
+          completed:
+            resumeContext?.run.counts.completed ??
+            0,
           currentObject: null,
           currentOrdinal: 0,
           elapsedMs:
@@ -2606,14 +3043,14 @@ export function installProductionEntrypoint(
               {
                 runId: id,
                 inventory,
-                ...(selected.length === 0
+                ...(workflowSelectedConversationIds.length === 0
                   ? {}
                   : {
                       selectedConversationIds:
-                        selected,
+                        workflowSelectedConversationIds,
                     }),
               },
-              engine,
+              workflowEngine,
               observeWorkflowProgress,
             );
           break;
@@ -2623,22 +3060,26 @@ export function installProductionEntrypoint(
               {
                 runId: id,
                 inventory,
-                ...(selected.length === 0
+                ...(workflowSelectedConversationIds.length === 0
                   ? {}
                   : {
                       selectedConversationIds:
-                        selected,
+                        workflowSelectedConversationIds,
                     }),
               },
-              engine,
+              workflowEngine,
               observeWorkflowProgress,
             );
           break;
         case "current-thread": {
           const conversationId =
-            currentChatConversationId(
-              windowValue.location,
-            );
+            resumeContext === null
+              ? currentChatConversationId(
+                  windowValue.location,
+                )
+              : selected[0] ??
+                requestedConversationIds[0] ??
+                null;
           if (
             conversationId === null
           ) {
@@ -2653,7 +3094,7 @@ export function installProductionEntrypoint(
                 inventory,
                 conversationId,
               },
-              engine,
+              workflowEngine,
               observeWorkflowProgress,
             );
           break;
@@ -2662,12 +3103,23 @@ export function installProductionEntrypoint(
           const hierarchy =
             await activeRuntime.worker.client
               .hierarchy();
+          const resumeScope =
+            new Set(
+              workflowSelectedConversationIds,
+            );
           const conversations =
             hierarchy
               .filter(
                 (row) =>
                   row.node_type ===
-                  "conversation",
+                    "conversation" &&
+                  (
+                    resumeContext ===
+                      null ||
+                    resumeScope.has(
+                      row.canonical_id,
+                    )
+                  ),
               )
               .map((row) => ({
                 conversationId:
@@ -2688,7 +3140,7 @@ export function installProductionEntrypoint(
                 runId: id,
                 conversations,
               },
-              engine,
+              workflowEngine,
               observeWorkflowProgress,
             );
           break;
@@ -2728,6 +3180,15 @@ export function installProductionEntrypoint(
 
       const durableObjectProblems =
         report.objectExecutions
+          .filter(
+            (execution) =>
+              !preservedResumeItems.has(
+                String(
+                  execution.selection
+                    .conversationId,
+                ),
+              ),
+          )
           .map((execution) =>
             problemInputForExecution(
               execution,
@@ -3369,6 +3830,132 @@ export function installProductionEntrypoint(
         refreshWorkflowActionability();
       }
     }
+  }
+
+  for (const button of actionButtons(
+    manager,
+    "resume-run",
+  )) {
+    button.addEventListener(
+      "click",
+      () => {
+        if (
+          runtime === null ||
+          running
+        ) {
+          return;
+        }
+        void (async () => {
+          const liveRuns =
+            await runtime!.worker.client
+              .productionResumableRuns();
+          const liveRun =
+            liveRuns.find(
+              (candidate) =>
+                candidate.runId ===
+                resumableRun?.runId,
+            ) ??
+            liveRuns[0] ??
+            null;
+          if (liveRun === null) {
+            resumableRun = null;
+            workflowStatus(
+              manager,
+            ).textContent =
+              "No resumable interrupted run remains. Refresh Archive before retrying.";
+            await refreshArchiveVisibility();
+            return;
+          }
+
+          const interactionId =
+            "resume-" +
+            Date.now().toString(36) +
+            "-" +
+            (
+              typeof windowValue.crypto
+                ?.randomUUID ===
+                "function"
+                ? windowValue.crypto
+                    .randomUUID()
+                    .replaceAll("-", "")
+                    .slice(0, 12)
+                : Math.random()
+                    .toString(36)
+                    .slice(2, 14)
+            );
+          const issuedAt = now();
+          const authorization =
+            authorizeManualResume(
+              liveRun,
+              {
+                action: "resume",
+                origin:
+                  "foreground-user",
+                runId:
+                  liveRun.runId,
+                interactionId,
+                issuedAt,
+              },
+            );
+          recordOperationalActivity({
+            category: "ui",
+            eventType:
+              "run.manual-resume-authorized",
+            message:
+              "Explicit foreground-user Resume authorized provider work for the interrupted run lineage.",
+            data: Object.freeze({
+              runId:
+                liveRun.runId,
+              mode:
+                liveRun.mode,
+              interactionId,
+              completed:
+                liveRun.counts
+                  .completed,
+              failed:
+                liveRun.counts.failed,
+              pending:
+                liveRun.counts.pending,
+            }),
+          });
+          await executeMode(
+            liveRun.mode,
+            {
+              run: liveRun,
+              authorization,
+            },
+          );
+        })().catch(
+          (error) => {
+            const message =
+              error instanceof Error
+                ? error.message
+                : String(error);
+            workflowStatus(
+              manager,
+            ).textContent =
+              "Manual Resume was not started: " +
+              message;
+            recordOperationalActivity({
+              category: "error",
+              eventType:
+                "run.manual-resume-blocked",
+              severity: "error",
+              message:
+                "Manual Resume failed before or during explicit authorization.",
+              data: Object.freeze({
+                errorName:
+                  error instanceof Error
+                    ? error.name
+                    : "UnknownError",
+                errorMessage:
+                  message,
+              }),
+            });
+          },
+        );
+      },
+    );
   }
 
   for (const button of workflowButtons(manager)) {

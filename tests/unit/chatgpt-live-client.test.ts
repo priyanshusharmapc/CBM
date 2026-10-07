@@ -12,6 +12,10 @@ import {
   REQUEST_TIMING_POLICY_VERSION,
   type RequestTimingPolicy,
 } from "../../src/scheduler/request-timing.js";
+import {
+  authorizeManualResume,
+  type ResumableRunSnapshot,
+} from "../../src/application/manual-resume.js";
 
 const IMMEDIATE_POLICY: RequestTimingPolicy =
   Object.freeze({
@@ -725,6 +729,118 @@ describe("signed-in ChatGPT live client", () => {
       code: "INVALID_RESPONSE",
     });
 
+    requestScheduler.dispose();
+  });
+
+  it("forwards a branded explicit Manual Resume authorization into scheduler admission", async () => {
+    const run: ResumableRunSnapshot =
+      Object.freeze({
+        schemaVersion: 1,
+        runId: "run-live-resume",
+        mode: "incremental-sync",
+        runStatus: "RUNNING",
+        startedAt:
+          "2026-10-07T05:10:00.000Z",
+        lastActivityAt:
+          "2026-10-07T05:11:00.000Z",
+        scopeJson:
+          '{"selectedConversationIds":["conv-resume"]}',
+        settingsFingerprint:
+          "settings-resume",
+        archiveBaseGeneration: 3,
+        archiveFinalGeneration: null,
+        summaryRelpath: null,
+        forensicManifestRelpath: null,
+        destination:
+          "Disposable Resume",
+        counts: {
+          total: 1,
+          completed: 0,
+          failed: 0,
+          pending: 1,
+        },
+        items: Object.freeze([
+          Object.freeze({
+            conversationId:
+              "conv-resume",
+            status: "PENDING",
+            candidateClass: null,
+            attemptCount: 0,
+            errorCode: null,
+            commitId: null,
+            classification:
+              "pending" as const,
+          }),
+        ]),
+        archiveHealth: {
+          valid: true,
+          quickCheck: "ok",
+          foreignKeyIssueCount: 0,
+          foreignKeysEnabled: true,
+          schemaVersion: 1,
+          archiveStateCount: 1,
+        },
+        remoteAdmission:
+          "BLOCKED_UNTIL_EXPLICIT_USER_ACTION",
+        localSafeStatePreserved:
+          true,
+      });
+    const authorization =
+      authorizeManualResume(
+        run,
+        {
+          action: "resume",
+          origin:
+            "foreground-user",
+          runId: run.runId,
+          interactionId:
+            "resume-interaction-1",
+          issuedAt:
+            "2026-10-07T05:12:00.000Z",
+        },
+      );
+    const requestScheduler =
+      scheduler();
+    let called = 0;
+    const client =
+      new ChatGptLiveClient({
+        scheduler:
+          requestScheduler,
+        permission:
+          createLiveChatGptRemoteRequestPermission({
+            runId: run.runId,
+            origin:
+              "foreground-user",
+          }),
+        resume: {
+          runId: run.runId,
+          authorization,
+        },
+        fetchImpl: async (
+          input,
+        ) => {
+          called += 1;
+          expect(
+            String(input),
+          ).toBe(
+            "/api/auth/session",
+          );
+          return jsonResponse({
+            accessToken: "token",
+          });
+        },
+      });
+
+    await expect(
+      client.session(),
+    ).resolves.toMatchObject({
+      authenticated: true,
+    });
+    expect(called).toBe(1);
+    expect(
+      requestScheduler.snapshot()
+        .succeeded,
+    ).toBe(1);
     requestScheduler.dispose();
   });
 

@@ -7,6 +7,7 @@ import {
   type LiveChatGptRemoteRequestPermission,
   type RemoteRequestExecutionContext,
   type RemoteRequestKind,
+  type RemoteRequestResumeContext,
 } from "../scheduler/request-scheduler.js";
 import {
   normalizeProviderConversationRecord,
@@ -74,6 +75,8 @@ export interface ChatGptLiveClientOptions {
   readonly maxJsonBytes?: number;
   readonly localProcessingPool?:
     LocalProcessingPool;
+  readonly resume?:
+    RemoteRequestResumeContext;
 }
 
 export class ChatGptLiveClientError extends Error {
@@ -386,6 +389,8 @@ export class ChatGptLiveClient {
   readonly #maxJsonBytes: number;
   readonly #localProcessingPool:
     LocalProcessingPool | null;
+  readonly #resume:
+    RemoteRequestResumeContext | null;
   #token: string | null = null;
   #accountId: string | null = null;
   #sessionPromise:
@@ -407,6 +412,9 @@ export class ChatGptLiveClient {
       options.maxJsonBytes ?? DEFAULT_MAX_JSON_BYTES;
     this.#localProcessingPool =
       options.localProcessingPool ??
+      null;
+    this.#resume =
+      options.resume ??
       null;
 
     if (
@@ -465,6 +473,12 @@ export class ChatGptLiveClient {
         kind,
         permission:
           this.#permission,
+        ...(this.#resume === null
+          ? {}
+          : {
+              resume:
+                this.#resume,
+            }),
         execute: async (
           context:
             RemoteRequestExecutionContext,

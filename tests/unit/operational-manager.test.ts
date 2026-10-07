@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -32,6 +33,32 @@ function queryPort(
 }
 
 describe("T042 operational manager shell", () => {
+  it("ships a disabled-by-default explicit Manual Resume control distinct from generic Recovery", () => {
+    const source =
+      readFileSync(
+        new URL(
+          "../../src/ui/operational-manager.ts",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+    expect(source).toContain(
+      'data-cbm-action="resume-run"',
+    );
+    expect(source).toContain(
+      ">Resume interrupted run</button>",
+    );
+    expect(source).toContain(
+      'data-cbm-resume-state',
+    );
+    expect(source).toContain(
+      'data-cbm-mode="recovery"',
+    );
+    expect(source).toContain(
+      'aria-disabled="true" disabled>Resume interrupted run',
+    );
+  });
+
   it("prefers semantic profile/workspace controls before sidebar container fallbacks", () => {
     const control = CHATGPT_LAUNCHER_CONTROL_SELECTORS[0]!;
     const sidebar = CHATGPT_SIDEBAR_SELECTORS[0]!;

@@ -32,6 +32,9 @@ import type {
 import type {
   RunForensicLogBinding,
 } from "../logging/run-log-index.js";
+import type {
+  ResumableRunSnapshot,
+} from "../application/manual-resume.js";
 import type { ArchiveIndexProjectionBundle, ArchiveHierarchyRow } from "./projections.js";
 import type { ArchiveIndexRebuildSnapshot } from "./rebuild.js";
 
@@ -88,6 +91,10 @@ export type ArchiveIndexWorkerRequest =
       readonly id: string;
       readonly type: "production-recent-runs";
       readonly limit: number;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-resumable-runs";
     }
   | {
       readonly id: string;
@@ -244,6 +251,13 @@ export type ArchiveIndexWorkerSuccess =
       readonly type: "production-recent-runs";
       readonly result:
         readonly ProductionRunHistoryEntry[];
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-resumable-runs";
+      readonly result:
+        readonly ResumableRunSnapshot[];
     }
   | {
       readonly id: string;

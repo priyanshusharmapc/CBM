@@ -39,6 +39,9 @@ import {
   recordProblemOccurrence,
 } from "./problem-registry.js";
 import {
+  detectResumableRuns,
+} from "../application/manual-resume.js";
+import {
   exportSqliteDatabase,
   openTransientSqliteDatabase,
   type SqliteRuntimePort,
@@ -324,6 +327,16 @@ export function createArchiveIndexWorkerSession(
               readRecentProductionRuns(
                 requireDatabase(),
                 request.limit,
+              ),
+          });
+        case "production-resumable-runs":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              detectResumableRuns(
+                requireDatabase(),
               ),
           });
         case "production-conversation-state":

@@ -232,6 +232,140 @@ describe("T011 SQLite dedicated-worker session protocol", () => {
   });
 
 
+  it("projects resumable production runs across the SQLite worker boundary without mutating them", async () => {
+    const session =
+      createArchiveIndexWorkerSession(
+        runtime,
+      );
+    await session.handle({
+      id: "resume-init",
+      type: "initialize",
+      archiveUuid:
+        "archive-resume-worker",
+      now:
+        "2026-10-07T05:00:00.000Z",
+    });
+    const started =
+      await session.handle({
+        id: "resume-start",
+        type:
+          "production-start-run",
+        input: {
+          runId:
+            "run-resume-worker",
+          mode:
+            "incremental-sync",
+          startedAt:
+            "2026-10-07T05:01:00.000Z",
+          scopeJson:
+            JSON.stringify({
+              destination:
+                "Disposable Resume Archive",
+              selectedConversationIds: [
+                "conversation-pending",
+              ],
+            }),
+          settingsFingerprint:
+            "settings-resume-worker",
+        },
+      });
+    expect(started.response).toMatchObject({
+      ok: true,
+      type:
+        "production-start-run",
+    });
+
+    const before =
+      await session.handle({
+        id: "resume-before",
+        type: "export",
+      });
+    if (
+      !before.response.ok ||
+      before.response.type !==
+        "export"
+    ) {
+      throw new Error(
+        "expected archive export before resumable projection",
+      );
+    }
+    const beforeBytes =
+      new Uint8Array(
+        before.response.result
+          .databaseBytes,
+      );
+
+    const resumable =
+      await session.handle({
+        id: "resume-query",
+        type:
+          "production-resumable-runs",
+      });
+    expect(
+      resumable.response,
+    ).toMatchObject({
+      ok: true,
+      type:
+        "production-resumable-runs",
+      result: [
+        {
+          runId:
+            "run-resume-worker",
+          mode:
+            "incremental-sync",
+          runStatus: "RUNNING",
+          destination:
+            "Disposable Resume Archive",
+          settingsFingerprint:
+            "settings-resume-worker",
+          counts: {
+            total: 1,
+            completed: 0,
+            failed: 0,
+            pending: 1,
+          },
+          items: [
+            {
+              conversationId:
+                "conversation-pending",
+              status: "PENDING",
+              attemptCount: 0,
+              classification:
+                "pending",
+            },
+          ],
+          remoteAdmission:
+            "BLOCKED_UNTIL_EXPLICIT_USER_ACTION",
+          localSafeStatePreserved:
+            true,
+        },
+      ],
+    });
+
+    const after =
+      await session.handle({
+        id: "resume-after",
+        type: "export",
+      });
+    if (
+      !after.response.ok ||
+      after.response.type !==
+        "export"
+    ) {
+      throw new Error(
+        "expected archive export after resumable projection",
+      );
+    }
+    expect(
+      new Uint8Array(
+        after.response.result
+          .databaseBytes,
+      ),
+    ).toEqual(beforeBytes);
+
+    session.close();
+  });
+
   it("preserves worker message order when initialize is awaiting runtime and close arrives next", async () => {
     let releaseRuntime!: () => void;
     const runtimeGate = new Promise<void>((resolve) => {

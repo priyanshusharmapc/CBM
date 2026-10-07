@@ -146,6 +146,9 @@ interface ActivityRow {
 
 const COMPLETED_ITEM_STATUSES = new Set([
   "COMMITTED",
+  "ACCEPTED_NEW",
+  "ACCEPTED",
+  "REPAIRED",
   "UNCHANGED",
   "REJECTED",
   "UNAVAILABLE",
@@ -180,13 +183,17 @@ function classifyItem(
   row: RunItemRow,
 ): ResumableRunItemSnapshot["classification"] {
   if (
+    COMPLETED_ITEM_STATUSES.has(
+      row.status,
+    )
+  ) {
+    return "completed";
+  }
+  if (
     row.status === "FAILED" ||
     row.error_code !== null
   ) {
     return "failed";
-  }
-  if (COMPLETED_ITEM_STATUSES.has(row.status)) {
-    return "completed";
   }
   return "pending";
 }
@@ -276,11 +283,50 @@ function readLastActivityAt(
   return row?.activity_at ?? startedAt;
 }
 
+function selectedConversationIds(
+  scopeJson: string,
+): readonly string[] {
+  try {
+    const parsed =
+      JSON.parse(scopeJson) as {
+        readonly selectedConversationIds?:
+          unknown;
+      };
+    if (
+      !Array.isArray(
+        parsed.selectedConversationIds,
+      )
+    ) {
+      return Object.freeze([]);
+    }
+    return Object.freeze(
+      Array.from(
+        new Set(
+          parsed.selectedConversationIds.filter(
+            (
+              value,
+            ): value is string =>
+              typeof value ===
+                "string" &&
+              value.trim().length > 0,
+          ),
+        ),
+      ).sort(
+        (left, right) =>
+          left.localeCompare(right),
+      ),
+    );
+  } catch {
+    return Object.freeze([]);
+  }
+}
+
 function stableItems(
   database: SqliteDatabasePort,
   runId: string,
+  scopeJson: string,
 ): readonly ResumableRunItemSnapshot[] {
-  return Object.freeze(
+  const persisted =
     queryRows<RunItemRow>(
       database,
       `SELECT
@@ -294,19 +340,64 @@ function stableItems(
        WHERE run_id = ?1
        ORDER BY conversation_id`,
       [runId],
-    ).map((row) =>
-      Object.freeze({
-        conversationId: row.conversation_id,
+    );
+  const byId =
+    new Map(
+      persisted.map((row) => [
+        row.conversation_id,
+        row,
+      ]),
+    );
+  const scoped =
+    selectedConversationIds(
+      scopeJson,
+    );
+  const ids =
+    Array.from(
+      new Set([
+        ...scoped,
+        ...persisted.map(
+          (row) =>
+            row.conversation_id,
+        ),
+      ]),
+    ).sort(
+      (left, right) =>
+        left.localeCompare(right),
+    );
+
+  return Object.freeze(
+    ids.map((conversationId) => {
+      const row =
+        byId.get(conversationId);
+      if (row === undefined) {
+        return Object.freeze({
+          conversationId,
+          status: "PENDING",
+          candidateClass: null,
+          attemptCount: 0,
+          errorCode: null,
+          commitId: null,
+          classification:
+            "pending" as const,
+        });
+      }
+      return Object.freeze({
+        conversationId:
+          row.conversation_id,
         status: row.status,
-        candidateClass: row.candidate_class,
+        candidateClass:
+          row.candidate_class,
         attemptCount: countValue(
           row.attempt_count,
         ),
-        errorCode: row.error_code,
+        errorCode:
+          row.error_code,
         commitId: row.commit_id,
-        classification: classifyItem(row),
-      }),
-    ),
+        classification:
+          classifyItem(row),
+      });
+    }),
   );
 }
 
@@ -373,6 +464,7 @@ export function detectResumableRuns(
         const items = stableItems(
           database,
           row.run_id,
+          row.scope_json,
         );
         return Object.freeze({
           schemaVersion:

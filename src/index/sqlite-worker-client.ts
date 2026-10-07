@@ -429,6 +429,17 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async productionResumableRuns(): Promise<
+    SuccessOf<"production-resumable-runs">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-resumable-runs",
+      })
+    ).result;
+  }
+
 
   async productionConversationState(
     conversationId: string,

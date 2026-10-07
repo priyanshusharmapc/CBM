@@ -360,6 +360,125 @@ describe("T022 manual Resume and startup remote gate", () => {
     }
   });
 
+  it("treats real accepted ledger statuses as completed and reconstructs missing scoped items as pending", async () => {
+    const db = await database();
+    try {
+      for (
+        const id of [
+          "accepted-new",
+          "rejected-terminal",
+          "missing-pending",
+        ]
+      ) {
+        seedConversation(
+          db,
+          id,
+          "General/" + id,
+        );
+      }
+      execute(
+        db,
+        `INSERT INTO runs(
+           run_id, mode, started_at,
+           ended_at, status, scope_json,
+           settings_fingerprint,
+           archive_base_generation,
+           archive_final_generation,
+           summary_relpath,
+           forensic_manifest_relpath
+         ) VALUES(
+           'run-real-statuses',
+           'incremental-sync',
+           '2026-10-07T05:20:00.000Z',
+           NULL,
+           'RUNNING',
+           ?1,
+           'settings-real-statuses',
+           3,
+           NULL,
+           NULL,
+           NULL
+         )`,
+        [
+          JSON.stringify({
+            selectedConversationIds: [
+              "accepted-new",
+              "rejected-terminal",
+              "missing-pending",
+            ],
+          }),
+        ],
+      );
+      execute(
+        db,
+        `INSERT INTO run_items(
+           run_id, conversation_id,
+           status, candidate_class,
+           attempt_count, error_code,
+           commit_id
+         ) VALUES
+           (
+             'run-real-statuses',
+             'accepted-new',
+             'ACCEPTED_NEW',
+             'NEW_OBJECT',
+             1,
+             NULL,
+             'commit-accepted-new'
+           ),
+           (
+             'run-real-statuses',
+             'rejected-terminal',
+             'REJECTED',
+             'stale-truncated',
+             1,
+             'rejected-candidate',
+             NULL
+           )`,
+      );
+
+      const run =
+        findResumableRun(
+          db,
+          "run-real-statuses",
+        );
+      expect(run).not.toBeNull();
+      expect(run?.counts).toEqual({
+        total: 3,
+        completed: 2,
+        failed: 0,
+        pending: 1,
+      });
+      expect(
+        run?.items.map(
+          (item) => [
+            item.conversationId,
+            item.status,
+            item.classification,
+          ],
+        ),
+      ).toEqual([
+        [
+          "accepted-new",
+          "ACCEPTED_NEW",
+          "completed",
+        ],
+        [
+          "missing-pending",
+          "PENDING",
+          "pending",
+        ],
+        [
+          "rejected-terminal",
+          "REJECTED",
+          "completed",
+        ],
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("mints authorization only from an explicit foreground-user Resume command and preserves the same run lineage", async () => {
     const db = await database();
     try {
