@@ -60,6 +60,7 @@
     "src/application/archive-workflows.ts",
     "src/application/completion-evaluator.ts",
     "src/application/downstream-regeneration.ts",
+    "src/application/durable-run-review.ts",
     "src/application/index.ts",
     "src/application/manual-resume.ts",
     "src/application/production-archive-runtime.ts",

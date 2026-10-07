@@ -1,4 +1,5 @@
 import {
+  ARCHIVE_WORKFLOW_MODES,
   runCurrentThread,
   runFullExport,
   runIncrementalSync,
@@ -10,6 +11,9 @@ import {
 import {
   createProductionCanonicalEngine,
 } from "../application/production-canonical-engine.js";
+import {
+  projectDurableRunReview,
+} from "../application/durable-run-review.js";
 import {
   finalizeProductionCompletion,
   type ProductionCompletionResult,
@@ -370,9 +374,9 @@ function renderRunReview(
   input: {
     readonly mode: ArchiveWorkflowMode;
     readonly headline: string;
-    readonly report: ArchiveWorkflowRunReport;
+    readonly summary: ArchiveWorkflowRunReport["summary"];
     readonly artifactPath: string;
-    readonly semanticPending: number;
+    readonly semanticPending: number | null;
     readonly failureDetail: string;
     readonly durableProblems:
       readonly ProblemRecord[];
@@ -413,12 +417,12 @@ function renderRunReview(
   const kpis = doc.createElement("div");
   kpis.className = "review-kpis";
   const rows = [
-    ["Selected", input.report.summary.selected],
-    ["Committed", input.report.summary.committed],
-    ["Unchanged", input.report.summary.unchanged],
-    ["Rejected", input.report.summary.rejected],
-    ["Unavailable", input.report.summary.unavailable],
-    ["Failed", input.report.summary.failed],
+    ["Selected", input.summary.selected],
+    ["Committed", input.summary.committed],
+    ["Unchanged", input.summary.unchanged],
+    ["Rejected", input.summary.rejected],
+    ["Unavailable", input.summary.unavailable],
+    ["Failed", input.summary.failed],
   ] as const;
   for (const [label, value] of rows) {
     const card = doc.createElement("div");
@@ -464,7 +468,7 @@ function renderRunReview(
   body.className = "disclosure-body";
   const archiveState = doc.createElement("p");
   archiveState.textContent =
-    `T030 completion: ${input.headline} · semantic non-current: ${String(input.semanticPending)}.${input.failureDetail}`;
+    `T030 completion: ${input.headline} · ${input.semanticPending === null ? "semantic status not recomputed during archive reconnect" : `semantic non-current: ${String(input.semanticPending)}`}.${input.failureDetail}`;
   body.append(archiveState);
   detail.append(summary, body);
 
@@ -797,6 +801,7 @@ export function installProductionEntrypoint(
     RuntimeSettings | null = null;
   let destroyed = false;
   let running = false;
+  let reviewedRunId: string | null = null;
   const activitySessionId =
     "session-" +
     Date.now().toString(36) +
@@ -1067,6 +1072,140 @@ export function installProductionEntrypoint(
           policy,
           list,
         );
+      }
+    }
+    const latestTerminalRun =
+      recentRuns.find(
+        (run) =>
+          run.endedAt !== null &&
+          run.status !== "RUNNING",
+      ) ?? null;
+    if (
+      latestTerminalRun !== null &&
+      reviewedRunId !==
+        latestTerminalRun.runId
+    ) {
+      const durableMode =
+        (
+          ARCHIVE_WORKFLOW_MODES as readonly string[]
+        ).includes(latestTerminalRun.mode)
+          ? latestTerminalRun.mode as ArchiveWorkflowMode
+          : null;
+      if (durableMode === null) {
+        recordOperationalActivity({
+          category: "catalog",
+          eventType:
+            "archive.review-restore-skipped",
+          severity: "warn",
+          message:
+            "Latest terminal run uses an unsupported workflow mode, so Review was not restored.",
+          data: Object.freeze({
+            runId:
+              latestTerminalRun.runId,
+            mode:
+              latestTerminalRun.mode,
+          }),
+        });
+      } else {
+        const reportPath =
+          "_logs/" +
+          latestTerminalRun.runId +
+          "/execution-report.json";
+        try {
+          const reportBytes =
+            await runtime.filesystem.readAllBytes(
+              reportPath,
+              {
+                maxBytes:
+                  8 * 1024 * 1024,
+              },
+            );
+          const projection =
+            projectDurableRunReview(
+              JSON.parse(
+                new TextDecoder().decode(
+                  reportBytes,
+                ),
+              ) as unknown,
+              {
+                runId:
+                  latestTerminalRun.runId,
+                mode: durableMode,
+              },
+            );
+          const durableProblems =
+            await runtime.worker.client
+              .productionProblems(
+                latestTerminalRun.runId,
+                projection.conversationIds,
+              );
+          if (
+            !destroyed &&
+            runtime !== null
+          ) {
+            const blockingDetail =
+              projection.blockingReasons.length === 0
+                ? ""
+                : " Blocking reasons: " +
+                  projection.blockingReasons.join(
+                    ", ",
+                  ) +
+                  ".";
+            renderRunReview(manager, {
+              mode: durableMode,
+              headline:
+                projection.headline,
+              summary:
+                projection.summary,
+              artifactPath:
+                projection.artifactPath,
+              semanticPending: null,
+              failureDetail:
+                " Restored from durable local archive after reconnect." +
+                blockingDetail,
+              durableProblems,
+            });
+            reviewedRunId =
+              latestTerminalRun.runId;
+            recordOperationalActivity({
+              category: "catalog",
+              eventType:
+                "archive.review-restored",
+              message:
+                "Latest terminal Review and Problems projections were restored from durable archive state.",
+              data: Object.freeze({
+                runId:
+                  latestTerminalRun.runId,
+                headline:
+                  projection.headline,
+                durableProblemCount:
+                  durableProblems.length,
+              }),
+            });
+          }
+        } catch (error) {
+          recordOperationalActivity({
+            category: "catalog",
+            eventType:
+              "archive.review-restore-failed",
+            severity: "warn",
+            message:
+              "Latest terminal Review could not be restored from its durable execution report.",
+            data: Object.freeze({
+              runId:
+                latestTerminalRun.runId,
+              reportPath,
+              errorName:
+                error instanceof Error
+                  ? error.name
+                  : "UnknownError",
+              errorMessage:
+                error instanceof Error
+                  ? error.message
+                  : String(error),
+            }),
+          });
+        }
       }
     }
     recordOperationalActivity({
@@ -2928,7 +3067,7 @@ export function installProductionEntrypoint(
         mode,
         headline:
           completion.report.headline,
-        report,
+        summary: report.summary,
         artifactPath:
           completion.artifact.path,
         semanticPending,
@@ -2936,6 +3075,7 @@ export function installProductionEntrypoint(
         durableProblems:
           completion.problems,
       });
+      reviewedRunId = id;
       manager.setWorkflowStage("review");
       manager.activateTab("review");
       await refreshArchiveVisibility();

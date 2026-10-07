@@ -1,0 +1,217 @@
+import type {
+  ArchiveWorkflowMode,
+  ArchiveWorkflowRunSummary,
+} from "./archive-workflows.js";
+import type {
+  CompletionHeadline,
+} from "./completion-evaluator.js";
+
+export interface DurableRunReviewProjection {
+  readonly runId: string;
+  readonly mode: ArchiveWorkflowMode;
+  readonly headline: CompletionHeadline;
+  readonly artifactPath: string;
+  readonly conversationIds: readonly string[];
+  readonly blockingReasons: readonly string[];
+  readonly summary: ArchiveWorkflowRunSummary;
+}
+
+function objectValue(
+  value: unknown,
+  label: string,
+): Record<string, unknown> {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value)
+  ) {
+    throw new TypeError(label + " must be an object");
+  }
+  return value as Record<string, unknown>;
+}
+
+function nonEmptyString(
+  value: unknown,
+  label: string,
+): string {
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0
+  ) {
+    throw new TypeError(label + " must be a non-empty string");
+  }
+  return value;
+}
+
+function counter(
+  record: Record<string, unknown>,
+  key: string,
+): number {
+  const value = record[key];
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 0
+  ) {
+    throw new TypeError(key + " must be a non-negative safe integer");
+  }
+  return value;
+}
+
+function stringArray(
+  value: unknown,
+  label: string,
+): readonly string[] {
+  if (!Array.isArray(value)) {
+    throw new TypeError(label + " must be an array");
+  }
+  return Object.freeze(
+    value.map((item, index) =>
+      nonEmptyString(
+        item,
+        label + "[" + String(index) + "]",
+      ),
+    ),
+  );
+}
+
+const HEADLINES = new Set<CompletionHeadline>([
+  "clean-complete",
+  "partial",
+  "failed",
+  "cancelled",
+]);
+
+export function projectDurableRunReview(
+  value: unknown,
+  expected: {
+    readonly runId: string;
+    readonly mode: ArchiveWorkflowMode;
+  },
+): DurableRunReviewProjection {
+  const report = objectValue(
+    value,
+    "execution report",
+  );
+  if (report.authority !== "T030") {
+    throw new TypeError(
+      "execution report authority must be T030",
+    );
+  }
+  const runId = nonEmptyString(
+    report.runId,
+    "execution report runId",
+  );
+  if (runId !== expected.runId) {
+    throw new TypeError(
+      "execution report runId does not match the durable run",
+    );
+  }
+  const mode = nonEmptyString(
+    report.mode,
+    "execution report mode",
+  ) as ArchiveWorkflowMode;
+  if (mode !== expected.mode) {
+    throw new TypeError(
+      "execution report mode does not match the durable run",
+    );
+  }
+
+  const headline = nonEmptyString(
+    report.headline,
+    "execution report headline",
+  ) as CompletionHeadline;
+  if (!HEADLINES.has(headline)) {
+    throw new TypeError(
+      "execution report headline is unsupported",
+    );
+  }
+
+  const artifactPath = nonEmptyString(
+    report.relativePath,
+    "execution report relativePath",
+  );
+  const scope = objectValue(
+    report.scope,
+    "execution report scope",
+  );
+  const conversationIds = stringArray(
+    scope.conversationIds,
+    "execution report scope conversationIds",
+  );
+  const accounting = objectValue(
+    report.accounting,
+    "execution report accounting",
+  );
+  const terminalPartition = objectValue(
+    report.terminalPartition,
+    "execution report terminalPartition",
+  );
+  if (!Array.isArray(terminalPartition.objects)) {
+    throw new TypeError(
+      "execution report terminalPartition.objects must be an array",
+    );
+  }
+
+  let unavailable = 0;
+  let failed = 0;
+  for (const item of terminalPartition.objects) {
+    const entry = objectValue(
+      item,
+      "terminal partition entry",
+    );
+    if (entry.kind !== "conversation") {
+      continue;
+    }
+    if (entry.terminalClass === "unavailable") {
+      unavailable += 1;
+    } else if (entry.terminalClass === "failed") {
+      failed += 1;
+    }
+  }
+
+  const committed =
+    counter(accounting, "newCount") +
+    counter(accounting, "changedCount") +
+    counter(accounting, "repairCount") +
+    counter(accounting, "acceptedIncrementCount");
+  const unchanged =
+    counter(accounting, "unchangedCount");
+  const rejected =
+    counter(accounting, "rejectedCount");
+  const selected = conversationIds.length;
+  const terminalCount =
+    committed +
+    unchanged +
+    rejected +
+    unavailable +
+    failed;
+  if (terminalCount > selected) {
+    throw new TypeError(
+      "execution report terminal accounting exceeds selected conversations",
+    );
+  }
+
+  return Object.freeze({
+    runId,
+    mode,
+    headline,
+    artifactPath,
+    conversationIds,
+    blockingReasons: stringArray(
+      report.blockingReasons,
+      "execution report blockingReasons",
+    ),
+    summary: Object.freeze({
+      selected,
+      engineResults:
+        Math.max(0, selected - failed),
+      engineFailures: failed,
+      committed,
+      unchanged,
+      rejected,
+      unavailable,
+      failed,
+    }),
+  });
+}
