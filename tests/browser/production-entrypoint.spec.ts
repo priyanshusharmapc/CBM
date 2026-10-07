@@ -830,11 +830,20 @@ async function installMockArchiveFileSystem(
             string,
             Uint8Array
           >;
+        __cbmMockDirectories:
+          Set<string>;
         __cbmMockFailWriteSuffixes:
           Set<string>;
       }
     ).__cbmMockFiles =
       files;
+    (
+      window as unknown as {
+        __cbmMockDirectories:
+          Set<string>;
+      }
+    ).__cbmMockDirectories =
+      directories;
     (
       window as unknown as {
         __cbmMockFailWriteSuffixes:
@@ -852,6 +861,13 @@ async function inspectMockArchiveIndex(
     readonly run_id: string;
     readonly status: string;
     readonly ended_at: string | null;
+  }[];
+  readonly runItems: readonly {
+    readonly run_id: string;
+    readonly conversation_id: string;
+    readonly status: string;
+    readonly attempt_count: number | bigint;
+    readonly commit_id: string | null;
   }[];
   readonly problems: readonly {
     readonly run_id: string | null;
@@ -890,6 +906,10 @@ async function inspectMockArchiveIndex(
       runs: queryRows(
         database,
         "SELECT run_id, status, ended_at FROM runs ORDER BY started_at DESC",
+      ),
+      runItems: queryRows(
+        database,
+        "SELECT run_id, conversation_id, status, attempt_count, commit_id FROM run_items ORDER BY run_id, conversation_id",
       ),
       problems: queryRows(
         database,
@@ -2517,5 +2537,729 @@ test("built userscript executes all four canonical local/manual workflow modes w
       2,
     ) + "\n",
     "utf8",
+  );
+});
+
+
+test("Manual Resume survives reload, preserves run lineage, and does not replay completed promotion", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({
+    width: 1440,
+    height: 900,
+  });
+
+  let providerRequestCount = 0;
+  await page.route(
+    "https://chatgpt.com/**",
+    async (route) => {
+      const requestUrl =
+        new URL(
+          route.request().url(),
+        );
+      const pathValue =
+        requestUrl.pathname;
+      if (
+        pathValue.startsWith(
+          "/api/",
+        ) ||
+        pathValue.startsWith(
+          "/backend-api/",
+        )
+      ) {
+        providerRequestCount += 1;
+      }
+
+      if (
+        pathValue ===
+        "/api/auth/session"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body: JSON.stringify({
+            accessToken:
+              "mock-resume-session-token",
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/conversations"
+      ) {
+        const archived =
+          requestUrl.searchParams
+            .get("is_archived") ===
+          "true";
+        const starred =
+          requestUrl.searchParams
+            .get("is_starred") ===
+          "true";
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body: JSON.stringify({
+            total:
+              archived ||
+              starred
+                ? 0
+                : 2,
+            items:
+              archived ||
+              starred
+                ? []
+                : [
+                    {
+                      id:
+                        "resume-a",
+                      title:
+                        "Production entrypoint import",
+                      create_time:
+                        1_700_002_000,
+                      update_time:
+                        1_700_002_010,
+                    },
+                    {
+                      id:
+                        "resume-b",
+                      title:
+                        "Production entrypoint import",
+                      create_time:
+                        1_700_003_000,
+                      update_time:
+                        1_700_003_010,
+                    },
+                  ],
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/gizmos/snorlax/sidebar"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body: JSON.stringify({
+            items: [],
+            cursor: null,
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+          "/backend-api/conversation/resume-a" ||
+        pathValue ===
+          "/backend-api/conversation/resume-b"
+      ) {
+        const id =
+          pathValue.endsWith(
+            "resume-a",
+          )
+            ? "resume-a"
+            : "resume-b";
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body:
+            collisionExportFixture(
+              id,
+              "Resume body " + id,
+            ).slice(1, -1),
+        });
+        return;
+      }
+      if (
+        route.request()
+          .resourceType() ===
+        "document"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "text/html",
+          body: hostHtml(),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 404,
+        contentType:
+          "application/json",
+        body: JSON.stringify({
+          error:
+            "unexpected resume endpoint",
+          path: pathValue,
+        }),
+      });
+    },
+  );
+
+  await page.goto(
+    "https://chatgpt.com/c/resume-a",
+  );
+  await installMockArchiveFileSystem(
+    page,
+  );
+  await page.addScriptTag({
+    path:
+      "dist/chatgpt-backup-manager.user.js",
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .getElementById(
+          "chatgpt-backup-manager-ui",
+        )
+        ?.dataset
+        .cbmProductionComposition ===
+      "production-entrypoint-1",
+  );
+
+  await page
+    .getByRole(
+      "button",
+      {
+        name:
+          "Open ChatGPT Backup Manager",
+      },
+    )
+    .click();
+  let dialog =
+    page.getByRole(
+      "dialog",
+      {
+        name:
+          "ChatGPT Backup Manager",
+      },
+    );
+  await dialog
+    .locator(
+      'button[data-cbm-action="attach-archive"]',
+    )
+    .first()
+    .click();
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Scan ChatGPT",
+      },
+    )
+    .click();
+
+  const selection =
+    dialog.locator(
+      '[data-cbm-section="selection-import"]',
+    );
+  await expect(selection)
+    .toContainText(
+      "2/2 conversations visible",
+      {
+        timeout: 30_000,
+      },
+    );
+  await selection
+    .locator(
+      'input[data-conversation-id="resume-a"]',
+    )
+    .check();
+  await selection
+    .locator(
+      'input[data-conversation-id="resume-b"]',
+    )
+    .check();
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Full Export",
+      },
+    )
+    .click();
+
+  let collisionDialog =
+    page.getByRole(
+      "alertdialog",
+      {
+        name:
+          "Archive path collision",
+      },
+    );
+  await expect(
+    collisionDialog,
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+
+  const interrupted =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(
+    interrupted.runs,
+  ).toHaveLength(1);
+  const interruptedRun =
+    interrupted.runs[0]!;
+  expect(
+    interruptedRun,
+  ).toMatchObject({
+    status: "RUNNING",
+    ended_at: null,
+  });
+  const interruptedItems =
+    interrupted.runItems.filter(
+      (item) =>
+        item.run_id ===
+        interruptedRun.run_id,
+    );
+  expect(
+    interruptedItems,
+  ).toHaveLength(1);
+  expect(
+    interruptedItems[0],
+  ).toMatchObject({
+    conversation_id:
+      "resume-a",
+    status:
+      "ACCEPTED_NEW",
+    attempt_count: 1,
+  });
+
+
+  const archiveSnapshot =
+    await page.evaluate(() => {
+      const host =
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+          __cbmMockDirectories:
+            Set<string>;
+        };
+      return {
+        files: Array.from(
+          host.__cbmMockFiles
+            .entries(),
+          ([filePath, bytes]) => [
+            filePath,
+            Array.from(bytes),
+          ] as const,
+        ),
+        directories:
+          Array.from(
+            host
+              .__cbmMockDirectories,
+          ),
+      };
+    });
+  const requestsBeforeReload =
+    providerRequestCount;
+
+  await page.reload();
+  await installMockArchiveFileSystem(
+    page,
+  );
+  await page.evaluate(
+    (snapshot) => {
+      const host =
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+          __cbmMockDirectories:
+            Set<string>;
+        };
+      host.__cbmMockFiles.clear();
+      for (
+        const [
+          filePath,
+          bytes,
+        ] of snapshot.files
+      ) {
+        host.__cbmMockFiles.set(
+          filePath,
+          Uint8Array.from(
+            bytes,
+          ),
+        );
+      }
+      host
+        .__cbmMockDirectories
+        .clear();
+      for (
+        const directory of
+          snapshot.directories
+      ) {
+        host
+          .__cbmMockDirectories
+          .add(directory);
+      }
+    },
+    archiveSnapshot,
+  );
+  await page.addScriptTag({
+    path:
+      "dist/chatgpt-backup-manager.user.js",
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .getElementById(
+          "chatgpt-backup-manager-ui",
+        )
+        ?.dataset
+        .cbmProductionComposition ===
+      "production-entrypoint-1",
+  );
+
+  const reloadedLauncher =
+    page.getByRole(
+      "button",
+      {
+        name:
+          "Open ChatGPT Backup Manager",
+      },
+    );
+  await expect(
+    reloadedLauncher,
+  ).toBeVisible();
+  if (
+    await reloadedLauncher
+      .getAttribute(
+        "aria-expanded",
+      ) !== "true"
+  ) {
+    await reloadedLauncher.click();
+  }
+  dialog =
+    page.getByRole(
+      "dialog",
+      {
+        name:
+          "ChatGPT Backup Manager",
+      },
+    );
+  await expect(dialog)
+    .toBeVisible();
+  await dialog
+    .getByRole("tab", {
+      name: "Run",
+    })
+    .click();
+  const resumeButton =
+    dialog.getByRole(
+      "button",
+      {
+        name:
+          "Resume interrupted run",
+      },
+    );
+  await expect(
+    resumeButton,
+  ).toBeDisabled();
+  expect(
+    providerRequestCount,
+  ).toBe(
+    requestsBeforeReload,
+  );
+
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await dialog
+    .locator(
+      'button[data-cbm-action="attach-archive"]',
+    )
+    .first()
+    .click();
+  await dialog
+    .getByRole("tab", {
+      name: "Run",
+    })
+    .click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-resume-state]",
+    ),
+  ).toContainText(
+    interruptedRun.run_id,
+    {
+      timeout: 30_000,
+    },
+  );
+  await expect(
+    dialog.locator(
+      "[data-cbm-resume-state]",
+    ),
+  ).toContainText(
+    "Completed 1, failed 0, pending 1",
+  );
+  await expect(
+    resumeButton,
+  ).toBeEnabled();
+  expect(
+    providerRequestCount,
+  ).toBe(
+    requestsBeforeReload,
+  );
+
+
+  await resumeButton.click();
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-run-source",
+    "live",
+    {
+      timeout: 30_000,
+    },
+  );
+  expect(
+    providerRequestCount,
+  ).toBeGreaterThan(
+    requestsBeforeReload,
+  );
+
+  collisionDialog =
+    page.getByRole(
+      "alertdialog",
+      {
+        name:
+          "Archive path collision",
+      },
+    );
+  await expect(
+    collisionDialog,
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+  await collisionDialog
+    .getByRole(
+      "button",
+      {
+        name:
+          /Use Version 1:/,
+      },
+    )
+    .click();
+
+  const status =
+    dialog.locator(
+      "[data-cbm-workflow-status]",
+    );
+  await expectWorkflowStatusWithDiagnostics(
+    page,
+    status,
+    "full-export settled: committed 2",
+    30_000,
+  );
+  await expect(status)
+    .toContainText(
+      "T030 clean-complete",
+    );
+
+  const completed =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(
+    completed.runs,
+  ).toHaveLength(1);
+  expect(
+    completed.runs[0],
+  ).toMatchObject({
+    run_id:
+      interruptedRun.run_id,
+    status: "COMPLETED",
+  });
+  expect(
+    completed.runs[0]
+      ?.ended_at,
+  ).not.toBeNull();
+
+  const completedItems =
+    completed.runItems.filter(
+      (item) =>
+        item.run_id ===
+        interruptedRun.run_id,
+    );
+  expect(
+    completedItems,
+  ).toHaveLength(2);
+  const firstItem =
+    completedItems.find(
+      (item) =>
+        item.conversation_id ===
+        "resume-a",
+    );
+  const secondItem =
+    completedItems.find(
+      (item) =>
+        item.conversation_id ===
+        "resume-b",
+    );
+  expect(firstItem)
+    .toMatchObject({
+      status:
+        "ACCEPTED_NEW",
+      attempt_count: 1,
+      commit_id:
+        interruptedItems[0]
+          ?.commit_id,
+    });
+  expect(secondItem)
+    .toMatchObject({
+      status:
+        "ACCEPTED_NEW",
+      attempt_count: 1,
+    });
+
+  const forensicManifest =
+    await page.evaluate(
+      (runIdValue) => {
+        const bytes =
+          (
+            window as unknown as {
+              __cbmMockFiles:
+                Map<
+                  string,
+                  Uint8Array
+                >;
+            }
+          ).__cbmMockFiles.get(
+            "_logs/" +
+              runIdValue +
+              "/run-manifest.json",
+          );
+        if (
+          bytes === undefined
+        ) {
+          return null;
+        }
+        return JSON.parse(
+          new TextDecoder()
+            .decode(bytes),
+        ) as {
+          state: string;
+          attempts: readonly {
+            attemptNumber: number;
+            reason: string;
+          }[];
+          finalFlush:
+            | {
+                sequenceReconciled:
+                  boolean;
+                durableCountReconciled:
+                  boolean;
+                indexCountReconciled:
+                  boolean;
+                integrityContinuityReconciled:
+                  boolean;
+              }
+            | null;
+        };
+      },
+      interruptedRun.run_id,
+    );
+
+  expect(
+    forensicManifest,
+  ).not.toBeNull();
+  expect(
+    forensicManifest?.state,
+  ).toBe(
+    "FINALIZED",
+  );
+  expect(
+    forensicManifest
+      ?.attempts,
+  ).toHaveLength(2);
+  expect(
+    forensicManifest
+      ?.attempts[0],
+  ).toMatchObject({
+    attemptNumber: 1,
+    reason: "full-export",
+  });
+  expect(
+    forensicManifest
+      ?.attempts[1],
+  ).toMatchObject({
+    attemptNumber: 2,
+    reason:
+      "manual-resume:full-export",
+  });
+  expect(
+    forensicManifest
+      ?.finalFlush,
+  ).toMatchObject({
+    sequenceReconciled: true,
+    durableCountReconciled:
+      true,
+    indexCountReconciled:
+      true,
+    integrityContinuityReconciled:
+      true,
+  });
+
+  await dialog
+    .getByRole("tab", {
+      name: "Run",
+    })
+    .click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-resume-state]",
+    ),
+  ).toContainText(
+    "No resumable interrupted run is currently detected.",
+  );
+  await expect(
+    resumeButton,
+  ).toBeDisabled();
+
+  const archivePaths =
+    await page.evaluate(() =>
+      Array.from(
+        (
+          window as unknown as {
+            __cbmMockFiles:
+              Map<
+                string,
+                Uint8Array
+              >;
+          }
+        ).__cbmMockFiles.keys(),
+      ).sort(),
+    );
+  expect(
+    archivePaths,
+  ).toEqual(
+    expect.arrayContaining([
+      "General/Production entrypoint import/Raw Conversation.json",
+      "General/Production entrypoint import (Version 1)/Raw Conversation.json",
+    ]),
   );
 });

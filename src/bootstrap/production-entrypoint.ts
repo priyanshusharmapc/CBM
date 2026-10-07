@@ -733,7 +733,9 @@ function preservedResumeResult(
         transactionState:
           "COMMITTED" as const,
         outputState:
-          "PRESERVED" as const,
+          "SATISFIED" as const,
+        indexState:
+          "UPDATED" as const,
         verificationState:
           "PASS" as const,
         commitId:
@@ -749,7 +751,9 @@ function preservedResumeResult(
         transactionState:
           "COMMITTED" as const,
         outputState:
-          "PRESERVED" as const,
+          "SATISFIED" as const,
+        indexState:
+          "UPDATED" as const,
         verificationState:
           "PASS" as const,
         commitId:
@@ -772,7 +776,9 @@ function preservedResumeResult(
         transactionState:
           "COMMITTED" as const,
         outputState:
-          "PRESERVED" as const,
+          "SATISFIED" as const,
+        indexState:
+          "UPDATED" as const,
         verificationState:
           "PASS" as const,
         commitId:
