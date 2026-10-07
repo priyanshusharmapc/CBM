@@ -221,6 +221,123 @@ describe("T006 conversation transaction state machine", () => {
     ).toBe(false);
   });
 
+  it("rejects a tampered durable artifact stage path before Recovery can delete an unrelated archive file", async () => {
+    const root = "General/ManifestTamper";
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-manifest-path-tamper",
+      "conversation-manifest-path-tamper",
+      root,
+    );
+    await prepareConversationTransaction(
+      filesystem,
+      input,
+      guardFor(input),
+    );
+
+    const sentinelPath =
+      "General/Protected/keep-me.txt";
+    memory.setFile(
+      sentinelPath,
+      bytes(9, 9, 9),
+    );
+    const manifestPath =
+      "_transactions/tx-manifest-path-tamper/transaction.json";
+    const manifest = JSON.parse(
+      new TextDecoder().decode(
+        memory.getFile(manifestPath)!,
+      ),
+    ) as {
+      artifacts: Array<Record<string, unknown>>;
+    };
+    manifest.artifacts[0]!.stagedPath =
+      sentinelPath;
+    memory.setFile(
+      manifestPath,
+      new TextEncoder().encode(
+        JSON.stringify(manifest) + "\n",
+      ),
+    );
+
+    await expect(
+      recoverConversationTransaction(
+        filesystem,
+        input.commitId,
+        "2026-10-03T18:12:00Z",
+      ),
+    ).rejects.toMatchObject({
+      code: "DURABLE_MANIFEST_CORRUPT",
+    });
+    expect(
+      memory.getFile(sentinelPath),
+    ).toEqual(bytes(9, 9, 9));
+  });
+
+  it("rejects malformed durable revision, hash, recovery, and terminal-state fields", async () => {
+    const root =
+      "General/ManifestFieldTamper";
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-manifest-field-tamper",
+      "conversation-manifest-field-tamper",
+      root,
+    );
+    await prepareConversationTransaction(
+      filesystem,
+      input,
+      guardFor(input),
+    );
+
+    const manifestPath =
+      "_transactions/tx-manifest-field-tamper/transaction.json";
+    const original = new TextDecoder().decode(
+      memory.getFile(manifestPath)!,
+    );
+    const mutations: Array<
+      (value: Record<string, unknown>) => void
+    > = [
+      (value) => {
+        value.candidateRevision = 99;
+      },
+      (value) => {
+        value.candidateRawSha256 =
+          "not-a-sha";
+      },
+      (value) => {
+        value.recoveryPreparedTargets = [
+          "General/Unexpected/Raw Conversation.json",
+        ];
+      },
+      (value) => {
+        value.state = "COMMITTED";
+      },
+    ];
+
+    for (const mutate of mutations) {
+      const value = JSON.parse(
+        original,
+      ) as Record<string, unknown>;
+      mutate(value);
+      memory.setFile(
+        manifestPath,
+        new TextEncoder().encode(
+          JSON.stringify(value) + "\n",
+        ),
+      );
+      await expect(
+        readConversationTransactionManifest(
+          filesystem,
+          input.commitId,
+        ),
+      ).rejects.toMatchObject({
+        code:
+          "DURABLE_MANIFEST_CORRUPT",
+      });
+    }
+  });
+
   it("stages all required current artifacts without mutating accepted targets", async () => {
     const root = "General/C";
     const targets = targetsFor(root);

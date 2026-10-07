@@ -459,17 +459,592 @@ async function readDurableJson<T>(
   }
 }
 
-function assertManifest(
-  manifest: ConversationTransactionManifest,
-  commitId: string,
-): void {
+const TRANSACTION_STATES =
+  new Set<string>([
+    "PREPARED",
+    "STAGED",
+    "VERIFIED",
+    "INDEX_STAGED",
+    "PROMOTING",
+    "COMMITTED",
+    "ABORTED",
+    "RECOVERY_REQUIRED",
+  ]);
+
+const TRANSACTION_ARTIFACT_ROLES =
+  new Set<string>([
+    ...REQUIRED_TRANSACTION_ARTIFACT_ROLES,
+    "other",
+  ]);
+
+function durableManifestCorrupt(
+  detail: string,
+): never {
+  throw new ConversationTransactionError(
+    "DURABLE_MANIFEST_CORRUPT",
+    detail,
+  );
+}
+
+function isJsonRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+function isNonEmptyString(
+  value: unknown,
+): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0
+  );
+}
+
+function isSha256OrNull(
+  value: unknown,
+): value is string | null {
+  return (
+    value === null ||
+    (
+      typeof value === "string" &&
+      /^[0-9a-f]{64}$/.test(value)
+    )
+  );
+}
+
+function isTimestamp(
+  value: unknown,
+): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    Number.isFinite(Date.parse(value))
+  );
+}
+
+function validateManifestTargetList(
+  value: unknown,
+  label: string,
+  allowedTargets: ReadonlySet<string>,
+): readonly string[] {
+  if (!Array.isArray(value)) {
+    durableManifestCorrupt(
+      label + " must be an array",
+    );
+  }
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (
+      !isNonEmptyString(item) ||
+      !allowedTargets.has(item) ||
+      seen.has(item)
+    ) {
+      durableManifestCorrupt(
+        label +
+          " must contain unique planned artifact targets only",
+      );
+    }
+    seen.add(item);
+    result.push(item);
+  }
+  return result;
+}
+
+function validateManifestVerification(
+  value: unknown,
+): ConversationTransactionVerificationGate {
+  if (!isJsonRecord(value)) {
+    durableManifestCorrupt(
+      "transaction verification gate is malformed",
+    );
+  }
+  for (const key of [
+    "deterministicComparisonPassed",
+    "normalizationPassed",
+    "requiredOutputsGenerated",
+    "independentVerificationPassed",
+    "completenessPassed",
+  ] as const) {
+    if (typeof value[key] !== "boolean") {
+      durableManifestCorrupt(
+        "transaction verification gate boolean fields are malformed",
+      );
+    }
+  }
   if (
-    manifest.schemaVersion !== TRANSACTION_SCHEMA_VERSION ||
+    !Array.isArray(value.evidenceIds) ||
+    value.evidenceIds.length === 0 ||
+    value.evidenceIds.some(
+      (item) =>
+        !isNonEmptyString(item),
+    )
+  ) {
+    durableManifestCorrupt(
+      "transaction verification evidenceIds are malformed",
+    );
+  }
+  const gate =
+    value as unknown as ConversationTransactionVerificationGate;
+  if (!verificationGatePasses(gate)) {
+    durableManifestCorrupt(
+      "persisted transaction verification gate is not closed",
+    );
+  }
+  return gate;
+}
+
+function assertManifest(
+  manifest: unknown,
+  commitId: string,
+): asserts manifest is ConversationTransactionManifest {
+  if (!isJsonRecord(manifest)) {
+    durableManifestCorrupt(
+      "transaction manifest must be a JSON object",
+    );
+  }
+  if (
+    manifest.schemaVersion !==
+      TRANSACTION_SCHEMA_VERSION ||
     manifest.commitId !== commitId
   ) {
-    throw new ConversationTransactionError(
-      "DURABLE_MANIFEST_CORRUPT",
+    durableManifestCorrupt(
       "transaction manifest identity/version mismatch",
+    );
+  }
+  if (
+    !isNonEmptyString(
+      manifest.conversationId,
+    ) ||
+    (
+      manifest.runId !== undefined &&
+      !isNonEmptyString(manifest.runId)
+    )
+  ) {
+    durableManifestCorrupt(
+      "transaction manifest conversation/run identity is malformed",
+    );
+  }
+  if (
+    typeof manifest.state !== "string" ||
+    !TRANSACTION_STATES.has(
+      manifest.state,
+    )
+  ) {
+    durableManifestCorrupt(
+      "transaction manifest state is invalid",
+    );
+  }
+  if (
+    !isTimestamp(manifest.startedAt) ||
+    !isTimestamp(manifest.updatedAt)
+  ) {
+    durableManifestCorrupt(
+      "transaction manifest timestamps are invalid",
+    );
+  }
+
+  const baseRevision =
+    manifest.baseRevision;
+  const candidateRevision =
+    manifest.candidateRevision;
+  if (
+    !(
+      baseRevision === null ||
+      (
+        typeof baseRevision === "number" &&
+        Number.isSafeInteger(
+          baseRevision,
+        ) &&
+        baseRevision >= 1
+      )
+    ) ||
+    typeof candidateRevision !==
+      "number" ||
+    !Number.isSafeInteger(
+      candidateRevision,
+    ) ||
+    candidateRevision !==
+      (baseRevision ?? 0) + 1
+  ) {
+    durableManifestCorrupt(
+      "transaction revision lineage is invalid",
+    );
+  }
+  if (
+    !isSha256OrNull(
+      manifest.baseRawSha256,
+    ) ||
+    typeof manifest.candidateRawSha256 !==
+      "string" ||
+    !/^[0-9a-f]{64}$/.test(
+      manifest.candidateRawSha256,
+    ) ||
+    !isSha256OrNull(
+      manifest.baseIndexSha256,
+    ) ||
+    typeof manifest.candidateIndexSha256 !==
+      "string" ||
+    !/^[0-9a-f]{64}$/.test(
+      manifest.candidateIndexSha256,
+    )
+  ) {
+    durableManifestCorrupt(
+      "transaction manifest SHA-256 fields are invalid",
+    );
+  }
+  if (
+    baseRevision === null
+      ? manifest.baseRawSha256 !== null
+      : manifest.baseRawSha256 === null
+  ) {
+    durableManifestCorrupt(
+      "transaction base revision/Raw hash lineage is inconsistent",
+    );
+  }
+  if (
+    typeof manifest.indexExistedAtPrepare !==
+      "boolean" ||
+    typeof manifest.indexRecoveryEvidencePrepared !==
+      "boolean" ||
+    typeof manifest.indexPromoted !==
+      "boolean"
+  ) {
+    durableManifestCorrupt(
+      "transaction index state flags are malformed",
+    );
+  }
+
+  if (!Array.isArray(manifest.artifacts)) {
+    durableManifestCorrupt(
+      "transaction artifacts must be an array",
+    );
+  }
+  const requiredRoles =
+    new Set<RequiredTransactionArtifactRole>();
+  const targetPaths =
+    new Set<string>();
+  let rawCandidateSha256:
+    string | null = null;
+
+  for (
+    let index = 0;
+    index < manifest.artifacts.length;
+    index += 1
+  ) {
+    const artifact =
+      manifest.artifacts[index];
+    if (!isJsonRecord(artifact)) {
+      durableManifestCorrupt(
+        "transaction artifact plan is malformed",
+      );
+    }
+    if (
+      typeof artifact.role !== "string" ||
+      !TRANSACTION_ARTIFACT_ROLES.has(
+        artifact.role,
+      ) ||
+      !isNonEmptyString(
+        artifact.targetPath,
+      ) ||
+      !isNonEmptyString(
+        artifact.stagedPath,
+      ) ||
+      !isNonEmptyString(
+        artifact.previousPath,
+      ) ||
+      typeof artifact.candidateSha256 !==
+        "string" ||
+      !/^[0-9a-f]{64}$/.test(
+        artifact.candidateSha256,
+      ) ||
+      typeof artifact.expectedByteLength !==
+        "number" ||
+      !Number.isSafeInteger(
+        artifact.expectedByteLength,
+      ) ||
+      artifact.expectedByteLength < 0 ||
+      typeof artifact.targetExistedAtPrepare !==
+        "boolean"
+    ) {
+      durableManifestCorrupt(
+        "transaction artifact fields are malformed",
+      );
+    }
+
+    if (
+      targetPaths.has(
+        artifact.targetPath,
+      )
+    ) {
+      durableManifestCorrupt(
+        "transaction artifact targets must be unique",
+      );
+    }
+    targetPaths.add(
+      artifact.targetPath,
+    );
+
+    let expectedPaths:
+      SafeReplacePaths;
+    try {
+      expectedPaths =
+        safeReplacePaths(
+          artifact.targetPath,
+          {
+            stagedPath:
+              transactionArtifactStagePath(
+                commitId,
+                artifact.targetPath,
+              ),
+            previousPath:
+              artifact.targetPath +
+              ".prev",
+          },
+        );
+    } catch {
+      durableManifestCorrupt(
+        "transaction artifact paths are unsafe",
+      );
+    }
+    if (
+      artifact.stagedPath !==
+        expectedPaths.stagedPath ||
+      artifact.previousPath !==
+        expectedPaths.previousPath
+    ) {
+      durableManifestCorrupt(
+        "transaction artifact recovery paths do not match the planned target",
+      );
+    }
+
+    if (
+      REQUIRED_TRANSACTION_ARTIFACT_ROLES.includes(
+        artifact.role as
+          RequiredTransactionArtifactRole,
+      )
+    ) {
+      const role =
+        artifact.role as
+          RequiredTransactionArtifactRole;
+      if (requiredRoles.has(role)) {
+        durableManifestCorrupt(
+          "transaction required artifact roles must be unique",
+        );
+      }
+      requiredRoles.add(role);
+    }
+    if (artifact.role === "raw") {
+      rawCandidateSha256 =
+        artifact.candidateSha256;
+    }
+  }
+
+  for (
+    const role of
+      REQUIRED_TRANSACTION_ARTIFACT_ROLES
+  ) {
+    if (!requiredRoles.has(role)) {
+      durableManifestCorrupt(
+        "transaction manifest is missing required artifact role " +
+          role,
+      );
+    }
+  }
+  if (
+    rawCandidateSha256 !==
+    manifest.candidateRawSha256
+  ) {
+    durableManifestCorrupt(
+      "transaction Raw artifact hash does not match candidateRawSha256",
+    );
+  }
+
+  const recoveryPreparedTargets =
+    validateManifestTargetList(
+      manifest.recoveryPreparedTargets,
+      "recoveryPreparedTargets",
+      targetPaths,
+    );
+  const promotedTargets =
+    validateManifestTargetList(
+      manifest.promotedTargets,
+      "promotedTargets",
+      targetPaths,
+    );
+  const recoveryPreparedSet =
+    new Set(
+      recoveryPreparedTargets,
+    );
+  if (
+    promotedTargets.some(
+      (target) =>
+        !recoveryPreparedSet.has(target),
+    )
+  ) {
+    durableManifestCorrupt(
+      "promotedTargets must be backed by persisted recovery evidence",
+    );
+  }
+  if (
+    manifest.indexPromoted &&
+    !manifest.indexRecoveryEvidencePrepared
+  ) {
+    durableManifestCorrupt(
+      "index promotion requires persisted recovery evidence",
+    );
+  }
+
+  const state =
+    manifest.state as
+      ConversationTransactionState;
+  const prePromotionState =
+    state === "PREPARED" ||
+    state === "STAGED" ||
+    state === "VERIFIED" ||
+    state === "INDEX_STAGED";
+  if (
+    prePromotionState &&
+    (
+      recoveryPreparedTargets.length >
+        0 ||
+      promotedTargets.length > 0 ||
+      manifest.indexRecoveryEvidencePrepared ||
+      manifest.indexPromoted
+    )
+  ) {
+    durableManifestCorrupt(
+      "pre-promotion transaction contains impossible promotion progress markers",
+    );
+  }
+
+  const verification =
+    manifest.verification;
+  if (verification !== undefined) {
+    validateManifestVerification(
+      verification,
+    );
+  }
+  const verificationRequired =
+    state === "VERIFIED" ||
+    state === "INDEX_STAGED" ||
+    state === "PROMOTING" ||
+    state === "RECOVERY_REQUIRED" ||
+    state === "COMMITTED";
+  if (
+    verificationRequired &&
+    verification === undefined
+  ) {
+    durableManifestCorrupt(
+      "transaction state requires a closed verification gate",
+    );
+  }
+  if (
+    (
+      state === "PREPARED" ||
+      state === "STAGED"
+    ) &&
+    verification !== undefined
+  ) {
+    durableManifestCorrupt(
+      "pre-verification transaction cannot contain a verification gate",
+    );
+  }
+
+  if (
+    manifest.committedAt !== undefined &&
+    !isTimestamp(
+      manifest.committedAt,
+    )
+  ) {
+    durableManifestCorrupt(
+      "transaction committedAt is invalid",
+    );
+  }
+  if (
+    state === "COMMITTED"
+      ? manifest.committedAt ===
+        undefined
+      : manifest.committedAt !==
+        undefined
+  ) {
+    durableManifestCorrupt(
+      "transaction committedAt does not match terminal state",
+    );
+  }
+  if (
+    manifest.recoveredAt !== undefined &&
+    !isTimestamp(
+      manifest.recoveredAt,
+    )
+  ) {
+    durableManifestCorrupt(
+      "transaction recoveredAt is invalid",
+    );
+  }
+  if (
+    manifest.recoveryAction !==
+      undefined &&
+    !isNonEmptyString(
+      manifest.recoveryAction,
+    )
+  ) {
+    durableManifestCorrupt(
+      "transaction recoveryAction is invalid",
+    );
+  }
+
+  if (state === "ABORTED") {
+    if (
+      manifest.recoveredAt ===
+        undefined ||
+      manifest.recoveryAction ===
+        undefined
+    ) {
+      durableManifestCorrupt(
+        "ABORTED transaction requires recovery provenance",
+      );
+    }
+  } else if (
+    state === "RECOVERY_REQUIRED"
+  ) {
+    if (
+      manifest.recoveryAction ===
+      undefined
+    ) {
+      durableManifestCorrupt(
+        "RECOVERY_REQUIRED transaction requires recoveryAction",
+      );
+    }
+  } else if (
+    state === "COMMITTED"
+  ) {
+    const hasRecoveredAt =
+      manifest.recoveredAt !==
+      undefined;
+    const hasRecoveryAction =
+      manifest.recoveryAction !==
+      undefined;
+    if (
+      hasRecoveredAt !==
+      hasRecoveryAction
+    ) {
+      durableManifestCorrupt(
+        "recovered COMMITTED transaction requires paired recovery provenance",
+      );
+    }
+  } else if (
+    manifest.recoveredAt !== undefined ||
+    manifest.recoveryAction !==
+      undefined
+  ) {
+    durableManifestCorrupt(
+      "non-recovery transaction state contains recovery provenance",
     );
   }
 }
@@ -478,6 +1053,10 @@ async function persistManifest(
   filesystem: ArchiveFileSystem,
   manifest: ConversationTransactionManifest,
 ): Promise<void> {
+  assertManifest(
+    manifest,
+    manifest.commitId,
+  );
   await writeDurableJson(
     filesystem,
     transactionManifestPath(manifest.commitId),
@@ -491,7 +1070,7 @@ export async function readConversationTransactionManifest(
 ): Promise<ConversationTransactionManifest> {
   assertCommitId(commitId);
   const manifest =
-    await readDurableJson<ConversationTransactionManifest>(
+    await readDurableJson<unknown>(
       filesystem,
       transactionManifestPath(commitId),
     );
