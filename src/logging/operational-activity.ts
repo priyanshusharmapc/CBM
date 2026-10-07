@@ -50,8 +50,10 @@ export type OperationalActivityListener = (
   stats: OperationalActivityStats,
 ) => void;
 
+export const OPERATIONAL_ACTIVITY_ARCHIVE_BATCH_SIZE = 128;
+
 export type OperationalActivityArchiveSink = (
-  event: OperationalActivityEvent,
+  events: readonly OperationalActivityEvent[],
 ) => Promise<void>;
 
 function nonEmpty(value: string, label: string): void {
@@ -87,6 +89,8 @@ export class OperationalActivityJournal {
     OperationalActivityArchiveSink | null = null;
   #archiveTail: Promise<void> =
     Promise.resolve();
+  readonly #archivePending: OperationalActivityEvent[] = [];
+  #archiveDrainScheduled = false;
   #archiveDurableThroughActivitySequence = 0;
   #archivePersistenceFailures = 0;
   readonly #privacyTransform =
@@ -286,13 +290,32 @@ export class OperationalActivityJournal {
   }
 
   async flushArchive(): Promise<void> {
-    await this.#archiveTail;
+    while (
+      this.#archiveDrainScheduled ||
+      this.#archivePending.length > 0
+    ) {
+      if (
+        !this.#archiveDrainScheduled &&
+        this.#archiveSink !== null
+      ) {
+        this.#scheduleArchiveDrain(
+          this.#archiveSink,
+        );
+      }
+      await this.#archiveTail;
+      if (
+        this.#archiveSink === null &&
+        this.#archivePending.length > 0
+      ) {
+        break;
+      }
+    }
   }
 
   async flush(): Promise<void> {
     await Promise.all([
       this.#tail,
-      this.#archiveTail,
+      this.flushArchive(),
     ]);
   }
 
@@ -349,23 +372,54 @@ export class OperationalActivityJournal {
     sink: OperationalActivityArchiveSink,
     event: OperationalActivityEvent,
   ): void {
-    const safeEvent =
-      this.#archiveSafeEvent(event);
+    this.#archivePending.push(
+      this.#archiveSafeEvent(event),
+    );
+    this.#scheduleArchiveDrain(sink);
+  }
+
+  #scheduleArchiveDrain(
+    sink: OperationalActivityArchiveSink,
+  ): void {
+    if (this.#archiveDrainScheduled) {
+      return;
+    }
+    this.#archiveDrainScheduled = true;
     this.#archiveTail =
       this.#archiveTail.then(
         async () => {
-          if (this.#archiveSink !== sink) {
-            return;
-          }
           try {
-            await sink(safeEvent);
-            this.#archiveDurableThroughActivitySequence =
-              Math.max(
-                this.#archiveDurableThroughActivitySequence,
-                event.activitySequence,
+            while (
+              this.#archiveSink === sink &&
+              this.#archivePending.length > 0
+            ) {
+              const batch = Object.freeze(
+                this.#archivePending.splice(
+                  0,
+                  OPERATIONAL_ACTIVITY_ARCHIVE_BATCH_SIZE,
+                ),
               );
-          } catch {
-            this.#archivePersistenceFailures += 1;
+              try {
+                await sink(batch);
+                const lastSequence =
+                  batch.at(-1)?.activitySequence ?? 0;
+                this.#archiveDurableThroughActivitySequence =
+                  Math.max(
+                    this.#archiveDurableThroughActivitySequence,
+                    lastSequence,
+                  );
+              } catch {
+                this.#archivePersistenceFailures += 1;
+              }
+            }
+          } finally {
+            this.#archiveDrainScheduled = false;
+            if (
+              this.#archiveSink === sink &&
+              this.#archivePending.length > 0
+            ) {
+              this.#scheduleArchiveDrain(sink);
+            }
           }
         },
       );

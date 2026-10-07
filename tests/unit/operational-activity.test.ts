@@ -93,9 +93,9 @@ describe("operational activity journal", () => {
     const persisted:
       unknown[] = [];
     const sink = async (
-      event: unknown,
+      events: readonly unknown[],
     ): Promise<void> => {
-      persisted.push(event);
+      persisted.push(...events);
     };
 
     await journal.attachArchiveSink(
@@ -138,9 +138,9 @@ describe("operational activity journal", () => {
     const archiveEvents:
       unknown[] = [];
     const sink = async (
-      event: unknown,
+      events: readonly unknown[],
     ): Promise<void> => {
-      archiveEvents.push(event);
+      archiveEvents.push(...events);
     };
 
     journal.record({
@@ -224,6 +224,43 @@ describe("operational activity journal", () => {
       journal.stats()
         .archiveDurableThroughActivitySequence,
     ).toBe(4);
+  });
+
+  it("batches large local-archive backlogs instead of issuing one persistence call per event", async () => {
+    const journal =
+      new OperationalActivityJournal();
+    for (let index = 0; index < 1000; index += 1) {
+      journal.record({
+        category: "filesystem",
+        eventType: "filesystem.synthetic-" + String(index),
+        occurredAt:
+          "2026-10-07T00:00:00.000Z",
+      });
+    }
+
+    const batches: number[] = [];
+    const persistedSequences: number[] = [];
+    await journal.attachArchiveSink(
+      async (events) => {
+        batches.push(events.length);
+        persistedSequences.push(
+          ...events.map((event) =>
+            event.activitySequence,
+          ),
+        );
+      },
+    );
+
+    expect(batches.length).toBeLessThan(20);
+    expect(Math.max(...batches)).toBeGreaterThan(1);
+    expect(persistedSequences).toHaveLength(1000);
+    expect(persistedSequences[0]).toBe(1);
+    expect(persistedSequences.at(-1)).toBe(1000);
+    expect(journal.stats()).toMatchObject({
+      archiveDurableThroughActivitySequence:
+        1000,
+      archivePersistenceFailures: 0,
+    });
   });
 
   it("keeps collecting activity if local archive persistence fails", async () => {

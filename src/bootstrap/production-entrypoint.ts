@@ -1123,22 +1123,35 @@ export function installProductionEntrypoint(
     }
     runtime = opened;
     activityArchiveSink =
-      async (event) => {
-        const sequence =
+      async (events) => {
+        if (events.length === 0) {
+          return;
+        }
+        const firstSequence =
           String(
-            event.activitySequence,
+            events[0]!.activitySequence,
+          ).padStart(8, "0");
+        const lastSequence =
+          String(
+            events.at(-1)!.activitySequence,
           ).padStart(8, "0");
         const path =
           "_logs/_activity/" +
           activitySessionId +
-          "/events/" +
-          sequence +
-          ".json";
+          "/segments/events-" +
+          firstSequence +
+          "-" +
+          lastSequence +
+          ".ndjson";
         await opened.filesystem.writeChunks(
           path,
           [
             new TextEncoder().encode(
-              JSON.stringify(event) +
+              events
+                .map((event) =>
+                  JSON.stringify(event),
+                )
+                .join("\n") +
                 "\n",
             ),
           ],
@@ -1168,7 +1181,7 @@ export function installProductionEntrypoint(
               retentionPolicy:
                 "run logs are retained without automatic pruning; the UI exposes at least the seven most recent indexed runs",
               eventStorage:
-                "one privacy-scrubbed JSON event per sequence under events/",
+                "privacy-scrubbed ordered NDJSON batches under segments/; filenames encode inclusive first-last activity sequence",
             },
             null,
             2,
