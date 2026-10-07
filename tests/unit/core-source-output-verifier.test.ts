@@ -101,7 +101,7 @@ function conversation(nodeIds: readonly string[]) {
       {
         messageId: "m-b",
         sourceRole: "assistant",
-        content: [{ type: "text", text: "MIDDLE-TOKEN answer 🚀 𐀀 with math \\(x_1 + \\alpha\\) and \\[E=mc^2 + \\beta\\]\n\n# Markdown-shaped source heading\n- semantic bullet | with [brackets] and + punctuation\n\n|Metric|Value|\n|---|---|\n|alpha|\\(x_1 + \\alpha\\)|" }],
+        content: [{ type: "text", text: "MIDDLE-TOKEN answer 🚀 𐀀 with math \\(x_1 + \\alpha\\) and \\[E=mc^2 + \\beta\\]\n\n\\[\nF:\\mathbb{R}^n\\to\\mathbb{R}^n\n\\]\n\n# Markdown-shaped source heading\n- semantic bullet | with [brackets] and + punctuation\n\n|Metric|Value|\n|---|---|\n|alpha|\\(x_1 + \\alpha\\)|" }],
         sourceExtras: { sourceNodeId: "b" },
       },
       {

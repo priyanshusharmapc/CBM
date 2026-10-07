@@ -167,6 +167,168 @@ describe("T017 source trust classification", () => {
     await source.close();
   });
 
+  it("treats provider-visible reasoning summaries as supported structured material without normalizing private thought content", async () => {
+    const conversationId =
+      "conversation-provider-reasoning";
+    const userNode = conversationId + "-user";
+    const thoughtsNode =
+      conversationId + "-thoughts";
+    const recapNode =
+      conversationId + "-recap";
+    const assistantNode =
+      conversationId + "-assistant";
+    const source =
+      createOfficialExportFileMapSource({
+        "conversations.json": JSON.stringify([
+          {
+            id: conversationId,
+            conversation_id:
+              conversationId,
+            title:
+              "Provider reasoning summary",
+            current_node:
+              assistantNode,
+            mapping: {
+              root: {
+                id: "root",
+                message: null,
+                parent: null,
+                children: [userNode],
+              },
+              [userNode]: {
+                id: userNode,
+                parent: "root",
+                children: [thoughtsNode],
+                message: {
+                  id: "msg-" + userNode,
+                  author: {
+                    role: "user",
+                  },
+                  content: {
+                    content_type: "text",
+                    parts: ["hello"],
+                  },
+                },
+              },
+              [thoughtsNode]: {
+                id: thoughtsNode,
+                parent: userNode,
+                children: [recapNode],
+                message: {
+                  id:
+                    "msg-" + thoughtsNode,
+                  author: {
+                    role: "assistant",
+                  },
+                  content: {
+                    content_type: "thoughts",
+                    thoughts: [
+                      {
+                        summary:
+                          "Provider-visible summary",
+                        content:
+                          "PRIVATE-DETAIL-SHOULD-NOT-NORMALIZE",
+                      },
+                    ],
+                  },
+                },
+              },
+              [recapNode]: {
+                id: recapNode,
+                parent: thoughtsNode,
+                children: [assistantNode],
+                message: {
+                  id:
+                    "msg-" + recapNode,
+                  author: {
+                    role: "assistant",
+                  },
+                  content: {
+                    content_type:
+                      "reasoning_recap",
+                    content:
+                      "Provider-visible recap",
+                  },
+                },
+              },
+              [assistantNode]: {
+                id: assistantNode,
+                parent: recapNode,
+                children: [],
+                message: {
+                  id:
+                    "msg-" + assistantNode,
+                  author: {
+                    role: "assistant",
+                  },
+                  content: {
+                    content_type: "text",
+                    parts: ["answer"],
+                  },
+                },
+              },
+            },
+          },
+        ]),
+      });
+
+    const result =
+      await ingestOfficialOpenAiExport(
+        source,
+      );
+    const assessment =
+      assessOfficialExportIngestion(
+        result,
+        {
+          passed: true,
+          evidenceIds: [
+            "verify-provider-reasoning",
+          ],
+        },
+      );
+
+    expect(assessment).toMatchObject({
+      trustClass:
+        "structured-complete",
+      completenessState:
+        "COMPLETE",
+      sourceCompleteClaimAllowed:
+        true,
+      verifiedCompleteClaimAllowed:
+        true,
+    });
+    const normalized =
+      result.candidates[0]
+        ?.normalized;
+    expect(
+      normalized?.messages.flatMap(
+        (message) =>
+          message.content
+            .filter(
+              (block) =>
+                block.kind ===
+                "reasoning-summary",
+            )
+            .map((block) =>
+              block.kind ===
+              "reasoning-summary"
+                ? block.summary
+                : "",
+            ),
+      ),
+    ).toEqual([
+      "Provider-visible summary",
+      "Provider-visible recap",
+    ]);
+    expect(
+      JSON.stringify(normalized),
+    ).not.toContain(
+      "PRIVATE-DETAIL-SHOULD-NOT-NORMALIZE",
+    );
+
+    await source.close();
+  });
+
   it("downgrades structured input to partial when required assets are unresolved even after independent verification", async () => {
     const source = createOfficialExportFileMapSource({
       "conversations.json": JSON.stringify([

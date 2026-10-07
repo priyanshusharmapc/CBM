@@ -1044,6 +1044,107 @@ function contentToBlocks(
         ];
   }
 
+  if (contentType === "thoughts") {
+    const rawThoughts =
+      Array.isArray(content.thoughts)
+        ? content.thoughts
+        : [];
+    const blocks:
+      ProviderExposedContentBlock[] =
+      [];
+    for (
+      let index = 0;
+      index < rawThoughts.length;
+      index += 1
+    ) {
+      const thought =
+        rawThoughts[index];
+      if (!isRecord(thought)) {
+        blocks.push(
+          unknownBlock(
+            "thoughts:item",
+            thought,
+          ),
+        );
+        continue;
+      }
+      const summary =
+        optionalString(
+          thought.summary,
+        );
+      if (summary === null) {
+        blocks.push(
+          unknownBlock(
+            "thoughts:item",
+            thought,
+          ),
+        );
+        continue;
+      }
+      blocks.push({
+        type:
+          "reasoning-summary",
+        exposure:
+          "provider-exposed",
+        summary,
+        metadata:
+          asJsonValue({
+            sourceType:
+              "thoughts",
+            thoughtIndex:
+              index,
+          }),
+      });
+    }
+    return blocks.length > 0
+      ? blocks
+      : [
+          unknownBlock(
+            contentType,
+            content,
+          ),
+        ];
+  }
+
+  if (
+    contentType ===
+      "reasoning_recap" ||
+    contentType ===
+      "reasoning-recap"
+  ) {
+    const summary =
+      optionalString(
+        content.content,
+      ) ??
+      optionalString(
+        content.summary,
+      ) ??
+      optionalString(
+        content.text,
+      );
+    return summary === null
+      ? [
+          unknownBlock(
+            contentType,
+            content,
+          ),
+        ]
+      : [
+          {
+            type:
+              "reasoning-summary",
+            exposure:
+              "provider-exposed",
+            summary,
+            metadata:
+              asJsonValue({
+                sourceType:
+                  contentType,
+              }),
+          },
+        ];
+  }
+
   if (
     contentType === "reasoning_summary" ||
     contentType === "reasoning-summary"

@@ -206,6 +206,62 @@ describe("T039 independent markdown fidelity verifier", () => {
       .toContain("off-path");
   });
 
+  it("accepts the live-shaped multiline bracketed math span without weakening independent parsing", () => {
+    const math =
+      "\\[\nF:\\mathbb{R}^n\\to\\mathbb{R}^n\n\\]";
+    const source =
+      normalizeProviderExposedConversation({
+        conversationId:
+          "conv-live-multiline-math",
+        messages: [
+          {
+            messageId:
+              "m-live-multiline-math",
+            sourceRole: "assistant",
+            content: [
+              {
+                type: "text",
+                text:
+                  "A theorem statement follows.\n" +
+                  math +
+                  "\n\n" +
+                  "1. Preserve this numbered source line.\n" +
+                  "- Preserve this source bullet.",
+              },
+            ],
+          },
+        ],
+      });
+
+    const result =
+      verifyMarkdownFidelity({
+        conversation: source,
+        title: "Live multiline math",
+        documents: (
+          [
+            "standard",
+            "full-fidelity",
+          ] as const
+        ).map((profile) => ({
+          profile,
+          bytes:
+            new TextEncoder().encode(
+              renderCanonicalMarkdown({
+                conversation: source,
+                profile,
+                title:
+                  "Live multiline math",
+              }),
+            ),
+        })),
+      });
+
+    expect(result.disposition).toBe(
+      "pass",
+    );
+    expect(result.failCount).toBe(0);
+  });
+
   it("detects a shortened fence, a broken table, a replaced link, and dropped math", () => {
     const fence = verifyMarkdownFidelity({
       conversation: conversation(),

@@ -379,23 +379,118 @@ function renderProse(text: string): string {
   if (text.length === 0) {
     return "";
   }
-  const lines = text.split("\n");
+
+  const protectedMath =
+    protectMultilineMath(text);
+  const lines =
+    protectedMath.text.split("\n");
   const rendered: string[] = [];
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] ?? "";
-    const delimiter = lines[index + 1];
+  for (
+    let index = 0;
+    index < lines.length;
+    index += 1
+  ) {
+    const line =
+      lines[index] ?? "";
+    const delimiter =
+      lines[index + 1];
     if (
       delimiter !== undefined &&
-      isTableStart(line, delimiter)
+      isTableStart(
+        line,
+        delimiter,
+      )
     ) {
-      const table = consumeTable(lines, index);
-      rendered.push(table.markdown);
-      index = table.nextIndex - 1;
+      const table =
+        consumeTable(
+          lines,
+          index,
+        );
+      rendered.push(
+        table.markdown,
+      );
+      index =
+        table.nextIndex - 1;
       continue;
     }
-    rendered.push(escapeProseLinePreservingMath(line));
+    rendered.push(
+      escapeProseLinePreservingMath(
+        line,
+      ),
+    );
   }
-  return rendered.join("\n");
+
+  let output =
+    rendered.join("\n");
+  for (
+    const replacement
+    of protectedMath.replacements
+  ) {
+    output =
+      output.replaceAll(
+        replacement.token,
+        replacement.math,
+      );
+  }
+  return output;
+}
+
+function protectMultilineMath(
+  text: string,
+): {
+  readonly text: string;
+  readonly replacements:
+    readonly {
+      readonly token: string;
+      readonly math: string;
+    }[];
+} {
+  const replacements: {
+    readonly token: string;
+    readonly math: string;
+  }[] = [];
+  let output = "";
+  let tokenIndex = 0;
+
+  for (
+    const segment
+    of segmentText(text)
+  ) {
+    if (
+      segment.kind !== "math" ||
+      !segment.text.includes(
+        "\n",
+      )
+    ) {
+      output +=
+        segment.text;
+      continue;
+    }
+
+    let token =
+      "CBMMULTILINEMATHBLOCK" +
+      String(tokenIndex) +
+      "TOKEN";
+    while (
+      text.includes(token)
+    ) {
+      token += "X";
+    }
+    tokenIndex += 1;
+    replacements.push({
+      token,
+      math: segment.text,
+    });
+    output += token;
+  }
+
+  return Object.freeze({
+    text: output,
+    replacements:
+      Object.freeze(
+        replacements,
+      ),
+  });
 }
 
 function isTableStart(header: string, delimiter: string): boolean {

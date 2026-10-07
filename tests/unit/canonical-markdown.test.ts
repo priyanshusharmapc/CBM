@@ -141,6 +141,47 @@ describe("T032 canonical markdown serializer", () => {
     expect(first).not.toContain("1970-");
   });
 
+  it("preserves multiline display math verbatim before Markdown escaping", () => {
+    const math =
+      "\\[\nF:\\mathbb{R}^n\\to\\mathbb{R}^n\n\\]";
+    const source =
+      normalizeProviderExposedConversation({
+        conversationId:
+          "conv-multiline-math",
+        messages: [
+          {
+            messageId:
+              "m-multiline-math",
+            sourceRole: "assistant",
+            content: [
+              {
+                type: "text",
+                text:
+                  "Before display math.\n" +
+                  math +
+                  "\nAfter display math.\n\n" +
+                  "| Metric | Value |\n" +
+                  "| --- | --- |\n" +
+                  "| map | \\(F(x)\\) |",
+              },
+            ],
+          },
+        ],
+      });
+
+    const markdown =
+      renderCanonicalMarkdown({
+        conversation: source,
+        profile: "standard",
+        title: "Multiline math",
+      });
+
+    expect(markdown).toContain(math);
+    expect(markdown).toContain(
+      "| map | \\(F(x)\\) |",
+    );
+  });
+
   it("preserves table shape when an inline-math cell contains backslashes", () => {
     const source = normalizeProviderExposedConversation({
       conversationId: "conv-table-math",
