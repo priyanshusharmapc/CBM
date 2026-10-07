@@ -516,6 +516,7 @@ export async function openProductionArchiveRuntime(
                 const bytes =
                   await worker.client
                     .exportDatabase();
+                await context.assertHeld();
                 await replaceCanonicalIndex(
                   filesystem,
                   bytes,

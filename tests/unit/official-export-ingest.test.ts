@@ -269,6 +269,72 @@ describe("T016 official OpenAI export ingestion", () => {
     await source.close();
   });
 
+  it("omits unsummarized thoughts payloads instead of preserving private reasoning as unknown content", async () => {
+    const conversation = conversationFixture({
+      id: "conversation-private-thoughts",
+      title: "Private Thoughts",
+      userText: "question",
+      assistantText: "placeholder",
+    });
+    const assistantNode =
+      conversation.mapping["conversation-private-thoughts-assistant"] as {
+        message: {
+          content: unknown;
+        };
+      };
+    assistantNode.message.content = {
+      content_type: "thoughts",
+      thoughts: [
+        {
+          summary: "Provider-visible reasoning summary",
+          hidden_detail: "must-not-be-preserved",
+        },
+        {
+          hidden_detail: "private-chain-of-thought-secret",
+        },
+      ],
+    };
+
+    const source = createOfficialExportFileMapSource({
+      "conversations.json": JSON.stringify([conversation]),
+    });
+    const result = await ingestOfficialOpenAiExport(source);
+    const candidate = result.candidates[0];
+    expect(candidate).toBeDefined();
+
+    const assistant =
+      candidate!.normalized.messages.find(
+        (message) =>
+          message.messageId ===
+          "msg-conversation-private-thoughts-assistant",
+      );
+    expect(
+      assistant?.content.map((block) => block.kind),
+    ).toEqual(["reasoning-summary"]);
+    expect(assistant?.content[0]).toMatchObject({
+      kind: "reasoning-summary",
+      summary: "Provider-visible reasoning summary",
+    });
+
+    const normalizedJson = JSON.stringify(
+      candidate!.normalized,
+    );
+    expect(normalizedJson).not.toContain(
+      "private-chain-of-thought-secret",
+    );
+    expect(normalizedJson).not.toContain(
+      "must-not-be-preserved",
+    );
+    expect(candidate!.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "PRIVATE_REASONING_OMITTED",
+        severity: "warning",
+      }),
+    );
+
+    await source.close();
+  });
+
   it("supports numbered conversation shards and deduplicates identical canonical records", async () => {
     const first = conversationFixture({
       id: "conversation-a",

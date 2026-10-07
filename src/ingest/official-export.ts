@@ -1060,12 +1060,13 @@ function contentToBlocks(
       const thought =
         rawThoughts[index];
       if (!isRecord(thought)) {
-        blocks.push(
-          unknownBlock(
-            "thoughts:item",
-            thought,
-          ),
-        );
+        diagnostics.push({
+          code: "PRIVATE_REASONING_OMITTED",
+          severity: "warning",
+          detail:
+            "provider thoughts item did not expose a safe summary and was omitted",
+          sourcePath: null,
+        });
         continue;
       }
       const summary =
@@ -1073,12 +1074,13 @@ function contentToBlocks(
           thought.summary,
         );
       if (summary === null) {
-        blocks.push(
-          unknownBlock(
-            "thoughts:item",
-            thought,
-          ),
-        );
+        diagnostics.push({
+          code: "PRIVATE_REASONING_OMITTED",
+          severity: "warning",
+          detail:
+            "provider thoughts item did not expose a safe summary and was omitted",
+          sourcePath: null,
+        });
         continue;
       }
       blocks.push({
