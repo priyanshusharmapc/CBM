@@ -1037,6 +1037,114 @@ function resultState(
   }
 }
 
+export interface ProductionIntegrityVerification {
+  readonly valid: boolean;
+  readonly issueCodes: readonly string[];
+}
+
+const INTEGRITY_MANIFEST_PATH =
+  "_integrity/archive-manifest.json";
+const INTEGRITY_HASH_LEDGER_PATH =
+  "_integrity/hash-ledger.ndjson";
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+export async function verifyProductionIntegrityArtifacts(
+  filesystem: ProductionArchiveRuntime["filesystem"],
+): Promise<ProductionIntegrityVerification> {
+  const issues = new Set<string>();
+
+  const readBounded = async (
+    path: string,
+    missingCode: string,
+  ): Promise<Uint8Array | null> => {
+    if (!(await filesystem.fileExists(path))) {
+      issues.add(missingCode);
+      return null;
+    }
+    try {
+      const bytes = await filesystem.readAllBytes(
+        path,
+        { maxBytes: 16 * 1024 * 1024 },
+      );
+      if (bytes.byteLength === 0) {
+        issues.add(
+          path === INTEGRITY_MANIFEST_PATH
+            ? "integrity-manifest-malformed"
+            : "integrity-hash-ledger-malformed",
+        );
+        return null;
+      }
+      return bytes;
+    } catch {
+      issues.add(
+        path === INTEGRITY_MANIFEST_PATH
+          ? "integrity-manifest-malformed"
+          : "integrity-hash-ledger-malformed",
+      );
+      return null;
+    }
+  };
+
+  const manifestBytes = await readBounded(
+    INTEGRITY_MANIFEST_PATH,
+    "integrity-manifest-missing",
+  );
+  if (manifestBytes !== null) {
+    try {
+      const parsed = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(
+          manifestBytes,
+        ),
+      ) as unknown;
+      if (!isJsonObject(parsed)) {
+        issues.add("integrity-manifest-malformed");
+      }
+    } catch {
+      issues.add("integrity-manifest-malformed");
+    }
+  }
+
+  const ledgerBytes = await readBounded(
+    INTEGRITY_HASH_LEDGER_PATH,
+    "integrity-hash-ledger-missing",
+  );
+  if (ledgerBytes !== null) {
+    try {
+      const text = new TextDecoder("utf-8", {
+        fatal: true,
+      }).decode(ledgerBytes);
+      const lines = text
+        .split("\n")
+        .filter((line) => line.trim().length > 0);
+      if (lines.length === 0) {
+        issues.add("integrity-hash-ledger-malformed");
+      } else {
+        for (const line of lines) {
+          const parsed = JSON.parse(line) as unknown;
+          if (!isJsonObject(parsed)) {
+            issues.add("integrity-hash-ledger-malformed");
+            break;
+          }
+        }
+      }
+    } catch {
+      issues.add("integrity-hash-ledger-malformed");
+    }
+  }
+
+  return Object.freeze({
+    valid: issues.size === 0,
+    issueCodes: Object.freeze([...issues].sort()),
+  });
+}
+
 async function archiveSystemIntegrity(
   runtime: ProductionArchiveRuntime,
 ): Promise<{
@@ -1044,7 +1152,7 @@ async function archiveSystemIntegrity(
   readonly integrityReconciled: boolean;
   readonly issueCount: number;
 }> {
-  let issueCount = 0;
+  let archiveSystemIssueCount = 0;
   for (
     const artifact of
       buildArchiveSystemArtifacts()
@@ -1056,7 +1164,7 @@ async function archiveSystemIntegrity(
         8 * 1024 * 1024,
       );
     if (bytes === null) {
-      issueCount += 1;
+      archiveSystemIssueCount += 1;
       continue;
     }
     const text =
@@ -1065,15 +1173,23 @@ async function archiveSystemIntegrity(
       text !==
       artifact.content
     ) {
-      issueCount += 1;
+      archiveSystemIssueCount += 1;
     }
   }
+
+  const integrity =
+    await verifyProductionIntegrityArtifacts(
+      runtime.filesystem,
+    );
+
   return Object.freeze({
     reconciled:
-      issueCount === 0,
+      archiveSystemIssueCount === 0,
     integrityReconciled:
-      issueCount === 0,
-    issueCount,
+      integrity.valid,
+    issueCount:
+      archiveSystemIssueCount +
+      integrity.issueCodes.length,
   });
 }
 

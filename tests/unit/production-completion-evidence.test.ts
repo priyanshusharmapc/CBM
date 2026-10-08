@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   reconcileProductionCompletionEvidence,
   resolveProductionAttemptTransactionState,
+  verifyProductionIntegrityArtifacts,
 } from "../../src/application/production-completion.js";
+import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system-access.js";
+import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
 import { sha256Bytes } from "../../src/shared/sha256.js";
 import type {
   ProductionCompletionIndexEvidence,
@@ -166,6 +169,74 @@ function indexEvidence(): ProductionCompletionIndexEvidence {
 function artifactBytes(value = verificationValue()): Uint8Array {
   return encoder.encode(JSON.stringify(value) + "\n");
 }
+
+describe("production completion canonical integrity evidence", () => {
+  function integrityHarness() {
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(
+      memory.root,
+    );
+    return { memory, filesystem };
+  }
+
+  it("accepts non-empty canonical integrity manifest and NDJSON ledger syntax", async () => {
+    const { memory, filesystem } = integrityHarness();
+    memory.setFile(
+      "_integrity/archive-manifest.json",
+      encoder.encode('{"schemaVersion":1,"archiveGeneration":7}\n'),
+    );
+    memory.setFile(
+      "_integrity/hash-ledger.ndjson",
+      encoder.encode(
+        '{"path":"General/A/Raw Conversation.json","sha256":"' +
+          "a".repeat(64) +
+          '"}\n',
+      ),
+    );
+
+    await expect(
+      verifyProductionIntegrityArtifacts(filesystem),
+    ).resolves.toEqual({
+      valid: true,
+      issueCodes: [],
+    });
+  });
+
+  it("fails closed when either canonical integrity artifact is missing", async () => {
+    const { memory, filesystem } = integrityHarness();
+    memory.setFile(
+      "_integrity/archive-manifest.json",
+      encoder.encode('{"schemaVersion":1}\n'),
+    );
+
+    const result =
+      await verifyProductionIntegrityArtifacts(filesystem);
+    expect(result.valid).toBe(false);
+    expect(result.issueCodes).toContain(
+      "integrity-hash-ledger-missing",
+    );
+  });
+
+  it("fails closed when canonical integrity evidence is malformed", async () => {
+    const { memory, filesystem } = integrityHarness();
+    memory.setFile(
+      "_integrity/archive-manifest.json",
+      encoder.encode("[]\n"),
+    );
+    memory.setFile(
+      "_integrity/hash-ledger.ndjson",
+      encoder.encode("not-json\n"),
+    );
+
+    const result =
+      await verifyProductionIntegrityArtifacts(filesystem);
+    expect(result.valid).toBe(false);
+    expect(result.issueCodes).toEqual([
+      "integrity-hash-ledger-malformed",
+      "integrity-manifest-malformed",
+    ]);
+  });
+});
 
 describe("production completion durable evidence reconciliation", () => {
   it("accepts a persisted verification artifact and SQLite bindings that match reopened bytes", () => {
