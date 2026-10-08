@@ -189,6 +189,68 @@ describe("T020 durable HTTP-500 problem registry", () => {
     }
   });
 
+  it("preserves richer durable recovery context when a later recurrence is sparse", async () => {
+    const sqlite = await runtime();
+    const db = open(sqlite);
+    try {
+      const richPath =
+        "Projects/Project Five Hundred/Conversations/Problematic Conversation/";
+
+      recordHttp5xxProblemOccurrence(db, {
+        severity: "ERROR",
+        retryEligible: true,
+        occurredAt: "2026-10-04T01:00:00.000Z",
+        attemptNumber: 1,
+        httpStatus: 500,
+        errorCode: "HTTP_500",
+        errorMessage: "Internal server error",
+        retryState: "deferred",
+        evidenceIds: ["rich-context"],
+        context: projectContext(richPath),
+      });
+
+      const sparseContext = {
+        conversationId: "conversation-http500",
+        conversationTitle: "conversation-http500",
+        scope: null,
+        projectId: null,
+        projectName: null,
+        archiveRelpath: null,
+      } as const;
+
+      const repeated = recordHttp5xxProblemOccurrence(db, {
+        severity: "ERROR",
+        state: "RETRY_WAIT",
+        retryEligible: true,
+        occurredAt: "2026-10-04T02:00:00.000Z",
+        attemptNumber: 2,
+        httpStatus: 503,
+        errorCode: "HTTP_503",
+        errorMessage: "Service unavailable",
+        retryState: "cooldown",
+        evidenceIds: ["sparse-recurrence"],
+        context: sparseContext,
+      });
+
+      expect(repeated.detail.context).toEqual(
+        projectContext(richPath),
+      );
+      expect(repeated.detail.occurrences).toHaveLength(2);
+      expect(
+        repeated.detail.occurrences[1]?.context,
+      ).toEqual(sparseContext);
+      expect(
+        repeated.detail.occurrences[1]?.evidenceIds,
+      ).toEqual(["sparse-recurrence"]);
+      expect(repeated.detail.currentRetryState).toBe(
+        "cooldown",
+      );
+      expect(repeated.detail.lastHttpStatus).toBe(503);
+    } finally {
+      db.close();
+    }
+  });
+
   it("marks recovery current without erasing HTTP-500 history, then reopens on a later 5xx while retaining recovery provenance", async () => {
     const sqlite = await runtime();
     let db = open(sqlite);

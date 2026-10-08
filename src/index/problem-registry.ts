@@ -358,6 +358,59 @@ function normalizeContext(
   });
 }
 
+function mergeProblemContext(
+  previous: ProblemConversationContext,
+  observed: ProblemConversationContext,
+): ProblemConversationContext {
+  if (
+    previous.conversationId !==
+    observed.conversationId
+  ) {
+    throw new ProblemRegistryError(
+      "INVALID_INPUT",
+      "problem recurrence context cannot change canonical conversation identity",
+    );
+  }
+
+  const previousTitleIsPlaceholder =
+    previous.conversationTitle ===
+    previous.conversationId;
+  const observedTitleIsPlaceholder =
+    observed.conversationTitle ===
+    observed.conversationId;
+  const conversationTitle =
+    observedTitleIsPlaceholder &&
+    !previousTitleIsPlaceholder
+      ? previous.conversationTitle
+      : observed.conversationTitle;
+
+  const hasExplicitScope =
+    observed.scope !== null;
+  const scopeChanged =
+    hasExplicitScope &&
+    observed.scope !== previous.scope;
+
+  return Object.freeze({
+    conversationId:
+      observed.conversationId,
+    conversationTitle,
+    scope: hasExplicitScope
+      ? observed.scope
+      : previous.scope,
+    projectId: hasExplicitScope
+      ? observed.projectId
+      : previous.projectId,
+    projectName: hasExplicitScope
+      ? observed.projectName
+      : previous.projectName,
+    archiveRelpath:
+      observed.archiveRelpath ??
+      (scopeChanged
+        ? null
+        : previous.archiveRelpath),
+  });
+}
+
 function deterministicProblemId(
   category: ProblemCategory,
   conversationId: string,
@@ -681,6 +734,11 @@ export function recordProblemOccurrence(
       );
     } else {
       const previous = toRecord(existing);
+      const durableContext =
+        mergeProblemContext(
+          previous.detail.context,
+          context,
+        );
       const occurrences = Object.freeze([
         ...previous.detail.occurrences,
         occurrence,
@@ -688,7 +746,7 @@ export function recordProblemOccurrence(
       const detail: ProblemDetail = Object.freeze({
         schemaVersion:
           PROBLEM_REGISTRY_SCHEMA_VERSION,
-        context,
+        context: durableContext,
         occurrences,
         recoveries: previous.detail.recoveries,
         runsAffected: stableRuns(occurrences),
