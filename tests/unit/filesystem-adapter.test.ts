@@ -90,6 +90,45 @@ describe("T056 File System Access adapter", () => {
     expect(chunks).toEqual([[1, 2], [3, 4], [5]]);
   });
 
+  it("enumerates only immediate directory entries deterministically", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const adapter = new FileSystemAccessArchiveAdapter(
+      memory.root,
+    );
+
+    await adapter.writeBytes(
+      "_transactions/b/transaction.json",
+      bytes(2),
+    );
+    await adapter.writeBytes(
+      "_transactions/a/transaction.json",
+      bytes(1),
+    );
+    await adapter.writeBytes(
+      "_transactions/root.json",
+      bytes(3),
+    );
+
+    await expect(
+      adapter.listDirectory(
+        "_transactions",
+      ),
+    ).resolves.toEqual([
+      {
+        name: "a",
+        kind: "directory",
+      },
+      {
+        name: "b",
+        kind: "directory",
+      },
+      {
+        name: "root.json",
+        kind: "file",
+      },
+    ]);
+  });
+
   it("splits oversized caller chunks before writing to the handle", async () => {
     const memory = new MemoryFileSystemAccess();
     const adapter = new FileSystemAccessArchiveAdapter(

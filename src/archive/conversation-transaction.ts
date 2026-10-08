@@ -1078,6 +1078,170 @@ export async function readConversationTransactionManifest(
   return manifest;
 }
 
+export interface ConversationTransactionRecoveryHealth {
+  readonly ready: boolean;
+  readonly transactionCount: number;
+  readonly pendingCommitIds: readonly string[];
+  readonly cleanupCommitIds: readonly string[];
+}
+
+async function committedCleanupPending(
+  filesystem: ArchiveFileSystem,
+  manifest: ConversationTransactionManifest,
+): Promise<boolean> {
+  for (const artifact of manifest.artifacts) {
+    if (
+      await filesystem.fileExists(
+        artifact.stagedPath,
+      ) ||
+      await filesystem.fileExists(
+        artifact.previousPath,
+      )
+    ) {
+      return true;
+    }
+  }
+  const indexPaths =
+    safeReplacePaths(
+      CANONICAL_ARCHIVE_INDEX_PATH,
+    );
+  return (
+    await filesystem.fileExists(
+      indexPaths.stagedPath,
+    ) ||
+    await filesystem.fileExists(
+      indexPaths.previousPath,
+    )
+  );
+}
+
+export async function inspectConversationTransactionRecoveryHealth(
+  filesystem: ArchiveFileSystem,
+): Promise<ConversationTransactionRecoveryHealth> {
+  if (
+    !(await filesystem.directoryExists(
+      TRANSACTION_ROOT,
+    ))
+  ) {
+    return Object.freeze({
+      ready: true,
+      transactionCount: 0,
+      pendingCommitIds:
+        Object.freeze([]),
+      cleanupCommitIds:
+        Object.freeze([]),
+    });
+  }
+
+  const entries =
+    await filesystem.listDirectory(
+      TRANSACTION_ROOT,
+    );
+  const commitIds =
+    entries
+      .filter(
+        (entry) =>
+          entry.kind === "directory",
+      )
+      .map((entry) => entry.name)
+      .sort((left, right) =>
+        left < right
+          ? -1
+          : left > right
+            ? 1
+            : 0,
+      );
+  const pending: string[] = [];
+  const cleanup: string[] = [];
+
+  for (const commitId of commitIds) {
+    assertCommitId(commitId);
+    if (
+      !(await filesystem.fileExists(
+        transactionManifestPath(
+          commitId,
+        ),
+      ))
+    ) {
+      throw new ConversationTransactionError(
+        "DURABLE_MANIFEST_CORRUPT",
+        "transaction directory is missing transaction.json: " +
+          commitId,
+      );
+    }
+    const manifest =
+      await readConversationTransactionManifest(
+        filesystem,
+        commitId,
+      );
+    if (
+      manifest.state !== "COMMITTED" &&
+      manifest.state !== "ABORTED"
+    ) {
+      pending.push(commitId);
+      continue;
+    }
+    if (
+      manifest.state === "COMMITTED" &&
+      await committedCleanupPending(
+        filesystem,
+        manifest,
+      )
+    ) {
+      cleanup.push(commitId);
+    }
+  }
+
+  return Object.freeze({
+    ready:
+      pending.length === 0 &&
+      cleanup.length === 0,
+    transactionCount:
+      commitIds.length,
+    pendingCommitIds:
+      Object.freeze(pending),
+    cleanupCommitIds:
+      Object.freeze(cleanup),
+  });
+}
+
+export async function reconcileConversationTransactionRecovery(
+  filesystem: ArchiveFileSystem,
+  now: string,
+): Promise<ConversationTransactionRecoveryHealth> {
+  const before =
+    await inspectConversationTransactionRecoveryHealth(
+      filesystem,
+    );
+  const targets =
+    Array.from(
+      new Set([
+        ...before.pendingCommitIds,
+        ...before.cleanupCommitIds,
+      ]),
+    );
+
+  for (const commitId of targets) {
+    await recoverConversationTransaction(
+      filesystem,
+      commitId,
+      now,
+    );
+  }
+
+  const after =
+    await inspectConversationTransactionRecoveryHealth(
+      filesystem,
+    );
+  if (!after.ready) {
+    throw new ConversationTransactionError(
+      "RECOVERY_FAILED",
+      "conversation transaction recovery did not converge to a stable local state",
+    );
+  }
+  return after;
+}
+
 function assertState(
   manifest: ConversationTransactionManifest,
   expected: ConversationTransactionState,

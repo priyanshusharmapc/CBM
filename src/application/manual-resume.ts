@@ -80,6 +80,11 @@ export interface ManualResumeCommand {
   readonly issuedAt: string;
 }
 
+export interface ManualResumeLocalRecoveryHealth {
+  readonly ready: boolean;
+  readonly reason: string;
+}
+
 export interface ManualResumeAuthorization {
   readonly [MANUAL_RESUME_AUTHORIZATION_BRAND]: true;
   readonly schemaVersion:
@@ -522,6 +527,13 @@ export function findResumableRun(
 export function authorizeManualResume(
   run: ResumableRunSnapshot,
   command: ManualResumeCommand,
+  localRecoveryHealth:
+    ManualResumeLocalRecoveryHealth =
+      Object.freeze({
+        ready: true,
+        reason:
+          "local transaction recovery state is stable",
+      }),
 ): ManualResumeAuthorization {
   if (
     command.action !== "resume" ||
@@ -550,10 +562,16 @@ export function authorizeManualResume(
       "manual Resume requires a non-empty issuedAt timestamp",
     );
   }
-  if (!run.archiveHealth.valid) {
+  if (
+    !run.archiveHealth.valid ||
+    !localRecoveryHealth.ready
+  ) {
     throw new ManualResumeError(
       "ARCHIVE_HEALTH_INVALID",
-      "manual Resume cannot authorize remote work while archive health is invalid",
+      !run.archiveHealth.valid
+        ? "manual Resume cannot authorize remote work while archive health is invalid"
+        : "manual Resume cannot authorize remote work while local Recovery is required: " +
+            localRecoveryHealth.reason,
     );
   }
 

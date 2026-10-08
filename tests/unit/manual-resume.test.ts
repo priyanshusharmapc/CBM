@@ -635,6 +635,52 @@ describe("T022 manual Resume and startup remote gate", () => {
     }
   });
 
+  it("blocks explicit Resume when local transaction recovery is still required", async () => {
+    const db = await database();
+    try {
+      seedRuns(db);
+      const run = findResumableRun(db, "run-open");
+      if (run === null) {
+        throw new Error("expected resumable run");
+      }
+      const authorizeWithLocalHealth =
+        authorizeManualResume as unknown as (
+          runValue: typeof run,
+          command: {
+            readonly action: "resume";
+            readonly origin: string;
+            readonly runId: string;
+            readonly interactionId: string;
+            readonly issuedAt: string;
+          },
+          localHealth: {
+            readonly ready: boolean;
+            readonly reason: string;
+          },
+        ) => ManualResumeAuthorization;
+
+      expect(() =>
+        authorizeWithLocalHealth(
+          run,
+          {
+            action: "resume",
+            origin: "foreground-user",
+            runId: "run-open",
+            interactionId: "interaction-local-recovery",
+            issuedAt: "2026-10-08T00:10:00.000Z",
+          },
+          {
+            ready: false,
+            reason:
+              "filesystem transaction recovery is required",
+          },
+        ),
+      ).toThrowError(ManualResumeError);
+    } finally {
+      db.close();
+    }
+  });
+
   it("detects the same resumable lineage after SQLite export/reload without browser cache", async () => {
     const sqlite =
       (await sqlite3InitModule()) as unknown as SqliteRuntimePort;

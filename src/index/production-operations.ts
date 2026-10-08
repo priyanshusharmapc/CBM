@@ -631,6 +631,9 @@ export function readProductionConversationAttachments(
        a.first_seen_at,
        a.integrity_state
      FROM conversation_assets AS ca
+     JOIN conversations AS c
+       ON c.conversation_id = ca.conversation_id
+      AND c.current_revision = ca.revision_no
      JOIN assets AS a
        ON a.asset_id = ca.asset_id
      WHERE ca.conversation_id = ?1

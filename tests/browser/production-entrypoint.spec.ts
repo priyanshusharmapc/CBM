@@ -693,6 +693,84 @@ async function installMockArchiveFileSystem(
         );
       }
 
+      async *entries(): AsyncIterableIterator<
+        readonly [
+          string,
+          MockFileHandle | MockDirectoryHandle,
+        ]
+      > {
+        const pathPrefix =
+          this.prefix.length === 0
+            ? ""
+            : this.prefix + "/";
+        const children =
+          new Map<
+            string,
+            MockFileHandle | MockDirectoryHandle
+          >();
+
+        for (const pathValue of directories) {
+          if (!pathValue.startsWith(pathPrefix)) {
+            continue;
+          }
+          const remainder =
+            pathValue.slice(
+              pathPrefix.length,
+            );
+          if (
+            remainder.length === 0 ||
+            remainder.includes("/")
+          ) {
+            continue;
+          }
+          children.set(
+            remainder,
+            new MockDirectoryHandle(
+              pathValue,
+            ),
+          );
+        }
+
+        for (const pathValue of files.keys()) {
+          if (!pathValue.startsWith(pathPrefix)) {
+            continue;
+          }
+          const remainder =
+            pathValue.slice(
+              pathPrefix.length,
+            );
+          if (
+            remainder.length === 0 ||
+            remainder.includes("/")
+          ) {
+            continue;
+          }
+          children.set(
+            remainder,
+            new MockFileHandle(
+              pathValue,
+            ),
+          );
+        }
+
+        for (
+          const [name, handle] of
+          [...children.entries()].sort(
+            (left, right) =>
+              left[0] < right[0]
+                ? -1
+                : left[0] > right[0]
+                  ? 1
+                  : 0,
+          )
+        ) {
+          yield [
+            name,
+            handle,
+          ] as const;
+        }
+      }
+
       async getDirectoryHandle(
         name: string,
         options: {
@@ -1539,7 +1617,6 @@ test("built userscript executes all four canonical local/manual workflow modes w
     "Full Export",
     "Incremental Sync",
     "Current Thread",
-    "Recovery",
   ]) {
     await expect(
       dialog.getByRole(
@@ -1551,6 +1628,18 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "false",
     );
   }
+  const recoveryButton =
+    dialog.getByRole(
+      "button",
+      { name: "Recovery" },
+    );
+  await expect(recoveryButton)
+    .toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  await expect(recoveryButton)
+    .toBeDisabled();
   await expect(runSelected)
     .toBeDisabled();
 
@@ -1661,19 +1750,107 @@ test("built userscript executes all four canonical local/manual workflow modes w
       name: "Overview",
     })
     .click();
+  await expect(recoveryButton)
+    .toBeDisabled();
+
+  const recoveryRecordPath =
+    "General/Production entrypoint import/_record.json";
+  const recoveryRecordBytes =
+    await page.evaluate(
+      (pathValue) => {
+        const files =
+          (
+            window as unknown as {
+              __cbmMockFiles:
+                Map<
+                  string,
+                  Uint8Array
+                >;
+            }
+          ).__cbmMockFiles;
+        const bytesValue =
+          files.get(pathValue);
+        if (bytesValue === undefined) {
+          throw new Error(
+            "expected canonical recovery record before damage",
+          );
+        }
+        files.delete(pathValue);
+        return Array.from(bytesValue);
+      },
+      recoveryRecordPath,
+    );
+
+  await dialog
+    .getByRole("tab", {
+      name: "Settings",
+    })
+    .click();
   await dialog
     .getByRole(
       "button",
       {
-        name: "Recovery",
+        name: "Refresh health",
       },
     )
     .click();
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await expect(recoveryButton)
+    .toBeEnabled();
+
+  await recoveryButton.click();
   await expect(status)
     .toContainText(
-      "recovery settled: committed 0, unchanged 1",
+      "recovery settled: committed 0, unchanged 0, rejected 0, unavailable 1, failed 0",
       { timeout: 30_000 },
     );
+
+  await page.evaluate(
+    ({ pathValue, bytesValue }) => {
+      (
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+        }
+      ).__cbmMockFiles.set(
+        pathValue,
+        new Uint8Array(bytesValue),
+      );
+    },
+    {
+      pathValue:
+        recoveryRecordPath,
+      bytesValue:
+        recoveryRecordBytes,
+    },
+  );
+  await dialog
+    .getByRole("tab", {
+      name: "Settings",
+    })
+    .click();
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Refresh health",
+      },
+    )
+    .click();
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await expect(recoveryButton)
+    .toBeDisabled();
 
   const archive =
     dialog.locator(
@@ -1840,9 +2017,34 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "recovery",
     ]),
   );
+  const recoveryReport =
+    finalAuthorityEvidence.reports.find(
+      (report) =>
+        report.mode === "recovery",
+    );
+  expect(recoveryReport).toMatchObject({
+    authority: "T030",
+    persisted: true,
+    headline: "failed",
+    cleanComplete: false,
+  });
+  expect(
+    recoveryReport?.blockingReasons,
+  ).toEqual(
+    expect.arrayContaining([
+      "missing-content",
+      "terminal-not-complete",
+      "transaction-object-disagreement",
+      "unresolved-problem",
+      "verifier-failed",
+    ]),
+  );
   for (
     const report of
-      finalAuthorityEvidence.reports
+      finalAuthorityEvidence.reports.filter(
+        (entry) =>
+          entry.mode !== "recovery",
+      )
   ) {
     expect(report).toMatchObject({
       authority: "T030",
@@ -3023,6 +3225,99 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
     requestsBeforeReload,
   );
 
+  const resumeRecoveryRecordPath =
+    "General/Production entrypoint import/_record.json";
+  const resumeRecoveryRecordBytes =
+    await page.evaluate(
+      (pathValue) => {
+        const files =
+          (
+            window as unknown as {
+              __cbmMockFiles:
+                Map<
+                  string,
+                  Uint8Array
+                >;
+            }
+          ).__cbmMockFiles;
+        const bytesValue =
+          files.get(pathValue);
+        if (bytesValue === undefined) {
+          throw new Error(
+            "expected accepted _record.json before Resume health regression",
+          );
+        }
+        files.delete(pathValue);
+        return Array.from(bytesValue);
+      },
+      resumeRecoveryRecordPath,
+    );
+  const requestsBeforeBlockedResume =
+    providerRequestCount;
+
+  await resumeButton.click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-workflow-status]",
+    ),
+  ).toContainText(
+    "local Recovery is required",
+    {
+      timeout: 10_000,
+    },
+  );
+  expect(
+    providerRequestCount,
+  ).toBe(
+    requestsBeforeBlockedResume,
+  );
+  await expect(resumeButton)
+    .toBeDisabled();
+
+  await page.evaluate(
+    ({ pathValue, bytesValue }) => {
+      (
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+        }
+      ).__cbmMockFiles.set(
+        pathValue,
+        Uint8Array.from(
+          bytesValue,
+        ),
+      );
+    },
+    {
+      pathValue:
+        resumeRecoveryRecordPath,
+      bytesValue:
+        resumeRecoveryRecordBytes,
+    },
+  );
+  await dialog
+    .getByRole("tab", {
+      name: "Settings",
+    })
+    .click();
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Refresh health",
+      },
+    )
+    .click();
+  await dialog
+    .getByRole("tab", {
+      name: "Run",
+    })
+    .click();
+  await expect(resumeButton)
+    .toBeEnabled();
 
   await resumeButton.click();
   await expect(
@@ -3039,7 +3334,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
   expect(
     providerRequestCount,
   ).toBeGreaterThan(
-    requestsBeforeReload,
+    requestsBeforeBlockedResume,
   );
 
   collisionDialog =

@@ -30,6 +30,10 @@ export interface ArchiveFileHandleLike {
   }): Promise<ArchiveWritableFileStreamLike>;
 }
 
+export type ArchiveDirectoryEntryHandle =
+  | ArchiveFileHandleLike
+  | ArchiveDirectoryHandleLike;
+
 export interface ArchiveDirectoryHandleLike {
   readonly kind: "directory";
   readonly name: string;
@@ -45,6 +49,17 @@ export interface ArchiveDirectoryHandleLike {
     name: string,
     options?: { readonly recursive?: boolean },
   ): Promise<void>;
+  entries?(): AsyncIterableIterator<
+    readonly [string, ArchiveDirectoryEntryHandle]
+  >;
+  [Symbol.asyncIterator]?(): AsyncIterableIterator<
+    readonly [string, ArchiveDirectoryEntryHandle]
+  >;
+}
+
+export interface ArchiveDirectoryEntry {
+  readonly name: string;
+  readonly kind: "file" | "directory";
 }
 
 export interface ArchiveFileSystem {
@@ -53,6 +68,9 @@ export interface ArchiveFileSystem {
   readonly cachedHandleAuthoritative: false;
   fileExists(relativePath: string): Promise<boolean>;
   directoryExists(relativePath: string): Promise<boolean>;
+  listDirectory(
+    relativePath: string,
+  ): Promise<readonly ArchiveDirectoryEntry[]>;
   ensureDirectory(relativePath: string): Promise<void>;
   readChunks(
     relativePath: string,
@@ -394,6 +412,94 @@ export class FileSystemAccessArchiveAdapter
       }
       traceFilesystem(
         "filesystem.directory-exists-failed",
+        relativePath,
+        Object.freeze({
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        }),
+        "error",
+      );
+      throw error;
+    }
+  }
+
+  async listDirectory(
+    relativePath: string,
+  ): Promise<readonly ArchiveDirectoryEntry[]> {
+    const segments = archiveRelativePathSegments(
+      relativePath,
+      { allowEmpty: true },
+    );
+    traceFilesystem(
+      "filesystem.list-directory-started",
+      relativePath,
+    );
+    try {
+      const directory =
+        await this.#directory(
+          segments,
+          false,
+        );
+      const iterator =
+        typeof directory.entries ===
+          "function"
+          ? directory.entries()
+          : directory[
+              Symbol.asyncIterator
+            ]?.();
+      if (iterator === undefined) {
+        throw new ArchiveFileSystemError(
+          "QUALIFICATION_FAILED",
+          "directory enumeration is unavailable for the selected archive handle",
+        );
+      }
+
+      const entries: ArchiveDirectoryEntry[] =
+        [];
+      for await (
+        const [name, handle] of iterator
+      ) {
+        if (
+          name.trim().length === 0 ||
+          name.includes("/") ||
+          name.includes("\\")
+        ) {
+          throw new ArchiveFileSystemError(
+            "QUALIFICATION_FAILED",
+            "directory enumeration returned an unsafe entry name",
+          );
+        }
+        entries.push(
+          Object.freeze({
+            name,
+            kind: handle.kind,
+          }),
+        );
+      }
+      entries.sort((left, right) =>
+        left.name < right.name
+          ? -1
+          : left.name > right.name
+            ? 1
+            : 0,
+      );
+      traceFilesystem(
+        "filesystem.list-directory-complete",
+        relativePath,
+        Object.freeze({
+          entryCount: entries.length,
+        }),
+      );
+      return Object.freeze(entries);
+    } catch (error) {
+      traceFilesystem(
+        "filesystem.list-directory-failed",
         relativePath,
         Object.freeze({
           errorName:

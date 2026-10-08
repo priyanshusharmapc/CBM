@@ -16,12 +16,15 @@ import {
   type CandidateVerificationBundle,
 } from "./downstream-regeneration.js";
 import {
+  inspectConversationTransactionRecoveryHealth,
   markConversationTransactionVerified,
   prepareConversationTransaction,
   promoteConversationTransaction,
+  reconcileConversationTransactionRecovery,
   stageConversationTransactionArtifacts,
   stageConversationTransactionIndex,
   type ConversationTransactionPreparation,
+  type ConversationTransactionRecoveryHealth,
 } from "../archive/conversation-transaction.js";
 import {
   COLLISION_DECISION_WINDOW_MS,
@@ -2109,16 +2112,140 @@ async function persistIndexOnly(
   }
 }
 
-async function healthyRecoveryResult(
-  request: CanonicalArchiveObjectRequest,
+export async function reconcileProductionTransactionRecovery(
   runtime: ProductionArchiveRuntime,
-): Promise<CanonicalArchiveObjectResult> {
+  now: string,
+): Promise<ConversationTransactionRecoveryHealth> {
+  const before =
+    await inspectConversationTransactionRecoveryHealth(
+      runtime.filesystem,
+    );
+  if (before.ready) {
+    return before;
+  }
+
+  const after =
+    await reconcileConversationTransactionRecovery(
+      runtime.filesystem,
+      now,
+    );
+  await runtime.reloadWorkerFromCanonicalIndex();
+  return after;
+}
+
+export interface ProductionConversationRecoveryHealth {
+  readonly conversationId: string;
+  readonly ready: boolean;
+  readonly indexed: boolean;
+  readonly missingPaths: readonly string[];
+  readonly attachmentIssueCount: number;
+}
+
+const REQUIRED_PRODUCTION_RECOVERY_FILES = Object.freeze([
+  "Raw Conversation.json",
+  "Normalized Conversation.json",
+  "Conversation.md",
+  "Conversation.docx",
+  "Conversation - Full Fidelity.md",
+  "Conversation - Full Fidelity.docx",
+  "_verification.json",
+  "_record.json",
+]);
+
+export async function inspectProductionConversationRecoveryHealth(
+  runtime: ProductionArchiveRuntime,
+  conversationId: string,
+  localProcessingPool:
+    LocalProcessingPool | null = null,
+): Promise<ProductionConversationRecoveryHealth> {
   const state =
     await runtime.worker.client
       .productionConversationState(
-        request.selection.conversationId,
+        conversationId,
       );
   if (state === null) {
+    return Object.freeze({
+      conversationId,
+      ready: false,
+      indexed: false,
+      missingPaths:
+        Object.freeze([]),
+      attachmentIssueCount: 0,
+    });
+  }
+
+  const root =
+    state.canonicalRelpath.replace(
+      /\/+$/,
+      "",
+    );
+  const missingPaths: string[] = [];
+  for (
+    const name of
+      REQUIRED_PRODUCTION_RECOVERY_FILES
+  ) {
+    const path = root + "/" + name;
+    if (
+      !(await runtime.filesystem.fileExists(
+        path,
+      ))
+    ) {
+      missingPaths.push(path);
+    }
+  }
+
+  const attachments =
+    await runtime.worker.client
+      .productionConversationAttachments(
+        conversationId,
+      );
+  let attachmentIssueCount = 0;
+  for (const attachment of attachments) {
+    if (
+      attachment.integrityState !==
+        "VERIFIED"
+    ) {
+      attachmentIssueCount += 1;
+      continue;
+    }
+    try {
+      await verifyExistingAttachment(
+        runtime,
+        attachment,
+        localProcessingPool,
+      );
+    } catch {
+      attachmentIssueCount += 1;
+    }
+  }
+
+  return Object.freeze({
+    conversationId,
+    ready:
+      missingPaths.length === 0 &&
+      attachmentIssueCount === 0,
+    indexed: true,
+    missingPaths:
+      Object.freeze(missingPaths),
+    attachmentIssueCount,
+  });
+}
+
+async function healthyRecoveryResult(
+  request: CanonicalArchiveObjectRequest,
+  runtime: ProductionArchiveRuntime,
+  localProcessingPool:
+    LocalProcessingPool | null,
+): Promise<CanonicalArchiveObjectResult> {
+  const health =
+    await inspectProductionConversationRecoveryHealth(
+      runtime,
+      String(
+        request.selection.conversationId,
+      ),
+      localProcessingPool,
+    );
+  if (!health.indexed) {
     return Object.freeze({
       conversationId:
         request.selection.conversationId,
@@ -2143,36 +2270,11 @@ async function healthyRecoveryResult(
     });
   }
 
-  const required = [
-    "Raw Conversation.json",
-    "Normalized Conversation.json",
-    "Conversation.md",
-    "Conversation.docx",
-    "Conversation - Full Fidelity.md",
-    "Conversation - Full Fidelity.docx",
-    "_verification.json",
-  ];
-  const root =
-    state.canonicalRelpath.replace(
-      /\/+$/,
-      "",
-    );
-  const presence =
-    await Promise.all(
-      required.map(
-        async (name) =>
-          runtime.filesystem.fileExists(
-            root + "/" + name,
-          ),
-      ),
-    );
   const indexValidation =
     await runtime.worker.client.validate();
   if (
     !indexValidation.valid ||
-    presence.some(
-      (present) => !present,
-    )
+    !health.ready
   ) {
     return Object.freeze({
       conversationId:
@@ -2251,9 +2353,15 @@ export function createProductionCanonicalEngine(
         CanonicalArchiveObjectRequest,
     ): Promise<CanonicalArchiveObjectResult> {
       if (request.mode === "recovery") {
+        await reconcileProductionTransactionRecovery(
+          options.runtime,
+          options.now(),
+        );
         return healthyRecoveryResult(
           request,
           options.runtime,
+          options.localProcessingPool ??
+            null,
         );
       }
 

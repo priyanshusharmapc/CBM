@@ -7,6 +7,7 @@ import {
   type SqliteDatabasePort,
 } from "../../src/index/archive-index.js";
 import {
+  readProductionConversationAttachments,
   readProductionSemanticStatuses,
   readRecentProductionRuns,
 } from "../../src/index/production-operations.js";
@@ -175,6 +176,168 @@ describe(
               currentSemantic:
                 null,
             }),
+          ]);
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    it(
+      "returns only attachments from the current accepted revision",
+      async () => {
+        const db =
+          await database();
+        try {
+          seedAcceptedConversation(
+            db,
+          );
+          execute(
+            db,
+            `UPDATE conversation_revisions
+             SET is_current = 0
+             WHERE conversation_id = 'conversation-1'
+               AND revision_no = 1`,
+          );
+          execute(
+            db,
+            `INSERT INTO conversation_revisions(
+               conversation_id,
+               revision_no,
+               accepted_at,
+               source_observed_at,
+               raw_relpath,
+               raw_sha256,
+               source_fingerprint,
+               source_class,
+               completeness_state,
+               message_count,
+               exchange_count,
+               asset_count,
+               previous_raw_sha256,
+               acceptance_class,
+               acceptance_reason,
+               run_id,
+               is_current
+             ) VALUES(
+               'conversation-1',
+               2,
+               '2026-10-05T08:36:00.000Z',
+               '2026-10-05T08:36:00.000Z',
+               'General/Production Semantic Test/Raw Conversation.json',
+               ?1,
+               ?2,
+               'structured-complete',
+               'COMPLETE',
+               3,
+               2,
+               1,
+               ?3,
+               'strict continuation',
+               'accepted increment',
+               NULL,
+               1
+             )`,
+            [
+              "3".repeat(64),
+              "e".repeat(64),
+              "1".repeat(64),
+            ],
+          );
+          execute(
+            db,
+            `UPDATE conversations
+             SET current_revision = 2,
+                 current_raw_sha256 = ?1,
+                 current_normalized_sha256 = ?2
+             WHERE conversation_id = 'conversation-1'`,
+            [
+              "3".repeat(64),
+              "4".repeat(64),
+            ],
+          );
+          for (
+            const [assetId, relpath] of [
+              [
+                "asset-old",
+                "General/Production Semantic Test/Attachments/attachment_old.bin",
+              ],
+              [
+                "asset-current",
+                "General/Production Semantic Test/Attachments/attachment_current.bin",
+              ],
+            ] as const
+          ) {
+            execute(
+              db,
+              `INSERT INTO assets(
+                 asset_id,
+                 provider_id,
+                 fallback_identity,
+                 display_name,
+                 mime_type,
+                 byte_size,
+                 sha256,
+                 relpath,
+                 first_seen_at,
+                 integrity_state
+               ) VALUES(
+                 ?1, ?1, NULL, ?1,
+                 'application/octet-stream',
+                 1, ?2, ?3,
+                 '2026-10-05T08:35:00.000Z',
+                 'VERIFIED'
+               )`,
+              [
+                assetId,
+                assetId === "asset-old"
+                  ? "a".repeat(64)
+                  : "b".repeat(64),
+                relpath,
+              ],
+            );
+          }
+          execute(
+            db,
+            `INSERT INTO conversation_assets(
+               conversation_id,
+               revision_no,
+               asset_id,
+               role,
+               source_message_id,
+               source_event_path,
+               occurrence_ordinal
+             ) VALUES(
+               'conversation-1', 1, 'asset-old',
+               'attachment', 'message-old', NULL, 0
+             )`,
+          );
+          execute(
+            db,
+            `INSERT INTO conversation_assets(
+               conversation_id,
+               revision_no,
+               asset_id,
+               role,
+               source_message_id,
+               source_event_path,
+               occurrence_ordinal
+             ) VALUES(
+               'conversation-1', 2, 'asset-current',
+               'attachment', 'message-current', NULL, 0
+             )`,
+          );
+
+          expect(
+            readProductionConversationAttachments(
+              db,
+              "conversation-1",
+            ).map(
+              (attachment) =>
+                attachment.assetId,
+            ),
+          ).toEqual([
+            "asset-current",
           ]);
         } finally {
           db.close();

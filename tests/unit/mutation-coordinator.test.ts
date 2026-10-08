@@ -93,6 +93,10 @@ class RenewalBlockingFileSystem implements ArchiveFileSystem {
     return this.#inner.directoryExists(path);
   }
 
+  listDirectory(path: string) {
+    return this.#inner.listDirectory(path);
+  }
+
   ensureDirectory(path: string): Promise<void> {
     return this.#inner.ensureDirectory(path);
   }

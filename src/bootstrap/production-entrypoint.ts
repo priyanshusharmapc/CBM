@@ -12,6 +12,8 @@ import {
 } from "../application/archive-workflows.js";
 import {
   createProductionCanonicalEngine,
+  inspectProductionConversationRecoveryHealth,
+  reconcileProductionTransactionRecovery,
 } from "../application/production-canonical-engine.js";
 import {
   projectDurableRunReview,
@@ -23,6 +25,7 @@ import {
 import {
   authorizeManualResume,
   type ManualResumeAuthorization,
+  type ManualResumeLocalRecoveryHealth,
   type ResumableRunItemSnapshot,
   type ResumableRunSnapshot,
 } from "../application/manual-resume.js";
@@ -71,6 +74,9 @@ import {
   reconcileArchiveInventory,
   type ReconciledArchiveInventory,
 } from "../domain/archive-inventory.js";
+import {
+  inspectConversationTransactionRecoveryHealth,
+} from "../archive/conversation-transaction.js";
 import type {
   DirectoryPickerHostLike,
 } from "../filesystem/file-system-access.js";
@@ -944,6 +950,14 @@ export function installProductionEntrypoint(
   let reviewedRunId: string | null = null;
   let resumableRun:
     ResumableRunSnapshot | null = null;
+  let localRecoveryHealth:
+    ManualResumeLocalRecoveryHealth =
+    Object.freeze({
+      ready: true,
+      reason:
+        "local transaction recovery state is stable",
+    });
+  let recoveryActionable = false;
   const activitySessionId =
     "session-" +
     Date.now().toString(36) +
@@ -969,6 +983,86 @@ export function installProductionEntrypoint(
 
   const now = (): string =>
     new Date().toISOString();
+
+  async function inspectLocalRecoveryState(
+    activeRuntime: ProductionArchiveRuntime,
+    indexValid: boolean,
+    conversationIds: readonly string[],
+    localProcessingPool:
+      LocalProcessingPool | null = null,
+  ): Promise<{
+    readonly health:
+      ManualResumeLocalRecoveryHealth;
+    readonly unhealthyConversationIds:
+      readonly string[];
+    readonly transactionRecoveryRequired:
+      boolean;
+  }> {
+    const transactionHealth =
+      await inspectConversationTransactionRecoveryHealth(
+        activeRuntime.filesystem,
+      );
+    const unhealthyConversationIds:
+      string[] = [];
+
+    if (indexValid) {
+      for (const conversationId of conversationIds) {
+        const health =
+          await inspectProductionConversationRecoveryHealth(
+            activeRuntime,
+            conversationId,
+            localProcessingPool,
+          );
+        if (!health.ready) {
+          unhealthyConversationIds.push(
+            conversationId,
+          );
+        }
+      }
+    } else {
+      unhealthyConversationIds.push(
+        ...conversationIds,
+      );
+    }
+
+    const transactionIssueCount =
+      transactionHealth
+        .pendingCommitIds.length +
+      transactionHealth
+        .cleanupCommitIds.length;
+    const ready =
+      indexValid &&
+      transactionHealth.ready &&
+      unhealthyConversationIds.length === 0;
+    const reason =
+      !indexValid
+        ? "canonical Archive Index validation failed"
+        : !transactionHealth.ready
+          ? "local transaction recovery is required for " +
+            String(transactionIssueCount) +
+            " transaction(s)"
+          : unhealthyConversationIds.length > 0
+            ? "local filesystem recovery is required for " +
+              String(
+                unhealthyConversationIds.length,
+              ) +
+              " conversation(s)"
+            : "local archive recovery state is stable";
+
+    return Object.freeze({
+      health:
+        Object.freeze({
+          ready,
+          reason,
+        }),
+      unhealthyConversationIds:
+        Object.freeze(
+          unhealthyConversationIds,
+        ),
+      transactionRecoveryRequired:
+        !transactionHealth.ready,
+    });
+  }
 
   function applyRuntimeSettings(
     next: RuntimeSettings,
@@ -1017,12 +1111,18 @@ export function installProductionEntrypoint(
     for (const button of workflowButtons(
       manager,
     )) {
+      const buttonEnabled =
+        button.dataset.cbmMode ===
+          "recovery"
+          ? workflowEnabled &&
+            recoveryActionable
+          : workflowEnabled;
       button.disabled =
-        !workflowEnabled;
+        !buttonEnabled;
       button.setAttribute(
         "aria-disabled",
         String(
-          !workflowEnabled,
+          !buttonEnabled,
         ),
       );
     }
@@ -1044,23 +1144,27 @@ export function installProductionEntrypoint(
       );
     }
 
+    const recoveryReady =
+      workflowEnabled &&
+      recoveryActionable;
     for (const button of actionButtons(
       manager,
       "run-recovery",
     )) {
       button.disabled =
-        !workflowEnabled;
+        !recoveryReady;
       button.setAttribute(
         "aria-disabled",
         String(
-          !workflowEnabled,
+          !recoveryReady,
         ),
       );
     }
 
     const resumeReady =
       workflowEnabled &&
-      resumableRun !== null;
+      resumableRun !== null &&
+      localRecoveryHealth.ready;
     for (const button of actionButtons(
       manager,
       "resume-run",
@@ -1129,12 +1233,44 @@ export function installProductionEntrypoint(
     ) {
       return;
     }
+
+    const conversationIds =
+      Object.freeze(
+        hierarchy
+          .filter(
+            (row) =>
+              row.node_type ===
+              "conversation",
+          )
+          .map(
+            (row) =>
+              row.canonical_id,
+          ),
+      );
     const conversationCount =
-      hierarchy.filter(
-        (row) =>
-          row.node_type ===
-          "conversation",
-      ).length;
+      conversationIds.length;
+    try {
+      const recoveryState =
+        await inspectLocalRecoveryState(
+          runtime,
+          validation.valid,
+          conversationIds,
+        );
+      localRecoveryHealth =
+        recoveryState.health;
+      recoveryActionable =
+        !recoveryState.health.ready;
+    } catch (error) {
+      localRecoveryHealth =
+        Object.freeze({
+          ready: false,
+          reason:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        });
+      recoveryActionable = true;
+    }
     renderSelectedArchiveRuntime(
       manager,
       {
@@ -1162,6 +1298,20 @@ export function installProductionEntrypoint(
           "No resumable interrupted run is currently detected.";
         delete manager.host.dataset
           .cbmResumableRunId;
+      } else if (
+        !localRecoveryHealth.ready
+      ) {
+        resumeState.textContent =
+          "Interrupted " +
+          resumableRun.mode +
+          " run " +
+          resumableRun.runId +
+          " detected, but Resume is blocked until local Recovery completes: " +
+          localRecoveryHealth.reason +
+          ".";
+        manager.host.dataset
+          .cbmResumableRunId =
+          resumableRun.runId;
       } else {
         resumeState.textContent =
           "Interrupted " +
@@ -1911,12 +2061,56 @@ export function installProductionEntrypoint(
       readonly string[];
   }> {
     if (mode === "recovery") {
+      if (runtime === null) {
+        throw new Error(
+          "Recovery requires an attached canonical local archive.",
+        );
+      }
+      const hierarchy =
+        await runtime.worker.client
+          .hierarchy();
+      const localConversationIds =
+        Object.freeze(
+          hierarchy
+            .filter(
+              (row) =>
+                row.node_type ===
+                "conversation",
+            )
+            .map(
+              (row) =>
+                row.canonical_id,
+            ),
+        );
+      const localConversationIdSet =
+        new Set(localConversationIds);
+      const selectedConversationIds =
+        requestedConversationIds.length ===
+          0
+          ? localConversationIds
+          : Object.freeze([
+              ...requestedConversationIds,
+            ]);
+      for (
+        const conversationId of
+          selectedConversationIds
+      ) {
+        if (
+          !localConversationIdSet.has(
+            conversationId,
+          )
+        ) {
+          throw new Error(
+            "Recovery conversation is no longer indexed in the attached archive: " +
+              conversationId,
+          );
+        }
+      }
       return Object.freeze({
         source: null,
         inventory,
         sourceMode: "recovery" as const,
-        selectedConversationIds:
-          requestedConversationIds,
+        selectedConversationIds,
       });
     }
 
@@ -2192,7 +2386,7 @@ export function installProductionEntrypoint(
                   item.conversationId,
               ),
           );
-    const requestedConversationIds =
+    let requestedConversationIds =
       resumeContext === null
         ? selection.getProjection()
             .selectedConversationIds
@@ -2278,6 +2472,139 @@ export function installProductionEntrypoint(
       );
       refreshWorkflowActionability();
       return;
+    }
+
+    if (
+      mode === "recovery" &&
+      resumeContext === null
+    ) {
+      try {
+        const before =
+          await inspectConversationTransactionRecoveryHealth(
+            runtime.filesystem,
+          );
+        if (!before.ready) {
+          await reconcileProductionTransactionRecovery(
+            runtime,
+            now(),
+          );
+        }
+
+        const [
+          recoveryValidation,
+          localHierarchy,
+        ] = await Promise.all([
+          runtime.worker.client.validate(),
+          runtime.worker.client.hierarchy(),
+        ]);
+        const localConversationIds =
+          Object.freeze(
+            localHierarchy
+              .filter(
+                (row) =>
+                  row.node_type ===
+                  "conversation",
+              )
+              .map(
+                (row) =>
+                  row.canonical_id,
+              ),
+          );
+        const recoveryState =
+          await inspectLocalRecoveryState(
+            runtime,
+            recoveryValidation.valid,
+            localConversationIds,
+          );
+        localRecoveryHealth =
+          recoveryState.health;
+        recoveryActionable =
+          !recoveryState.health.ready;
+        requestedConversationIds =
+          recoveryState
+            .unhealthyConversationIds;
+
+        if (recoveryState.health.ready) {
+          recordOperationalActivity({
+            category: "filesystem",
+            eventType:
+              "recovery.no-local-work",
+            message:
+              before.ready
+                ? "Recovery found no recoverable local state."
+                : "Recovery reconciled pending local transaction state; no conversation-level recovery work remains.",
+          });
+          workflowStatus(
+            manager,
+          ).textContent =
+            before.ready
+              ? "Recovery is not required: the attached archive is already locally healthy."
+              : "Recovery completed local transaction reconciliation; no additional conversation-level recovery work remains.";
+          refreshWorkflowActionability();
+          return;
+        }
+
+        if (
+          requestedConversationIds.length ===
+          0
+        ) {
+          recordOperationalActivity({
+            category: "filesystem",
+            eventType:
+              "recovery.no-conversation-scope",
+            severity: "warn",
+            message:
+              "Recovery detected unhealthy local archive state but no indexed conversation scope can be processed.",
+            data: Object.freeze({
+              reason:
+                recoveryState.health
+                  .reason,
+            }),
+          });
+          workflowStatus(
+            manager,
+          ).textContent =
+            "Recovery remains required, but no indexed conversation scope can be processed: " +
+            recoveryState.health.reason;
+          refreshWorkflowActionability();
+          return;
+        }
+      } catch (error) {
+        localRecoveryHealth =
+          Object.freeze({
+            ready: false,
+            reason:
+              error instanceof Error
+                ? error.message
+                : String(error),
+          });
+        recoveryActionable = true;
+        recordOperationalActivity({
+          category: "error",
+          eventType:
+            "recovery.local-reconciliation-failed",
+          severity: "error",
+          message:
+            "Local transaction Recovery could not be reconciled safely.",
+          data: Object.freeze({
+            errorName:
+              error instanceof Error
+                ? error.name
+                : "UnknownError",
+            errorMessage:
+              error instanceof Error
+                ? error.message
+                : String(error),
+          }),
+        });
+        workflowStatus(
+          manager,
+        ).textContent =
+          "Recovery could not safely reconcile local transaction state: " +
+          localRecoveryHealth.reason;
+        refreshWorkflowActionability();
+        return;
+      }
     }
 
     running = true;
@@ -3119,12 +3446,8 @@ export function installProductionEntrypoint(
                 (row) =>
                   row.node_type ===
                     "conversation" &&
-                  (
-                    resumeContext ===
-                      null ||
-                    resumeScope.has(
-                      row.canonical_id,
-                    )
+                  resumeScope.has(
+                    row.canonical_id,
                   ),
               )
               .map((row) => ({
@@ -3873,6 +4196,40 @@ export function installProductionEntrypoint(
             return;
           }
 
+          const [
+            resumeValidation,
+            resumeHierarchy,
+          ] = await Promise.all([
+            runtime!.worker.client
+              .validate(),
+            runtime!.worker.client
+              .hierarchy(),
+          ]);
+          const resumeConversationIds =
+            Object.freeze(
+              resumeHierarchy
+                .filter(
+                  (row) =>
+                    row.node_type ===
+                    "conversation",
+                )
+                .map(
+                  (row) =>
+                    row.canonical_id,
+                ),
+            );
+          const resumeRecoveryState =
+            await inspectLocalRecoveryState(
+              runtime!,
+              resumeValidation.valid,
+              resumeConversationIds,
+            );
+          localRecoveryHealth =
+            resumeRecoveryState.health;
+          recoveryActionable =
+            !localRecoveryHealth.ready;
+          refreshWorkflowActionability();
+
           const interactionId =
             "resume-" +
             Date.now().toString(36) +
@@ -3902,6 +4259,7 @@ export function installProductionEntrypoint(
                 interactionId,
                 issuedAt,
               },
+              localRecoveryHealth,
             );
           recordOperationalActivity({
             category: "ui",

@@ -5,6 +5,7 @@ import type {
 export type FaultInjectedOperation =
   | "fileExists"
   | "directoryExists"
+  | "listDirectory"
   | "ensureDirectory"
   | "readChunks"
   | "writeChunks"
@@ -90,6 +91,15 @@ export class FaultInjectedArchiveFileSystem
   ): Promise<boolean> {
     this.#hit("directoryExists");
     return this.#inner.directoryExists(relativePath);
+  }
+
+  async listDirectory(
+    relativePath: string,
+  ) {
+    this.#hit("listDirectory");
+    return this.#inner.listDirectory(
+      relativePath,
+    );
   }
 
   async ensureDirectory(

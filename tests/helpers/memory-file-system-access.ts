@@ -174,6 +174,79 @@ class MemoryDirectoryHandle
     return this.#prefix.split("/").at(-1) ?? "";
   }
 
+  async *entries(): AsyncIterableIterator<
+    readonly [
+      string,
+      ArchiveFileHandleLike | ArchiveDirectoryHandleLike,
+    ]
+  > {
+    const prefix =
+      this.#prefix.length === 0
+        ? ""
+        : this.#prefix + "/";
+    const children =
+      new Map<
+        string,
+        ArchiveFileHandleLike | ArchiveDirectoryHandleLike
+      >();
+
+    for (const path of this.#filesystem.directories) {
+      if (!path.startsWith(prefix)) {
+        continue;
+      }
+      const remainder =
+        path.slice(prefix.length);
+      if (
+        remainder.length === 0 ||
+        remainder.includes("/")
+      ) {
+        continue;
+      }
+      children.set(
+        remainder,
+        new MemoryDirectoryHandle(
+          this.#filesystem,
+          path,
+        ),
+      );
+    }
+
+    for (const path of this.#filesystem.files.keys()) {
+      if (!path.startsWith(prefix)) {
+        continue;
+      }
+      const remainder =
+        path.slice(prefix.length);
+      if (
+        remainder.length === 0 ||
+        remainder.includes("/")
+      ) {
+        continue;
+      }
+      children.set(
+        remainder,
+        new MemoryFileHandle(
+          this.#filesystem,
+          path,
+        ),
+      );
+    }
+
+    for (
+      const [name, handle] of
+      [...children.entries()].sort(
+        (left, right) =>
+          left[0] < right[0]
+            ? -1
+            : left[0] > right[0]
+              ? 1
+              : 0,
+      )
+    ) {
+      yield [name, handle] as const;
+    }
+  }
+
   async getDirectoryHandle(
     name: string,
     options: { readonly create?: boolean } = {},

@@ -114,6 +114,10 @@ class GatedArchiveFileSystem implements ArchiveFileSystem {
     return this.#delegate.directoryExists(path);
   }
 
+  listDirectory(path: string) {
+    return this.#delegate.listDirectory(path);
+  }
+
   ensureDirectory(path: string): Promise<void> {
     return this.#delegate.ensureDirectory(path);
   }
