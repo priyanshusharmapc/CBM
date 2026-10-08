@@ -182,6 +182,41 @@ async function rewriteZip(
   return writer.close();
 }
 
+async function appendZipAliasEntry(
+  docx: Uint8Array,
+  sourceName: string,
+  aliasName: string,
+): Promise<Uint8Array> {
+  const reader = new ZipReader(new Uint8ArrayReader(docx));
+  const entries = await reader.getEntries();
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  let aliasBytes: Uint8Array | null = null;
+  for (const entry of entries) {
+    if (!isFileEntry(entry)) {
+      continue;
+    }
+    const data = await entry.getData(new Uint8ArrayWriter());
+    if (entry.filename === sourceName) {
+      aliasBytes = data;
+    }
+    await writer.add(
+      entry.filename,
+      new Uint8ArrayReader(data),
+      { dataDescriptor: false },
+    );
+  }
+  await reader.close();
+  if (aliasBytes === null) {
+    throw new Error("alias fixture source entry was not found");
+  }
+  await writer.add(
+    aliasName,
+    new Uint8ArrayReader(aliasBytes),
+    { dataDescriptor: false },
+  );
+  return writer.close();
+}
+
 function failed(id: string, result: DocxPackageResult): boolean {
   return result.checks.some((item) => item.id === id && item.disposition === "fail");
 }
@@ -266,6 +301,70 @@ describe("T040 independent DOCX package verifier", () => {
     expect(result.disposition).toBe("fail");
     expect(failed("package:standard", result)).toBe(true);
     expect(failed("package:full-fidelity", result)).toBe(true);
+    expect(result.cleanFidelityAllowed).toBe(false);
+  });
+
+  it("fails duplicate or normalized-alias OPC part names before semantic readback", async () => {
+    const result = await verifyDocxPackage({
+      conversation: conversation(),
+      title: "DOCX fixture",
+      documents: await documents((bytes) =>
+        appendZipAliasEntry(
+          bytes,
+          "word/document.xml",
+          "word\\document.xml",
+        ),
+      ),
+    });
+
+    expect(failed("package:standard", result)).toBe(true);
+    expect(failed("package:full-fidelity", result)).toBe(true);
+    expect(result.cleanFidelityAllowed).toBe(false);
+  });
+
+  it("fails oversized decompressed XML before semantic readback", async () => {
+    const oversizedStyles =
+      "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
+      "x".repeat(17 * 1024 * 1024) +
+      "</w:styles>";
+    const result = await verifyDocxPackage({
+      conversation: conversation(),
+      title: "DOCX fixture",
+      documents: await documents((bytes) =>
+        rewriteZip(bytes, (name) =>
+          name === "word/styles.xml"
+            ? { text: oversizedStyles }
+            : null,
+        ),
+      ),
+    });
+
+    expect(failed("package:standard", result)).toBe(true);
+    expect(failed("package:full-fidelity", result)).toBe(true);
+    expect(result.cleanFidelityAllowed).toBe(false);
+  });
+
+  it("fails relationship targets that traverse above the package root", async () => {
+    const result = await verifyDocxPackage({
+      conversation: conversation(),
+      title: "DOCX fixture",
+      documents: await documents((bytes) =>
+        rewriteZip(bytes, (name, text) => {
+          if (name !== "_rels/.rels" || text === null) {
+            return null;
+          }
+          return {
+            text: text.replace(
+              'Target="word/document.xml"',
+              'Target="../word/document.xml"',
+            ),
+          };
+        }),
+      ),
+    });
+
+    expect(failed("relationships:standard", result)).toBe(true);
+    expect(failed("relationships:full-fidelity", result)).toBe(true);
     expect(result.cleanFidelityAllowed).toBe(false);
   });
 

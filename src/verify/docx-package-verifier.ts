@@ -1,7 +1,7 @@
 import {
-  TextWriter,
   Uint8ArrayReader,
 } from "@zip.js/zip.js/lib/zip-core-custom.js";
+import type { FileEntry } from "@zip.js/zip.js";
 import {
   ZipReader,
 } from "@zip.js/zip.js/lib/zip-core-reader.js";
@@ -89,6 +89,9 @@ const REQUIRED_PARTS = [
   "word/_rels/document.xml.rels",
   "word/styles.xml",
 ] as const;
+
+const MAX_VERIFIER_XML_ENTRY_BYTES = 16 * 1024 * 1024;
+const MAX_VERIFIER_XML_AGGREGATE_BYTES = 64 * 1024 * 1024;
 
 const PROFILES = ["standard", "full-fidelity"] as const;
 
@@ -372,8 +375,12 @@ function relationshipProblemsFor(opened: OpenPackage): string[] {
   }
   for (const item of office) {
     const resolved = resolveTarget("", item.target);
-    if (resolved !== "word/document.xml" || !opened.names.has(resolved)) {
-      problems.push("office document relationship does not resolve to word/document.xml");
+    if (
+      resolved === null ||
+      resolved !== "word/document.xml" ||
+      !opened.names.has(resolved)
+    ) {
+      problems.push("office document relationship does not resolve safely to word/document.xml");
     }
   }
   const documentRels = opened.text.get("word/_rels/document.xml.rels");
@@ -386,6 +393,12 @@ function relationshipProblemsFor(opened: OpenPackage): string[] {
       continue;
     }
     const resolved = resolveTarget("word/document.xml", item.target);
+    if (resolved === null) {
+      problems.push(
+        `relationship ${item.id} target ${item.target} traverses above the package root`,
+      );
+      continue;
+    }
     if (!opened.names.has(resolved)) {
       problems.push(`relationship ${item.id} target ${item.target} is missing`);
     }
@@ -393,37 +406,128 @@ function relationshipProblemsFor(opened: OpenPackage): string[] {
   return problems;
 }
 
+function packagePartName(filename: string): string | null {
+  if (
+    filename.length === 0 ||
+    filename.includes("\\") ||
+    filename.includes("\u0000") ||
+    filename.startsWith("/") ||
+    /^[A-Za-z]:/.test(filename)
+  ) {
+    return null;
+  }
+  const segments = filename.split("/");
+  if (
+    segments.some(
+      (segment) =>
+        segment.length === 0 ||
+        segment === "." ||
+        segment === "..",
+    )
+  ) {
+    return null;
+  }
+  return segments.join("/");
+}
+
+async function readBoundedEntryText(
+  entry: FileEntry,
+  maxBytes: number,
+): Promise<{ readonly text: string; readonly byteLength: number }> {
+  if (
+    typeof entry.uncompressedSize === "number" &&
+    entry.uncompressedSize > maxBytes
+  ) {
+    throw new Error("DOCX XML/RELS part exceeds verifier decompression bound");
+  }
+
+  const chunks: Uint8Array[] = [];
+  let byteLength = 0;
+  const sink = new WritableStream<Uint8Array>({
+    write(chunk) {
+      const copy = new Uint8Array(chunk);
+      byteLength += copy.byteLength;
+      if (byteLength > maxBytes) {
+        throw new Error("DOCX XML/RELS part exceeds verifier decompression bound");
+      }
+      chunks.push(copy);
+    },
+  });
+
+  await entry.getData(sink, {
+    strictness: "strict",
+    checkAmbiguity: true,
+    checkOverlappingEntry: true,
+  });
+
+  const bytes = new Uint8Array(byteLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return Object.freeze({
+    text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    byteLength,
+  });
+}
+
 async function openPackage(bytes: Uint8Array): Promise<OpenPackage | null> {
   if (bytes.byteLength < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
     return null;
   }
+
+  const reader = new ZipReader(
+    new Uint8ArrayReader(copyUint8(bytes)),
+    {
+      strictness: "strict",
+      checkAmbiguity: true,
+      filenameValidation: "strict",
+    },
+  );
+
   try {
-    const reader = new ZipReader(new Uint8ArrayReader(copyUint8(bytes)));
-    const entries = await reader.getEntries();
+    const entries = await reader.getEntries({
+      checkAmbiguity: true,
+      filenameValidation: "strict",
+    });
     const names = new Set<string>();
     const text = new Map<string, string>();
+    let aggregateXmlBytes = 0;
+
     for (const entry of entries) {
       if (entry.directory === true) {
         continue;
       }
-      const name = entry.filename.replaceAll("\\", "/");
-      names.add(name);
-      if (entry.encrypted === true) {
-        await reader.close();
+      const name = packagePartName(entry.filename);
+      if (name === null || names.has(name) || entry.encrypted === true) {
         return null;
       }
+      names.add(name);
+
       if (name.endsWith(".xml") || name.endsWith(".rels")) {
-        const value = await entry.getData(new TextWriter());
-        text.set(name, value);
+        const remaining =
+          MAX_VERIFIER_XML_AGGREGATE_BYTES - aggregateXmlBytes;
+        if (remaining <= 0) {
+          return null;
+        }
+        const value = await readBoundedEntryText(
+          entry,
+          Math.min(MAX_VERIFIER_XML_ENTRY_BYTES, remaining),
+        );
+        aggregateXmlBytes += value.byteLength;
+        text.set(name, value.text);
       }
     }
-    await reader.close();
+
     if (names.size === 0) {
       return null;
     }
     return { names, text };
   } catch {
     return null;
+  } finally {
+    await reader.close().catch(() => undefined);
   }
 }
 
@@ -453,9 +557,16 @@ function attribute(body: string, name: string): string | null {
   return match?.[1] ?? null;
 }
 
-function resolveTarget(partName: string, target: string): string {
+function resolveTarget(
+  partName: string,
+  target: string,
+): string | null {
+  if (target.includes("\\") || target.includes("\u0000")) {
+    return null;
+  }
   if (target.startsWith("/")) {
-    return target.slice(1);
+    const absolute = target.slice(1);
+    return packagePartName(absolute);
   }
   const slash = partName.lastIndexOf("/");
   const base = slash === -1 ? "" : partName.slice(0, slash + 1);
@@ -465,12 +576,16 @@ function resolveTarget(partName: string, target: string): string {
       continue;
     }
     if (part === "..") {
+      if (stack.length === 0) {
+        return null;
+      }
       stack.pop();
       continue;
     }
     stack.push(part);
   }
-  return stack.join("/");
+  const resolved = stack.join("/");
+  return packagePartName(resolved);
 }
 
 function mammothInput(
