@@ -10,6 +10,9 @@ import {
   type AcceptedAttachmentRecord,
 } from "../archive/attachment-store.js";
 import type {
+  ConversationTransactionState,
+} from "../archive/conversation-transaction.js";
+import type {
   CollisionResolutionRecord,
 } from "../archive/collision-resolver.js";
 import {
@@ -100,6 +103,39 @@ export interface ProductionConversationIndexState {
   readonly exchangeCount: number;
   readonly assetCount: number;
   readonly metrics: ConversationLedgerMetrics;
+}
+
+export interface ProductionCompletionIndexOutput {
+  readonly outputKind: string;
+  readonly relpath: string;
+  readonly sha256: string;
+  readonly byteSize: number;
+  readonly verifierState: string;
+  readonly verifiedAt: string | null;
+}
+
+export interface ProductionCompletionIndexVerification {
+  readonly verificationId: string;
+  readonly runId: string | null;
+  readonly verifier: string;
+  readonly scope: string;
+  readonly state: string;
+  readonly checksJson: string;
+  readonly evidenceRelpath: string | null;
+  readonly createdAt: string;
+}
+
+export interface ProductionCompletionIndexEvidence {
+  readonly conversationId: string;
+  readonly currentRevision: number | null;
+  readonly transaction: {
+    readonly commitId: string;
+    readonly state: ConversationTransactionState;
+    readonly candidateRevision: number | null;
+    readonly startedAt: string;
+  } | null;
+  readonly outputs: readonly ProductionCompletionIndexOutput[];
+  readonly verifications: readonly ProductionCompletionIndexVerification[];
 }
 
 function countValue(
@@ -346,6 +382,157 @@ export function finishProductionArchiveRun(
     );
   }
   return state;
+}
+
+export function readProductionCompletionIndexEvidence(
+  database: SqliteDatabasePort,
+  runId: string,
+  conversationId: string,
+): ProductionCompletionIndexEvidence {
+  const normalizedRunId = nonEmpty(runId, "runId");
+  const normalizedConversationId = nonEmpty(
+    conversationId,
+    "conversationId",
+  );
+  const conversation = queryRows<{
+    readonly current_revision: number | bigint;
+  }>(
+    database,
+    "SELECT current_revision FROM conversations WHERE conversation_id = ?1",
+    [normalizedConversationId],
+  )[0];
+  const currentRevision =
+    conversation === undefined
+      ? null
+      : countValue(conversation.current_revision);
+
+  const transactionRow = queryRows<{
+    readonly commit_id: string;
+    readonly state: string;
+    readonly candidate_revision: number | bigint | null;
+    readonly started_at: string;
+  }>(
+    database,
+    `SELECT commit_id, state, candidate_revision, started_at
+     FROM transactions
+     WHERE run_id = ?1
+       AND conversation_id = ?2
+     ORDER BY started_at DESC, commit_id DESC
+     LIMIT 1`,
+    [normalizedRunId, normalizedConversationId],
+  )[0];
+  const transactionStates = new Set<ConversationTransactionState>([
+    "PREPARED",
+    "STAGED",
+    "VERIFIED",
+    "INDEX_STAGED",
+    "PROMOTING",
+    "COMMITTED",
+    "ABORTED",
+    "RECOVERY_REQUIRED",
+  ]);
+  if (
+    transactionRow !== undefined &&
+    !transactionStates.has(
+      transactionRow.state as ConversationTransactionState,
+    )
+  ) {
+    throw new Error(
+      "production completion evidence contains an invalid transaction state",
+    );
+  }
+  const transaction =
+    transactionRow === undefined
+      ? null
+      : Object.freeze({
+          commitId: transactionRow.commit_id,
+          state:
+            transactionRow.state as ConversationTransactionState,
+          candidateRevision:
+            transactionRow.candidate_revision === null
+              ? null
+              : countValue(transactionRow.candidate_revision),
+          startedAt: transactionRow.started_at,
+        });
+
+  if (currentRevision === null) {
+    return Object.freeze({
+      conversationId: normalizedConversationId,
+      currentRevision,
+      transaction,
+      outputs: Object.freeze([]),
+      verifications: Object.freeze([]),
+    });
+  }
+
+  const outputs = queryRows<{
+    readonly output_kind: string;
+    readonly relpath: string;
+    readonly sha256: string;
+    readonly byte_size: number | bigint;
+    readonly verifier_state: string;
+    readonly verified_at: string | null;
+  }>(
+    database,
+    `SELECT
+       output_kind, relpath, sha256, byte_size,
+       verifier_state, verified_at
+     FROM conversation_outputs
+     WHERE conversation_id = ?1
+       AND revision_no = ?2
+     ORDER BY output_kind`,
+    [normalizedConversationId, currentRevision],
+  ).map((row) =>
+    Object.freeze({
+      outputKind: row.output_kind,
+      relpath: row.relpath,
+      sha256: row.sha256,
+      byteSize: countValue(row.byte_size),
+      verifierState: row.verifier_state,
+      verifiedAt: row.verified_at,
+    }),
+  );
+
+  const verifications = queryRows<{
+    readonly verification_id: string;
+    readonly run_id: string | null;
+    readonly verifier: string;
+    readonly scope: string;
+    readonly state: string;
+    readonly checks_json: string;
+    readonly evidence_relpath: string | null;
+    readonly created_at: string;
+  }>(
+    database,
+    `SELECT
+       verification_id, run_id, verifier, scope, state,
+       checks_json, evidence_relpath, created_at
+     FROM verification_results
+     WHERE conversation_id = ?1
+       AND revision_no = ?2
+       AND verifier IN ('T038', 'T039', 'T040')
+     ORDER BY verifier`,
+    [normalizedConversationId, currentRevision],
+  ).map((row) =>
+    Object.freeze({
+      verificationId: row.verification_id,
+      runId: row.run_id,
+      verifier: row.verifier,
+      scope: row.scope,
+      state: row.state,
+      checksJson: row.checks_json,
+      evidenceRelpath: row.evidence_relpath,
+      createdAt: row.created_at,
+    }),
+  );
+
+  return Object.freeze({
+    conversationId: normalizedConversationId,
+    currentRevision,
+    transaction,
+    outputs: Object.freeze(outputs),
+    verifications: Object.freeze(verifications),
+  });
 }
 
 export function recordProductionCollisionResolution(

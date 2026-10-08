@@ -301,6 +301,24 @@ describe("T030 completion evaluator", () => {
     ).toBe(true);
   });
 
+  it("surfaces exact completion-evidence failures as durable blocking reasons", () => {
+    const report = evaluateCompletion(baseInput({
+      filesystem: {
+        healthy: false,
+        issueCount: 1,
+      },
+      completionEvidenceIssues: [
+        "verification-artifact-normalized-hash-mismatch",
+      ],
+    }));
+
+    expect(report.cleanComplete).toBe(false);
+    expect(report.blockingReasons).toContain(
+      "completion-evidence:verification-artifact-normalized-hash-mismatch",
+    );
+    expect(report.axes.filesystem.blocksCleanComplete).toBe(true);
+  });
+
   it("does not let pending, retry, partial, missing-asset, or logger-failed become clean complete", () => {
     const pending = evaluateCompletion(baseInput({
       selectedObjects: [

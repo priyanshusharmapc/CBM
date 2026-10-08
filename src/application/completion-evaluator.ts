@@ -268,6 +268,7 @@ export interface CompletionEvaluationInput {
     readonly healthy: boolean;
     readonly issueCount: number;
   } | null;
+  readonly completionEvidenceIssues?: readonly string[];
   readonly catalogManifest: {
     readonly reconciled: boolean;
     readonly integrityReconciled: boolean;
@@ -913,6 +914,15 @@ export function evaluateCompletion(
   }
 
   const reasons = new Set<string>();
+  for (const issue of input.completionEvidenceIssues ?? []) {
+    if (!/^[a-z0-9][a-z0-9-]{0,127}$/.test(issue)) {
+      fail(
+        "INVALID_INPUT",
+        "completion evidence issue codes must be bounded lowercase tokens",
+      );
+    }
+    pushReason(reasons, "completion-evidence:" + issue);
+  }
   const partition: TerminalPartitionEntry[] = [];
 
   const sourceById = new Map<string, SourceContentObservation>();

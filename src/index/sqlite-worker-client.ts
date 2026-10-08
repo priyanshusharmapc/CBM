@@ -455,6 +455,22 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async productionCompletionEvidence(
+    runId: string,
+    conversationId: string,
+  ): Promise<
+    SuccessOf<"production-completion-evidence">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-completion-evidence",
+        runId,
+        conversationId,
+      })
+    ).result;
+  }
+
   async productionAttachmentState(
     assetId: string,
   ): Promise<

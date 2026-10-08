@@ -8,6 +8,7 @@ import {
 } from "../../src/index/archive-index.js";
 import {
   finishProductionArchiveRun,
+  readProductionCompletionIndexEvidence,
   readProductionConversationAttachments,
   readProductionSemanticStatuses,
   readRecentProductionRuns,
@@ -501,3 +502,118 @@ describe(
     );
   },
 );
+
+
+describe("production completion evidence projection", () => {
+  it("returns the current run transaction and current-revision output/verifier bindings", async () => {
+    const db = await database();
+    try {
+      seedAcceptedConversation(db);
+      startProductionArchiveRun(db, {
+        runId: "run-completion-evidence",
+        mode: "incremental-sync",
+        startedAt: "2026-10-08T01:00:00.000Z",
+        scopeJson: "{}",
+        settingsFingerprint: "settings-completion-evidence",
+      });
+      execute(
+        db,
+        `INSERT INTO transactions(
+           commit_id, conversation_id, run_id,
+           base_revision, candidate_revision, state,
+           stage_relpath, base_raw_sha256, candidate_raw_sha256,
+           base_index_sha256, candidate_index_sha256,
+           started_at, committed_at, recovered_at, recovery_action
+         ) VALUES(
+           'commit-current-attempt', 'conversation-1', 'run-completion-evidence',
+           1, 2, 'RECOVERY_REQUIRED',
+           '_transactions/commit-current-attempt/',
+           ?1, ?2, NULL, ?3,
+           '2026-10-08T01:00:01.000Z', NULL, NULL, NULL
+         )`,
+        ["1".repeat(64), "3".repeat(64), "4".repeat(64)],
+      );
+      execute(
+        db,
+        `INSERT INTO conversation_outputs(
+           conversation_id, revision_no, output_kind, relpath,
+           sha256, byte_size, verifier_state, verified_at
+         ) VALUES(
+           'conversation-1', 1, 'normalized',
+           'General/Production Semantic Test/Normalized Conversation.json',
+           ?1, 12, 'PASS', '2026-10-05T08:35:01.000Z'
+         )`,
+        ["2".repeat(64)],
+      );
+      execute(
+        db,
+        `INSERT INTO verification_results(
+           verification_id, run_id, conversation_id, revision_no,
+           verifier, scope, state, checks_json, evidence_relpath, created_at
+         ) VALUES(
+           'verify-current-t038', NULL, 'conversation-1', 1,
+           'T038', 'core-source-output', 'PASS', '[]',
+           'General/Production Semantic Test/_verification.json',
+           '2026-10-05T08:35:01.000Z'
+         )`,
+      );
+
+      const evidence = readProductionCompletionIndexEvidence(
+        db,
+        "run-completion-evidence",
+        "conversation-1",
+      );
+
+      expect(evidence).toMatchObject({
+        conversationId: "conversation-1",
+        currentRevision: 1,
+        transaction: {
+          commitId: "commit-current-attempt",
+          state: "RECOVERY_REQUIRED",
+        },
+      });
+      expect(evidence.outputs).toEqual([
+        expect.objectContaining({
+          outputKind: "normalized",
+          sha256: "2".repeat(64),
+          verifierState: "PASS",
+        }),
+      ]);
+      expect(evidence.verifications).toEqual([
+        expect.objectContaining({
+          verifier: "T038",
+          state: "PASS",
+          evidenceRelpath:
+            "General/Production Semantic Test/_verification.json",
+        }),
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("does not infer a current transaction from older accepted state", async () => {
+    const db = await database();
+    try {
+      seedAcceptedConversation(db);
+      startProductionArchiveRun(db, {
+        runId: "run-no-current-transaction",
+        mode: "incremental-sync",
+        startedAt: "2026-10-08T01:10:00.000Z",
+        scopeJson: "{}",
+        settingsFingerprint: "settings-no-current-transaction",
+      });
+
+      const evidence = readProductionCompletionIndexEvidence(
+        db,
+        "run-no-current-transaction",
+        "conversation-1",
+      );
+
+      expect(evidence.currentRevision).toBe(1);
+      expect(evidence.transaction).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+});

@@ -17,6 +17,7 @@ import {
 } from "../interop/archive-system/index.js";
 import {
   REQUIRED_TRANSACTION_ARTIFACT_ROLES,
+  type ConversationTransactionState,
   type RequiredTransactionArtifactRole,
   type TransactionCompletionState,
 } from "../archive/conversation-transaction.js";
@@ -39,6 +40,14 @@ import {
 import {
   sha256Bytes,
 } from "../shared/sha256.js";
+import type {
+  ProductionCompletionIndexEvidence,
+  ProductionConversationIndexState,
+} from "../index/production-operations.js";
+import {
+  DOWNSTREAM_REGENERATION_VERSION,
+  DOWNSTREAM_VERIFICATION_FILENAME,
+} from "./downstream-regeneration.js";
 import {
   verifyCoreSourceOutput,
   type CoreVerificationResult,
@@ -158,6 +167,8 @@ interface VerifiedConversation {
   readonly attachmentPresent:
     ReadonlyMap<string, boolean>;
   readonly filesystemIssueCount: number;
+  readonly evidenceReconciliation:
+    ProductionCompletionEvidenceReconciliation;
 }
 
 function rootPath(
@@ -203,6 +214,487 @@ function sourceState(input: {
   });
 }
 
+export interface ProductionCompletionEvidenceReconciliation {
+  readonly valid: boolean;
+  readonly issueCodes: readonly string[];
+}
+
+export interface ProductionAttemptExecutionView {
+  readonly kind: "engine-failure" | "engine-result";
+  readonly terminalDisposition?:
+    | "COMMITTED"
+    | "UNCHANGED"
+    | "REJECTED"
+    | "UNAVAILABLE"
+    | "FAILED";
+  readonly transactionState?:
+    ConversationTransactionState | null;
+  readonly commitId?: string | null;
+}
+
+export function resolveProductionAttemptTransactionState(
+  execution: ProductionAttemptExecutionView,
+  evidence: ProductionCompletionIndexEvidence,
+): TransactionCompletionState {
+  const durable = evidence.transaction;
+  if (durable !== null) {
+    if (
+      execution.kind === "engine-result" &&
+      execution.transactionState !== undefined &&
+      execution.transactionState !== null
+    ) {
+      if (
+        execution.commitId === null ||
+        execution.commitId === undefined ||
+        execution.commitId !== durable.commitId ||
+        execution.transactionState !== durable.state
+      ) {
+        return durable.state === "COMMITTED"
+          ? "MISSING"
+          : durable.state;
+      }
+    }
+    return durable.state;
+  }
+
+  if (execution.kind === "engine-failure") {
+    return "MISSING";
+  }
+  if (
+    execution.transactionState !== undefined &&
+    execution.transactionState !== null
+  ) {
+    return "MISSING";
+  }
+  if (
+    execution.terminalDisposition === "UNCHANGED" ||
+    execution.terminalDisposition === "REJECTED" ||
+    execution.terminalDisposition === "UNAVAILABLE"
+  ) {
+    return "NOT_APPLICABLE";
+  }
+  return "MISSING";
+}
+
+type JsonRecord = Readonly<Record<string, unknown>>;
+
+function evidenceRecord(value: unknown): JsonRecord | null {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  )
+    ? value as JsonRecord
+    : null;
+}
+
+function canonicalComparisonJson(value: unknown): string {
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean"
+  ) {
+    return JSON.stringify(value);
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw new TypeError("completion evidence must contain finite JSON numbers");
+    }
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return "[" +
+      value.map((item) => canonicalComparisonJson(item)).join(",") +
+      "]";
+  }
+  const record = evidenceRecord(value);
+  if (record === null) {
+    throw new TypeError("completion evidence must be JSON-compatible");
+  }
+  return "{" +
+    Object.keys(record)
+      .sort()
+      .map((key) => {
+        const item = record[key];
+        if (item === undefined) {
+          throw new TypeError(
+            "completion evidence cannot contain undefined values",
+          );
+        }
+        return JSON.stringify(key) + ":" +
+          canonicalComparisonJson(item);
+      })
+      .join(",") +
+    "}";
+}
+
+function jsonEvidenceEqual(left: unknown, right: unknown): boolean {
+  try {
+    return canonicalComparisonJson(left) ===
+      canonicalComparisonJson(right);
+  } catch {
+    return false;
+  }
+}
+
+const COMPLETION_ROLE_PATHS = Object.freeze({
+  raw: "Raw Conversation.json",
+  normalized: "Normalized Conversation.json",
+  "standard-markdown": "Conversation.md",
+  "standard-docx": "Conversation.docx",
+  "full-fidelity-markdown":
+    "Conversation - Full Fidelity.md",
+  "full-fidelity-docx":
+    "Conversation - Full Fidelity.docx",
+} as const);
+
+const INDEX_OUTPUT_ROLE = Object.freeze({
+  normalized: "normalized",
+  "standard-markdown": "standard-markdown",
+  "standard-docx": "standard-docx",
+  "full-fidelity-markdown": "full-fidelity-markdown",
+  "full-fidelity-docx": "full-fidelity-docx",
+} as const);
+
+const VERIFIER_SCOPE = Object.freeze({
+  T038: "core-source-output",
+  T039: "markdown-fidelity",
+  T040: "docx-package-fidelity",
+} as const);
+
+export function reconcileProductionCompletionEvidence(input: {
+  readonly state: ProductionConversationIndexState;
+  readonly indexEvidence: ProductionCompletionIndexEvidence;
+  readonly artifacts: readonly {
+    readonly relativePath: string;
+    readonly bytes: Uint8Array;
+  }[];
+  readonly verificationArtifactBytes: Uint8Array | null;
+  readonly freshVerification: {
+    readonly core: {
+      readonly disposition: string;
+      readonly checks: readonly unknown[];
+    };
+    readonly markdown: {
+      readonly disposition: string;
+      readonly checks: readonly unknown[];
+    };
+    readonly docx: {
+      readonly disposition: string;
+      readonly checks: readonly unknown[];
+    };
+  };
+}): ProductionCompletionEvidenceReconciliation {
+  const issues = new Set<string>();
+  const artifactByPath = new Map(
+    input.artifacts.map((artifact) => [
+      artifact.relativePath,
+      artifact,
+    ]),
+  );
+
+  if (
+    input.indexEvidence.conversationId !==
+      input.state.conversationId ||
+    input.indexEvidence.currentRevision !==
+      input.state.currentRevision
+  ) {
+    issues.add("index-current-revision-binding-mismatch");
+  }
+
+  const verificationBytes = input.verificationArtifactBytes;
+  if (verificationBytes === null) {
+    issues.add("verification-artifact-missing");
+    return Object.freeze({
+      valid: false,
+      issueCodes: Object.freeze([...issues].sort()),
+    });
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(
+        verificationBytes,
+      ),
+    ) as unknown;
+  } catch {
+    issues.add("verification-artifact-malformed");
+    return Object.freeze({
+      valid: false,
+      issueCodes: Object.freeze([...issues].sort()),
+    });
+  }
+  const artifact = evidenceRecord(parsed);
+  const verifiers =
+    artifact === null
+      ? null
+      : evidenceRecord(artifact.verifiers);
+  const t038 =
+    verifiers === null
+      ? null
+      : evidenceRecord(verifiers.T038);
+  const t039 =
+    verifiers === null
+      ? null
+      : evidenceRecord(verifiers.T039);
+  const t040 =
+    verifiers === null
+      ? null
+      : evidenceRecord(verifiers.T040);
+  const outputs =
+    artifact !== null && Array.isArray(artifact.outputs)
+      ? artifact.outputs
+      : null;
+
+  if (
+    artifact === null ||
+    artifact.schemaVersion !==
+      DOWNSTREAM_REGENERATION_VERSION ||
+    artifact.task !== "T037" ||
+    artifact.conversationId !==
+      input.state.conversationId ||
+    artifact.revision !==
+      input.state.currentRevision ||
+    typeof artifact.runId !== "string" ||
+    artifact.runId.trim().length === 0 ||
+    typeof artifact.sourceRawSha256 !== "string" ||
+    typeof artifact.normalizedSha256 !== "string" ||
+    artifact.currentDerivativesRegeneratedFromScratch !== true ||
+    artifact.producerSuccessIsVerifierSuccess !== false ||
+    outputs === null ||
+    t038 === null ||
+    t039 === null ||
+    t040 === null
+  ) {
+    issues.add("verification-artifact-malformed");
+    return Object.freeze({
+      valid: false,
+      issueCodes: Object.freeze([...issues].sort()),
+    });
+  }
+
+  if (
+    artifact.sourceRawSha256 !==
+      input.state.currentRawSha256
+  ) {
+    issues.add("verification-artifact-raw-hash-mismatch");
+  }
+  if (
+    artifact.normalizedSha256 !==
+      input.state.currentNormalizedSha256
+  ) {
+    issues.add(
+      "verification-artifact-normalized-hash-mismatch",
+    );
+  }
+
+  const outputByRole = new Map<string, JsonRecord>();
+  for (const output of outputs) {
+    const record = evidenceRecord(output);
+    if (
+      record === null ||
+      typeof record.role !== "string" ||
+      outputByRole.has(record.role)
+    ) {
+      issues.add("verification-artifact-output-mismatch");
+      continue;
+    }
+    outputByRole.set(record.role, record);
+  }
+
+  for (const [role, relativePath] of Object.entries(
+    COMPLETION_ROLE_PATHS,
+  )) {
+    const file = artifactByPath.get(relativePath);
+    const persisted = outputByRole.get(role);
+    if (
+      file === undefined ||
+      persisted === undefined ||
+      persisted.relativePath !== relativePath ||
+      persisted.sha256 !== sha256Bytes(file.bytes) ||
+      persisted.byteLength !== file.bytes.byteLength
+    ) {
+      issues.add("verification-artifact-output-mismatch");
+    }
+  }
+  if (
+    outputByRole.size !==
+      Object.keys(COMPLETION_ROLE_PATHS).length
+  ) {
+    issues.add("verification-artifact-output-mismatch");
+  }
+
+  const raw = artifactByPath.get(
+    COMPLETION_ROLE_PATHS.raw,
+  );
+  const normalized = artifactByPath.get(
+    COMPLETION_ROLE_PATHS.normalized,
+  );
+  if (
+    raw === undefined ||
+    sha256Bytes(raw.bytes) !==
+      input.state.currentRawSha256
+  ) {
+    issues.add("current-raw-hash-mismatch");
+  }
+  if (
+    normalized === undefined ||
+    sha256Bytes(normalized.bytes) !==
+      input.state.currentNormalizedSha256
+  ) {
+    issues.add("current-normalized-hash-mismatch");
+  }
+
+  const freshByVerifier = Object.freeze({
+    T038: input.freshVerification.core,
+    T039: input.freshVerification.markdown,
+    T040: input.freshVerification.docx,
+  });
+  const persistedVerifierByName =
+    Object.freeze({
+      T038: t038,
+      T039: t039,
+      T040: t040,
+    });
+  for (const verifier of [
+    "T038",
+    "T039",
+    "T040",
+  ] as const) {
+    const persisted =
+      persistedVerifierByName[verifier];
+    const fresh =
+      freshByVerifier[verifier];
+    if (
+      persisted.disposition !== fresh.disposition ||
+      !Array.isArray(persisted.checks) ||
+      !jsonEvidenceEqual(
+        persisted.checks,
+        fresh.checks,
+      )
+    ) {
+      issues.add(
+        "verification-artifact-verifier-mismatch",
+      );
+    }
+  }
+
+  const expectedIndexOutputs = new Map<
+    string,
+    {
+      readonly relativePath: string;
+      readonly sha256: string;
+      readonly byteLength: number;
+    }
+  >();
+  for (
+    const [outputKind, role] of
+      Object.entries(INDEX_OUTPUT_ROLE)
+  ) {
+    const persisted = outputByRole.get(role);
+    if (
+      persisted !== undefined &&
+      typeof persisted.relativePath === "string" &&
+      typeof persisted.sha256 === "string" &&
+      typeof persisted.byteLength === "number"
+    ) {
+      expectedIndexOutputs.set(outputKind, {
+        relativePath: persisted.relativePath,
+        sha256: persisted.sha256,
+        byteLength: persisted.byteLength,
+      });
+    }
+  }
+  const indexedOutputs = new Map(
+    input.indexEvidence.outputs.map((output) => [
+      output.outputKind,
+      output,
+    ]),
+  );
+  if (
+    indexedOutputs.size !==
+      expectedIndexOutputs.size ||
+    input.indexEvidence.outputs.length !==
+      expectedIndexOutputs.size
+  ) {
+    issues.add("index-output-binding-mismatch");
+  }
+  for (
+    const [outputKind, expected] of
+      expectedIndexOutputs
+  ) {
+    const actual = indexedOutputs.get(outputKind);
+    if (
+      actual === undefined ||
+      actual.relpath !== expected.relativePath ||
+      actual.sha256 !== expected.sha256 ||
+      actual.byteSize !== expected.byteLength ||
+      actual.verifierState !== "PASS"
+    ) {
+      issues.add("index-output-binding-mismatch");
+    }
+  }
+
+  const root = rootPath(
+    input.state.canonicalRelpath,
+  );
+  const evidenceRelpath =
+    root + "/" +
+    DOWNSTREAM_VERIFICATION_FILENAME;
+  const indexedVerifiers = new Map(
+    input.indexEvidence.verifications.map(
+      (verification) => [
+        verification.verifier,
+        verification,
+      ],
+    ),
+  );
+  if (
+    indexedVerifiers.size !== 3 ||
+    input.indexEvidence.verifications.length !== 3
+  ) {
+    issues.add("index-verification-binding-mismatch");
+  }
+  for (const verifier of [
+    "T038",
+    "T039",
+    "T040",
+  ] as const) {
+    const actual =
+      indexedVerifiers.get(verifier);
+    const persisted =
+      persistedVerifierByName[verifier];
+    let parsedChecks: unknown = null;
+    try {
+      parsedChecks =
+        actual === undefined
+          ? null
+          : JSON.parse(actual.checksJson);
+    } catch {
+      parsedChecks = null;
+    }
+    if (
+      actual === undefined ||
+      actual.state !== "PASS" ||
+      actual.scope !== VERIFIER_SCOPE[verifier] ||
+      actual.evidenceRelpath !== evidenceRelpath ||
+      actual.runId !== artifact.runId ||
+      !jsonEvidenceEqual(
+        parsedChecks,
+        persisted.checks,
+      )
+    ) {
+      issues.add("index-verification-binding-mismatch");
+    }
+  }
+
+  return Object.freeze({
+    valid: issues.size === 0,
+    issueCodes: Object.freeze([...issues].sort()),
+  });
+}
+
 async function readFile(
   runtime: ProductionArchiveRuntime,
   path: string,
@@ -225,15 +717,9 @@ async function readFile(
 async function verifyConversation(
   runtime: ProductionArchiveRuntime,
   conversationId: string,
+  state: ProductionConversationIndexState,
+  indexEvidence: ProductionCompletionIndexEvidence,
 ): Promise<VerifiedConversation | null> {
-  const state =
-    await runtime.worker.client
-      .productionConversationState(
-        conversationId,
-      );
-  if (state === null) {
-    return null;
-  }
   const root =
     rootPath(
       state.canonicalRelpath,
@@ -248,6 +734,10 @@ async function verifyConversation(
     "_record.json":
       root +
       "/_record.json",
+    [DOWNSTREAM_VERIFICATION_FILENAME]:
+      root +
+      "/" +
+      DOWNSTREAM_VERIFICATION_FILENAME,
     "Conversation.md":
       root +
       "/Conversation.md",
@@ -414,6 +904,34 @@ async function verifyConversation(
         ],
     });
 
+  const verificationArtifactBytes =
+    entries.find(
+      ([path]) =>
+        path ===
+        DOWNSTREAM_VERIFICATION_FILENAME,
+    )?.[1] ?? null;
+  const evidenceReconciliation =
+    reconcileProductionCompletionEvidence({
+      state,
+      indexEvidence,
+      artifacts: artifactBytes,
+      verificationArtifactBytes,
+      freshVerification: {
+        core: {
+          disposition: core.disposition,
+          checks: core.checks,
+        },
+        markdown: {
+          disposition: markdown.disposition,
+          checks: markdown.checks,
+        },
+        docx: {
+          disposition: docx.disposition,
+          checks: docx.checks,
+        },
+      },
+    });
+
   const attachments =
     await runtime.worker.client
       .productionConversationAttachments(
@@ -489,6 +1007,7 @@ async function verifyConversation(
       ),
     attachmentPresent,
     filesystemIssueCount,
+    evidenceReconciliation,
   });
 }
 
@@ -516,25 +1035,6 @@ function resultState(
     case "FAILED":
       return "failed";
   }
-}
-
-function transactionState(
-  execution:
-    WorkflowObjectExecution,
-  hasAcceptedState: boolean,
-): TransactionCompletionState {
-  if (
-    execution.kind ===
-    "engine-result" &&
-    execution.result
-      .transactionState !== null
-  ) {
-    return execution.result
-      .transactionState;
-  }
-  return hasAcceptedState
-    ? "COMMITTED"
-    : "MISSING";
 }
 
 async function archiveSystemIntegrity(
@@ -689,6 +1189,8 @@ export async function finalizeProductionCompletion(
     string[] = [];
   const attachmentIds =
     new Set<string>();
+  const completionEvidenceIssues =
+    new Set<string>();
   let filesystemIssueCount = 0;
 
   for (
@@ -704,16 +1206,29 @@ export async function finalizeProductionCompletion(
     conversationIds.push(
       conversationId,
     );
-    const verified =
-      await verifyConversation(
-        input.runtime,
-        conversationId,
-      );
-    const state =
-      await input.runtime.worker.client
+    const [
+      state,
+      indexEvidence,
+    ] = await Promise.all([
+      input.runtime.worker.client
         .productionConversationState(
           conversationId,
-        );
+        ),
+      input.runtime.worker.client
+        .productionCompletionEvidence(
+          input.workflow.runId,
+          conversationId,
+        ),
+    ]);
+    const verified =
+      state === null
+        ? null
+        : await verifyConversation(
+            input.runtime,
+            conversationId,
+            state,
+            indexEvidence,
+          );
     const observed =
       resultState(execution);
     selectedObjects.push({
@@ -875,15 +1390,46 @@ export async function finalizeProductionCompletion(
       filesystemIssueCount +=
         verified
           .filesystemIssueCount;
+      if (!verified.evidenceReconciliation.valid) {
+        filesystemIssueCount += Math.max(
+          1,
+          verified.evidenceReconciliation
+            .issueCodes.length,
+        );
+        for (
+          const issue of
+            verified.evidenceReconciliation
+              .issueCodes
+        ) {
+          completionEvidenceIssues.add(issue);
+        }
+      }
     }
 
+    const attemptView:
+      ProductionAttemptExecutionView =
+      execution.kind === "engine-failure"
+        ? Object.freeze({
+            kind: "engine-failure" as const,
+          })
+        : Object.freeze({
+            kind: "engine-result" as const,
+            terminalDisposition:
+              execution.result
+                .terminalDisposition,
+            transactionState:
+              execution.result
+                .transactionState,
+            commitId:
+              execution.result.commitId,
+          });
     transactions.push({
       objectId:
         conversationId,
       state:
-        transactionState(
-          execution,
-          state !== null,
+        resolveProductionAttemptTransactionState(
+          attemptView,
+          indexEvidence,
         ),
     });
   }
@@ -1016,6 +1562,11 @@ export async function finalizeProductionCompletion(
         issueCount:
           filesystemIssueCount,
       },
+      completionEvidenceIssues:
+        Object.freeze(
+          [...completionEvidenceIssues]
+            .sort(),
+        ),
       catalogManifest: {
         reconciled:
           system.reconciled,

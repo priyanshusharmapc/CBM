@@ -20,6 +20,7 @@ import type {
   ProductionAttachmentIndexState,
   ProductionRunHistoryEntry,
   ProductionConversationIndexState,
+  ProductionCompletionIndexEvidence,
   PersistProductionCollisionResolutionInput,
 } from "./production-operations.js";
 import type {
@@ -100,6 +101,12 @@ export type ArchiveIndexWorkerRequest =
   | {
       readonly id: string;
       readonly type: "production-conversation-state";
+      readonly conversationId: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-completion-evidence";
+      readonly runId: string;
       readonly conversationId: string;
     }
   | {
@@ -272,6 +279,13 @@ export type ArchiveIndexWorkerSuccess =
       readonly type: "production-conversation-state";
       readonly result:
         ProductionConversationIndexState | null;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-completion-evidence";
+      readonly result:
+        ProductionCompletionIndexEvidence;
     }
   | {
       readonly id: string;

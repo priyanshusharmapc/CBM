@@ -26,6 +26,7 @@ import {
   applyUnchangedProductionCheck,
   finishProductionArchiveRun,
   readProductionAttachmentIndexState,
+  readProductionCompletionIndexEvidence,
   readProductionConversationAttachments,
   readProductionConversationIndexState,
   readProductionCollisionResolutions,
@@ -348,6 +349,18 @@ export function createArchiveIndexWorkerSession(
             result:
               readProductionConversationIndexState(
                 requireDatabase(),
+                request.conversationId,
+              ),
+          });
+        case "production-completion-evidence":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionCompletionIndexEvidence(
+                requireDatabase(),
+                request.runId,
                 request.conversationId,
               ),
           });
