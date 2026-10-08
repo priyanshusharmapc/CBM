@@ -37,6 +37,7 @@ import {
 } from "./production-operations.js";
 import {
   recordProblemOccurrence,
+  recordProblemRecovery,
 } from "./problem-registry.js";
 import {
   detectResumableRuns,
@@ -395,6 +396,17 @@ export function createArchiveIndexWorkerSession(
             type: request.type,
             result:
               recordProblemOccurrence(
+                requireDatabase(),
+                request.input,
+              ),
+          });
+        case "production-recover-problem":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              recordProblemRecovery(
                 requireDatabase(),
                 request.input,
               ),

@@ -287,17 +287,39 @@ export function finishProductionArchiveRun(
     );
   }
 
-  const result = queryRows<{ count: number | bigint }>(
+  const run = queryRows<{
+    readonly started_at: string;
+    readonly ended_at: string | null;
+    readonly status: string;
+  }>(
     database,
-    "SELECT COUNT(*) AS count FROM runs WHERE run_id = ?1",
+    "SELECT started_at, ended_at, status FROM runs WHERE run_id = ?1",
     [runId],
   )[0];
-  if (
-    result === undefined ||
-    countValue(result.count) !== 1
-  ) {
+  if (run === undefined) {
     throw new Error(
       "cannot finish an unknown archive run",
+    );
+  }
+  if (
+    run.ended_at !== null ||
+    run.status !== "RUNNING"
+  ) {
+    throw new Error(
+      "cannot rewrite a terminal archive run",
+    );
+  }
+  const startedAtMs =
+    Date.parse(run.started_at);
+  const endedAtMs =
+    Date.parse(endedAt);
+  if (
+    !Number.isFinite(startedAtMs) ||
+    !Number.isFinite(endedAtMs) ||
+    endedAtMs < startedAtMs
+  ) {
+    throw new TypeError(
+      "run endedAt must be a valid timestamp at or after startedAt",
     );
   }
 

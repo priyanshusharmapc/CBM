@@ -925,6 +925,61 @@ describe("signed-in ChatGPT live client", () => {
       requestScheduler.snapshot()
         .succeeded,
     ).toBe(1);
+
+    const secondAuthorization =
+      authorizeManualResume(
+        run,
+        {
+          action: "resume",
+          origin:
+            "foreground-user",
+          runId: run.runId,
+          interactionId:
+            "resume-interaction-2",
+          issuedAt:
+            "2026-10-07T05:13:00.000Z",
+        },
+      );
+    const secondClient =
+      new ChatGptLiveClient({
+        scheduler:
+          requestScheduler,
+        permission:
+          createLiveChatGptRemoteRequestPermission({
+            runId: run.runId,
+            origin:
+              "foreground-user",
+          }),
+        resume: {
+          runId: run.runId,
+          authorization:
+            secondAuthorization,
+        },
+        fetchImpl: async (
+          input,
+        ) => {
+          called += 1;
+          expect(
+            String(input),
+          ).toBe(
+            "/api/auth/session",
+          );
+          return jsonResponse({
+            accessToken: "token",
+          });
+        },
+      });
+
+    await expect(
+      secondClient.session(),
+    ).resolves.toMatchObject({
+      authenticated: true,
+    });
+    expect(called).toBe(2);
+    expect(
+      requestScheduler.snapshot()
+        .succeeded,
+    ).toBe(2);
     requestScheduler.dispose();
   });
 

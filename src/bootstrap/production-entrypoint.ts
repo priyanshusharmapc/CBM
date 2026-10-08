@@ -1,5 +1,8 @@
 import {
   ARCHIVE_WORKFLOW_MODES,
+  ARCHIVE_WORKFLOW_SCHEMA_VERSION,
+  CANONICAL_ARCHIVE_AUTHORITY,
+  CANONICAL_ARCHIVE_WORKFLOW_PIPELINE,
   runCurrentThread,
   runFullExport,
   runIncrementalSync,
@@ -9,6 +12,8 @@ import {
   type ArchiveWorkflowRunReport,
   type CanonicalArchiveObjectEnginePort,
   type CanonicalArchiveObjectResult,
+  type WorkflowConversationSelection,
+  type WorkflowObjectExecution,
 } from "../application/archive-workflows.js";
 import {
   createProductionCanonicalEngine,
@@ -838,6 +843,125 @@ function preservedResumeResult(
           item.status,
       );
   }
+}
+
+function preservedResumeSelection(
+  item: ResumableRunItemSnapshot,
+): WorkflowConversationSelection {
+  return Object.freeze({
+    conversationId:
+      item.conversationId as
+        CanonicalArchiveObjectResult["conversationId"],
+    displayTitles:
+      Object.freeze([
+        item.conversationId,
+      ]),
+    scopes:
+      Object.freeze([]),
+    projectIds:
+      Object.freeze([]),
+    selectionOrigin:
+      "filesystem-recovery" as const,
+    archiveRelpath: null,
+  });
+}
+
+function preservedResumeReport(
+  run: ResumableRunSnapshot,
+): ArchiveWorkflowRunReport {
+  const objectExecutions:
+    WorkflowObjectExecution[] =
+    run.items.map((item) => {
+      if (
+        item.classification !==
+        "completed"
+      ) {
+        throw new Error(
+          "local Resume finalization requires every durable run item to be terminal",
+        );
+      }
+      const selection =
+        preservedResumeSelection(
+          item,
+        );
+      return Object.freeze({
+        kind:
+          "engine-result" as const,
+        selection,
+        result:
+          preservedResumeResult(
+            item,
+            selection.conversationId,
+          ),
+      });
+    });
+
+  let committed = 0;
+  let unchanged = 0;
+  let rejected = 0;
+  let unavailable = 0;
+  let failed = 0;
+  for (const execution of objectExecutions) {
+    if (
+      execution.kind !==
+      "engine-result"
+    ) {
+      failed += 1;
+      continue;
+    }
+    switch (
+      execution.result
+        .terminalDisposition
+    ) {
+      case "COMMITTED":
+        committed += 1;
+        break;
+      case "UNCHANGED":
+        unchanged += 1;
+        break;
+      case "REJECTED":
+        rejected += 1;
+        break;
+      case "UNAVAILABLE":
+        unavailable += 1;
+        break;
+      case "FAILED":
+        failed += 1;
+        break;
+    }
+  }
+
+  return Object.freeze({
+    schemaVersion:
+      ARCHIVE_WORKFLOW_SCHEMA_VERSION,
+    runId: run.runId,
+    mode: run.mode,
+    archiveAuthority:
+      CANONICAL_ARCHIVE_AUTHORITY,
+    pipeline:
+      CANONICAL_ARCHIVE_WORKFLOW_PIPELINE,
+    objectExecutions:
+      Object.freeze([
+        ...objectExecutions,
+      ]),
+    summary:
+      Object.freeze({
+        selected:
+          objectExecutions.length,
+        engineResults:
+          objectExecutions.length,
+        engineFailures: 0,
+        committed,
+        unchanged,
+        rejected,
+        unavailable,
+        failed,
+      }),
+    finalCompletionAuthority:
+      "T030" as const,
+    finalCompletionClassified:
+      false as const,
+  });
 }
 
 function finalRunStatus(
@@ -2426,15 +2550,23 @@ export function installProductionEntrypoint(
             })()
           : unfinishedResumeIds;
 
+    const resumeNeedsLocalFinalization =
+      resumeContext !== null &&
+      resumeContext.run.items.length >
+        0 &&
+      requestedConversationIds.length ===
+        0;
+
     if (
       resumeContext !== null &&
       requestedConversationIds.length ===
-        0
+        0 &&
+      !resumeNeedsLocalFinalization
     ) {
       workflowStatus(
         manager,
       ).textContent =
-        "The interrupted run has no unfinished objects to reacquire. Use Recovery to reconcile local finalization state without replaying completed objects.";
+        "The interrupted run has no durable object scope to resume. Use Recovery to inspect the local archive state.";
       manager.activateTab(
         "problems",
       );
@@ -2771,16 +2903,30 @@ export function installProductionEntrypoint(
       });
 
       const resolvedSource =
-        await resolveLiveFirstSource(
-          mode,
-          id,
-          requestedConversationIds,
-          activeSettings,
-          localProcessing.pool,
-          resumeContext
-            ?.authorization ??
-            null,
-        );
+        resumeNeedsLocalFinalization
+          ? Object.freeze({
+              source: null,
+              inventory:
+                reconcileArchiveInventory(
+                  Object.freeze([]),
+                ),
+              sourceMode:
+                "recovery" as const,
+              selectedConversationIds:
+                Object.freeze(
+                  [] as string[],
+                ),
+            })
+          : await resolveLiveFirstSource(
+              mode,
+              id,
+              requestedConversationIds,
+              activeSettings,
+              localProcessing.pool,
+              resumeContext
+                ?.authorization ??
+                null,
+            );
       inventory =
         resolvedSource.inventory;
       const source =
@@ -3369,7 +3515,29 @@ export function installProductionEntrypoint(
 
       let report:
         ArchiveWorkflowRunReport;
-      switch (mode) {
+      if (
+        resumeNeedsLocalFinalization &&
+        resumeContext !== null
+      ) {
+        report =
+          preservedResumeReport(
+            resumeContext.run,
+          );
+        recordOperationalActivity({
+          category: "processing",
+          eventType:
+            "workflow.resume-local-finalization",
+          message:
+            "All durable run items were already terminal, so Manual Resume reconstructed the settled T021 report locally without provider replay.",
+          data: Object.freeze({
+            runId: id,
+            mode,
+            selected:
+              report.summary.selected,
+          }),
+        });
+      } else {
+        switch (mode) {
         case "full-export":
           report =
             await runFullExport(
@@ -3474,6 +3642,7 @@ export function installProductionEntrypoint(
             );
           break;
         }
+      }
       }
 
       recordOperationalActivity({
@@ -3598,6 +3767,140 @@ export function installProductionEntrypoint(
               durableObjectProblems.length,
           }),
         });
+      }
+
+      const successfulConversationIds =
+        new Set(
+          report.objectExecutions
+            .filter(
+              (execution) =>
+                execution.kind ===
+                  "engine-result" &&
+                (
+                  execution.result
+                    .terminalDisposition ===
+                    "COMMITTED" ||
+                  execution.result
+                    .terminalDisposition ===
+                    "UNCHANGED"
+                ),
+            )
+            .map((execution) =>
+              String(
+                execution.selection
+                  .conversationId,
+              ),
+            ),
+        );
+      const allObjectsSuccessful =
+        report.summary.failed === 0 &&
+        report.summary.unavailable === 0 &&
+        report.summary.rejected === 0 &&
+        report.summary.committed +
+          report.summary.unchanged ===
+          report.summary.selected;
+      if (
+        successfulConversationIds.size >
+          0 ||
+        allObjectsSuccessful
+      ) {
+        const unresolvedProblems =
+          await activeRuntime.worker.client
+            .productionProblems(
+              id,
+              Object.freeze([
+                ...successfulConversationIds,
+              ]),
+            );
+        const recoverableProblems =
+          unresolvedProblems.filter(
+            (problem) =>
+              problem.retryEligible &&
+              (
+                (
+                  problem
+                    .linkedConversationId !==
+                    null &&
+                  successfulConversationIds.has(
+                    problem
+                      .linkedConversationId,
+                  )
+                ) ||
+                (
+                  allObjectsSuccessful &&
+                  problem.detail.context
+                    .conversationId ===
+                    "run:" + id
+                )
+              ),
+          );
+        if (
+          recoverableProblems.length >
+          0
+        ) {
+          const recoveryMethod =
+            resolvedSource.sourceMode ===
+            "live"
+              ? "native-structured" as const
+              : resolvedSource.sourceMode ===
+                  "prepared-fallback"
+                ? "official-export" as const
+                : "manual-recovery" as const;
+          const recoveredAt = now();
+          await activeRuntime.persistIndexMutation(
+            id + "-problem-recovery",
+            async () => {
+              for (
+                const problem of
+                  recoverableProblems
+              ) {
+                await activeRuntime!.worker.client
+                  .recoverProductionProblem({
+                    category:
+                      problem.category,
+                    conversationId:
+                      problem
+                        .linkedConversationId ??
+                      problem.detail.context
+                        .conversationId,
+                    recoveredAt,
+                    runId: id,
+                    method:
+                      recoveryMethod,
+                    sourceType:
+                      "production-" +
+                      resolvedSource
+                        .sourceMode,
+                    sourceRef:
+                      source?.result
+                        .sourceRef ??
+                      null,
+                    evidenceIds:
+                      Object.freeze([
+                        "workflow.t021-settled",
+                      ]),
+                    archiveRelpath:
+                      problem.detail.context
+                        .archiveRelpath,
+                    notes:
+                      "A later production retry/recovery settled the affected object without a remaining T021 failure.",
+                  });
+              }
+            },
+          );
+          recordOperationalActivity({
+            category: "catalog",
+            eventType:
+              "problems.recovery-complete",
+            message:
+              "Durable retry-eligible problems were marked RECOVERED after successful object settlement.",
+            data: Object.freeze({
+              runId: id,
+              recoveredCount:
+                recoverableProblems.length,
+            }),
+          });
+        }
       }
 
       const preliminaryStatus =
@@ -3892,8 +4195,13 @@ export function installProductionEntrypoint(
           : error instanceof Error
             ? error.name
             : "UNKNOWN_WORKFLOW_FAILURE";
+      const preserveInterruptedRun =
+        resumeContext !== null &&
+        runStarted;
       let terminalFailurePersisted =
         !runStarted;
+      let resumableFailurePreserved =
+        false;
       let durableFailureProblemPersisted =
         false;
       if (
@@ -3946,15 +4254,24 @@ export function installProductionEntrypoint(
                 failureCode,
               }),
             });
-            await forensicLogger.finalize({
-              finalizedAt:
-                failureAt,
-              runStatus: "FAILED",
-              importantPoints: [
-                "Production workflow failed before T030 could classify a successful terminal run.",
-                message,
-              ],
-            });
+            if (preserveInterruptedRun) {
+              await forensicLogger
+                .pauseForResume(
+                  failureAt,
+                );
+              resumableFailurePreserved =
+                true;
+            } else {
+              await forensicLogger.finalize({
+                finalizedAt:
+                  failureAt,
+                runStatus: "FAILED",
+                importantPoints: [
+                  "Production workflow failed before T030 could classify a successful terminal run.",
+                  message,
+                ],
+              });
+            }
           }
           forensicFinalized =
             !forensicLogger.snapshot()
@@ -4037,7 +4354,8 @@ export function installProductionEntrypoint(
       }
       if (
         runStarted &&
-        activeRuntime !== null
+        activeRuntime !== null &&
+        !preserveInterruptedRun
       ) {
         try {
           await activeRuntime
@@ -4060,11 +4378,15 @@ export function installProductionEntrypoint(
         }
       }
       const failureGuidance =
-        terminalFailurePersisted
+        resumableFailurePreserved
           ? durableFailureProblemPersisted
-            ? "The run was marked FAILED and a durable problem record was saved. Review Problems, then retry or use Recovery after correcting the cause."
-            : "The run was marked FAILED, but the detailed problem record could not be saved. Inspect Activity and the archive logs before retrying."
-          : "The terminal run state could not be persisted. Reconnect this archive and use Recovery before starting another backup.";
+            ? "The Resume attempt stopped, but the original interrupted run remains open and resumable. A durable problem record was saved; correct the transient cause and retry Resume."
+            : "The Resume attempt stopped, but the original interrupted run remains open and resumable. Inspect Activity and the archive logs, then retry Resume after correcting the cause."
+          : terminalFailurePersisted
+            ? durableFailureProblemPersisted
+              ? "The run was marked FAILED and a durable problem record was saved. Review Problems, then retry or use Recovery after correcting the cause."
+              : "The run was marked FAILED, but the detailed problem record could not be saved. Inspect Activity and the archive logs before retrying."
+            : "The terminal run state could not be persisted. Reconnect this archive and use Recovery before starting another backup.";
       const visibleFailureDetail =
         failureCode +
         ": " +
@@ -4096,9 +4418,11 @@ export function installProductionEntrypoint(
         const heading =
           documentValue.createElement("h2");
         heading.textContent =
-          terminalFailurePersisted
-            ? "Backup failed"
-            : "Backup needs recovery";
+          resumableFailurePreserved
+            ? "Resume interrupted"
+            : terminalFailurePersisted
+              ? "Backup failed"
+              : "Backup needs recovery";
         const detail =
           documentValue.createElement("p");
         detail.className =

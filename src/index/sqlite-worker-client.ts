@@ -514,6 +514,20 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async recoverProductionProblem(
+    input: import("./problem-registry.js").ProblemRecoveryInput,
+  ): Promise<
+    SuccessOf<"production-recover-problem">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-recover-problem",
+        input,
+      })
+    ).result;
+  }
+
   async productionSemanticStatuses(
     conversationIds:
       readonly string[],

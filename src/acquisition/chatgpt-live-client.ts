@@ -458,8 +458,15 @@ export class ChatGptLiveClient {
     kind: RemoteRequestKind,
   ): string {
     this.#sequence += 1;
+    const attemptNamespace =
+      this.#resume === null
+        ? ""
+        : ":resume:" +
+          this.#resume.authorization
+            .interactionId;
     return (
       this.#permission.runId +
+      attemptNamespace +
       ":" +
       kind +
       ":" +

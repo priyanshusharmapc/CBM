@@ -3,8 +3,13 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
-import { queryRows } from "../../src/index/archive-index.js";
 import {
+  execute,
+  queryRows,
+  type SqliteDatabasePort,
+} from "../../src/index/archive-index.js";
+import {
+  exportSqliteDatabase,
   openTransientSqliteDatabase,
   type SqliteRuntimePort,
 } from "../../src/index/sqlite-runtime.js";
@@ -930,6 +935,69 @@ async function installMockArchiveFileSystem(
     ).__cbmMockFailWriteSuffixes =
       failWriteSuffixes;
   });
+}
+
+async function mutateMockArchiveIndex(
+  page: Page,
+  mutate: (
+    database: SqliteDatabasePort,
+  ) => void,
+): Promise<void> {
+  const bytes =
+    await page.evaluate(() =>
+      Array.from(
+        (
+          window as unknown as {
+            __cbmMockFiles:
+              Map<
+                string,
+                Uint8Array
+              >;
+          }
+        ).__cbmMockFiles.get(
+          "Index/Archive Index.sqlite",
+        ) ?? [],
+      ),
+    );
+  const sqlite =
+    (await sqlite3InitModule()) as unknown as
+      SqliteRuntimePort;
+  const database =
+    openTransientSqliteDatabase(
+      sqlite,
+      Uint8Array.from(bytes),
+    );
+  let exported:
+    Uint8Array;
+  try {
+    mutate(database);
+    exported =
+      exportSqliteDatabase(
+        sqlite,
+        database,
+      );
+  } finally {
+    database.close();
+  }
+  await page.evaluate(
+    (databaseBytes) => {
+      (
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+        }
+      ).__cbmMockFiles.set(
+        "Index/Archive Index.sqlite",
+        Uint8Array.from(
+          databaseBytes,
+        ),
+      );
+    },
+    Array.from(exported),
+  );
 }
 
 async function inspectMockArchiveIndex(
@@ -2746,13 +2814,14 @@ test("built userscript executes all four canonical local/manual workflow modes w
 test("Manual Resume survives reload, preserves run lineage, and does not replay completed promotion", async ({
   page,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(360_000);
   await page.setViewportSize({
     width: 1440,
     height: 900,
   });
 
   let providerRequestCount = 0;
+  let resumeSourceFailure = false;
   await page.route(
     "https://chatgpt.com/**",
     async (route) => {
@@ -2777,6 +2846,18 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
         pathValue ===
         "/api/auth/session"
       ) {
+        if (resumeSourceFailure) {
+          await route.fulfill({
+            status: 503,
+            contentType:
+              "application/json",
+            body: JSON.stringify({
+              error:
+                "synthetic transient Resume source failure",
+            }),
+          });
+          return;
+        }
         await route.fulfill({
           status: 200,
           contentType:
@@ -3117,6 +3198,135 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
     },
     archiveSnapshot,
   );
+
+  // Build the all-terminal interrupted fixture only after reload, before the
+  // userscript is reinstalled. The original collision chooser has a bounded
+  // auto-decision timer, so mutating the live pre-reload page can race the
+  // workflow to terminal completion and produce a false KBUG-044 fixture.
+  await mutateMockArchiveIndex(
+    page,
+    (database) => {
+      const row =
+        queryRows<{
+          scope_json: string;
+        }>(
+          database,
+          "SELECT scope_json FROM runs WHERE run_id = ?1",
+          [interruptedRun.run_id],
+        )[0];
+      if (row === undefined) {
+        throw new Error(
+          "expected interrupted run while preparing all-terminal Resume snapshot",
+        );
+      }
+      const scope =
+        JSON.parse(
+          row.scope_json,
+        ) as Record<string, unknown>;
+      scope.selectedConversationIds =
+        ["resume-a"];
+      execute(
+        database,
+        "UPDATE runs SET scope_json = ?1 WHERE run_id = ?2",
+        [
+          JSON.stringify(scope),
+          interruptedRun.run_id,
+        ],
+      );
+    },
+  );
+  const allTerminalBeforeRestore =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(
+    allTerminalBeforeRestore.runs,
+  ).toHaveLength(1);
+  expect(
+    allTerminalBeforeRestore.runs[0],
+  ).toMatchObject({
+    run_id:
+      interruptedRun.run_id,
+    status: "RUNNING",
+    ended_at: null,
+  });
+  expect(
+    allTerminalBeforeRestore
+      .runItems.filter(
+        (item) =>
+          item.run_id ===
+          interruptedRun.run_id,
+      ),
+  ).toHaveLength(1);
+  const allTerminalArchiveSnapshot =
+    await page.evaluate(() => {
+      const host =
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+          __cbmMockDirectories:
+            Set<string>;
+        };
+      return {
+        files: Array.from(
+          host.__cbmMockFiles
+            .entries(),
+          ([filePath, bytes]) => [
+            filePath,
+            Array.from(bytes),
+          ] as const,
+        ),
+        directories:
+          Array.from(
+            host
+              .__cbmMockDirectories,
+          ),
+      };
+    });
+  await page.evaluate(
+    (snapshot) => {
+      const host =
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+          __cbmMockDirectories:
+            Set<string>;
+        };
+      host.__cbmMockFiles.clear();
+      for (
+        const [
+          filePath,
+          bytes,
+        ] of snapshot.files
+      ) {
+        host.__cbmMockFiles.set(
+          filePath,
+          Uint8Array.from(
+            bytes,
+          ),
+        );
+      }
+      host
+        .__cbmMockDirectories
+        .clear();
+      for (
+        const directory of
+          snapshot.directories
+      ) {
+        host
+          .__cbmMockDirectories
+          .add(directory);
+      }
+    },
+    archiveSnapshot,
+  );
+
   await page.addScriptTag({
     path:
       "dist/chatgpt-backup-manager.user.js",
@@ -3319,6 +3529,58 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
   await expect(resumeButton)
     .toBeEnabled();
 
+  resumeSourceFailure = true;
+  const requestsBeforeTransientResume =
+    providerRequestCount;
+  await resumeButton.click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-workflow-status]",
+    ),
+  ).toContainText(
+    "original interrupted run remains open and resumable",
+    {
+      timeout: 30_000,
+    },
+  );
+  expect(
+    providerRequestCount,
+  ).toBeGreaterThan(
+    requestsBeforeTransientResume,
+  );
+  const afterTransientResumeFailure =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(
+    afterTransientResumeFailure
+      .runs,
+  ).toHaveLength(1);
+  expect(
+    afterTransientResumeFailure
+      .runs[0],
+  ).toMatchObject({
+    run_id:
+      interruptedRun.run_id,
+    status: "RUNNING",
+    ended_at: null,
+  });
+  await dialog
+    .getByRole("tab", {
+      name: "Run",
+    })
+    .click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-resume-state]",
+    ),
+  ).toContainText(
+    interruptedRun.run_id,
+  );
+  await expect(resumeButton)
+    .toBeEnabled();
+
+  resumeSourceFailure = false;
   await resumeButton.click();
   await expect(
     page.locator(
@@ -3370,10 +3632,59 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
     "full-export settled: committed 2",
     30_000,
   );
-  await expect(status)
-    .toContainText(
-      "T030 clean-complete",
+  const resumedCompletion =
+    await page.evaluate(
+      (runIdValue) => {
+        const bytes =
+          (
+            window as unknown as {
+              __cbmMockFiles:
+                Map<
+                  string,
+                  Uint8Array
+                >;
+            }
+          ).__cbmMockFiles.get(
+            "_logs/" +
+              runIdValue +
+              "/execution-report.json",
+          );
+        if (bytes === undefined) {
+          return null;
+        }
+        return JSON.parse(
+          new TextDecoder().decode(
+            bytes,
+          ),
+        ) as {
+          readonly headline: string;
+          readonly blockingReasons:
+            readonly string[];
+        };
+      },
+      interruptedRun.run_id,
     );
+  const resumedIndex =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(
+    resumedIndex.problems.filter(
+      (problem) =>
+        problem.state !== "RECOVERED" &&
+        problem.state !==
+          "USER_REVIEWED",
+    ),
+  ).toEqual([]);
+  expect(
+    resumedCompletion?.blockingReasons,
+  ).toEqual([]);
+  await expectWorkflowStatusWithDiagnostics(
+    page,
+    status,
+    "T030 clean-complete",
+    10_000,
+  );
 
   const completed =
     await inspectMockArchiveIndex(
@@ -3490,7 +3801,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
   expect(
     forensicManifest
       ?.attempts,
-  ).toHaveLength(2);
+  ).toHaveLength(3);
   expect(
     forensicManifest
       ?.attempts[0],
@@ -3503,6 +3814,14 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
       ?.attempts[1],
   ).toMatchObject({
     attemptNumber: 2,
+    reason:
+      "manual-resume:full-export",
+  });
+  expect(
+    forensicManifest
+      ?.attempts[2],
+  ).toMatchObject({
+    attemptNumber: 3,
     reason:
       "manual-resume:full-export",
   });
@@ -3557,4 +3876,204 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
       "General/Production entrypoint import (Version 1)/Raw Conversation.json",
     ]),
   );
+
+  await page.goto(
+    "https://chatgpt.com/c/resume-a",
+  );
+  await installMockArchiveFileSystem(
+    page,
+  );
+  await page.evaluate(
+    (snapshot) => {
+      const host =
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+          __cbmMockDirectories:
+            Set<string>;
+        };
+      host.__cbmMockFiles.clear();
+      for (
+        const [
+          filePath,
+          bytes,
+        ] of snapshot.files
+      ) {
+        host.__cbmMockFiles.set(
+          filePath,
+          Uint8Array.from(
+            bytes,
+          ),
+        );
+      }
+      host
+        .__cbmMockDirectories
+        .clear();
+      for (
+        const directory of
+          snapshot.directories
+      ) {
+        host
+          .__cbmMockDirectories
+          .add(directory);
+      }
+    },
+    allTerminalArchiveSnapshot,
+  );
+  const allTerminalAfterRestore =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(
+    allTerminalAfterRestore.runs,
+  ).toHaveLength(1);
+  expect(
+    allTerminalAfterRestore.runs[0],
+  ).toMatchObject({
+    run_id:
+      interruptedRun.run_id,
+    status: "RUNNING",
+    ended_at: null,
+  });
+  expect(
+    allTerminalAfterRestore
+      .runItems.filter(
+        (item) =>
+          item.run_id ===
+          interruptedRun.run_id,
+      ),
+  ).toHaveLength(1);
+
+  await page.addScriptTag({
+    path:
+      "dist/chatgpt-backup-manager.user.js",
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .getElementById(
+          "chatgpt-backup-manager-ui",
+        )
+        ?.dataset
+        .cbmProductionComposition ===
+      "production-entrypoint-1",
+  );
+
+  const terminalLauncher =
+    page.getByRole(
+      "button",
+      {
+        name:
+          "Open ChatGPT Backup Manager",
+      },
+    );
+  if (
+    await terminalLauncher
+      .getAttribute(
+        "aria-expanded",
+      ) !== "true"
+  ) {
+    await terminalLauncher.click();
+  }
+  dialog =
+    page.getByRole(
+      "dialog",
+      {
+        name:
+          "ChatGPT Backup Manager",
+      },
+    );
+  await dialog
+    .locator(
+      'button[data-cbm-action="attach-archive"]',
+    )
+    .first()
+    .click();
+  await dialog
+    .getByRole("tab", {
+      name: "Run",
+    })
+    .click();
+  const terminalResumeButton =
+    dialog.getByRole(
+      "button",
+      {
+        name:
+          "Resume interrupted run",
+      },
+    );
+  await expect(
+    dialog.locator(
+      "[data-cbm-resume-state]",
+    ),
+  ).toContainText(
+    "Completed 1, failed 0, pending 0",
+    {
+      timeout: 30_000,
+    },
+  );
+  await expect(
+    terminalResumeButton,
+  ).toBeEnabled();
+
+  const requestsBeforeLocalFinalization =
+    providerRequestCount;
+  await terminalResumeButton.click();
+  const terminalStatus =
+    dialog.locator(
+      "[data-cbm-workflow-status]",
+    );
+  await expectWorkflowStatusWithDiagnostics(
+    page,
+    terminalStatus,
+    "full-export settled: committed 1",
+    30_000,
+  );
+  await expect(
+    terminalStatus,
+  ).toContainText(
+    "T030 clean-complete",
+  );
+  expect(
+    providerRequestCount,
+  ).toBe(
+    requestsBeforeLocalFinalization,
+  );
+
+  const locallyFinalized =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(
+    locallyFinalized.runs,
+  ).toHaveLength(1);
+  expect(
+    locallyFinalized.runs[0],
+  ).toMatchObject({
+    run_id:
+      interruptedRun.run_id,
+    status: "COMPLETED",
+  });
+  expect(
+    locallyFinalized.runs[0]
+      ?.ended_at,
+  ).not.toBeNull();
+  await dialog
+    .getByRole("tab", {
+      name: "Run",
+    })
+    .click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-resume-state]",
+    ),
+  ).toContainText(
+    "No resumable interrupted run is currently detected.",
+  );
+  await expect(
+    terminalResumeButton,
+  ).toBeDisabled();
 });

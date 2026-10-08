@@ -7,9 +7,11 @@ import {
   type SqliteDatabasePort,
 } from "../../src/index/archive-index.js";
 import {
+  finishProductionArchiveRun,
   readProductionConversationAttachments,
   readProductionSemanticStatuses,
   readRecentProductionRuns,
+  startProductionArchiveRun,
 } from "../../src/index/production-operations.js";
 import {
   openTransientSqliteDatabase,
@@ -339,6 +341,72 @@ describe(
           ).toEqual([
             "asset-current",
           ]);
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    it(
+      "keeps a terminal production run immutable after its first finish",
+      async () => {
+        const db =
+          await database();
+        try {
+          startProductionArchiveRun(
+            db,
+            {
+              runId:
+                "run-terminal-immutable",
+              mode:
+                "incremental-sync",
+              startedAt:
+                "2026-10-08T00:00:00.000Z",
+              scopeJson:
+                "{}",
+              settingsFingerprint:
+                "settings-terminal-immutable",
+            },
+          );
+          finishProductionArchiveRun(
+            db,
+            {
+              runId:
+                "run-terminal-immutable",
+              endedAt:
+                "2026-10-08T00:01:00.000Z",
+              status:
+                "COMPLETED",
+            },
+          );
+
+          expect(() =>
+            finishProductionArchiveRun(
+              db,
+              {
+                runId:
+                  "run-terminal-immutable",
+                endedAt:
+                  "2026-10-08T00:02:00.000Z",
+                status:
+                  "FAILED",
+              },
+            ),
+          ).toThrow();
+
+          expect(
+            readRecentProductionRuns(
+              db,
+              1,
+            )[0],
+          ).toMatchObject({
+            runId:
+              "run-terminal-immutable",
+            endedAt:
+              "2026-10-08T00:01:00.000Z",
+            status:
+              "COMPLETED",
+          });
         } finally {
           db.close();
         }

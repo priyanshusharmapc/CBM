@@ -25,6 +25,7 @@ import type {
 import type {
   ProblemOccurrenceInput,
   ProblemRecord,
+  ProblemRecoveryInput,
 } from "./problem-registry.js";
 import type {
   SemanticWorkStatus,
@@ -123,6 +124,12 @@ export type ArchiveIndexWorkerRequest =
       readonly type: "production-record-problem";
       readonly input:
         ProblemOccurrenceInput;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-recover-problem";
+      readonly input:
+        ProblemRecoveryInput;
     }
   | {
       readonly id: string;
@@ -291,6 +298,13 @@ export type ArchiveIndexWorkerSuccess =
       readonly id: string;
       readonly ok: true;
       readonly type: "production-record-problem";
+      readonly result:
+        ProblemRecord;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-recover-problem";
       readonly result:
         ProblemRecord;
     }
