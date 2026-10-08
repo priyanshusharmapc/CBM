@@ -411,6 +411,82 @@ describe("T028 forensic logging core", () => {
     });
   });
 
+  it("binds durable attempt history to run.attempt-start events", async () => {
+    const { memory, filesystem } = harness();
+    const runId = "run-attempt-binding";
+    const logger = await openForensicLogger(filesystem, {
+      runId,
+      attemptId: "attempt-1",
+      attemptReason: "initial",
+      startedAt: "2026-10-09T00:00:00.000Z",
+      segmentMaxBytes: 4096,
+      eventMaxBytes: 2048,
+      clock: new FakeClock(),
+    });
+    await logger.finalize({
+      finalizedAt: "2026-10-09T00:01:00.000Z",
+      runStatus: "COMPLETED",
+    });
+
+    const manifestPath = forensicRunManifestPath(runId);
+    const manifest = JSON.parse(
+      textFile(memory, manifestPath),
+    ) as {
+      attempts: Array<{ reason: string }>;
+    };
+    manifest.attempts[0]!.reason = "tampered-reason";
+    memory.setFile(
+      manifestPath,
+      new TextEncoder().encode(
+        JSON.stringify(manifest, null, 2) + "\n",
+      ),
+    );
+
+    const verification = await verifyForensicRun(
+      filesystem,
+      runId,
+    );
+    expect(verification.valid).toBe(false);
+    expect(verification.issues).toContain(
+      "ATTEMPT_HISTORY_MISMATCH",
+    );
+  });
+
+  it("integrity-binds Run Summary.md to the finalized manifest", async () => {
+    const { memory, filesystem } = harness();
+    const runId = "run-summary-binding";
+    const logger = await openForensicLogger(filesystem, {
+      runId,
+      attemptId: "attempt-1",
+      attemptReason: "summary-binding",
+      startedAt: "2026-10-09T00:10:00.000Z",
+      segmentMaxBytes: 4096,
+      eventMaxBytes: 2048,
+      clock: new FakeClock(),
+    });
+    await logger.finalize({
+      finalizedAt: "2026-10-09T00:11:00.000Z",
+      runStatus: "COMPLETED",
+      importantPoints: ["original summary evidence"],
+    });
+
+    memory.setFile(
+      forensicRunSummaryPath(runId),
+      new TextEncoder().encode(
+        "# Run Summary\n\nTampered after finalization.\n",
+      ),
+    );
+
+    const verification = await verifyForensicRun(
+      filesystem,
+      runId,
+    );
+    expect(verification.valid).toBe(false);
+    expect(verification.issues).toContain(
+      "RUN_SUMMARY_HASH_MISMATCH",
+    );
+  });
+
   it("never reuses an assigned sequence when an older manifest write completes after a newer record was captured", async () => {
     const { filesystem } = harness();
     const gated = new GatedArchiveFileSystem(filesystem);

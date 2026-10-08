@@ -149,6 +149,7 @@ export interface ForensicRunManifest {
   readonly state: ForensicRunLogState;
   readonly loggerHealth: ForensicLoggerHealth;
   readonly summaryPath: string;
+  readonly summarySha256?: string | null;
   readonly manifestPath: string;
   readonly segmentMaxBytes: number;
   readonly eventMaxBytes: number;
@@ -1007,6 +1008,15 @@ function validateDurableManifest(
   ) {
     manifestCorrupt(
       "forensic run manifest canonical control paths are invalid",
+    );
+  }
+  if (
+    parsed.summarySha256 !== undefined &&
+    parsed.summarySha256 !== null
+  ) {
+    manifestSha256(
+      parsed.summarySha256,
+      "summarySha256",
     );
   }
 
@@ -1873,6 +1883,43 @@ export async function verifyForensicRun(
     issues.push("INTEGRITY_CONTINUITY_MISMATCH");
   }
 
+  const attemptStartEvents: ForensicEvent[] = [];
+  for await (const event of iterateForensicEvents(
+    filesystem,
+    runId,
+    {
+      segmentReadMaxBytes:
+        manifest.segmentMaxBytes + 1024 * 1024,
+    },
+  )) {
+    if (
+      event.category === "run" &&
+      event.eventType === "run.attempt-start"
+    ) {
+      attemptStartEvents.push(event);
+    }
+  }
+  const attemptHistoryMatches =
+    attemptStartEvents.length === manifest.attempts.length &&
+    manifest.attempts.every((attempt, index) => {
+      const event = attemptStartEvents[index];
+      if (event === undefined) {
+        return false;
+      }
+      return (
+        event.attemptId === attempt.attemptId &&
+        event.attemptNumber === attempt.attemptNumber &&
+        event.sequence === attempt.firstAssignedSequence &&
+        event.occurredAt === attempt.startedAt &&
+        event.data.attemptId === attempt.attemptId &&
+        event.data.attemptNumber === attempt.attemptNumber &&
+        event.data.attemptReason === attempt.reason
+      );
+    });
+  if (!attemptHistoryMatches) {
+    issues.push("ATTEMPT_HISTORY_MISMATCH");
+  }
+
   const missing =
     manifest.lastAssignedSequence -
     scan.durableEventCount;
@@ -1903,6 +1950,25 @@ export async function verifyForensicRun(
     ))
   ) {
     issues.push("RUN_SUMMARY_MISSING");
+  } else if (
+    manifest.summarySha256 === undefined ||
+    manifest.summarySha256 === null
+  ) {
+    issues.push("RUN_SUMMARY_UNBOUND");
+  } else {
+    const summaryBytes = await readBoundedBytes(
+      filesystem,
+      manifest.summaryPath,
+      16 * 1024 * 1024,
+    );
+    const actualSummarySha256 = new StreamingSha256()
+      .update(summaryBytes)
+      .digestHex();
+    if (
+      actualSummarySha256 !== manifest.summarySha256
+    ) {
+      issues.push("RUN_SUMMARY_HASH_MISMATCH");
+    }
   }
 
   return Object.freeze({
@@ -2187,6 +2253,12 @@ export class ForensicLogger {
     const summary = renderRunSummary(
       this.#manifest,
       input,
+    );
+    this.#manifest = manifestWith(
+      this.#manifest,
+      {
+        summarySha256: sha256Text(summary),
+      },
     );
 
     try {
@@ -2813,6 +2885,7 @@ export async function openForensicLogger(
       loggerHealth: health,
       summaryPath:
         forensicRunSummaryPath(input.runId),
+      summarySha256: null,
       manifestPath:
         forensicRunManifestPath(input.runId),
       segmentMaxBytes,
@@ -2846,7 +2919,8 @@ export async function openForensicLogger(
   const mandatoryPrivacyTransform: ForensicEventPayloadTransform =
     (payload, context) => {
       const transformed =
-        callerTransform === null
+        callerTransform === null ||
+        context.eventType === "run.attempt-start"
           ? payload
           : callerTransform(payload, context);
       return privacyTransform(transformed, context);
