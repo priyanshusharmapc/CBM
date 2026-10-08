@@ -212,6 +212,39 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("uses reserved collision-suffix headroom for attachment Version N paths after base fitting", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/application/production-canonical-engine.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const start = source.indexOf(
+      "async function allocateAttachmentPath(",
+    );
+    const end = source.indexOf(
+      "async function productionSha256(",
+      start,
+    );
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const body = source.slice(start, end);
+
+    expect(source).toContain(
+      "versionedCollisionPath,",
+    );
+    expect(body).toContain(
+      "versionedCollisionPath(",
+    );
+    expect(body).not.toContain(
+      "versionedAttachmentFilename(",
+    );
+    expect(body).toContain(
+      "planConversationAttachmentPath({",
+    );
+  });
+
   it("reconstructs accepted comparison state from persisted Normalized evidence instead of current T016 parsing", () => {
     const source = readFileSync(
       new URL(

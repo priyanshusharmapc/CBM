@@ -12,7 +12,10 @@ import {
   resolveCollisionManually,
   summarizeCollisionResolutions,
 } from "../../src/archive/collision-resolver.js";
-import type { ArchivePathBudget } from "../../src/archive/path-planner.js";
+import {
+  planConversationAttachmentPath,
+  type ArchivePathBudget,
+} from "../../src/archive/path-planner.js";
 import {
   conversationIdentity,
   projectSourceIdentity,
@@ -93,6 +96,34 @@ describe("T005 collision resolver", () => {
       versionNumber: 2,
       relativePath: "General/Same (Version 2)",
     });
+  });
+
+  it("preserves a distinguishing Version suffix after a max-length attachment leaf has already been fitted", () => {
+    const requested =
+      planConversationAttachmentPath({
+        conversationRoot: "General/Conversation",
+        originalFilename:
+          "A".repeat(220) + ".pdf",
+        budget: BUDGET,
+      }).relativePath;
+
+    const choice =
+      allocateNextSafeVersionPath({
+        requestedPath: requested,
+        occupiedPaths: [requested],
+        budget: BUDGET,
+      });
+
+    expect(choice.versionNumber).toBe(1);
+    expect(choice.relativePath).not.toBe(
+      requested,
+    );
+    expect(choice.relativePath).toBe(
+      requested + " (Version 1)",
+    );
+    expect(
+      choice.relativePath.split("/").at(-1),
+    ).toContain("(Version 1)");
   });
 
   it("classifies an unrelated object at the requested path as a true collision", () => {

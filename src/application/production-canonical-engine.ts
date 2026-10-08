@@ -32,6 +32,7 @@ import {
   openCollisionDecisionWindow,
   resolveCollisionAfterTimeout,
   resolveCollisionManually,
+  versionedCollisionPath,
   type CollisionDecisionWindow,
   type CollisionResolutionRecord,
 } from "../archive/collision-resolver.js";
@@ -698,33 +699,6 @@ function sourceBasename(
     : "attachment";
 }
 
-function versionedAttachmentFilename(
-  originalFilename: string,
-  versionNumber: number,
-): string {
-  const dot =
-    originalFilename.lastIndexOf(".");
-  if (
-    dot <= 0 ||
-    dot ===
-      originalFilename.length - 1
-  ) {
-    return (
-      originalFilename +
-      " (Version " +
-      String(versionNumber) +
-      ")"
-    );
-  }
-  return (
-    originalFilename.slice(0, dot) +
-    " (Version " +
-    String(versionNumber) +
-    ")" +
-    originalFilename.slice(dot)
-  );
-}
-
 function attachmentReadLimit(
   source: ProductionCanonicalSource,
   sourceEntryPath: string,
@@ -759,40 +733,43 @@ async function allocateAttachmentPath(
   originalFilename: string,
   reservedPathKeys: Set<string>,
 ): Promise<string> {
+  const requestedPath =
+    planConversationAttachmentPath({
+      conversationRoot,
+      originalFilename,
+      budget:
+        runtime.pathBudget,
+    }).relativePath;
+
   for (
     let version = 0;
     version <= 1000;
     version += 1
   ) {
-    const planned =
-      planConversationAttachmentPath({
-        conversationRoot,
-        originalFilename:
-          version === 0
-            ? originalFilename
-            : versionedAttachmentFilename(
-                originalFilename,
-                version,
-              ),
-        budget:
-          runtime.pathBudget,
-      });
+    const candidatePath =
+      version === 0
+        ? requestedPath
+        : versionedCollisionPath(
+            requestedPath,
+            version,
+            runtime.pathBudget,
+          ).relativePath;
     const equivalenceKey =
       archivePathEquivalenceKey(
-        planned.relativePath,
+        candidatePath,
       );
     if (
       !reservedPathKeys.has(
         equivalenceKey,
       ) &&
       !(await runtime.filesystem.fileExists(
-        planned.relativePath,
+        candidatePath,
       ))
     ) {
       reservedPathKeys.add(
         equivalenceKey,
       );
-      return planned.relativePath;
+      return candidatePath;
     }
     reservedPathKeys.add(
       equivalenceKey,
