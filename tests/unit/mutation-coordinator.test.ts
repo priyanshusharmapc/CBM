@@ -115,7 +115,10 @@ class RenewalBlockingFileSystem implements ArchiveFileSystem {
       | Iterable<Uint8Array>,
     options?: { readonly chunkSize?: number },
   ): Promise<void> {
-    if (path !== ARCHIVE_MUTATION_LEASE_PATH) {
+    if (
+      path !== ARCHIVE_MUTATION_LEASE_PATH &&
+      path !== ARCHIVE_MUTATION_LEASE_PATH + ".next"
+    ) {
       await this.#inner.writeChunks(path, chunks, options);
       return;
     }
@@ -382,6 +385,222 @@ describe("T052 archive mutation coordination", () => {
     });
   });
 
+  it("revalidates the accepted base after archive-visible lease acquisition", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+    let observations = 0;
+    let actionCalled = false;
+
+    const coordinator =
+      createArchiveMutationCoordinator({
+        filesystem,
+        archiveUuid: "archive-t052",
+        ownerKind: "browser",
+        ownerId: "writer-post-acquire-cas",
+        runOrCommitId: "run-post-acquire-cas",
+        lockPort: new ImmediateLockPort(),
+        observeAcceptedBase: async () => {
+          observations += 1;
+          return observations === 1
+            ? OLD_BASE
+            : NEW_BASE;
+        },
+        now: () =>
+          "2026-10-04T16:30:00.000Z",
+        leaseDurationMs: 60_000,
+        leaseIdFactory: () =>
+          "lease-post-acquire-cas",
+        nonceFactory: () =>
+          "nonce-post-acquire-cas",
+      });
+
+    await expect(
+      coordinator.runExclusive(
+        OLD_BASE,
+        async () => {
+          actionCalled = true;
+          return "stale-action";
+        },
+      ),
+    ).rejects.toMatchObject({
+      code: "STALE_BASE",
+    });
+
+    expect(observations).toBeGreaterThanOrEqual(2);
+    expect(actionCalled).toBe(false);
+    expect(await readLease(filesystem)).toMatchObject({
+      leaseId: "lease-post-acquire-cas",
+      state: "RELEASED",
+    });
+  });
+
+  it("recovers deterministically from a torn archive-visible lease write", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+    memory.setFaults({
+      partialWriteFailureFor: new Set([
+        ARCHIVE_MUTATION_LEASE_PATH,
+        ARCHIVE_MUTATION_LEASE_PATH + ".next",
+      ]),
+    });
+
+    const first =
+      createArchiveMutationCoordinator({
+        filesystem,
+        archiveUuid: "archive-t052",
+        ownerKind: "browser",
+        ownerId: "writer-torn-first",
+        runOrCommitId: "run-torn-first",
+        lockPort: new ImmediateLockPort(),
+        observeAcceptedBase: async () =>
+          OLD_BASE,
+        now: () =>
+          "2026-10-04T16:40:00.000Z",
+        leaseDurationMs: 60_000,
+        leaseIdFactory: () =>
+          "lease-torn-first",
+        nonceFactory: () =>
+          "nonce-torn-first",
+      });
+
+    await expect(
+      first.runExclusive(
+        OLD_BASE,
+        async () => "should-not-run",
+      ),
+    ).rejects.toThrow();
+
+    memory.clearFaults();
+
+    const second =
+      createArchiveMutationCoordinator({
+        filesystem,
+        archiveUuid: "archive-t052",
+        ownerKind: "browser",
+        ownerId: "writer-torn-second",
+        runOrCommitId: "run-torn-second",
+        lockPort: new ImmediateLockPort(),
+        observeAcceptedBase: async () =>
+          OLD_BASE,
+        now: () =>
+          "2026-10-04T16:41:00.000Z",
+        leaseDurationMs: 60_000,
+        leaseIdFactory: () =>
+          "lease-torn-second",
+        nonceFactory: () =>
+          "nonce-torn-second",
+      });
+
+    await expect(
+      second.runExclusive(
+        OLD_BASE,
+        async () => "recovered",
+      ),
+    ).resolves.toBe("recovered");
+
+    expect(await readLease(filesystem)).toMatchObject({
+      leaseId: "lease-torn-second",
+      state: "RELEASED",
+    });
+    expect(
+      await filesystem.fileExists(
+        ARCHIVE_MUTATION_LEASE_PATH + ".next",
+      ),
+    ).toBe(false);
+    expect(
+      await filesystem.fileExists(
+        ARCHIVE_MUTATION_LEASE_PATH + ".prev",
+      ),
+    ).toBe(false);
+  });
+
+  it("recovers a fully staged ACTIVE lease after a torn target promotion before allowing takeover", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+    let now = "2026-10-04T16:50:00.000Z";
+    memory.setFaults({
+      partialWriteFailureFor: new Set([
+        ARCHIVE_MUTATION_LEASE_PATH,
+      ]),
+    });
+
+    const first =
+      createArchiveMutationCoordinator({
+        filesystem,
+        archiveUuid: "archive-t052",
+        ownerKind: "browser",
+        ownerId: "writer-target-torn-first",
+        runOrCommitId: "run-target-torn-first",
+        lockPort: new ImmediateLockPort(),
+        observeAcceptedBase: async () =>
+          OLD_BASE,
+        now: () => now,
+        leaseDurationMs: 60_000,
+        leaseIdFactory: () =>
+          "lease-target-torn-first",
+        nonceFactory: () =>
+          "nonce-target-torn-first",
+      });
+
+    await expect(
+      first.runExclusive(
+        OLD_BASE,
+        async () => "should-not-run",
+      ),
+    ).rejects.toThrow();
+
+    memory.clearFaults();
+
+    const second =
+      createArchiveMutationCoordinator({
+        filesystem,
+        archiveUuid: "archive-t052",
+        ownerKind: "browser",
+        ownerId: "writer-target-torn-second",
+        runOrCommitId: "run-target-torn-second",
+        lockPort: new ImmediateLockPort(),
+        observeAcceptedBase: async () =>
+          OLD_BASE,
+        now: () => now,
+        leaseDurationMs: 60_000,
+        leaseIdFactory: () =>
+          "lease-target-torn-second",
+        nonceFactory: () =>
+          "nonce-target-torn-second",
+      });
+
+    await expect(
+      second.runExclusive(
+        OLD_BASE,
+        async () => "must-not-bypass-recovered-lease",
+      ),
+    ).rejects.toMatchObject({
+      code: "LEASE_HELD",
+    });
+
+    expect(await readLease(filesystem)).toMatchObject({
+      leaseId: "lease-target-torn-first",
+      ownerId: "writer-target-torn-first",
+      state: "ACTIVE",
+    });
+    expect(
+      await filesystem.fileExists(
+        ARCHIVE_MUTATION_LEASE_PATH + ".next",
+      ),
+    ).toBe(false);
+
+    now = "2026-10-04T16:52:00.000Z";
+    await expect(
+      second.runExclusive(
+        OLD_BASE,
+        async () => "taken-over-after-expiry",
+      ),
+    ).resolves.toBe("taken-over-after-expiry");
+  });
+
   it("blocks a live archive-visible lease and permits deterministic takeover only after expiry", async () => {
     const memory = new MemoryFileSystemAccess();
     const filesystem =
@@ -417,6 +636,18 @@ describe("T052 archive mutation coordination", () => {
       ],
     );
 
+    const liveLeaseBytes =
+      memory.getFile(
+        ARCHIVE_MUTATION_LEASE_PATH,
+      );
+    if (liveLeaseBytes === undefined) {
+      throw new Error("seeded live lease missing");
+    }
+    memory.setFile(
+      ARCHIVE_MUTATION_LEASE_PATH + ".next",
+      liveLeaseBytes,
+    );
+
     const coordinator =
       createArchiveMutationCoordinator({
         filesystem,
@@ -443,6 +674,11 @@ describe("T052 archive mutation coordination", () => {
     ).rejects.toMatchObject({
       code: "LEASE_HELD",
     });
+    expect(
+      await filesystem.fileExists(
+        ARCHIVE_MUTATION_LEASE_PATH + ".next",
+      ),
+    ).toBe(true);
 
     now = "2026-10-04T17:02:00.000Z";
     await expect(

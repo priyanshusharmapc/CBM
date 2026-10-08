@@ -141,6 +141,7 @@ export interface ConversationTransactionPromotionGuard {
   observeAcceptedBase(
     manifest: ConversationTransactionManifest,
   ): Promise<PromotionBaseObservation>;
+  assertWriterLeaseHeld(): Promise<void>;
 }
 
 export interface ConversationTransactionPromotionResult {
@@ -1874,6 +1875,7 @@ export async function promoteConversationTransaction(
       });
       await persistManifest(filesystem, promoting);
 
+      await guard.assertWriterLeaseHeld();
       await promotePreparedReplacement(
         filesystem,
         replacement,
@@ -1918,6 +1920,7 @@ export async function promoteConversationTransaction(
     });
     await persistManifest(filesystem, promoting);
 
+    await guard.assertWriterLeaseHeld();
     await promotePreparedReplacement(
       filesystem,
       indexReplacement,

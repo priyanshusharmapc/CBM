@@ -58,6 +58,90 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("reconciles generic canonical Index residue only through explicit Recovery under writer coordination", () => {
+    const runtimeSource = readFileSync(
+      new URL(
+        "../../src/application/production-archive-runtime.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const openStart = runtimeSource.indexOf(
+      "export async function openProductionArchiveRuntime(",
+    );
+    const runtimeObjectStart = runtimeSource.indexOf(
+      "const runtime:",
+      openStart,
+    );
+    expect(openStart).toBeGreaterThanOrEqual(0);
+    expect(runtimeObjectStart).toBeGreaterThan(openStart);
+    const openBody = runtimeSource.slice(
+      openStart,
+      runtimeObjectStart,
+    );
+    expect(openBody).not.toContain(
+      "await reconcileCanonicalArchiveIndexReplacement(",
+    );
+    expect(openBody).toContain(
+      "await selectCanonicalArchiveIndexOpenCandidate(",
+    );
+
+    const recoveryStart = runtimeSource.indexOf(
+      "async reconcileCanonicalIndexReplacement(",
+    );
+    const recoveryEnd = runtimeSource.indexOf(
+      "async replaceCanonicalIndex(",
+      recoveryStart,
+    );
+    expect(recoveryStart).toBeGreaterThanOrEqual(0);
+    expect(recoveryEnd).toBeGreaterThan(recoveryStart);
+    const recoveryBody = runtimeSource.slice(
+      recoveryStart,
+      recoveryEnd,
+    );
+    expect(recoveryBody).toContain(
+      ".runExclusive(",
+    );
+    expect(recoveryBody).toContain(
+      "await context.assertHeld();",
+    );
+    expect(recoveryBody).toContain(
+      "await reconcileCanonicalArchiveIndexReplacement(",
+    );
+    expect(recoveryBody).toContain(
+      "currentCanonicalIndexSha256OrNull(",
+    );
+    expect(recoveryBody).not.toContain(
+      "await runtime.currentIndexSha256()",
+    );
+
+    const entrypointSource = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const explicitRecoveryStart =
+      entrypointSource.indexOf(
+        'mode === "recovery" &&',
+      );
+    const runStart = entrypointSource.indexOf(
+      "running = true;",
+      explicitRecoveryStart,
+    );
+    expect(explicitRecoveryStart).toBeGreaterThanOrEqual(0);
+    expect(runStart).toBeGreaterThan(explicitRecoveryStart);
+    expect(
+      entrypointSource.slice(
+        explicitRecoveryStart,
+        runStart,
+      ),
+    ).toContain(
+      ".reconcileCanonicalIndexReplacement(",
+    );
+  });
+
   it("revalidates writer lease immediately before canonical index publication", () => {
     const source = readFileSync(
       new URL(

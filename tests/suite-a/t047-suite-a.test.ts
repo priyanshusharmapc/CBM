@@ -42,6 +42,7 @@ import {
   recoveryAdmission,
 } from "../../src/ingest/source-trust.js";
 import { CANONICAL_ARCHIVE_INDEX_PATH } from "../../src/index/schema.js";
+import { sha256Bytes } from "../../src/shared/sha256.js";
 import {
   forensicRunManifestPath,
   forensicRunSummaryPath,
@@ -282,14 +283,16 @@ function transactionPreparation(
     baseRevision: 1,
     candidateRevision: 2,
     baseRawSha256: sha("1"),
-    candidateRawSha256: sha("a"),
+    candidateRawSha256:
+      sha256Bytes(bytes(2)),
     baseIndexSha256: sha("2"),
     candidateIndexSha256: sha("9"),
     artifacts: transactionTargets(root).map(
-      ([role, targetPath, hash]) => ({
+      ([role, targetPath]) => ({
         role,
         targetPath,
-        candidateSha256: sha(hash),
+        candidateSha256:
+          sha256Bytes(bytes(2)),
         expectedByteLength: 1,
       }),
     ),
@@ -309,6 +312,7 @@ function transactionGuard(
         baseIndexSha256: input.baseIndexSha256,
       };
     },
+    async assertWriterLeaseHeld() {},
   };
 }
 

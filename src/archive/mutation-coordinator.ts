@@ -8,6 +8,14 @@ import type {
 import type {
   ArchiveFileSystem,
 } from "../filesystem/file-system-access.js";
+import {
+  cleanupSafeReplaceEvidence,
+  inspectSafeReplace,
+  promoteStagedReplacement,
+  recoverSafeReplace,
+  safeReplacePaths,
+  stageReplacement,
+} from "../filesystem/safe-replace.js";
 
 export const ARCHIVE_MUTATION_LEASE_DIRECTORY =
   "Archive System/locks" as const;
@@ -438,19 +446,16 @@ function serializeLease(
   return new TextEncoder().encode(text);
 }
 
-async function readLease(
+async function readLeaseFile(
   filesystem: ArchiveFileSystem,
+  path: string,
 ): Promise<ArchiveMutationLease | null> {
-  if (
-    !(await filesystem.fileExists(
-      ARCHIVE_MUTATION_LEASE_PATH,
-    ))
-  ) {
+  if (!(await filesystem.fileExists(path))) {
     return null;
   }
   const bytes = await readAllBytes(
     filesystem,
-    ARCHIVE_MUTATION_LEASE_PATH,
+    path,
   );
   try {
     return parseLease(
@@ -476,6 +481,179 @@ async function readLease(
   }
 }
 
+async function tryReadLeaseFile(
+  filesystem: ArchiveFileSystem,
+  path: string,
+): Promise<ArchiveMutationLease | null> {
+  try {
+    return await readLeaseFile(
+      filesystem,
+      path,
+    );
+  } catch (error) {
+    if (
+      error instanceof
+        ArchiveMutationCoordinationError &&
+      error.code === "CORRUPT_LEASE"
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function reconcileLeasePersistence(
+  filesystem: ArchiveFileSystem,
+  options: {
+    readonly cleanupValidTargetResidue: boolean;
+  },
+): Promise<void> {
+  const paths = safeReplacePaths(
+    ARCHIVE_MUTATION_LEASE_PATH,
+  );
+  const inspection =
+    await inspectSafeReplace(
+      filesystem,
+      paths,
+    );
+  if (
+    inspection.state === "empty" ||
+    inspection.state === "stable-target"
+  ) {
+    return;
+  }
+
+  const [target, previous, staged] =
+    await Promise.all([
+      inspection.targetExists
+        ? tryReadLeaseFile(
+            filesystem,
+            paths.targetPath,
+          )
+        : Promise.resolve(null),
+      inspection.previousExists
+        ? tryReadLeaseFile(
+            filesystem,
+            paths.previousPath,
+          )
+        : Promise.resolve(null),
+      inspection.stagedExists
+        ? tryReadLeaseFile(
+            filesystem,
+            paths.stagedPath,
+          )
+        : Promise.resolve(null),
+    ]);
+
+  if (target !== null) {
+    if (
+      options.cleanupValidTargetResidue
+    ) {
+      await cleanupSafeReplaceEvidence(
+        filesystem,
+        paths,
+        {
+          removeStaged:
+            inspection.stagedExists,
+          removePrevious:
+            inspection.previousExists,
+        },
+      );
+    }
+    return;
+  }
+
+  if (staged !== null) {
+    await recoverSafeReplace(
+      filesystem,
+      paths,
+      "reapply-staged",
+    );
+    if (
+      (await readLeaseFile(
+        filesystem,
+        paths.targetPath,
+      )) === null
+    ) {
+      throw new ArchiveMutationCoordinationError(
+        "CORRUPT_LEASE",
+        "reapplied archive mutation lease disappeared during recovery",
+      );
+    }
+    await cleanupSafeReplaceEvidence(
+      filesystem,
+      paths,
+      {
+        removeStaged: true,
+        removePrevious:
+          inspection.previousExists,
+      },
+    );
+    return;
+  }
+
+  if (previous !== null) {
+    await recoverSafeReplace(
+      filesystem,
+      paths,
+      "restore-previous",
+    );
+    if (
+      (await readLeaseFile(
+        filesystem,
+        paths.targetPath,
+      )) === null
+    ) {
+      throw new ArchiveMutationCoordinationError(
+        "CORRUPT_LEASE",
+        "restored archive mutation lease disappeared during recovery",
+      );
+    }
+    await cleanupSafeReplaceEvidence(
+      filesystem,
+      paths,
+      {
+        removeStaged:
+          inspection.stagedExists,
+        removePrevious: true,
+      },
+    );
+    return;
+  }
+
+  if (
+    !inspection.targetExists &&
+    !inspection.previousExists
+  ) {
+    if (inspection.stagedExists) {
+      await filesystem.removeFile(
+        paths.stagedPath,
+      );
+    }
+    return;
+  }
+
+  throw new ArchiveMutationCoordinationError(
+    "CORRUPT_LEASE",
+    "archive mutation lease recovery evidence contains no valid control record",
+  );
+}
+
+async function readLease(
+  filesystem: ArchiveFileSystem,
+): Promise<ArchiveMutationLease | null> {
+  await reconcileLeasePersistence(
+    filesystem,
+    {
+      cleanupValidTargetResidue: false,
+    },
+  );
+  return readLeaseFile(
+    filesystem,
+    ARCHIVE_MUTATION_LEASE_PATH,
+  );
+}
+
 async function persistLease(
   filesystem: ArchiveFileSystem,
   lease: ArchiveMutationLease,
@@ -483,9 +661,44 @@ async function persistLease(
   await filesystem.ensureDirectory(
     ARCHIVE_MUTATION_LEASE_DIRECTORY,
   );
-  await filesystem.writeChunks(
+  await reconcileLeasePersistence(
+    filesystem,
+    {
+      cleanupValidTargetResidue: true,
+    },
+  );
+  const paths = safeReplacePaths(
     ARCHIVE_MUTATION_LEASE_PATH,
+  );
+  await stageReplacement(
+    filesystem,
+    paths,
     [serializeLease(lease)],
+  );
+  await promoteStagedReplacement(
+    filesystem,
+    paths,
+  );
+  const readback = await readLeaseFile(
+    filesystem,
+    paths.targetPath,
+  );
+  if (
+    readback === null ||
+    !leasesMatch(lease, readback)
+  ) {
+    throw new ArchiveMutationCoordinationError(
+      "CORRUPT_LEASE",
+      "archive mutation lease safe replacement did not read back exactly",
+    );
+  }
+  await cleanupSafeReplaceEvidence(
+    filesystem,
+    paths,
+    {
+      removeStaged: true,
+      removePrevious: true,
+    },
   );
 }
 
@@ -713,6 +926,30 @@ export function createArchiveMutationCoordinator(
             );
           }
 
+          const observedAfterLease =
+            await options.observeAcceptedBase();
+          if (
+            !basesEqual(
+              observedAfterLease,
+              expectedBase,
+            )
+          ) {
+            const releasedAt = options.now();
+            timestampMs(releasedAt);
+            lease = releasedLease(
+              lease,
+              releasedAt,
+            );
+            await persistLease(
+              options.filesystem,
+              lease,
+            );
+            throw new ArchiveMutationCoordinationError(
+              "STALE_BASE",
+              "accepted revision/Raw/Index base changed after mutation lease acquisition",
+            );
+          }
+
           const assertHeld =
             async (): Promise<void> => {
               const current = await readLease(
@@ -810,6 +1047,10 @@ export function createArchiveMutationCoordinator(
           const guard =
             Object.freeze({
               observeAcceptedBase: observe,
+              assertWriterLeaseHeld:
+                async (): Promise<void> => {
+                  await assertHeld();
+                },
             });
 
           const context:

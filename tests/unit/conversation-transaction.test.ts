@@ -141,6 +141,7 @@ function guardFor(
             : overrides.baseIndexSha256,
       };
     },
+    async assertWriterLeaseHeld() {},
   };
 }
 
@@ -603,6 +604,123 @@ describe("T006 conversation transaction state machine", () => {
         )
       ).state,
     ).toBe("INDEX_STAGED");
+  });
+
+  it("stops canonical artifact promotion when the writer lease fence is lost mid-promotion", async () => {
+    const root = "General/LeaseFenceArtifact";
+    const targets = targetsFor(root);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    memory.setFile(CANONICAL_ARCHIVE_INDEX_PATH, bytes(7, 7));
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-lease-fence-artifact",
+      "conversation-lease-fence-artifact",
+      root,
+      { baseRevision: 1 },
+    );
+    await advanceToIndexStaged(
+      filesystem,
+      input,
+      root,
+      2,
+    );
+
+    const baseGuard = guardFor(input);
+    let leaseFenceChecks = 0;
+    const guard = {
+      observeAcceptedBase:
+        baseGuard.observeAcceptedBase.bind(baseGuard),
+      async assertWriterLeaseHeld() {
+        leaseFenceChecks += 1;
+        if (leaseFenceChecks === 2) {
+          throw new Error("injected writer lease loss");
+        }
+      },
+    };
+
+    await expect(
+      promoteConversationTransaction(
+        filesystem,
+        input.commitId,
+        guard,
+        "2026-10-03T18:14:00Z",
+      ),
+    ).rejects.toMatchObject({
+      code: "PROMOTION_FAILED",
+    });
+
+    expect(leaseFenceChecks).toBe(2);
+    expect(memory.getFile(targets[0][1])).toEqual(bytes(2));
+    expect(memory.getFile(targets[1][1])).toEqual(bytes(1));
+    expect(memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH)).toEqual(
+      bytes(7, 7),
+    );
+    expect(
+      (
+        await readConversationTransactionManifest(
+          filesystem,
+          input.commitId,
+        )
+      ).state,
+    ).toBe("RECOVERY_REQUIRED");
+  });
+
+  it("fences canonical Index promotion after all artifact replacements", async () => {
+    const root = "General/LeaseFenceIndex";
+    const targets = targetsFor(root);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    memory.setFile(CANONICAL_ARCHIVE_INDEX_PATH, bytes(7, 7));
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(
+      "tx-lease-fence-index",
+      "conversation-lease-fence-index",
+      root,
+      { baseRevision: 1 },
+    );
+    await advanceToIndexStaged(
+      filesystem,
+      input,
+      root,
+      2,
+    );
+
+    const baseGuard = guardFor(input);
+    let leaseFenceChecks = 0;
+    const guard = {
+      observeAcceptedBase:
+        baseGuard.observeAcceptedBase.bind(baseGuard),
+      async assertWriterLeaseHeld() {
+        leaseFenceChecks += 1;
+        if (leaseFenceChecks === targets.length + 1) {
+          throw new Error("injected writer lease loss before index");
+        }
+      },
+    };
+
+    await expect(
+      promoteConversationTransaction(
+        filesystem,
+        input.commitId,
+        guard,
+        "2026-10-03T18:14:00Z",
+      ),
+    ).rejects.toMatchObject({
+      code: "PROMOTION_FAILED",
+    });
+
+    expect(leaseFenceChecks).toBe(targets.length + 1);
+    for (const [, targetPath] of targets) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(2));
+    }
+    expect(memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH)).toEqual(
+      bytes(7, 7),
+    );
   });
 
   it("cleans safe-replace residue when recovery reopens an already COMMITTED transaction", async () => {

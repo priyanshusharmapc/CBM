@@ -300,6 +300,7 @@ function guard(
         baseIndexSha256,
       };
     },
+    async assertWriterLeaseHeld() {},
   };
 }
 

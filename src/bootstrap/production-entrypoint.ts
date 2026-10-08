@@ -1121,11 +1121,19 @@ export function installProductionEntrypoint(
       readonly string[];
     readonly transactionRecoveryRequired:
       boolean;
+    readonly indexReplacementRecoveryRequired:
+      boolean;
   }> {
-    const transactionHealth =
-      await inspectConversationTransactionRecoveryHealth(
+    const [
+      transactionHealth,
+      indexReplacementRecoveryRequired,
+    ] = await Promise.all([
+      inspectConversationTransactionRecoveryHealth(
         activeRuntime.filesystem,
-      );
+      ),
+      activeRuntime
+        .indexReplacementRecoveryRequired(),
+    ]);
     const unhealthyConversationIds:
       string[] = [];
 
@@ -1156,15 +1164,18 @@ export function installProductionEntrypoint(
         .cleanupCommitIds.length;
     const ready =
       indexValid &&
+      !indexReplacementRecoveryRequired &&
       transactionHealth.ready &&
       unhealthyConversationIds.length === 0;
     const reason =
       !indexValid
         ? "canonical Archive Index validation failed"
-        : !transactionHealth.ready
-          ? "local transaction recovery is required for " +
-            String(transactionIssueCount) +
-            " transaction(s)"
+        : indexReplacementRecoveryRequired
+          ? "canonical Archive Index replacement recovery is required"
+          : !transactionHealth.ready
+            ? "local transaction recovery is required for " +
+              String(transactionIssueCount) +
+              " transaction(s)"
           : unhealthyConversationIds.length > 0
             ? "local filesystem recovery is required for " +
               String(
@@ -1185,6 +1196,7 @@ export function installProductionEntrypoint(
         ),
       transactionRecoveryRequired:
         !transactionHealth.ready,
+      indexReplacementRecoveryRequired,
     });
   }
 
@@ -2611,6 +2623,17 @@ export function installProductionEntrypoint(
       resumeContext === null
     ) {
       try {
+        const indexRecoveryRequired =
+          await runtime
+            .indexReplacementRecoveryRequired();
+        if (indexRecoveryRequired) {
+          await runtime
+            .reconcileCanonicalIndexReplacement(
+              "manual-index-recovery-" +
+                runtime.ownerId,
+            );
+        }
+
         const before =
           await inspectConversationTransactionRecoveryHealth(
             runtime.filesystem,

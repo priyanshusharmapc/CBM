@@ -207,6 +207,7 @@ function guardFor(
         baseIndexSha256: input.baseIndexSha256,
       };
     },
+    async assertWriterLeaseHeld() {},
   };
 }
 

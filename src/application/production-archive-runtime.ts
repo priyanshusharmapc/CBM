@@ -27,6 +27,8 @@ import {
 } from "../filesystem/safe-replace.js";
 import {
   readCanonicalArchiveIndexBytes,
+  reconcileCanonicalArchiveIndexReplacement,
+  selectCanonicalArchiveIndexOpenCandidate,
 } from "../index/archive-index-file.js";
 import {
   createBundledArchiveIndexWorker,
@@ -88,6 +90,11 @@ export interface ProductionArchiveRuntime {
     ArchivePathBudget;
   currentIndexBytes(): Promise<Uint8Array>;
   currentIndexSha256(): Promise<string>;
+  indexReplacementRecoveryRequired():
+    Promise<boolean>;
+  reconcileCanonicalIndexReplacement(
+    runOrCommitId: string,
+  ): Promise<void>;
   replaceCanonicalIndex(
     bytes: Uint8Array,
   ): Promise<void>;
@@ -208,6 +215,18 @@ async function replaceCanonicalIndex(
   );
 }
 
+async function currentCanonicalIndexSha256OrNull(
+  filesystem: FileSystemAccessArchiveAdapter,
+): Promise<string | null> {
+  const bytes =
+    await readCanonicalArchiveIndexBytes(
+      filesystem,
+    );
+  return bytes === undefined
+    ? null
+    : sha256Bytes(bytes);
+}
+
 async function writeArchiveSystemIfNew(
   filesystem: FileSystemAccessArchiveAdapter,
 ): Promise<void> {
@@ -312,10 +331,36 @@ export async function openProductionArchiveRuntime(
   let archiveUuid: string;
 
   try {
-    const existing =
-      await readCanonicalArchiveIndexBytes(
+    const openCandidate =
+      await selectCanonicalArchiveIndexOpenCandidate(
         filesystem,
+        async (bytes) => {
+          const inspected =
+            await worker.client.inspect(
+              bytes,
+            );
+          return (
+            inspected.validation.valid &&
+            inspected.state !== null
+          );
+        },
       );
+    const existing =
+      openCandidate.bytes;
+    if (openCandidate.recoveryRequired) {
+      recordOperationalActivity({
+        category: "catalog",
+        eventType:
+          "archive.index-recovery-candidate-opened",
+        severity: "warn",
+        message:
+          "Archive Index replacement residue was opened read-only from a verified recovery candidate; explicit Recovery is required before ordinary mutation.",
+        data: Object.freeze({
+          source:
+            openCandidate.source,
+        }),
+      });
+    }
     if (existing === undefined) {
       recordOperationalActivity({
         category: "catalog",
@@ -434,6 +479,82 @@ export async function openProductionArchiveRuntime(
         return sha256Bytes(
           await runtime.currentIndexBytes(),
         );
+      },
+
+      async indexReplacementRecoveryRequired():
+        Promise<boolean> {
+        const inspection =
+          await inspectSafeReplace(
+            filesystem,
+            safeReplacePaths(
+              CANONICAL_ARCHIVE_INDEX_PATH,
+            ),
+          );
+        return (
+          inspection.state !== "empty" &&
+          inspection.state !== "stable-target"
+        );
+      },
+
+      async reconcileCanonicalIndexReplacement(
+        runOrCommitId: string,
+      ): Promise<void> {
+        if (
+          !(await runtime
+            .indexReplacementRecoveryRequired())
+        ) {
+          return;
+        }
+
+        const expectedIndexSha256 =
+          await currentCanonicalIndexSha256OrNull(
+            filesystem,
+          );
+        const coordinator =
+          runtime.createCoordinator(
+            runOrCommitId,
+            async () => ({
+              baseRevision: null,
+              baseRawSha256: null,
+              baseIndexSha256:
+                await currentCanonicalIndexSha256OrNull(
+                  filesystem,
+                ),
+            }),
+          );
+
+        await coordinator.runExclusive(
+          {
+            baseRevision: null,
+            baseRawSha256: null,
+            baseIndexSha256:
+              expectedIndexSha256,
+          },
+          async (context) => {
+            await context.assertHeld();
+            await reconcileCanonicalArchiveIndexReplacement(
+              filesystem,
+              async (bytes) => {
+                const inspected =
+                  await worker.client.inspect(
+                    bytes,
+                  );
+                return (
+                  inspected.validation.valid &&
+                  inspected.state !== null &&
+                  inspected.state.archiveUuid ===
+                    archiveUuid
+                );
+              },
+              async () => {
+                await context.assertHeld();
+              },
+            );
+            await context.assertHeld();
+          },
+        );
+        await runtime
+          .reloadWorkerFromCanonicalIndex();
       },
 
       async replaceCanonicalIndex(
