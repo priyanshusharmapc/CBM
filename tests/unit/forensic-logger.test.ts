@@ -15,6 +15,7 @@ import {
   iterateForensicEvents,
   openForensicLogger,
   readForensicRunManifest,
+  reconcileForensicRun,
   verifyForensicRun,
   type ForensicEvent,
   type ForensicLoggerClock,
@@ -179,6 +180,129 @@ describe("T028 forensic logging core", () => {
     expect(DEFAULT_FORENSIC_SEGMENT_MAX_BYTES).toBe(
       64 * 1024 * 1024,
     );
+  });
+
+  it("rejects corrupted durable manifest control fields before read, reconcile, verify, or reopen can consume them", async () => {
+    const { memory, filesystem } = harness();
+    const runId = "run-control-corruption";
+    const logger = await openForensicLogger(filesystem, {
+      runId,
+      attemptId: "attempt-1",
+      attemptReason: "control-corruption-regression",
+      startedAt: "2026-10-09T00:00:00.000Z",
+      segmentMaxBytes: 4096,
+      eventMaxBytes: 2048,
+      clock: new FakeClock(),
+    });
+    await logger.finalize({
+      finalizedAt: "2026-10-09T00:01:00.000Z",
+      runStatus: "COMPLETED",
+    });
+
+    const manifestPath = forensicRunManifestPath(runId);
+    const baseline = JSON.parse(
+      textFile(memory, manifestPath),
+    ) as Record<string, unknown>;
+    const writeManifest = (
+      value: Record<string, unknown>,
+    ): void => {
+      memory.setFile(
+        manifestPath,
+        new TextEncoder().encode(
+          JSON.stringify(value, null, 2) + "\n",
+        ),
+      );
+    };
+    const cloneBaseline = (): Record<string, unknown> =>
+      JSON.parse(JSON.stringify(baseline)) as Record<string, unknown>;
+
+    const corruptions: readonly {
+      readonly label: string;
+      readonly mutate: (value: Record<string, unknown>) => void;
+    }[] = [
+      {
+        label: "state",
+        mutate: (value) => {
+          value.state = "CORRUPT_STATE";
+        },
+      },
+      {
+        label: "canonical paths",
+        mutate: (value) => {
+          value.summaryPath = "../outside-summary.md";
+        },
+      },
+      {
+        label: "attempt ordering",
+        mutate: (value) => {
+          const attempts = value.attempts as Record<string, unknown>[];
+          attempts[0]!.attemptNumber = 9;
+        },
+      },
+      {
+        label: "segment evidence",
+        mutate: (value) => {
+          const segments = value.segments as Record<string, unknown>[];
+          segments[0]!.partNumber = 2;
+        },
+      },
+      {
+        label: "loss accounting",
+        mutate: (value) => {
+          const loss = value.loss as Record<string, unknown>;
+          loss.total = Number(loss.total) + 1;
+        },
+      },
+      {
+        label: "final flush",
+        mutate: (value) => {
+          const finalFlush =
+            value.finalFlush as Record<string, unknown>;
+          finalFlush.quiescent = false;
+        },
+      },
+    ];
+
+    for (const corruption of corruptions) {
+      const tampered = cloneBaseline();
+      corruption.mutate(tampered);
+      writeManifest(tampered);
+      await expect(
+        readForensicRunManifest(filesystem, runId),
+        corruption.label,
+      ).rejects.toMatchObject({
+        code: "DURABLE_CONTROL_CORRUPT",
+      });
+    }
+
+    const tampered = cloneBaseline();
+    const loss = tampered.loss as Record<string, unknown>;
+    loss.total = Number(loss.total) + 1;
+    writeManifest(tampered);
+
+    await expect(
+      reconcileForensicRun(filesystem, runId),
+    ).rejects.toMatchObject({
+      code: "DURABLE_CONTROL_CORRUPT",
+    });
+    await expect(
+      verifyForensicRun(filesystem, runId),
+    ).rejects.toMatchObject({
+      code: "DURABLE_CONTROL_CORRUPT",
+    });
+    await expect(
+      openForensicLogger(filesystem, {
+        runId,
+        attemptId: "attempt-2",
+        attemptReason: "resume-after-corruption",
+        startedAt: "2026-10-09T00:02:00.000Z",
+        segmentMaxBytes: 4096,
+        eventMaxBytes: 2048,
+        clock: new FakeClock(),
+      }),
+    ).rejects.toMatchObject({
+      code: "DURABLE_CONTROL_CORRUPT",
+    });
   });
 
   it("persists all required lifecycle categories with occurrence, capture, persistence, ordered sequence, summary, and final integrity", async () => {

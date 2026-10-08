@@ -723,6 +723,545 @@ async function writeDurableJson(
   ]);
 }
 
+function isManifestRecord(
+  value: unknown,
+): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  );
+}
+
+function manifestCorrupt(message: string): never {
+  throw new ForensicLoggerError(
+    "DURABLE_CONTROL_CORRUPT",
+    message,
+  );
+}
+
+function manifestCounter(
+  value: unknown,
+  label: string,
+): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 0
+  ) {
+    manifestCorrupt(
+      "forensic run manifest " +
+        label +
+        " must be a non-negative safe integer",
+    );
+  }
+  return value;
+}
+
+function positiveManifestCounter(
+  value: unknown,
+  label: string,
+): number {
+  const result = manifestCounter(value, label);
+  if (result < 1) {
+    manifestCorrupt(
+      "forensic run manifest " +
+        label +
+        " must be a positive safe integer",
+    );
+  }
+  return result;
+}
+
+function manifestString(
+  value: unknown,
+  label: string,
+): string {
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0
+  ) {
+    manifestCorrupt(
+      "forensic run manifest " +
+        label +
+        " must be a non-empty string",
+    );
+  }
+  return value;
+}
+
+function manifestSha256(
+  value: unknown,
+  label: string,
+): string {
+  if (
+    typeof value !== "string" ||
+    !/^[0-9a-f]{64}$/.test(value)
+  ) {
+    manifestCorrupt(
+      "forensic run manifest " +
+        label +
+        " must be lowercase SHA-256 hex",
+    );
+  }
+  return value;
+}
+
+function validateManifestLoss(
+  value: unknown,
+): ForensicLossCounters {
+  if (!isManifestRecord(value)) {
+    manifestCorrupt(
+      "forensic run manifest loss accounting is invalid",
+    );
+  }
+  const preInit = manifestCounter(
+    value.preInit,
+    "loss.preInit",
+  );
+  const truncated = manifestCounter(
+    value.truncated,
+    "loss.truncated",
+  );
+  const persistence = manifestCounter(
+    value.persistence,
+    "loss.persistence",
+  );
+  const index = manifestCounter(
+    value.index,
+    "loss.index",
+  );
+  const flush = manifestCounter(
+    value.flush,
+    "loss.flush",
+  );
+  const total = manifestCounter(
+    value.total,
+    "loss.total",
+  );
+  if (
+    total !==
+    preInit +
+      truncated +
+      persistence +
+      index +
+      flush
+  ) {
+    manifestCorrupt(
+      "forensic run manifest loss total does not reconcile",
+    );
+  }
+  return value as unknown as ForensicLossCounters;
+}
+
+function validateManifestFinalFlush(
+  value: unknown,
+  manifest: Readonly<{
+    state: ForensicRunLogState;
+    lastAssignedSequence: number;
+    durableEventCount: number;
+    indexedEventCount: number;
+  }>,
+): ForensicFinalFlushEvidence | null {
+  if (value === null) {
+    if (manifest.state === "FINALIZED") {
+      manifestCorrupt(
+        "finalized forensic run manifest is missing final flush evidence",
+      );
+    }
+    return null;
+  }
+  if (!isManifestRecord(value)) {
+    manifestCorrupt(
+      "forensic run manifest final flush evidence is invalid",
+    );
+  }
+  if (value.quiescent !== true) {
+    manifestCorrupt(
+      "forensic run manifest final flush is not quiescent",
+    );
+  }
+  manifestString(
+    value.flushedAt,
+    "finalFlush.flushedAt",
+  );
+  const lastAssignedSequence = manifestCounter(
+    value.lastAssignedSequence,
+    "finalFlush.lastAssignedSequence",
+  );
+  const durableEventCount = manifestCounter(
+    value.durableEventCount,
+    "finalFlush.durableEventCount",
+  );
+  const indexedEventCount = manifestCounter(
+    value.indexedEventCount,
+    "finalFlush.indexedEventCount",
+  );
+  const missingAssignedSequenceCount =
+    manifestCounter(
+      value.missingAssignedSequenceCount,
+      "finalFlush.missingAssignedSequenceCount",
+    );
+  for (const key of [
+    "sequenceReconciled",
+    "durableCountReconciled",
+    "indexCountReconciled",
+    "integrityContinuityReconciled",
+  ] as const) {
+    if (typeof value[key] !== "boolean") {
+      manifestCorrupt(
+        "forensic run manifest final flush " +
+          key +
+          " must be boolean",
+      );
+    }
+  }
+  if (
+    lastAssignedSequence !==
+      manifest.lastAssignedSequence ||
+    durableEventCount !==
+      manifest.durableEventCount ||
+    indexedEventCount !==
+      manifest.indexedEventCount ||
+    missingAssignedSequenceCount !==
+      Math.max(
+        0,
+        manifest.lastAssignedSequence -
+          manifest.durableEventCount,
+      )
+  ) {
+    manifestCorrupt(
+      "forensic run manifest final flush counters do not match manifest state",
+    );
+  }
+  if (
+    manifest.state === "FINALIZED" &&
+    !(
+      value.sequenceReconciled === true &&
+      value.durableCountReconciled === true &&
+      value.indexCountReconciled === true &&
+      value.integrityContinuityReconciled === true
+    )
+  ) {
+    manifestCorrupt(
+      "finalized forensic run manifest has unreconciled final flush evidence",
+    );
+  }
+  if (
+    (manifest.state === "ACTIVE" ||
+      manifest.state === "PAUSED")
+  ) {
+    manifestCorrupt(
+      "active/paused forensic run manifest cannot contain final flush evidence",
+    );
+  }
+  return value as unknown as ForensicFinalFlushEvidence;
+}
+
+function validateDurableManifest(
+  parsed: unknown,
+  runId: string,
+): ForensicRunManifest {
+  if (!isManifestRecord(parsed)) {
+    manifestCorrupt(
+      "forensic run manifest shape is invalid",
+    );
+  }
+  if (
+    parsed.manifestVersion !==
+      FORENSIC_LOG_MANIFEST_VERSION ||
+    parsed.runId !== runId
+  ) {
+    manifestCorrupt(
+      "forensic run manifest identity/version mismatch",
+    );
+  }
+
+  const state = parsed.state;
+  if (
+    state !== "ACTIVE" &&
+    state !== "PAUSED" &&
+    state !== "FINALIZED" &&
+    state !== "FAILED"
+  ) {
+    manifestCorrupt(
+      "forensic run manifest state is invalid",
+    );
+  }
+  const loggerHealth = parsed.loggerHealth;
+  if (
+    loggerHealth !== "HEALTHY" &&
+    loggerHealth !== "DEGRADED" &&
+    loggerHealth !== "FAILED"
+  ) {
+    manifestCorrupt(
+      "forensic run manifest logger health is invalid",
+    );
+  }
+
+  if (
+    parsed.summaryPath !==
+      forensicRunSummaryPath(runId) ||
+    parsed.manifestPath !==
+      forensicRunManifestPath(runId)
+  ) {
+    manifestCorrupt(
+      "forensic run manifest canonical control paths are invalid",
+    );
+  }
+
+  const segmentMaxBytes = manifestCounter(
+    parsed.segmentMaxBytes,
+    "segmentMaxBytes",
+  );
+  const eventMaxBytes = manifestCounter(
+    parsed.eventMaxBytes,
+    "eventMaxBytes",
+  );
+  if (
+    segmentMaxBytes < 256 ||
+    segmentMaxBytes > 128 * 1024 * 1024 ||
+    eventMaxBytes < 128 ||
+    eventMaxBytes > segmentMaxBytes
+  ) {
+    manifestCorrupt(
+      "forensic run manifest segment/event byte policy is invalid",
+    );
+  }
+
+  if (
+    !Array.isArray(parsed.attempts) ||
+    parsed.attempts.length === 0
+  ) {
+    manifestCorrupt(
+      "forensic run manifest attempt history is invalid",
+    );
+  }
+  const seenAttemptIds = new Set<string>();
+  let priorFirstAssignedSequence = 0;
+  for (
+    let index = 0;
+    index < parsed.attempts.length;
+    index += 1
+  ) {
+    const rawAttempt = parsed.attempts[index];
+    if (!isManifestRecord(rawAttempt)) {
+      manifestCorrupt(
+        "forensic run manifest attempt entry is invalid",
+      );
+    }
+    const attemptId = manifestString(
+      rawAttempt.attemptId,
+      "attempts.attemptId",
+    );
+    if (
+      !/^[A-Za-z0-9._-]{1,128}$/.test(attemptId) ||
+      seenAttemptIds.has(attemptId)
+    ) {
+      manifestCorrupt(
+        "forensic run manifest attempt identity is invalid or duplicated",
+      );
+    }
+    seenAttemptIds.add(attemptId);
+    if (
+      rawAttempt.attemptNumber !==
+      index + 1
+    ) {
+      manifestCorrupt(
+        "forensic run manifest attempt numbers are not sequential",
+      );
+    }
+    manifestString(
+      rawAttempt.reason,
+      "attempts.reason",
+    );
+    manifestString(
+      rawAttempt.startedAt,
+      "attempts.startedAt",
+    );
+    const firstAssignedSequence =
+      positiveManifestCounter(
+        rawAttempt.firstAssignedSequence,
+        "attempts.firstAssignedSequence",
+      );
+    if (
+      firstAssignedSequence <=
+      priorFirstAssignedSequence
+    ) {
+      manifestCorrupt(
+        "forensic run manifest attempt sequence boundaries are not increasing",
+      );
+    }
+    priorFirstAssignedSequence =
+      firstAssignedSequence;
+  }
+
+  if (
+    !Array.isArray(parsed.segments) ||
+    parsed.segments.length >
+      MAX_FORENSIC_SEGMENTS
+  ) {
+    manifestCorrupt(
+      "forensic run manifest segment index is invalid",
+    );
+  }
+  let previousLastSequence = 0;
+  let durableFromSegments = 0;
+  let lastContinuity = ZERO_SHA256;
+  for (
+    let index = 0;
+    index < parsed.segments.length;
+    index += 1
+  ) {
+    const rawSegment = parsed.segments[index];
+    if (!isManifestRecord(rawSegment)) {
+      manifestCorrupt(
+        "forensic run manifest segment entry is invalid",
+      );
+    }
+    const partNumber = positiveManifestCounter(
+      rawSegment.partNumber,
+      "segments.partNumber",
+    );
+    if (partNumber !== index + 1) {
+      manifestCorrupt(
+        "forensic run manifest segment part numbers are not sequential",
+      );
+    }
+    if (
+      rawSegment.path !==
+      forensicEventSegmentPath(
+        runId,
+        partNumber,
+      )
+    ) {
+      manifestCorrupt(
+        "forensic run manifest segment path is invalid",
+      );
+    }
+    const byteSize = positiveManifestCounter(
+      rawSegment.byteSize,
+      "segments.byteSize",
+    );
+    if (byteSize > segmentMaxBytes) {
+      manifestCorrupt(
+        "forensic run manifest segment exceeds configured byte policy",
+      );
+    }
+    manifestSha256(
+      rawSegment.sha256,
+      "segments.sha256",
+    );
+    const eventCount = positiveManifestCounter(
+      rawSegment.eventCount,
+      "segments.eventCount",
+    );
+    const firstSequence = positiveManifestCounter(
+      rawSegment.firstSequence,
+      "segments.firstSequence",
+    );
+    const lastSequence = positiveManifestCounter(
+      rawSegment.lastSequence,
+      "segments.lastSequence",
+    );
+    if (
+      firstSequence > lastSequence ||
+      firstSequence <= previousLastSequence ||
+      eventCount >
+        lastSequence - firstSequence + 1
+    ) {
+      manifestCorrupt(
+        "forensic run manifest segment sequence range is invalid",
+      );
+    }
+    previousLastSequence = lastSequence;
+    durableFromSegments += eventCount;
+    if (!Number.isSafeInteger(durableFromSegments)) {
+      manifestCorrupt(
+        "forensic run manifest durable event total exceeds safe integer range",
+      );
+    }
+    lastContinuity = manifestSha256(
+      rawSegment.continuitySha256,
+      "segments.continuitySha256",
+    );
+  }
+
+  const lastAssignedSequence = manifestCounter(
+    parsed.lastAssignedSequence,
+    "lastAssignedSequence",
+  );
+  const durableEventCount = manifestCounter(
+    parsed.durableEventCount,
+    "durableEventCount",
+  );
+  const indexedEventCount = manifestCounter(
+    parsed.indexedEventCount,
+    "indexedEventCount",
+  );
+  if (
+    durableEventCount !== durableFromSegments ||
+    indexedEventCount !== durableEventCount ||
+    durableEventCount > lastAssignedSequence ||
+    previousLastSequence > lastAssignedSequence
+  ) {
+    manifestCorrupt(
+      "forensic run manifest event counters do not reconcile with segment evidence",
+    );
+  }
+
+  const integrityContinuitySha256 =
+    manifestSha256(
+      parsed.integrityContinuitySha256,
+      "integrityContinuitySha256",
+    );
+  if (
+    integrityContinuitySha256 !==
+    lastContinuity
+  ) {
+    manifestCorrupt(
+      "forensic run manifest continuity digest does not match indexed segments",
+    );
+  }
+
+  const loss = validateManifestLoss(parsed.loss);
+  if (
+    lastAssignedSequence -
+      durableEventCount !==
+    loss.persistence
+  ) {
+    manifestCorrupt(
+      "forensic run manifest persistence-loss accounting does not match assigned/durable sequence counts",
+    );
+  }
+
+  if (
+    priorFirstAssignedSequence >
+    lastAssignedSequence + 1
+  ) {
+    manifestCorrupt(
+      "forensic run manifest attempt boundary exceeds the next assignable sequence",
+    );
+  }
+
+  manifestString(
+    parsed.updatedAt,
+    "updatedAt",
+  );
+
+  validateManifestFinalFlush(
+    parsed.finalFlush,
+    {
+      state,
+      lastAssignedSequence,
+      durableEventCount,
+      indexedEventCount,
+    },
+  );
+
+  return parsed as unknown as ForensicRunManifest;
+}
+
 async function readDurableManifest(
   filesystem: ArchiveFileSystem,
   runId: string,
@@ -746,29 +1285,10 @@ async function readDurableManifest(
       "forensic run manifest is not valid JSON",
     );
   }
-  if (
-    typeof parsed !== "object" ||
-    parsed === null ||
-    !("manifestVersion" in parsed) ||
-    !("runId" in parsed)
-  ) {
-    throw new ForensicLoggerError(
-      "DURABLE_CONTROL_CORRUPT",
-      "forensic run manifest shape is invalid",
-    );
-  }
-  const manifest = parsed as ForensicRunManifest;
-  if (
-    manifest.manifestVersion !==
-      FORENSIC_LOG_MANIFEST_VERSION ||
-    manifest.runId !== runId
-  ) {
-    throw new ForensicLoggerError(
-      "DURABLE_CONTROL_CORRUPT",
-      "forensic run manifest identity/version mismatch",
-    );
-  }
-  return manifest;
+  return validateDurableManifest(
+    parsed,
+    runId,
+  );
 }
 
 function segmentContinuity(
