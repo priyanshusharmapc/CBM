@@ -125,6 +125,7 @@ interface RevisionBindingRow {
 interface QueueRow {
   readonly state: SemanticQueueState;
   readonly failure_code: string | null;
+  readonly last_attempt_at: string | null;
   readonly claimed_by: string | null;
   readonly lease_expires_at: string | null;
 }
@@ -156,6 +157,9 @@ export class SemanticWorkError extends Error {
     | "PROVENANCE_REQUIRED"
     | "DETERMINISTIC_FIELD_MUTATION"
     | "INVALID_STATE"
+    | "CLAIM_REQUIRED"
+    | "CLAIM_OWNER_MISMATCH"
+    | "CLAIM_EXPIRED"
     | "POST_WRITE_VALIDATION_FAILED";
 
   constructor(
@@ -226,6 +230,21 @@ function assertNonEmpty(value: string, label: string): void {
       label + " must be non-empty",
     );
   }
+}
+
+function timestampMs(
+  value: string,
+  label: string,
+): number {
+  assertNonEmpty(value, label);
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) {
+    throw new SemanticWorkError(
+      "INVALID_INPUT",
+      label + " must be a valid ISO-compatible timestamp",
+    );
+  }
+  return parsed;
 }
 
 function assertPositiveRevision(
@@ -436,7 +455,7 @@ function queueRow(
 ): QueueRow | undefined {
   return queryRows<QueueRow>(
     database,
-    `SELECT state, failure_code, claimed_by, lease_expires_at
+    `SELECT state, failure_code, last_attempt_at, claimed_by, lease_expires_at
      FROM semantic_work_queue
      WHERE conversation_id = ?1
        AND revision_no = ?2`,
@@ -671,6 +690,7 @@ export function registerAcceptedSemanticRevision(
 export function claimSemanticWork(
   database: SqliteDatabasePort,
   input: ClaimSemanticWorkInput,
+  claimObservedAt: string,
 ): void {
   requireBinding(
     database,
@@ -679,8 +699,27 @@ export function claimSemanticWork(
     input.sourceFingerprint,
   );
   assertNonEmpty(input.claimedBy, "claimedBy");
-  assertNonEmpty(input.claimedAt, "claimedAt");
-  assertNonEmpty(input.leaseExpiresAt, "leaseExpiresAt");
+  const claimedAtMs = timestampMs(
+    input.claimedAt,
+    "claimedAt",
+  );
+  const claimObservedAtMs = timestampMs(
+    claimObservedAt,
+    "claimObservedAt",
+  );
+  const leaseExpiresAtMs = timestampMs(
+    input.leaseExpiresAt,
+    "leaseExpiresAt",
+  );
+  if (
+    claimedAtMs > claimObservedAtMs ||
+    leaseExpiresAtMs <= claimObservedAtMs
+  ) {
+    throw new SemanticWorkError(
+      "INVALID_INPUT",
+      "claim timestamps must satisfy claimedAt <= claimObservedAt < leaseExpiresAt",
+    );
+  }
 
   ensureSemanticWorkSlot(database, {
     conversationId: input.conversationId,
@@ -695,16 +734,19 @@ export function claimSemanticWork(
     input.conversationId,
     input.acceptedRevision,
   );
-  if (
-    existing?.state === "CURRENT" ||
-    existing?.state === "STALE" ||
-    existing?.state === "CLAIMED"
-  ) {
-    throw new SemanticWorkError(
-      "INVALID_STATE",
-      "semantic work cannot be claimed from state " +
-        existing.state,
-    );
+  if (existing?.state === "CLAIMED") {
+    if (
+      existing.lease_expires_at === null ||
+      timestampMs(
+        existing.lease_expires_at,
+        "existing leaseExpiresAt",
+      ) > claimObservedAtMs
+    ) {
+      throw new SemanticWorkError(
+        "INVALID_STATE",
+        "semantic work is already claimed by an unexpired producer lease",
+      );
+    }
   }
 
   execute(
@@ -719,7 +761,7 @@ export function claimSemanticWork(
      WHERE conversation_id = ?4
        AND revision_no = ?5`,
     [
-      input.claimedAt,
+      claimObservedAt,
       input.claimedBy,
       input.leaseExpiresAt,
       input.conversationId,
@@ -822,9 +864,83 @@ function withImmediateTransaction<T>(
   }
 }
 
+function assertAuthorizedSemanticClaim(
+  database: SqliteDatabasePort,
+  input: SemanticWriteEnvelope,
+  writeObservedAt: string,
+): void {
+  const claim = queueRow(
+    database,
+    input.conversationId,
+    input.acceptedRevision,
+  );
+  if (
+    claim?.state !== "CLAIMED" ||
+    claim.claimed_by === null ||
+    claim.last_attempt_at === null ||
+    claim.lease_expires_at === null
+  ) {
+    throw new SemanticWorkError(
+      "CLAIM_REQUIRED",
+      "semantic write requires an active claimed work slot",
+    );
+  }
+  if (claim.claimed_by !== input.producer) {
+    throw new SemanticWorkError(
+      "CLAIM_OWNER_MISMATCH",
+      "semantic write producer does not match the active claim owner",
+    );
+  }
+
+  const claimedAtMs = timestampMs(
+    claim.last_attempt_at,
+    "claim lastAttemptAt",
+  );
+  const leaseExpiresAtMs = timestampMs(
+    claim.lease_expires_at,
+    "claim leaseExpiresAt",
+  );
+  const generatedAtMs = timestampMs(
+    input.provenance.generatedAt,
+    "generatedAt",
+  );
+  const verifiedAtMs = timestampMs(
+    input.provenance.verifiedAt,
+    "verifiedAt",
+  );
+  const writeObservedAtMs = timestampMs(
+    writeObservedAt,
+    "writeObservedAt",
+  );
+
+  if (leaseExpiresAtMs <= claimedAtMs) {
+    throw new SemanticWorkError(
+      "INVALID_STATE",
+      "semantic work claim has an invalid lease interval",
+    );
+  }
+  if (
+    generatedAtMs < claimedAtMs ||
+    verifiedAtMs < generatedAtMs ||
+    writeObservedAtMs < verifiedAtMs
+  ) {
+    throw new SemanticWorkError(
+      "INVALID_INPUT",
+      "semantic generated/verified/write timestamps must fall after claim acquisition in chronological order",
+    );
+  }
+  if (writeObservedAtMs >= leaseExpiresAtMs) {
+    throw new SemanticWorkError(
+      "CLAIM_EXPIRED",
+      "semantic work claim expired before the host-observed write time",
+    );
+  }
+}
+
 export function writeSemanticRecord(
   database: SqliteDatabasePort,
   input: SemanticWriteEnvelope,
+  writeObservedAt: string,
 ): SemanticRecordView {
   validateSemanticWriteEnvelope(input);
   const binding = requireBinding(
@@ -839,23 +955,29 @@ export function writeSemanticRecord(
   const isCurrentTarget =
     currentAcceptedRevision === input.acceptedRevision;
 
-  const maxRow = queryRows<{
-    max_revision: number | bigint | null;
-  }>(
-    database,
-    `SELECT MAX(semantic_revision) AS max_revision
-     FROM semantic_records
-     WHERE conversation_id = ?1
-       AND revision_no = ?2`,
-    [input.conversationId, input.acceptedRevision],
-  )[0];
-  const nextSemanticRevision =
-    numberValue(maxRow?.max_revision ?? 0) + 1;
   const recordState = isCurrentTarget
     ? ("CURRENT" as const)
     : ("STALE" as const);
 
   return withImmediateTransaction(database, () => {
+    assertAuthorizedSemanticClaim(
+      database,
+      input,
+      writeObservedAt,
+    );
+    const maxRow = queryRows<{
+      max_revision: number | bigint | null;
+    }>(
+      database,
+      `SELECT MAX(semantic_revision) AS max_revision
+       FROM semantic_records
+       WHERE conversation_id = ?1
+         AND revision_no = ?2`,
+      [input.conversationId, input.acceptedRevision],
+    )[0];
+    const nextSemanticRevision =
+      numberValue(maxRow?.max_revision ?? 0) + 1;
+
     if (isCurrentTarget) {
       execute(
         database,
@@ -1101,23 +1223,24 @@ export function readSemanticWorkStatus(
     Object.freeze({
       state: "MISSING" as const,
       failure_code: null,
+      last_attempt_at: null,
       claimed_by: null,
       lease_expires_at: null,
     });
 
   let workState: SemanticWorkDisplayState;
   if (
-    currentSemantic?.state === "CURRENT" &&
-    currentSemantic.sourceFingerprint ===
-      current.source_fingerprint
-  ) {
-    workState = "CURRENT";
-  } else if (
     queue.state === "FAILED" ||
     queue.state === "BLOCKED" ||
     queue.state === "CLAIMED"
   ) {
     workState = queue.state;
+  } else if (
+    currentSemantic?.state === "CURRENT" &&
+    currentSemantic.sourceFingerprint ===
+      current.source_fingerprint
+  ) {
+    workState = "CURRENT";
   } else if (lag > 0 && latestDerivedAcceptedRevision !== null) {
     workState = "LAGGING";
   } else if (

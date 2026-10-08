@@ -19,6 +19,8 @@ Every accepted conversation revision exposes one semantic-work queue slot.
 - deterministic rebuild materializes missing slots as `MISSING` without inventing R0-R4;
 - a newly accepted changed revision creates/advances its slot to `PENDING`;
 - an authorized semantic producer may claim work as `CLAIMED`;
+- CLAIMED work carries a bounded lease; an unexpired competing claim blocks takeover, while an expired claim is reclaimable at a host-observed time;
+- semantic mutation requires the same producer to hold the active claim, and the host-observed write time must still fall before lease expiry;
 - a verified exact-source semantic write for the current accepted revision becomes `CURRENT`;
 - semantic rows that were current for older accepted revisions become `STALE` historical projections;
 - failures remain visible as `FAILED` or `BLOCKED`.
@@ -32,9 +34,10 @@ A semantic write is accepted only when:
 - semantic schema version is supported;
 - target conversation and accepted revision exist;
 - supplied source fingerprint exactly equals the accepted revision fingerprint;
-- producer identity is present;
+- producer identity is present and matches the active semantic claim owner;
 - methodology/source provenance is present;
-- generated and verified timestamps are present;
+- generated and verified timestamps are present in chronological order after claim acquisition;
+- host-observed claim/write timestamps prove the claim has not expired;
 - the semantic envelope contains only allocated semantic fields;
 - R0-R4 payload satisfies the semantic schema;
 - post-write readback proves stored revision/hash/fingerprint/state.

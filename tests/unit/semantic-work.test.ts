@@ -213,6 +213,53 @@ function envelope(
   };
 }
 
+function claimForEnvelope(
+  database: SqliteDatabasePort,
+  semantic: SemanticWriteEnvelope,
+  claimedAt: string,
+  leaseExpiresAt: string,
+  claimObservedAt = claimedAt,
+): void {
+  claimSemanticWork(
+    database,
+    {
+      conversationId: semantic.conversationId,
+      acceptedRevision: semantic.acceptedRevision,
+      sourceFingerprint: semantic.sourceFingerprint,
+      claimedBy: semantic.producer,
+      claimedAt,
+      leaseExpiresAt,
+    },
+    claimObservedAt,
+  );
+}
+
+function writeSemanticForTest(
+  database: SqliteDatabasePort,
+  semantic: SemanticWriteEnvelope,
+  writeObservedAt = semantic.provenance.verifiedAt,
+) {
+  return writeSemanticRecord(
+    database,
+    semantic,
+    writeObservedAt,
+  );
+}
+
+function expectSemanticErrorCode(
+  action: () => unknown,
+  code: SemanticWorkError["code"],
+): void {
+  try {
+    action();
+    throw new Error(
+      "expected semantic operation to fail with " + code,
+    );
+  } catch (error) {
+    expect(error).toMatchObject({ code });
+  }
+}
+
 describe("T012 revision-bound semantic work state", () => {
   it("exposes accepted revisions as missing semantic work without inventing R0-R4", async () => {
     const db = await database();
@@ -259,14 +306,18 @@ describe("T012 revision-bound semantic work state", () => {
         detectedAt: "2026-10-04T00:01:00.000Z",
         state: "PENDING",
       });
-      claimSemanticWork(db, {
-        conversationId: "conversation-1",
-        acceptedRevision: 1,
-        sourceFingerprint: "fingerprint-1",
-        claimedBy: "authorized-test-harness",
-        claimedAt: "2026-10-04T00:02:00.000Z",
-        leaseExpiresAt: "2026-10-04T00:07:00.000Z",
-      });
+      claimSemanticWork(
+        db,
+        {
+          conversationId: "conversation-1",
+          acceptedRevision: 1,
+          sourceFingerprint: "fingerprint-1",
+          claimedBy: "authorized-test-harness",
+          claimedAt: "2026-10-04T00:02:00.000Z",
+          leaseExpiresAt: "2026-10-04T00:07:00.000Z",
+        },
+        "2026-10-04T00:02:00.000Z",
+      );
 
       expect(
         readSemanticWorkStatus(db, "conversation-1"),
@@ -275,7 +326,7 @@ describe("T012 revision-bound semantic work state", () => {
         claimedBy: "authorized-test-harness",
       });
 
-      const stored = writeSemanticRecord(db, envelope());
+      const stored = writeSemanticForTest(db, envelope());
       expect(stored).toMatchObject({
         acceptedRevision: 1,
         semanticRevision: 1,
@@ -317,13 +368,102 @@ describe("T012 revision-bound semantic work state", () => {
     }
   });
 
+  it("reclaims expired claims while requiring a matching unexpired claim for writes", async () => {
+    const db = await database();
+    try {
+      seedRevisionOne(db);
+
+      expectSemanticErrorCode(
+        () => writeSemanticForTest(db, envelope()),
+        "CLAIM_REQUIRED",
+      );
+
+      claimSemanticWork(
+        db,
+        {
+          conversationId: "conversation-1",
+          acceptedRevision: 1,
+          sourceFingerprint: "fingerprint-1",
+          claimedBy: "other-producer",
+          claimedAt: "2026-10-04T00:02:00.000Z",
+          leaseExpiresAt: "2026-10-04T00:05:00.000Z",
+        },
+        "2026-10-04T00:02:00.000Z",
+      );
+
+      expectSemanticErrorCode(
+        () => writeSemanticForTest(db, envelope()),
+        "CLAIM_OWNER_MISMATCH",
+      );
+
+      expectSemanticErrorCode(
+        () =>
+          claimForEnvelope(
+            db,
+            envelope(),
+            "2026-10-04T00:04:00.000Z",
+            "2026-10-04T00:06:00.000Z",
+          ),
+        "INVALID_STATE",
+      );
+
+      claimForEnvelope(
+        db,
+        envelope(),
+        "2026-10-04T00:05:00.000Z",
+        "2026-10-04T00:07:00.000Z",
+      );
+      expect(
+        readSemanticWorkStatus(db, "conversation-1"),
+      ).toMatchObject({
+        queueState: "CLAIMED",
+        claimedBy: "authorized-test-harness",
+        leaseExpiresAt: "2026-10-04T00:07:00.000Z",
+      });
+
+      const expiredWrite = envelope({
+        provenance: {
+          ...envelope().provenance,
+          generatedAt: "2026-10-04T00:05:30.000Z",
+          verifiedAt: "2026-10-04T00:07:00.000Z",
+        },
+      });
+      expectSemanticErrorCode(
+        () => writeSemanticForTest(db, expiredWrite),
+        "CLAIM_EXPIRED",
+      );
+
+      const acceptedWrite = envelope({
+        provenance: {
+          ...envelope().provenance,
+          generatedAt: "2026-10-04T00:08:00.000Z",
+          verifiedAt: "2026-10-04T00:09:00.000Z",
+        },
+      });
+      claimForEnvelope(
+        db,
+        acceptedWrite,
+        "2026-10-04T00:07:00.000Z",
+        "2026-10-04T00:10:00.000Z",
+      );
+      expect(
+        writeSemanticForTest(db, acceptedWrite),
+      ).toMatchObject({
+        semanticRevision: 1,
+        state: "CURRENT",
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it("rejects stale source fingerprints before any semantic row is written", async () => {
     const db = await database();
     try {
       seedRevisionOne(db);
 
       expect(() =>
-        writeSemanticRecord(
+        writeSemanticForTest(
           db,
           envelope({
             sourceFingerprint: "stale-fingerprint",
@@ -332,7 +472,7 @@ describe("T012 revision-bound semantic work state", () => {
       ).toThrowError(SemanticWorkError);
 
       try {
-        writeSemanticRecord(
+        writeSemanticForTest(
           db,
           envelope({
             sourceFingerprint: "stale-fingerprint",
@@ -365,11 +505,11 @@ describe("T012 revision-bound semantic work state", () => {
       } as unknown as SemanticWriteEnvelope;
 
       expect(() =>
-        writeSemanticRecord(db, unsafe),
+        writeSemanticForTest(db, unsafe),
       ).toThrowError(SemanticWorkError);
 
       try {
-        writeSemanticRecord(db, unsafe);
+        writeSemanticForTest(db, unsafe);
       } catch (error) {
         expect(error).toMatchObject({
           code: "DETERMINISTIC_FIELD_MUTATION",
@@ -394,7 +534,14 @@ describe("T012 revision-bound semantic work state", () => {
     const db = await database();
     try {
       seedRevisionOne(db);
-      writeSemanticRecord(db, envelope());
+      const firstSemantic = envelope();
+      claimForEnvelope(
+        db,
+        firstSemantic,
+        "2026-10-04T00:02:00.000Z",
+        "2026-10-04T00:07:00.000Z",
+      );
+      writeSemanticForTest(db, firstSemantic);
       acceptRevisionTwo(db);
 
       const lagging = readSemanticWorkStatus(
@@ -421,26 +568,33 @@ describe("T012 revision-bound semantic work state", () => {
         sourceFingerprint: "fingerprint-1",
       });
 
-      writeSemanticRecord(
+      const secondSemantic = envelope({
+        acceptedRevision: 2,
+        sourceFingerprint: "fingerprint-2",
+        provenance: {
+          ...envelope().provenance,
+          sourceId: "semantic-run-2",
+          sourceRevision: "run-revision-2",
+          generatedAt: "2026-10-04T00:13:00.000Z",
+          verifiedAt: "2026-10-04T00:14:00.000Z",
+        },
+        levels: {
+          R0: "Semantic Test Updated",
+          R1: "Updated canonical semantic index",
+          R2: "The accepted second revision has fresh semantics.",
+          R3: "This paragraph describes accepted revision two.",
+          R4: "A mental model for accepted revision two.",
+        },
+      });
+      claimForEnvelope(
         db,
-        envelope({
-          acceptedRevision: 2,
-          sourceFingerprint: "fingerprint-2",
-          provenance: {
-            ...envelope().provenance,
-            sourceId: "semantic-run-2",
-            sourceRevision: "run-revision-2",
-            generatedAt: "2026-10-04T00:13:00.000Z",
-            verifiedAt: "2026-10-04T00:14:00.000Z",
-          },
-          levels: {
-            R0: "Semantic Test Updated",
-            R1: "Updated canonical semantic index",
-            R2: "The accepted second revision has fresh semantics.",
-            R3: "This paragraph describes accepted revision two.",
-            R4: "A mental model for accepted revision two.",
-          },
-        }),
+        secondSemantic,
+        "2026-10-04T00:12:00.000Z",
+        "2026-10-04T00:20:00.000Z",
+      );
+      writeSemanticForTest(
+        db,
+        secondSemantic,
       );
 
       expect(
@@ -525,21 +679,48 @@ describe("T012 revision-bound semantic work state", () => {
     const db = await database();
     try {
       seedRevisionOne(db);
-      writeSemanticRecord(db, envelope());
-      writeSemanticRecord(
+      const firstSemantic = envelope();
+      claimForEnvelope(
         db,
-        envelope({
-          provenance: {
-            ...envelope().provenance,
-            sourceId: "semantic-run-1b",
-            generatedAt: "2026-10-04T00:05:00.000Z",
-            verifiedAt: "2026-10-04T00:06:00.000Z",
-          },
-          levels: {
-            ...envelope().levels,
-            R3: "A revised verified semantic paragraph.",
-          },
-        }),
+        firstSemantic,
+        "2026-10-04T00:02:00.000Z",
+        "2026-10-04T00:04:30.000Z",
+      );
+      writeSemanticForTest(db, firstSemantic);
+
+      const revisedSemantic = envelope({
+        provenance: {
+          ...envelope().provenance,
+          sourceId: "semantic-run-1b",
+          generatedAt: "2026-10-04T00:05:00.000Z",
+          verifiedAt: "2026-10-04T00:06:00.000Z",
+        },
+        levels: {
+          ...envelope().levels,
+          R3: "A revised verified semantic paragraph.",
+        },
+      });
+      claimForEnvelope(
+        db,
+        revisedSemantic,
+        "2026-10-04T00:04:30.000Z",
+        "2026-10-04T00:07:00.000Z",
+      );
+      expect(
+        readSemanticWorkStatus(db, "conversation-1"),
+      ).toMatchObject({
+        workState: "CLAIMED",
+        queueState: "CLAIMED",
+        claimedBy: "authorized-test-harness",
+        currentSemantic: {
+          acceptedRevision: 1,
+          semanticRevision: 1,
+          state: "CURRENT",
+        },
+      });
+      writeSemanticForTest(
+        db,
+        revisedSemantic,
       );
 
       const history = listSemanticHistory(
