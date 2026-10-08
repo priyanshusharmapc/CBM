@@ -45,6 +45,56 @@ describe("T005 collision resolver", () => {
     });
   });
 
+  it("classifies case-only Windows path aliases as occupied", () => {
+    const incoming = conversationIdentity("conv-new");
+    const existing = conversationIdentity("conv-existing");
+
+    expect(
+      classifyCollisionRequest({
+        requestedPath: "General/foo",
+        incomingIdentity: incoming,
+        occupiedCanonicalPaths: [
+          {
+            identity: existing,
+            relativePath: "General/Foo",
+          },
+        ],
+      }),
+    ).toMatchObject({
+      disposition: "true-collision",
+      occupyingIdentities: [existing],
+    });
+
+    expect(
+      classifyCollisionRequest({
+        requestedPath: "General/foo",
+        incomingIdentity: existing,
+        occupiedCanonicalPaths: [
+          {
+            identity: existing,
+            relativePath: "General/Foo",
+          },
+        ],
+      }).disposition,
+    ).toBe("same-identity-update");
+  });
+
+  it("skips case-only occupied Version N paths", () => {
+    expect(
+      allocateNextSafeVersionPath({
+        requestedPath: "General/Same",
+        occupiedPaths: [
+          "General/Same",
+          "general/same (version 1)",
+        ],
+        budget: BUDGET,
+      }),
+    ).toEqual({
+      versionNumber: 2,
+      relativePath: "General/Same (Version 2)",
+    });
+  });
+
   it("classifies an unrelated object at the requested path as a true collision", () => {
     const incoming = conversationIdentity("conv-new");
     const existing = conversationIdentity("conv-existing");

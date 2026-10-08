@@ -1,6 +1,7 @@
 import type { CanonicalIdentity } from "../domain/identity.js";
 import { sameCanonicalIdentity } from "../domain/identity.js";
 import {
+  archivePathEquivalenceKey,
   assertArchiveRelativePathFits,
   pathHasCollisionSuffixHeadroom,
   type ArchivePathBudget,
@@ -137,8 +138,12 @@ export function classifyCollisionRequest(input: {
   readonly incomingIdentity: CanonicalIdentity;
   readonly occupiedCanonicalPaths: readonly PlannedCanonicalPathOwner[];
 }): CollisionPathClassification {
+  const requestedKey =
+    archivePathEquivalenceKey(input.requestedPath);
   const occupants = input.occupiedCanonicalPaths.filter(
-    (owner) => owner.relativePath === input.requestedPath,
+    (owner) =>
+      archivePathEquivalenceKey(owner.relativePath) ===
+      requestedKey,
   );
 
   const unrelated = uniqueIdentities(
@@ -203,7 +208,9 @@ export function allocateNextSafeVersionPath(input: {
   readonly occupiedPaths: readonly string[];
   readonly budget: ArchivePathBudget;
 }): VersionedPathChoice {
-  const occupied = new Set(input.occupiedPaths);
+  const occupied = new Set(
+    input.occupiedPaths.map(archivePathEquivalenceKey),
+  );
   const maxAttempts = occupied.size + 1;
 
   for (
@@ -228,7 +235,11 @@ export function allocateNextSafeVersionPath(input: {
       throw error;
     }
 
-    if (!occupied.has(candidate.relativePath)) {
+    if (
+      !occupied.has(
+        archivePathEquivalenceKey(candidate.relativePath),
+      )
+    ) {
       return candidate;
     }
   }
@@ -253,7 +264,9 @@ export function listSafeVersionChoices(input: {
     );
   }
 
-  const occupied = new Set(input.occupiedPaths);
+  const occupied = new Set(
+    input.occupiedPaths.map(archivePathEquivalenceKey),
+  );
   const choices: VersionedPathChoice[] = [];
   const maxAttempts = occupied.size + limit;
 
@@ -279,7 +292,11 @@ export function listSafeVersionChoices(input: {
       throw error;
     }
 
-    if (!occupied.has(candidate.relativePath)) {
+    if (
+      !occupied.has(
+        archivePathEquivalenceKey(candidate.relativePath),
+      )
+    ) {
       choices.push(candidate);
     }
   }
@@ -405,7 +422,11 @@ export function resolveCollisionManually(input: {
     input.budget,
   );
 
-  if (new Set(input.occupiedPaths).has(choice.relativePath)) {
+  if (
+    new Set(
+      input.occupiedPaths.map(archivePathEquivalenceKey),
+    ).has(archivePathEquivalenceKey(choice.relativePath))
+  ) {
     throw new CollisionResolutionError(
       "PATH_ALREADY_OCCUPIED",
       "manual Version N path is already occupied and cannot overwrite",

@@ -40,6 +40,7 @@ import {
   type AcceptedAttachmentIndexBinding,
 } from "../archive/attachment-store.js";
 import {
+  archivePathEquivalenceKey,
   planArchiveLayout,
   planConversationAttachmentPath,
   type PlannedCanonicalPathOwner,
@@ -756,7 +757,7 @@ async function allocateAttachmentPath(
   runtime: ProductionArchiveRuntime,
   conversationRoot: string,
   originalFilename: string,
-  reservedPaths: Set<string>,
+  reservedPathKeys: Set<string>,
 ): Promise<string> {
   for (
     let version = 0;
@@ -776,21 +777,25 @@ async function allocateAttachmentPath(
         budget:
           runtime.pathBudget,
       });
-    if (
-      !reservedPaths.has(
+    const equivalenceKey =
+      archivePathEquivalenceKey(
         planned.relativePath,
+      );
+    if (
+      !reservedPathKeys.has(
+        equivalenceKey,
       ) &&
       !(await runtime.filesystem.fileExists(
         planned.relativePath,
       ))
     ) {
-      reservedPaths.add(
-        planned.relativePath,
+      reservedPathKeys.add(
+        equivalenceKey,
       );
       return planned.relativePath;
     }
-    reservedPaths.add(
-      planned.relativePath,
+    reservedPathKeys.add(
+      equivalenceKey,
     );
   }
   throw new ProductionCanonicalEngineError(
@@ -902,7 +907,7 @@ async function prepareCandidateAttachments(
     >();
   const relpathByAssetId =
     new Map<string, string>();
-  const reservedPaths =
+  const reservedPathKeys =
     new Set<string>();
   const newAssetIds =
     new Set<string>();
@@ -1043,7 +1048,7 @@ async function prepareCandidateAttachments(
             input.runtime,
             input.conversationRoot,
             originalFilename,
-            reservedPaths,
+            reservedPathKeys,
           );
         requiresArtifact = true;
         newAssetIds.add(

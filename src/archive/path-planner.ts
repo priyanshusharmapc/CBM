@@ -293,6 +293,22 @@ function splitRelative(relativePath: string): readonly string[] {
   return relativePath.length === 0 ? [] : relativePath.split("/");
 }
 
+/**
+ * Portable equivalence key for archive-relative paths.
+ *
+ * The product targets Windows local archives, whose ordinary filesystem
+ * namespace is case-insensitive. Canonical collision/non-overwrite checks
+ * must therefore treat case-only variants as the same physical target while
+ * preserving the original spelling for operator-visible paths.
+ */
+export function archivePathEquivalenceKey(
+  relativePath: string,
+): string {
+  return splitRelative(relativePath)
+    .map((segment) => segment.toLowerCase())
+    .join("/");
+}
+
 export function archiveAbsolutePathLength(
   relativePath: string,
   budget: ArchivePathBudget,
@@ -682,27 +698,40 @@ export function findCanonicalPathCollisions(
 ): readonly PathCollisionCandidate[] {
   const byPath = new Map<
     string,
-    Map<string, CanonicalIdentity>
+    {
+      readonly relativePath: string;
+      readonly identities: Map<string, CanonicalIdentity>;
+    }
   >();
 
   for (const owner of owners) {
-    let identities = byPath.get(owner.relativePath);
-    if (!identities) {
-      identities = new Map<string, CanonicalIdentity>();
-      byPath.set(owner.relativePath, identities);
+    const equivalenceKey =
+      archivePathEquivalenceKey(owner.relativePath);
+    let entry = byPath.get(equivalenceKey);
+    if (!entry) {
+      entry = {
+        relativePath: owner.relativePath,
+        identities: new Map<string, CanonicalIdentity>(),
+      };
+      byPath.set(equivalenceKey, entry);
     }
 
-    identities.set(canonicalIdentityKey(owner.identity), owner.identity);
+    entry.identities.set(
+      canonicalIdentityKey(owner.identity),
+      owner.identity,
+    );
   }
 
   const collisions: PathCollisionCandidate[] = [];
 
-  for (const [relativePath, identities] of byPath) {
-    if (identities.size > 1) {
+  for (const entry of byPath.values()) {
+    if (entry.identities.size > 1) {
       collisions.push(
         Object.freeze({
-          relativePath,
-          owners: Object.freeze([...identities.values()]),
+          relativePath: entry.relativePath,
+          owners: Object.freeze([
+            ...entry.identities.values(),
+          ]),
         }),
       );
     }

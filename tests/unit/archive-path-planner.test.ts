@@ -158,6 +158,32 @@ describe("T004 archive path planner", () => {
     }
   });
 
+  it("treats case-only Windows path aliases as canonical collisions", () => {
+    const plan = planArchiveLayout({
+      budget: BUDGET,
+      generalConversations: [
+        {
+          identity: conversationIdentity("conv-upper"),
+          originalTitle: "Foo",
+        },
+        {
+          identity: conversationIdentity("conv-lower"),
+          originalTitle: "foo",
+        },
+      ],
+    });
+
+    expect(plan.collisionCandidates).toHaveLength(1);
+    expect(plan.collisionCandidates[0]?.relativePath).toBe(
+      "General/Foo",
+    );
+    expect(
+      plan.collisionCandidates[0]?.owners.map(
+        (owner) => owner.id,
+      ),
+    ).toEqual(["conv-upper", "conv-lower"]);
+  });
+
   it("reserves collision suffix headroom without deciding the T005 collision outcome", () => {
     const plan = planArchiveLayout({
       budget: BUDGET,
