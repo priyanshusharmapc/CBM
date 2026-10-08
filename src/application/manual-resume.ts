@@ -176,6 +176,15 @@ function countValue(value: number | bigint): number {
     : value;
 }
 
+function isResumableRunStatus(
+  value: string,
+): boolean {
+  return (
+    value === "RUNNING" ||
+    value === "INTERRUPTED"
+  );
+}
+
 function isArchiveWorkflowMode(
   value: string,
 ): value is ArchiveWorkflowMode {
@@ -463,7 +472,8 @@ export function detectResumableRuns(
   return Object.freeze(
     rows
       .filter((row) =>
-        isArchiveWorkflowMode(row.mode),
+        isArchiveWorkflowMode(row.mode) &&
+        isResumableRunStatus(row.status),
       )
       .map((row) => {
         const items = stableItems(
@@ -535,6 +545,12 @@ export function authorizeManualResume(
           "local transaction recovery state is stable",
       }),
 ): ManualResumeAuthorization {
+  if (!isResumableRunStatus(run.runStatus)) {
+    throw new ManualResumeError(
+      "RUN_NOT_RESUMABLE",
+      "manual Resume requires a genuinely open RUNNING/INTERRUPTED lineage",
+    );
+  }
   if (
     command.action !== "resume" ||
     command.origin !== "foreground-user"

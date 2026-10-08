@@ -172,7 +172,7 @@ function validResumeRun(): ResumableRunSnapshot {
     schemaVersion: 1,
     runId: "run-resume-1",
     mode: "incremental-sync",
-    runStatus: "IN_PROGRESS",
+    runStatus: "RUNNING",
     startedAt: "2026-10-04T00:00:00.000Z",
     lastActivityAt: "2026-10-04T00:10:00.000Z",
     scopeJson: '{"scope":"all"}',

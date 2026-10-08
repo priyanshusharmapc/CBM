@@ -368,6 +368,82 @@ describe("T022 manual Resume and startup remote gate", () => {
     }
   });
 
+  it("rejects terminal run statuses even when ended_at is corruptly left null", async () => {
+    const db = await database();
+    try {
+      seedRuns(db);
+      for (const [id, status] of [
+        ["run-terminal-completed", "COMPLETED"],
+        ["run-terminal-partial", "PARTIAL"],
+        ["run-terminal-failed", "FAILED"],
+        ["run-terminal-cancelled", "CANCELLED"],
+      ] as const) {
+        execute(
+          db,
+          `INSERT INTO runs(
+             run_id, mode, started_at,
+             ended_at, status, scope_json,
+             settings_fingerprint,
+             archive_base_generation,
+             archive_final_generation,
+             summary_relpath,
+             forensic_manifest_relpath
+           ) VALUES(
+             ?1,
+             'incremental-sync',
+             '2026-10-09T01:00:00.000Z',
+             NULL,
+             ?2,
+             '{}',
+             'settings-terminal',
+             1,
+             NULL,
+             NULL,
+             NULL
+           )`,
+          [id, status],
+        );
+      }
+
+      const detected = detectResumableRuns(db);
+      expect(
+        detected.map((run) => run.runId),
+      ).toEqual(["run-open"]);
+      expect(
+        findResumableRun(
+          db,
+          "run-terminal-completed",
+        ),
+      ).toBeNull();
+
+      const valid = findResumableRun(db, "run-open");
+      if (valid === null) {
+        throw new Error("expected resumable run");
+      }
+      expect(() =>
+        authorizeManualResume(
+          {
+            ...valid,
+            runStatus: "COMPLETED",
+          },
+          {
+            action: "resume",
+            origin: "foreground-user",
+            runId: valid.runId,
+            interactionId: "terminal-forgery",
+            issuedAt: "2026-10-09T01:05:00.000Z",
+          },
+        ),
+      ).toThrowError(
+        expect.objectContaining({
+          code: "RUN_NOT_RESUMABLE",
+        }),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
   it("treats real accepted ledger statuses as completed and reconstructs missing scoped items as pending", async () => {
     const db = await database();
     try {

@@ -487,6 +487,45 @@ describe("T028 forensic logging core", () => {
     );
   });
 
+  it("refuses to reopen terminal forensic runs as a new active attempt", async () => {
+    const { filesystem } = harness();
+    const runId = "run-terminal-immutable";
+    const logger = await openForensicLogger(filesystem, {
+      runId,
+      attemptId: "attempt-1",
+      attemptReason: "initial",
+      startedAt: "2026-10-09T01:00:00.000Z",
+      segmentMaxBytes: 4096,
+      eventMaxBytes: 2048,
+      clock: new FakeClock(),
+    });
+    await logger.finalize({
+      finalizedAt: "2026-10-09T01:01:00.000Z",
+      runStatus: "COMPLETED",
+    });
+
+    await expect(
+      openForensicLogger(filesystem, {
+        runId,
+        attemptId: "attempt-2",
+        attemptReason: "illegal-reopen",
+        startedAt: "2026-10-09T01:02:00.000Z",
+        segmentMaxBytes: 4096,
+        eventMaxBytes: 2048,
+        clock: new FakeClock(),
+      }),
+    ).rejects.toMatchObject({
+      code: "RUN_TERMINAL",
+    });
+
+    const manifest = await readForensicRunManifest(
+      filesystem,
+      runId,
+    );
+    expect(manifest?.state).toBe("FINALIZED");
+    expect(manifest?.attempts).toHaveLength(1);
+  });
+
   it("never reuses an assigned sequence when an older manifest write completes after a newer record was captured", async () => {
     const { filesystem } = harness();
     const gated = new GatedArchiveFileSystem(filesystem);

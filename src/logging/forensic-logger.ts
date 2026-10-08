@@ -254,6 +254,7 @@ export class ForensicLoggerError extends Error {
     | "LOGGER_CLOSED"
     | "DURABLE_CONTROL_CORRUPT"
     | "EVENT_STREAM_CORRUPT"
+    | "RUN_TERMINAL"
     | "FINAL_FLUSH_FAILED"
     | "FINAL_RECONCILIATION_FAILED";
 
@@ -2816,6 +2817,15 @@ export async function openForensicLogger(
     input.runId,
   );
   if (existing !== null) {
+    if (
+      existing.state === "FINALIZED" ||
+      existing.state === "FAILED"
+    ) {
+      throw new ForensicLoggerError(
+        "RUN_TERMINAL",
+        "terminal forensic run history cannot be reopened as a new active attempt",
+      );
+    }
     assertManifestConfiguration(
       existing,
       segmentMaxBytes,
