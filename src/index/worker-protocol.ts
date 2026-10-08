@@ -19,6 +19,7 @@ import type {
   ProductionArchiveRunStart,
   ProductionAttachmentIndexState,
   ProductionRunHistoryEntry,
+  ProductionConversationAttachmentEvidence,
   ProductionConversationIndexState,
   ProductionCompletionIndexEvidence,
   PersistProductionCollisionResolutionInput,
@@ -299,7 +300,7 @@ export type ArchiveIndexWorkerSuccess =
       readonly ok: true;
       readonly type: "production-conversation-attachments";
       readonly result:
-        readonly ProductionAttachmentIndexState[];
+        readonly ProductionConversationAttachmentEvidence[];
     }
   | {
       readonly id: string;

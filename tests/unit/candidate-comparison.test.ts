@@ -13,6 +13,7 @@ import {
 } from "../../src/ingest/candidate-comparison.js";
 import {
   createCanonicalIngestionCandidate,
+  serializeCanonicalJson,
   type CanonicalIngestionAssetReference,
   type CanonicalIngestionCandidate,
 } from "../../src/ingest/canonical-candidate.js";
@@ -171,6 +172,15 @@ const baseMessages: readonly TestMessage[] = [
 ];
 
 describe("T018 deterministic candidate comparison", () => {
+  it("uses locale-neutral code-unit ordering for canonical Raw JSON keys", () => {
+    expect(
+      serializeCanonicalJson({
+        "ä": 1,
+        z: 2,
+      } as NormalizedJsonValue),
+    ).toBe('{"z":2,"ä":1}');
+  });
+
   it("classifies exact deterministic identity/hash/fingerprint equivalence as identical and skips without a revision", () => {
     const accepted = makeCandidate({
       messages: baseMessages,

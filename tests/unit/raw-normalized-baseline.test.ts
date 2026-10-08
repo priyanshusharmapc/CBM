@@ -173,6 +173,143 @@ function textOf(bytes: Uint8Array): string {
 }
 
 describe("T031 raw/normalized output baseline", () => {
+  it("uses locale-neutral ordering for branch and attachment evidence arrays", async () => {
+    const node = (
+      id: string,
+      text: string,
+    ) => ({
+      id,
+      parent: null,
+      children: [] as string[],
+      message: {
+        id: "m-" + id,
+        author: { role: "assistant" },
+        content: { parts: [text] },
+      },
+    });
+    const rawA = {
+      id: "locale-baseline",
+      conversation_id:
+        "locale-baseline",
+      title: "Locale Baseline",
+      current_node: "z",
+      mapping: {
+        "ä": node("ä", "umlaut"),
+        z: node("z", "zee"),
+      },
+    };
+    const rawB = {
+      ...rawA,
+      mapping: {
+        z: node("z", "zee"),
+        "ä": node("ä", "umlaut"),
+      },
+    };
+    const normalized =
+      normalizeProviderExposedConversation({
+        conversationId:
+          "locale-baseline",
+        messages: [
+          {
+            messageId: "m-ä",
+            sourceRole: "assistant",
+            content: [
+              {
+                type: "file-attachment",
+                asset: {
+                  sourceId: "ä",
+                  originalName: "umlaut.txt",
+                  sha256: SHA_A,
+                  sourceCategory: "file",
+                },
+              },
+            ],
+            sourceExtras: {
+              sourceNodeId: "ä",
+            },
+          },
+          {
+            messageId: "m-z",
+            sourceRole: "assistant",
+            content: [
+              {
+                type: "file-attachment",
+                asset: {
+                  sourceId: "z",
+                  originalName: "zee.txt",
+                  sha256: SHA_A,
+                  sourceCategory: "file",
+                },
+              },
+            ],
+            sourceExtras: {
+              sourceNodeId: "z",
+            },
+          },
+        ],
+      });
+    const first =
+      await buildRawNormalizedBaseline({
+        raw: {
+          authority: "canonical-object",
+          value: asJson(rawA),
+        },
+        normalized,
+      });
+    const second =
+      await buildRawNormalizedBaseline({
+        raw: {
+          authority: "canonical-object",
+          value: asJson(rawB),
+        },
+        normalized,
+      });
+
+    expect(
+      artifact(first, "normalized")
+        .bytes,
+    ).toEqual(
+      artifact(second, "normalized")
+        .bytes,
+    );
+    expect(
+      artifact(first, "other").bytes,
+    ).toEqual(
+      artifact(second, "other").bytes,
+    );
+
+    const reopened =
+      reopenNormalizedBaseline(
+        artifact(first, "normalized")
+          .bytes,
+      );
+    const branchTree =
+      reopened.sourceExtras
+        ?.branchTree as {
+        nodes: { id: string }[];
+      };
+    expect(
+      branchTree.nodes.map(
+        (entry) => entry.id,
+      ),
+    ).toEqual(["z", "ä"]);
+
+    const record = JSON.parse(
+      textOf(
+        artifact(first, "other").bytes,
+      ),
+    ) as {
+      attachmentInventory: {
+        messageId: string;
+      }[];
+    };
+    expect(
+      record.attachmentInventory.map(
+        (entry) => entry.messageId,
+      ),
+    ).toEqual(["m-z", "m-ä"]);
+  });
+
   it("preserves the full raw tree, reopens normalized JSON, and keeps hashes stable", async () => {
     const raw = mappingFixture();
     const first = await buildRawNormalizedBaseline({

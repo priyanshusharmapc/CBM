@@ -11,6 +11,11 @@ import {
   type ProducerProvenance,
 } from "../domain/identity.js";
 import {
+  compareCodeUnitStrings,
+  deterministicJsonEquivalent,
+  stringifyDeterministicJson,
+} from "../shared/deterministic-json.js";
+import {
   sha256Text,
 } from "../shared/sha256.js";
 
@@ -75,45 +80,7 @@ export interface SourceNeutralCandidateProjection {
 export function serializeCanonicalJson(
   value: NormalizedJsonValue,
 ): string {
-  return stableJson(value);
-}
-
-function stableJson(value: NormalizedJsonValue): string {
-  if (
-    value === null ||
-    typeof value === "boolean" ||
-    typeof value === "number" ||
-    typeof value === "string"
-  ) {
-    return JSON.stringify(value);
-  }
-
-  if (Array.isArray(value)) {
-    return (
-      "[" +
-      value.map((entry) => stableJson(entry)).join(",") +
-      "]"
-    );
-  }
-
-  const objectValue =
-    value as Readonly<Record<string, NormalizedJsonValue>>;
-  return (
-    "{" +
-    Object.keys(objectValue)
-      .sort((left, right) => left.localeCompare(right))
-      .map((key) => {
-        const entry = objectValue[key];
-        if (entry === undefined) {
-          throw new TypeError(
-            "stable JSON source cannot contain undefined",
-          );
-        }
-        return JSON.stringify(key) + ":" + stableJson(entry);
-      })
-      .join(",") +
-    "}"
-  );
+  return stringifyDeterministicJson(value);
 }
 
 function nonEmpty(value: string, label: string): string {
@@ -130,11 +97,15 @@ function sortedAssetReferences(
   return Object.freeze(
     [...references].sort((left, right) => {
       const pointerOrder =
-        left.sourcePointer.localeCompare(right.sourcePointer);
+        compareCodeUnitStrings(
+          left.sourcePointer,
+          right.sourcePointer,
+        );
       if (pointerOrder !== 0) {
         return pointerOrder;
       }
-      return String(left.sourceEntryPath).localeCompare(
+      return compareCodeUnitStrings(
+        String(left.sourceEntryPath),
         String(right.sourceEntryPath),
       );
     }),
@@ -146,17 +117,24 @@ function sortedDiagnostics(
 ): readonly CanonicalIngestionDiagnostic[] {
   return Object.freeze(
     [...diagnostics].sort((left, right) => {
-      const codeOrder = left.code.localeCompare(right.code);
+      const codeOrder = compareCodeUnitStrings(
+        left.code,
+        right.code,
+      );
       if (codeOrder !== 0) {
         return codeOrder;
       }
-      const pathOrder = String(left.sourcePath).localeCompare(
+      const pathOrder = compareCodeUnitStrings(
+        String(left.sourcePath),
         String(right.sourcePath),
       );
       if (pathOrder !== 0) {
         return pathOrder;
       }
-      return left.detail.localeCompare(right.detail);
+      return compareCodeUnitStrings(
+        left.detail,
+        right.detail,
+      );
     }),
   );
 }
@@ -263,12 +241,15 @@ export function verifyCanonicalIngestionCandidate(
 
   let rawSourceBindingValid = false;
   try {
+    const parsedRaw =
+      JSON.parse(
+        candidate.rawJson,
+      ) as unknown;
     rawSourceBindingValid =
-      serializeCanonicalJson(
+      deterministicJsonEquivalent(
+        parsedRaw,
         candidate.rawSource,
-      ) +
-        "\n" ===
-      candidate.rawJson;
+      );
   } catch {
     rawSourceBindingValid = false;
   }

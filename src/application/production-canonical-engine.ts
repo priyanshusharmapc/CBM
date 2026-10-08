@@ -46,21 +46,27 @@ import {
 } from "../archive/path-planner.js";
 import {
   conversationIdentity,
+  producerProvenance,
   projectIdentity,
   type CanonicalIdentity,
 } from "../domain/identity.js";
+import type {
+  NormalizedAssetReference,
+  NormalizedContentBlock,
+  NormalizedConversation,
+} from "../domain/normalized-content.js";
 import {
   compareCanonicalCandidates,
   type AcceptedSourceComparisonState,
   type CandidateComparisonResult,
 } from "../ingest/candidate-comparison.js";
 import {
+  verifyCanonicalIngestionCandidate,
+  type CanonicalIngestionAssetReference,
   type CanonicalIngestionCandidate,
 } from "../ingest/canonical-candidate.js";
-import {
-  createOfficialExportFileMapSource,
-  ingestOfficialOpenAiExport,
-  type OfficialExportIngestionResult,
+import type {
+  OfficialExportIngestionResult,
 } from "../ingest/official-export.js";
 import {
   assessOfficialExportIngestion,
@@ -77,12 +83,16 @@ import {
   baselineArtifact,
   buildRawNormalizedBaseline,
   createBaselineTransactionPreparation,
+  reopenNormalizedBaseline,
   reopenRawBaseline,
   type RawNormalizedBaseline,
 } from "../render/raw-normalized-baseline.js";
 import {
   projectHumanReadablePath,
 } from "../render/human-readable-path.js";
+import type {
+  ProductionConversationAttachmentEvidence,
+} from "../index/production-operations.js";
 import {
   sha256Bytes,
   sha256Text,
@@ -1191,15 +1201,274 @@ function identifier(
   );
 }
 
-function assetReferenceKey(
-  reference:
-    CanonicalIngestionCandidate["assetReferences"][number],
+export interface PersistedAcceptedCandidateState {
+  readonly conversationId: string;
+  readonly displayTitle: string;
+  readonly currentRawSha256: string | null;
+  readonly currentNormalizedSha256: string | null;
+  readonly sourceFingerprint: string | null;
+  readonly sourceObservedAt: string | null;
+  readonly rawRelpath: string | null;
+}
+
+function normalizedBlockAsset(
+  block: NormalizedContentBlock,
+): NormalizedAssetReference | null {
+  switch (block.kind) {
+    case "file-attachment":
+    case "image":
+    case "video-realtime-media-reference":
+      return block.asset;
+    case "audio-transcription":
+      return block.asset;
+    default:
+      return null;
+  }
+}
+
+function acceptedAssetReferences(
+  normalized: NormalizedConversation,
+  acceptedAttachments:
+    readonly ProductionConversationAttachmentEvidence[],
+): readonly CanonicalIngestionAssetReference[] {
+  const byProviderId =
+    new Map<
+      string,
+      ProductionConversationAttachmentEvidence
+    >();
+  const bySourcePointer =
+    new Map<
+      string,
+      ProductionConversationAttachmentEvidence
+    >();
+  for (const attachment of acceptedAttachments) {
+    if (
+      attachment.providerId !== null &&
+      !byProviderId.has(
+        attachment.providerId,
+      )
+    ) {
+      byProviderId.set(
+        attachment.providerId,
+        attachment,
+      );
+    }
+    if (
+      attachment.sourceEventPath !== null &&
+      !bySourcePointer.has(
+        attachment.sourceEventPath,
+      )
+    ) {
+      bySourcePointer.set(
+        attachment.sourceEventPath,
+        attachment,
+      );
+    }
+  }
+
+  const references:
+    CanonicalIngestionAssetReference[] =
+    [];
+  for (const message of normalized.messages) {
+    for (
+      let blockIndex = 0;
+      blockIndex < message.content.length;
+      blockIndex += 1
+    ) {
+      const block =
+        message.content[blockIndex]!;
+      const asset =
+        normalizedBlockAsset(block);
+      if (asset === null) {
+        continue;
+      }
+      const accepted =
+        asset.providerId === null
+          ? asset.sourceId === null
+            ? undefined
+            : bySourcePointer.get(
+                asset.sourceId,
+              )
+          : byProviderId.get(
+              asset.providerId,
+            );
+      const sourcePointer =
+        asset.sourceId ??
+        accepted?.sourceEventPath ??
+        (
+          asset.providerId === null
+            ? "normalized:" +
+              message.messageId +
+              ":" +
+              String(blockIndex)
+            : "provider:" +
+              asset.providerId
+        );
+      references.push(
+        Object.freeze({
+          sourcePointer,
+          providerId:
+            asset.providerId,
+          sourceEntryPath:
+            accepted?.relpath ??
+            null,
+          displayName:
+            asset.originalName,
+          mimeType:
+            asset.mimeType,
+        }),
+      );
+    }
+  }
+  return Object.freeze(references);
+}
+
+function decodeAcceptedUtf8(
+  bytes: Uint8Array,
+  label: string,
 ): string {
-  return reference.providerId === null
-    ? "pointer:" +
-        reference.sourcePointer
-    : "provider:" +
-        reference.providerId;
+  try {
+    return new TextDecoder(
+      "utf-8",
+      { fatal: true },
+    ).decode(bytes);
+  } catch {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      label +
+        " is not valid UTF-8",
+    );
+  }
+}
+
+export function reconstructAcceptedCandidateFromPersistedEvidence(
+  input: {
+    readonly state:
+      PersistedAcceptedCandidateState;
+    readonly rawBytes:
+      Uint8Array;
+    readonly normalizedBytes:
+      Uint8Array;
+    readonly acceptedAttachments:
+      readonly ProductionConversationAttachmentEvidence[];
+  },
+): CanonicalIngestionCandidate {
+  const state = input.state;
+  if (
+    state.rawRelpath === null ||
+    state.currentRawSha256 === null ||
+    state.currentNormalizedSha256 === null ||
+    state.sourceFingerprint === null
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "accepted conversation is missing Raw/Normalized/source binding in the canonical index",
+    );
+  }
+  if (
+    sha256Bytes(input.rawBytes) !==
+      state.currentRawSha256 ||
+    sha256Bytes(input.normalizedBytes) !==
+      state.currentNormalizedSha256
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "accepted Raw/Normalized bytes do not match the canonical index hashes",
+    );
+  }
+  if (
+    !/^[0-9a-f]{64}$/.test(
+      state.sourceFingerprint,
+    )
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "accepted source fingerprint is not a lowercase SHA-256 value",
+    );
+  }
+
+  const rawJson =
+    decodeAcceptedUtf8(
+      input.rawBytes,
+      "accepted Raw",
+    );
+  const normalizedJson =
+    decodeAcceptedUtf8(
+      input.normalizedBytes,
+      "accepted Normalized",
+    );
+  const rawSource =
+    reopenRawBaseline(
+      input.rawBytes,
+    );
+  const normalized =
+    reopenNormalizedBaseline(
+      input.normalizedBytes,
+    );
+  if (
+    normalized.conversationId !==
+    state.conversationId
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "persisted Normalized conversation identity does not match the canonical index",
+    );
+  }
+
+  const candidate:
+    CanonicalIngestionCandidate =
+    Object.freeze({
+      identity:
+        conversationIdentity(
+          state.conversationId,
+        ),
+      displayTitle:
+        state.displayTitle,
+      rawSource,
+      rawJson,
+      rawSha256:
+        state.currentRawSha256,
+      sourceFingerprint:
+        state.sourceFingerprint,
+      normalized,
+      normalizedJson,
+      normalizedSha256:
+        state.currentNormalizedSha256,
+      producer:
+        producerProvenance(
+          "accepted-archive",
+          "canonical-index",
+          {
+            sourceRef:
+              state.rawRelpath,
+            sourceFingerprint:
+              state.sourceFingerprint,
+          },
+        ),
+      sourceRef:
+        state.rawRelpath,
+      observedAt:
+        state.sourceObservedAt,
+      assetReferences:
+        acceptedAssetReferences(
+          normalized,
+          input.acceptedAttachments,
+        ),
+      diagnostics:
+        Object.freeze([]),
+    });
+  const verification =
+    verifyCanonicalIngestionCandidate(
+      candidate,
+    );
+  if (!verification.valid) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "persisted accepted candidate failed canonical verification: " +
+        verification.errorCodes.join(","),
+    );
+  }
+  return candidate;
 }
 
 async function acceptedCandidate(
@@ -1211,10 +1480,6 @@ async function acceptedCandidate(
       >
     >
   >,
-  observedCandidate:
-    CanonicalIngestionCandidate,
-  attachments:
-    PreparedProductionAttachments,
 ): Promise<CanonicalIngestionCandidate> {
   if (
     state.rawRelpath === null ||
@@ -1233,7 +1498,11 @@ async function acceptedCandidate(
       "",
     ) +
     "/Normalized Conversation.json";
-  const [rawBytes, normalizedBytes] =
+  const [
+    rawBytes,
+    normalizedBytes,
+    acceptedAttachments,
+  ] =
     await Promise.all([
       runtime.filesystem.readAllBytes(
         state.rawRelpath,
@@ -1249,6 +1518,10 @@ async function acceptedCandidate(
             256 * 1024 * 1024,
         },
       ),
+      runtime.worker.client
+        .productionConversationAttachments(
+          state.conversationId,
+        ),
     ]);
   if (
     sha256Bytes(rawBytes) !==
@@ -1262,128 +1535,12 @@ async function acceptedCandidate(
     );
   }
 
-  const raw =
-    reopenRawBaseline(rawBytes);
-  const source =
-    createOfficialExportFileMapSource(
-      {
-        "conversations.json":
-          JSON.stringify([raw]),
-      },
-      {
-        kind: "conversations-json",
-        sourceRef:
-          "accepted:" +
-          state.rawRelpath,
-      },
-    );
-  try {
-    const ingestion =
-      await ingestOfficialOpenAiExport(
-        source,
-      );
-    const reconstructed =
-      ingestion.candidates.find(
-        (item) =>
-          item.identity.id ===
-          state.conversationId,
-      );
-    if (reconstructed === undefined) {
-      throw new ProductionCanonicalEngineError(
-        "ACCEPTED_STATE_CORRUPT",
-        "accepted Raw could not be reconstructed through the T016 canonical ingestion path",
-      );
-    }
-    if (
-      reconstructed.rawSha256 !==
-      state.currentRawSha256
-    ) {
-      throw new ProductionCanonicalEngineError(
-        "ACCEPTED_STATE_CORRUPT",
-        "T016 reconstruction of accepted Raw produced a different canonical hash",
-      );
-    }
-    const newAssetIds =
-      new Set(
-        attachments.newAssetIds,
-      );
-    if (
-      observedCandidate.rawSha256 ===
-        state.currentRawSha256 &&
-      newAssetIds.size > 0
-    ) {
-      throw new ProductionCanonicalEngineError(
-        "ACCEPTED_STATE_CORRUPT",
-        "an identical Raw conversation references attachment identities that are missing from the accepted attachment index",
-      );
-    }
-
-    const observedByKey =
-      new Map<
-        string,
-        {
-          readonly reference:
-            CanonicalIngestionCandidate["assetReferences"][number];
-          readonly binding:
-            AcceptedAttachmentIndexBinding | undefined;
-        }
-      >();
-    observedCandidate.assetReferences.forEach(
-      (reference, index) => {
-        observedByKey.set(
-          assetReferenceKey(reference),
-          {
-            reference,
-            binding:
-              attachments.bindings[
-                index
-              ],
-          },
-        );
-      },
-    );
-
-    const acceptedReferences =
-      reconstructed.assetReferences.map(
-        (reference) => {
-          const observed =
-            observedByKey.get(
-              assetReferenceKey(
-                reference,
-              ),
-            );
-          if (
-            observed === undefined ||
-            observed.binding ===
-              undefined ||
-            newAssetIds.has(
-              observed.binding
-                .logicalIdentity
-                .assetId,
-            )
-          ) {
-            return reference;
-          }
-          return observed.reference;
-        },
-      );
-
-    return Object.freeze({
-      ...reconstructed,
-      assetReferences:
-        Object.freeze(
-          acceptedReferences,
-        ),
-      sourceFingerprint:
-        state.sourceFingerprint,
-      sourceRef:
-        state.rawRelpath,
-      observedAt:
-        state.sourceObservedAt,
-    });
-  } finally {
-    await source.close();
-  }
+  return reconstructAcceptedCandidateFromPersistedEvidence({
+    state,
+    rawBytes,
+    normalizedBytes,
+    acceptedAttachments,
+  });
 }
 
 function acceptedSource(
@@ -2744,8 +2901,6 @@ export function createProductionCanonicalEngine(
         await acceptedCandidate(
           options.runtime,
           current,
-          candidate,
-          attachments,
         );
       if (
         current.currentRawSha256 ===

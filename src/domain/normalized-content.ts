@@ -1,3 +1,7 @@
+import {
+  stringifyDeterministicJson,
+} from "../shared/deterministic-json.js";
+
 export type NormalizedJsonValue =
   | null
   | boolean
@@ -1581,7 +1585,9 @@ export function serializeNormalizedMessage(
   message: NormalizedMessage,
 ): string {
   validateNormalizedMessage(message);
-  return JSON.stringify(message);
+  return stringifyDeterministicJson(
+    message,
+  );
 }
 
 export function parseNormalizedMessage(
@@ -1688,7 +1694,9 @@ export function serializeNormalizedConversation(
   conversation: NormalizedConversation,
 ): string {
   validateNormalizedConversation(conversation);
-  return JSON.stringify(conversation);
+  return stringifyDeterministicJson(
+    conversation,
+  );
 }
 
 export function parseNormalizedConversation(

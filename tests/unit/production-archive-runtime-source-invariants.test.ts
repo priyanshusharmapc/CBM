@@ -178,4 +178,37 @@ describe("production archive runtime source invariants", () => {
       "await context.assertHeld();",
     );
   });
+
+  it("reconstructs accepted comparison state from persisted Normalized evidence instead of current T016 parsing", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/application/production-canonical-engine.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const start = source.indexOf(
+      "async function acceptedCandidate(",
+    );
+    const end = source.indexOf(
+      "function acceptedSource(",
+      start,
+    );
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+
+    const body = source.slice(start, end);
+    expect(body).toContain(
+      ".productionConversationAttachments(",
+    );
+    expect(body).toContain(
+      "reconstructAcceptedCandidateFromPersistedEvidence({",
+    );
+    expect(body).not.toContain(
+      "ingestOfficialOpenAiExport(",
+    );
+    expect(body).not.toContain(
+      "createOfficialExportFileMapSource(",
+    );
+  });
 });

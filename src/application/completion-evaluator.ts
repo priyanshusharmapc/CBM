@@ -31,6 +31,10 @@ import {
   type ForensicLoggerHealth,
   type ForensicRunLogState,
 } from "../logging/forensic-logger.js";
+import {
+  compareCodeUnitStrings,
+  stringifyDeterministicJson,
+} from "../shared/deterministic-json.js";
 import { sha256Bytes } from "../shared/sha256.js";
 import type { CoreVerificationResult } from "../verify/core-source-output-verifier.js";
 
@@ -483,8 +487,12 @@ function sameIds(
   if (left.length !== right.length) {
     return false;
   }
-  const sortedLeft = [...left].sort((a, b) => a.localeCompare(b));
-  const sortedRight = [...right].sort((a, b) => a.localeCompare(b));
+  const sortedLeft = [...left].sort(
+    compareCodeUnitStrings,
+  );
+  const sortedRight = [...right].sort(
+    compareCodeUnitStrings,
+  );
   return sortedLeft.every((value, index) => value === sortedRight[index]);
 }
 
@@ -589,28 +597,12 @@ function pushReason(reasons: Set<string>, reason: string): void {
 }
 
 function stableStringify(value: unknown): string {
-  return JSON.stringify(sortValue(value), null, 2) + "\n";
-}
-
-function sortValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => sortValue(item));
-  }
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .sort((left, right) => left[0].localeCompare(right[0]));
-    const sorted: Record<string, unknown> = {};
-    for (const [key, inner] of entries) {
-      Object.defineProperty(sorted, key, {
-        value: sortValue(inner),
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-    }
-    return sorted;
-  }
-  return value;
+  return (
+    stringifyDeterministicJson(
+      value,
+      2,
+    ) + "\n"
+  );
 }
 
 function textBytes(value: string): Uint8Array {
@@ -1505,7 +1497,9 @@ export function evaluateCompletion(
   }
 
   const blockingReasons = Object.freeze(
-    [...reasons].sort((left, right) => left.localeCompare(right)),
+    [...reasons].sort(
+      compareCodeUnitStrings,
+    ),
   );
   const cleanComplete = blockingReasons.length === 0;
   const conversationEntries = partition.filter((entry) =>

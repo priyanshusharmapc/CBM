@@ -75,6 +75,13 @@ export interface ProductionRunHistoryEntry {
 export type ProductionAttachmentIndexState =
   AcceptedAttachmentRecord;
 
+export interface ProductionConversationAttachmentEvidence
+  extends AcceptedAttachmentRecord {
+  readonly sourceMessageId: string | null;
+  readonly sourceEventPath: string | null;
+  readonly occurrenceOrdinal: number;
+}
+
 export interface PersistProductionCollisionResolutionInput {
   readonly collisionId: string;
   readonly runId: string;
@@ -810,7 +817,7 @@ export function readProductionConversationIndexState(
 export function readProductionConversationAttachments(
   database: SqliteDatabasePort,
   conversationId: string,
-): readonly ProductionAttachmentIndexState[] {
+): readonly ProductionConversationAttachmentEvidence[] {
   const id = nonEmpty(
     conversationId,
     "conversationId",
@@ -826,9 +833,33 @@ export function readProductionConversationAttachments(
     relpath: string;
     first_seen_at: string | null;
     integrity_state: string;
+    source_message_id: string | null;
+    source_event_path: string | null;
+    occurrence_ordinal: number | bigint;
   }>(
     database,
-    `SELECT DISTINCT
+    `SELECT
+       a.asset_id,
+       a.provider_id,
+       a.fallback_identity,
+       a.display_name,
+       a.mime_type,
+       a.byte_size,
+       a.sha256,
+       a.relpath,
+       a.first_seen_at,
+       a.integrity_state,
+       MIN(ca.source_message_id) AS source_message_id,
+       MIN(ca.source_event_path) AS source_event_path,
+       MIN(ca.occurrence_ordinal) AS occurrence_ordinal
+     FROM conversation_assets AS ca
+     JOIN conversations AS c
+       ON c.conversation_id = ca.conversation_id
+      AND c.current_revision = ca.revision_no
+     JOIN assets AS a
+       ON a.asset_id = ca.asset_id
+     WHERE ca.conversation_id = ?1
+     GROUP BY
        a.asset_id,
        a.provider_id,
        a.fallback_identity,
@@ -839,13 +870,6 @@ export function readProductionConversationAttachments(
        a.relpath,
        a.first_seen_at,
        a.integrity_state
-     FROM conversation_assets AS ca
-     JOIN conversations AS c
-       ON c.conversation_id = ca.conversation_id
-      AND c.current_revision = ca.revision_no
-     JOIN assets AS a
-       ON a.asset_id = ca.asset_id
-     WHERE ca.conversation_id = ?1
      ORDER BY a.asset_id`,
     [id],
   );
@@ -872,6 +896,14 @@ export function readProductionConversationAttachments(
           row.first_seen_at ?? "",
         integrityState:
           row.integrity_state,
+        sourceMessageId:
+          row.source_message_id,
+        sourceEventPath:
+          row.source_event_path,
+        occurrenceOrdinal:
+          countValue(
+            row.occurrence_ordinal,
+          ),
       }),
     ),
   );

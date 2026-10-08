@@ -669,6 +669,31 @@ describe("T030 completion module boundary", () => {
     expect(source).not.toContain("unified");
   });
 
+  it("uses locale-neutral code-unit ordering in durable execution-report canonicalization", async () => {
+    const report = {
+      ...evaluateCompletion(baseInput()),
+    } as Record<string, unknown>;
+    report["ä"] = 1;
+    report.z = 2;
+
+    const memory = new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+    await persistExecutionReport(
+      filesystem,
+      report as never,
+    );
+
+    const bytes = memory.getFile(
+      "_logs/run-t030/execution-report.json",
+    );
+    expect(bytes).toBeDefined();
+    const text = new TextDecoder().decode(bytes);
+    expect(text.indexOf('"z"')).toBeLessThan(
+      text.indexOf('"ä"'),
+    );
+  });
+
   it("preserves reserved enumerable JSON keys in durable execution-report canonicalization", async () => {
     const report = {
       ...evaluateCompletion(baseInput()),

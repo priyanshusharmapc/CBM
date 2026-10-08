@@ -25,6 +25,9 @@ import {
   renderStructuralDocx,
   type StructuralDocxProfile,
 } from "./structural-docx.js";
+import {
+  compareCodeUnitStrings,
+} from "../shared/deterministic-json.js";
 import { sha256Bytes } from "../shared/sha256.js";
 
 export const RAW_NORMALIZED_BASELINE_VERSION = 1 as const;
@@ -474,7 +477,10 @@ function extractBranchTree(
 
   const orderedNodes = Object.freeze(
     [...nodes.values()].sort((left, right) =>
-      left.id.localeCompare(right.id),
+      compareCodeUnitStrings(
+        left.id,
+        right.id,
+      ),
     ),
   );
 
@@ -542,19 +548,24 @@ function attachmentInventory(
     }
   }
   entries.sort((left, right) => {
-    const messageOrder = String(left.messageId).localeCompare(
-      String(right.messageId),
-    );
+    const messageOrder =
+      compareCodeUnitStrings(
+        String(left.messageId),
+        String(right.messageId),
+      );
     if (messageOrder !== 0) {
       return messageOrder;
     }
-    const kindOrder = String(left.kind).localeCompare(
-      String(right.kind),
-    );
+    const kindOrder =
+      compareCodeUnitStrings(
+        String(left.kind),
+        String(right.kind),
+      );
     if (kindOrder !== 0) {
       return kindOrder;
     }
-    return String(left.sourceId).localeCompare(
+    return compareCodeUnitStrings(
+      String(left.sourceId),
       String(right.sourceId),
     );
   });

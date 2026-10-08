@@ -160,6 +160,119 @@ describe("T016 bounded SHA-256", () => {
 });
 
 describe("T016 official OpenAI export ingestion", () => {
+  it("uses locale-neutral ordering for source manifests and mapping roots", async () => {
+    const node = (
+      id: string,
+      text: string,
+    ) => ({
+      id,
+      message: {
+        id: "m-" + id,
+        author: {
+          role: "assistant",
+        },
+        content: {
+          content_type: "text",
+          parts: [text],
+        },
+      },
+      parent: null,
+      children: [] as string[],
+    });
+    const firstConversation = {
+      id: "locale-order",
+      conversation_id: "locale-order",
+      title: "Locale Order",
+      current_node: "z",
+      mapping: {
+        "ä": node("ä", "umlaut"),
+        z: node("z", "zee"),
+      },
+    };
+    const secondConversation = {
+      ...firstConversation,
+      mapping: {
+        z: node("z", "zee"),
+        "ä": node("ä", "umlaut"),
+      },
+    };
+    const stableConversationText =
+      JSON.stringify([firstConversation]);
+
+    const manifestA =
+      createOfficialExportFileMapSource(
+        {
+          "conversations.json":
+            stableConversationText,
+          "ä.bin": new Uint8Array([1]),
+          "z.bin": new Uint8Array([2]),
+        },
+        {
+          kind: "extracted-folder",
+          sourceRef: "manifest-a",
+        },
+      );
+    const manifestB =
+      createOfficialExportFileMapSource(
+        {
+          "z.bin": new Uint8Array([2]),
+          "ä.bin": new Uint8Array([1]),
+          "conversations.json":
+            stableConversationText,
+        },
+        {
+          kind: "extracted-folder",
+          sourceRef: "manifest-b",
+        },
+      );
+    expect(
+      await manifestA.sourceSha256(),
+    ).toBe(
+      await manifestB.sourceSha256(),
+    );
+    await manifestA.close();
+    await manifestB.close();
+
+    const sourceA =
+      createOfficialExportFileMapSource({
+        "conversations.json":
+          JSON.stringify([
+            firstConversation,
+          ]),
+      });
+    const sourceB =
+      createOfficialExportFileMapSource({
+        "conversations.json":
+          JSON.stringify([
+            secondConversation,
+          ]),
+      });
+    const resultA =
+      await ingestOfficialOpenAiExport(
+        sourceA,
+      );
+    const resultB =
+      await ingestOfficialOpenAiExport(
+        sourceB,
+      );
+    expect(
+      resultA.candidates[0]
+        ?.normalizedSha256,
+    ).toBe(
+      resultB.candidates[0]
+        ?.normalizedSha256,
+    );
+    expect(
+      resultA.candidates[0]
+        ?.normalized.messages.map(
+          (message) =>
+            message.messageId,
+        ),
+    ).toEqual(["m-z", "m-ä"]);
+    await sourceA.close();
+    await sourceB.close();
+  });
+
   it("parses conversations.json, preserves branches/unknown evidence, and resolves related assets", async () => {
     const conversation = conversationFixture({
       id: "conversation-1",

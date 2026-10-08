@@ -4,6 +4,14 @@ import {
   it,
 } from "vitest";
 
+import * as productionCanonicalEngine from "../../src/application/production-canonical-engine.js";
+import {
+  normalizeProviderExposedConversation,
+  serializeNormalizedConversation,
+} from "../../src/domain/normalized-content.js";
+import {
+  sha256Bytes,
+} from "../../src/shared/sha256.js";
 import {
   allRequiredVerificationPassed,
   verifyCandidateDerivatives,
@@ -98,6 +106,110 @@ function fixture(): string {
 describe(
   "production canonical admission verification",
   () => {
+    it(
+      "reconstructs accepted comparison evidence from persisted Normalized bytes instead of re-running current Raw normalization",
+      () => {
+        const rawValue = {
+          id: "persisted-evidence",
+          conversation_id: "persisted-evidence",
+          title: "Persisted Evidence",
+          current_node: "assistant",
+          mapping: {
+            assistant: {
+              id: "assistant",
+              parent: null,
+              children: [],
+              message: {
+                id: "m1",
+                author: { role: "assistant" },
+                content: {
+                  content_type: "text",
+                  parts: [
+                    "RAW WOULD NORMALIZE TO THIS DIFFERENT TEXT",
+                  ],
+                },
+              },
+            },
+          },
+        };
+        const rawBytes = new TextEncoder().encode(
+          JSON.stringify(rawValue) + "\n",
+        );
+        const persistedNormalized =
+          normalizeProviderExposedConversation({
+            conversationId: "persisted-evidence",
+            messages: [
+              {
+                messageId: "m1",
+                sourceRole: "assistant",
+                content: [
+                  {
+                    type: "text",
+                    text: "PERSISTED NORMALIZED SEMANTICS",
+                  },
+                ],
+              },
+            ],
+          });
+        const normalizedText =
+          serializeNormalizedConversation(
+            persistedNormalized,
+          ) + "\n";
+        const normalizedBytes =
+          new TextEncoder().encode(
+            normalizedText,
+          );
+        const rawSha256 =
+          sha256Bytes(rawBytes);
+        const normalizedSha256 =
+          sha256Bytes(normalizedBytes);
+        const reconstruct = (
+          productionCanonicalEngine as unknown as {
+            reconstructAcceptedCandidateFromPersistedEvidence?: (
+              input: Readonly<Record<string, unknown>>,
+            ) => {
+              readonly normalized: typeof persistedNormalized;
+              readonly normalizedJson: string;
+              readonly normalizedSha256: string;
+              readonly rawSha256: string;
+            };
+          }
+        ).reconstructAcceptedCandidateFromPersistedEvidence;
+
+        expect(reconstruct).toBeTypeOf("function");
+        const accepted = reconstruct!({
+          state: {
+            conversationId: "persisted-evidence",
+            displayTitle: "Persisted Evidence",
+            currentRawSha256: rawSha256,
+            currentNormalizedSha256: normalizedSha256,
+            sourceFingerprint: rawSha256,
+            sourceObservedAt:
+              "2026-10-01T00:00:00.000Z",
+            rawRelpath:
+              "General/Persisted Evidence/Raw Conversation.json",
+          },
+          rawBytes,
+          normalizedBytes,
+          acceptedAttachments: [],
+        });
+
+        expect(
+          accepted.normalized.messages[0]?.content[0],
+        ).toMatchObject({
+          kind: "text",
+          text: "PERSISTED NORMALIZED SEMANTICS",
+        });
+        expect(
+          accepted.normalizedJson,
+        ).toBe(normalizedText);
+        expect(
+          accepted.normalizedSha256,
+        ).toBe(normalizedSha256);
+        expect(accepted.rawSha256).toBe(rawSha256);
+      },
+    );
+
     it(
       "accepts the resolved-attachment official-export fixture through T038 T039 T040",
       async () => {

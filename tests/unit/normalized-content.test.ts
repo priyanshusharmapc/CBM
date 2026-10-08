@@ -622,6 +622,48 @@ describe("T015 typed normalized rich-content model", () => {
     ).toEqual(normalized);
   });
 
+  it("serializes semantically identical sourceExtras independently of insertion order", () => {
+    const firstExtras: Record<string, number> = {};
+    firstExtras["ä"] = 1;
+    firstExtras.z = 2;
+    const secondExtras: Record<string, number> = {};
+    secondExtras.z = 2;
+    secondExtras["ä"] = 1;
+
+    const first = normalizeProviderExposedConversation({
+      conversationId: "deterministic-normalized",
+      messages: [
+        {
+          messageId: "m1",
+          sourceRole: "user",
+          content: [{ type: "text", text: "same" }],
+        },
+      ],
+      sourceExtras: firstExtras,
+    });
+    const second = normalizeProviderExposedConversation({
+      conversationId: "deterministic-normalized",
+      messages: [
+        {
+          messageId: "m1",
+          sourceRole: "user",
+          content: [{ type: "text", text: "same" }],
+        },
+      ],
+      sourceExtras: secondExtras,
+    });
+
+    const firstSerialized =
+      serializeNormalizedConversation(first);
+    const secondSerialized =
+      serializeNormalizedConversation(second);
+
+    expect(firstSerialized).toBe(secondSerialized);
+    expect(firstSerialized.indexOf('"z"')).toBeLessThan(
+      firstSerialized.indexOf('"ä"'),
+    );
+  });
+
   it("fails conservatively for an unknown source block type presented at runtime", () => {
     expect(() =>
       normalizeProviderExposedMessage({

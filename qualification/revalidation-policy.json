@@ -142,6 +142,7 @@
     "src/settings/settings-schema.ts",
     "src/settings/settings-store.ts",
     "src/shared/constants.ts",
+    "src/shared/deterministic-json.ts",
     "src/shared/sha256.ts",
     "src/ui/archive-visibility.ts",
     "src/ui/operational-manager.ts",

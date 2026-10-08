@@ -18,6 +18,9 @@ import {
   type CanonicalIngestionDiagnostic,
 } from "./canonical-candidate.js";
 import {
+  compareCodeUnitStrings,
+} from "../shared/deterministic-json.js";
+import {
   sha256Blob,
   sha256Bytes,
   sha256Text,
@@ -241,6 +244,59 @@ function conversationShardName(
   );
 }
 
+function normalizedShardDigits(
+  path: string,
+): string | null {
+  const match =
+    /^conversations[-_](\d+)(?:[-_][A-Za-z0-9.-]+)?\.json$/i.exec(
+      basename(path),
+    );
+  if (match === null) {
+    return null;
+  }
+  const digits = match[1] ?? "";
+  return digits.replace(
+    /^0+(?=\d)/,
+    "",
+  );
+}
+
+function compareShardPathDeterministically(
+  left: string,
+  right: string,
+): number {
+  const leftDigits =
+    normalizedShardDigits(left);
+  const rightDigits =
+    normalizedShardDigits(right);
+  if (
+    leftDigits !== null &&
+    rightDigits !== null
+  ) {
+    if (
+      leftDigits.length !==
+      rightDigits.length
+    ) {
+      return (
+        leftDigits.length -
+        rightDigits.length
+      );
+    }
+    const numericOrder =
+      compareCodeUnitStrings(
+        leftDigits,
+        rightDigits,
+      );
+    if (numericOrder !== 0) {
+      return numericOrder;
+    }
+  }
+  return compareCodeUnitStrings(
+    left,
+    right,
+  );
+}
+
 function sortShardPaths(
   paths: readonly string[],
 ): readonly string[] {
@@ -250,15 +306,19 @@ function sortShardPaths(
       const rightName = basename(right).toLowerCase();
       if (leftName === "conversations.json") {
         return rightName === "conversations.json"
-          ? left.localeCompare(right)
+          ? compareCodeUnitStrings(
+              left,
+              right,
+            )
           : -1;
       }
       if (rightName === "conversations.json") {
         return 1;
       }
-      return left.localeCompare(right, undefined, {
-        numeric: true,
-      });
+      return compareShardPathDeterministically(
+        left,
+        right,
+      );
     }),
   );
 }
@@ -291,7 +351,10 @@ function manifestFingerprint(
 ): string {
   const lines = [...entries]
     .sort((left, right) =>
-      left.path.localeCompare(right.path),
+      compareCodeUnitStrings(
+        left.path,
+        right.path,
+      ),
     )
     .map(
       (entry) =>
@@ -382,7 +445,10 @@ export function createOfficialExportFileMapSource(
             compressedSize: null,
           }),
         ).sort((left, right) =>
-          left.path.localeCompare(right.path),
+          compareCodeUnitStrings(
+            left.path,
+            right.path,
+          ),
         ),
       );
     },
@@ -569,7 +635,10 @@ export async function createOfficialExportZipSource(
         Array.from(byPath.values(), (entry) =>
           entry.descriptor,
         ).sort((left, right) =>
-          left.path.localeCompare(right.path),
+          compareCodeUnitStrings(
+            left.path,
+            right.path,
+          ),
         ),
       );
     },
@@ -1304,7 +1373,10 @@ function mappingNodes(
         !nodes.has(node.parentId),
     )
     .sort((left, right) =>
-      left.nodeId.localeCompare(right.nodeId),
+      compareCodeUnitStrings(
+        left.nodeId,
+        right.nodeId,
+      ),
     );
   const visited = new Set<string>();
   const ordered: ExportMappingNode[] = [];
@@ -1329,7 +1401,10 @@ function mappingNodes(
 
   for (const node of Array.from(nodes.values()).sort(
     (left, right) =>
-      left.nodeId.localeCompare(right.nodeId),
+      compareCodeUnitStrings(
+        left.nodeId,
+        right.nodeId,
+      ),
   )) {
     visit(node);
   }
@@ -1731,7 +1806,10 @@ export async function ingestOfficialOpenAiExport(
         }),
       )
       .sort((left, right) =>
-        left.path.localeCompare(right.path),
+        compareCodeUnitStrings(
+          left.path,
+          right.path,
+        ),
       ),
   );
 
@@ -1810,7 +1888,8 @@ export async function ingestOfficialOpenAiExport(
   const candidates = Object.freeze(
     Array.from(candidatesById.values()).sort(
       (left, right) =>
-        left.identity.id.localeCompare(
+        compareCodeUnitStrings(
+          left.identity.id,
           right.identity.id,
         ),
     ),
@@ -1825,7 +1904,10 @@ export async function ingestOfficialOpenAiExport(
     assetCatalog,
     diagnostics: Object.freeze(
       ingestDiagnostics.sort((left, right) =>
-        left.code.localeCompare(right.code),
+        compareCodeUnitStrings(
+          left.code,
+          right.code,
+        ),
       ),
     ),
   });

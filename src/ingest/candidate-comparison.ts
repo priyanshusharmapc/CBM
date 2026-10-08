@@ -9,6 +9,10 @@ import {
   type CanonicalIngestionAssetReference,
   type CanonicalIngestionCandidate,
 } from "./canonical-candidate.js";
+import {
+  compareCodeUnitStrings,
+  stringifyDeterministicJson,
+} from "../shared/deterministic-json.js";
 import type {
   SourceCompletenessState,
   SourceTrustAssessment,
@@ -142,59 +146,18 @@ export class CandidateComparisonError extends Error {
 }
 
 function stableJson(value: unknown): string {
-  if (value === null) {
-    return "null";
-  }
-  switch (typeof value) {
-    case "string":
-      return JSON.stringify(value);
-    case "boolean":
-      return value ? "true" : "false";
-    case "number":
-      if (!Number.isFinite(value)) {
-        throw new CandidateComparisonError(
-          "UNSUPPORTED_EVIDENCE",
-          "comparison evidence cannot contain non-finite numbers",
-        );
-      }
-      return JSON.stringify(value);
-    case "object":
-      break;
-    default:
-      throw new CandidateComparisonError(
-        "UNSUPPORTED_EVIDENCE",
-        "comparison evidence must be JSON-compatible",
-      );
-  }
-
-  if (Array.isArray(value)) {
-    return (
-      "[" +
-      value.map((entry) => stableJson(entry)).join(",") +
-      "]"
+  try {
+    return stringifyDeterministicJson(
+      value,
+    );
+  } catch (error) {
+    throw new CandidateComparisonError(
+      "UNSUPPORTED_EVIDENCE",
+      error instanceof Error
+        ? error.message
+        : "comparison evidence must be JSON-compatible",
     );
   }
-
-  const objectValue = value as Readonly<
-    Record<string, unknown>
-  >;
-  return (
-    "{" +
-    Object.keys(objectValue)
-      .sort((left, right) => left.localeCompare(right))
-      .map((key) => {
-        const entry = objectValue[key];
-        if (entry === undefined) {
-          throw new CandidateComparisonError(
-            "UNSUPPORTED_EVIDENCE",
-            "comparison evidence cannot contain undefined",
-          );
-        }
-        return JSON.stringify(key) + ":" + stableJson(entry);
-      })
-      .join(",") +
-    "}"
-  );
 }
 
 function jsonEquivalent(
@@ -579,10 +542,10 @@ function assetEvidence(
   );
   const acceptedKeys = Array.from(
     acceptedMap.keys(),
-  ).sort((left, right) => left.localeCompare(right));
+  ).sort(compareCodeUnitStrings);
   const candidateKeys = Array.from(
     candidateMap.keys(),
-  ).sort((left, right) => left.localeCompare(right));
+  ).sort(compareCodeUnitStrings);
 
   const missing: string[] = [];
   const conflicting: string[] = [];
@@ -624,13 +587,12 @@ function assetEvidence(
     addedKeys: Object.freeze(added),
     missingKeys: Object.freeze(
       Array.from(new Set(missing)).sort(
-        (left, right) =>
-          left.localeCompare(right),
+        compareCodeUnitStrings,
       ),
     ),
     conflictingKeys: Object.freeze(
-      conflicting.sort((left, right) =>
-        left.localeCompare(right),
+      conflicting.sort(
+        compareCodeUnitStrings,
       ),
     ),
     unresolvedAccepted: accepted.filter(
@@ -758,18 +720,50 @@ function timestampOrCursorHintPresent(
   );
 }
 
+function sourceFingerprintEquivalent(
+  accepted: CanonicalIngestionCandidate,
+  candidate: CanonicalIngestionCandidate,
+  rawEquivalent: boolean,
+): boolean {
+  if (
+    accepted.sourceFingerprint ===
+    candidate.sourceFingerprint
+  ) {
+    return true;
+  }
+  return (
+    rawEquivalent &&
+    accepted.sourceFingerprint ===
+      accepted.rawSha256 &&
+    candidate.sourceFingerprint ===
+      candidate.rawSha256
+  );
+}
+
 function candidateFullyEquivalent(
   accepted: CanonicalIngestionCandidate,
   candidate: CanonicalIngestionCandidate,
   assets: ReturnType<typeof assetEvidence>,
 ): boolean {
+  const rawEquivalent =
+    jsonEquivalent(
+      accepted.rawSource,
+      candidate.rawSource,
+    );
+  const normalizedEquivalent =
+    jsonEquivalent(
+      accepted.normalized,
+      candidate.normalized,
+    );
   return (
     accepted.identity.id === candidate.identity.id &&
-    accepted.rawSha256 === candidate.rawSha256 &&
-    accepted.sourceFingerprint ===
-      candidate.sourceFingerprint &&
-    accepted.normalizedSha256 ===
-      candidate.normalizedSha256 &&
+    rawEquivalent &&
+    sourceFingerprintEquivalent(
+      accepted,
+      candidate,
+      rawEquivalent,
+    ) &&
+    normalizedEquivalent &&
     accepted.displayTitle === candidate.displayTitle &&
     assets.addedKeys.length === 0 &&
     assets.missingKeys.length === 0 &&
