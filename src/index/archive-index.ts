@@ -51,6 +51,11 @@ export interface ArchiveIndexValidation {
   readonly foreignKeysEnabled: boolean;
   readonly schemaVersion: number | null;
   readonly archiveStateCount: number;
+  readonly archiveContractVersion?: string | null;
+  readonly archiveStateSchemaVersion?: number | null;
+  readonly archiveStateContractVersion?: string | null;
+  readonly lineageIssueCount?: number;
+  readonly logicalCurrentRevisionIssueCount?: number;
 }
 
 export class ArchiveIndexError extends Error {
@@ -208,6 +213,24 @@ export function initializeArchiveIndex(
 
   const existing = readArchiveIndexState(database);
   if (existing !== undefined) {
+    if (
+      existing.schemaVersion !==
+      ARCHIVE_INDEX_SCHEMA_VERSION
+    ) {
+      throw new ArchiveIndexError(
+        "UNSUPPORTED_SCHEMA_VERSION",
+        `Archive state schema version ${String(existing.schemaVersion)} is unsupported; expected ${ARCHIVE_INDEX_SCHEMA_VERSION}`,
+      );
+    }
+    if (
+      existing.archiveContractVersion !==
+      ARCHIVE_INDEX_CONTRACT_VERSION
+    ) {
+      throw new ArchiveIndexError(
+        "CONTRACT_VERSION_MISMATCH",
+        `Archive state contract version ${existing.archiveContractVersion} does not match ${ARCHIVE_INDEX_CONTRACT_VERSION}`,
+      );
+    }
     if (existing.archiveUuid !== initialization.archiveUuid) {
       throw new ArchiveIndexError(
         "ARCHIVE_UUID_MISMATCH",
@@ -269,9 +292,100 @@ export function validateArchiveIndex(
     "PRAGMA foreign_keys",
   )[0];
   const schemaVersionText = scalarText(database, "schema_version");
-  const archiveStateRow = queryRows<{ count: number | bigint }>(
+  const archiveContractVersion =
+    scalarText(
+      database,
+      "archive_contract_version",
+    ) ?? null;
+  const archiveStateCountRow = queryRows<{
+    count: number | bigint;
+  }>(
     database,
     "SELECT COUNT(*) AS count FROM archive_state",
+  )[0];
+  const archiveStateRow = queryRows<{
+    schema_version: number | bigint;
+    archive_contract_version: string;
+  }>(
+    database,
+    `SELECT schema_version, archive_contract_version
+     FROM archive_state
+     WHERE id = 1`,
+  )[0];
+  const lineageRow = queryRows<{
+    count: number | bigint;
+  }>(
+    database,
+    `SELECT
+       (
+         SELECT COUNT(*)
+         FROM conversation_revisions AS r
+         LEFT JOIN runs AS x
+           ON x.run_id = r.run_id
+         WHERE r.run_id IS NOT NULL
+           AND x.run_id IS NULL
+       ) +
+       (
+         SELECT COUNT(*)
+         FROM ingest_sources AS s
+         LEFT JOIN runs AS x
+           ON x.run_id = s.run_id
+         WHERE s.run_id IS NOT NULL
+           AND x.run_id IS NULL
+       ) +
+       (
+         SELECT COUNT(*)
+         FROM run_items AS i
+         LEFT JOIN transactions AS t
+           ON t.commit_id = i.commit_id
+         WHERE i.commit_id IS NOT NULL
+           AND t.commit_id IS NULL
+       ) +
+       (
+         SELECT COUNT(*)
+         FROM archive_state AS a
+         LEFT JOIN transactions AS t
+           ON t.commit_id = a.last_commit_id
+         WHERE a.last_commit_id IS NOT NULL
+           AND t.commit_id IS NULL
+       ) AS count`,
+  )[0];
+  const logicalCurrentRevisionRow = queryRows<{
+    count: number | bigint;
+  }>(
+    database,
+    `SELECT COUNT(*) AS count
+     FROM conversations AS c
+     WHERE
+       (
+         c.status = 'ACCEPTED'
+         OR c.current_revision > 0
+         OR c.current_raw_sha256 IS NOT NULL
+         OR EXISTS (
+           SELECT 1
+           FROM conversation_revisions AS claimed
+           WHERE claimed.conversation_id = c.conversation_id
+             AND claimed.is_current = 1
+         )
+       )
+       AND (
+         c.current_revision < 1
+         OR c.current_raw_sha256 IS NULL
+         OR (
+           SELECT COUNT(*)
+           FROM conversation_revisions AS r
+           WHERE r.conversation_id = c.conversation_id
+             AND r.is_current = 1
+         ) <> 1
+         OR NOT EXISTS (
+           SELECT 1
+           FROM conversation_revisions AS r
+           WHERE r.conversation_id = c.conversation_id
+             AND r.revision_no = c.current_revision
+             AND r.is_current = 1
+             AND r.raw_sha256 = c.current_raw_sha256
+         )
+       )`,
   )[0];
 
   const schemaVersion =
@@ -279,9 +393,25 @@ export function validateArchiveIndex(
       ? null
       : Number(schemaVersionText);
   const archiveStateCount =
-    archiveStateRow === undefined
+    archiveStateCountRow === undefined
       ? 0
-      : toCount(archiveStateRow.count);
+      : toCount(archiveStateCountRow.count);
+  const archiveStateSchemaVersion =
+    archiveStateRow === undefined
+      ? null
+      : toCount(archiveStateRow.schema_version);
+  const archiveStateContractVersion =
+    archiveStateRow?.archive_contract_version ?? null;
+  const lineageIssueCount =
+    lineageRow === undefined
+      ? 0
+      : toCount(lineageRow.count);
+  const logicalCurrentRevisionIssueCount =
+    logicalCurrentRevisionRow === undefined
+      ? 0
+      : toCount(
+          logicalCurrentRevisionRow.count,
+        );
   const foreignKeysEnabled =
     foreignKeysRow !== undefined &&
     toCount(foreignKeysRow.foreign_keys) === 1;
@@ -292,12 +422,25 @@ export function validateArchiveIndex(
       foreignKeyIssues.length === 0 &&
       foreignKeysEnabled &&
       schemaVersion === ARCHIVE_INDEX_SCHEMA_VERSION &&
-      archiveStateCount === 1,
+      archiveContractVersion ===
+        ARCHIVE_INDEX_CONTRACT_VERSION &&
+      archiveStateCount === 1 &&
+      archiveStateSchemaVersion ===
+        ARCHIVE_INDEX_SCHEMA_VERSION &&
+      archiveStateContractVersion ===
+        ARCHIVE_INDEX_CONTRACT_VERSION &&
+      lineageIssueCount === 0 &&
+      logicalCurrentRevisionIssueCount === 0,
     quickCheck,
     foreignKeyIssueCount: foreignKeyIssues.length,
     foreignKeysEnabled,
     schemaVersion,
     archiveStateCount,
+    archiveContractVersion,
+    archiveStateSchemaVersion,
+    archiveStateContractVersion,
+    lineageIssueCount,
+    logicalCurrentRevisionIssueCount,
   });
 }
 
@@ -308,7 +451,7 @@ export function assertArchiveIndexValid(
   if (!result.valid) {
     throw new ArchiveIndexError(
       "INDEX_VALIDATION_FAILED",
-      `Archive Index validation failed: quick_check=${result.quickCheck}, foreign_key_issues=${result.foreignKeyIssueCount}, foreign_keys_enabled=${result.foreignKeysEnabled}, schema_version=${String(result.schemaVersion)}, archive_state_count=${result.archiveStateCount}`,
+      `Archive Index validation failed: quick_check=${result.quickCheck}, foreign_key_issues=${result.foreignKeyIssueCount}, lineage_issues=${String(result.lineageIssueCount ?? 0)}, logical_current_revision_issues=${String(result.logicalCurrentRevisionIssueCount ?? 0)}, foreign_keys_enabled=${result.foreignKeysEnabled}, schema_version=${String(result.schemaVersion)}, archive_contract_version=${String(result.archiveContractVersion ?? null)}, archive_state_schema_version=${String(result.archiveStateSchemaVersion ?? null)}, archive_state_contract_version=${String(result.archiveStateContractVersion ?? null)}, archive_state_count=${result.archiveStateCount}`,
     );
   }
   return result;
@@ -338,8 +481,21 @@ export function projectIndexCompletionAxis(
     validation.foreignKeysEnabled === true &&
     validation.schemaVersion === ARCHIVE_INDEX_SCHEMA_VERSION &&
     validation.archiveStateCount === 1 &&
+    (validation.archiveContractVersion ??
+      ARCHIVE_INDEX_CONTRACT_VERSION) ===
+      ARCHIVE_INDEX_CONTRACT_VERSION &&
+    (validation.archiveStateSchemaVersion ??
+      ARCHIVE_INDEX_SCHEMA_VERSION) ===
+      ARCHIVE_INDEX_SCHEMA_VERSION &&
+    (validation.archiveStateContractVersion ??
+      ARCHIVE_INDEX_CONTRACT_VERSION) ===
+      ARCHIVE_INDEX_CONTRACT_VERSION &&
+    (validation.lineageIssueCount ?? 0) === 0 &&
+    (validation.logicalCurrentRevisionIssueCount ?? 0) === 0 &&
     validation.valid === true &&
-    state.schemaVersion === ARCHIVE_INDEX_SCHEMA_VERSION;
+    state.schemaVersion === ARCHIVE_INDEX_SCHEMA_VERSION &&
+    state.archiveContractVersion ===
+      ARCHIVE_INDEX_CONTRACT_VERSION;
 
   return Object.freeze({
     owner: "T011" as const,

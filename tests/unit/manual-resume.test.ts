@@ -163,7 +163,7 @@ function seedRuns(database: SqliteDatabasePort): void {
        error_code,
        commit_id
      ) VALUES
-       ('run-open', 'conversation-completed', 'COMMITTED', 'strict-continuation', 1, NULL, 'commit-1'),
+       ('run-open', 'conversation-completed', 'COMMITTED', 'strict-continuation', 1, NULL, NULL),
        ('run-open', 'conversation-failed', 'FAILED', 'uncertain', 2, 'HTTP_500', NULL),
        ('run-open', 'conversation-pending', 'PENDING', NULL, 0, NULL, NULL)`,
   );
@@ -203,6 +203,14 @@ function seedRuns(database: SqliteDatabasePort): void {
        NULL,
        NULL
      )`,
+  );
+
+  execute(
+    database,
+    `UPDATE run_items
+     SET commit_id = 'commit-1'
+     WHERE run_id = 'run-open'
+       AND conversation_id = 'conversation-completed'`,
   );
 
   execute(
@@ -424,7 +432,7 @@ describe("T022 manual Resume and startup remote gate", () => {
              'NEW_OBJECT',
              1,
              NULL,
-             'commit-accepted-new'
+             NULL
            ),
            (
              'run-real-statuses',

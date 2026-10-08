@@ -450,6 +450,62 @@ describe("T015 typed normalized rich-content model", () => {
     });
   });
 
+  it("rejects duplicate normalized message IDs at creation and parse boundaries", () => {
+    expect(() =>
+      normalizeProviderExposedConversation({
+        conversationId: "conversation-duplicates",
+        messages: [
+          {
+            messageId: "duplicate-message",
+            sourceRole: "user",
+            content: [{ type: "text", text: "first" }],
+          },
+          {
+            messageId: "duplicate-message",
+            sourceRole: "assistant",
+            content: [{ type: "text", text: "second" }],
+          },
+        ],
+      }),
+    ).toThrowError(NormalizedContentError);
+
+    const malformed = JSON.stringify({
+      conversationId: "conversation-duplicates",
+      messages: [
+        {
+          messageId: "duplicate-message",
+          role: { role: "user", sourceRole: "user" },
+          content: [
+            {
+              kind: "text",
+              text: "first",
+              sourceExtras: null,
+            },
+          ],
+          sourceExtras: null,
+        },
+        {
+          messageId: "duplicate-message",
+          role: { role: "assistant", sourceRole: "assistant" },
+          content: [
+            {
+              kind: "text",
+              text: "second",
+              sourceExtras: null,
+            },
+          ],
+          sourceExtras: null,
+        },
+      ],
+      nonMessageObjects: [],
+      sourceExtras: null,
+    });
+
+    expect(() =>
+      parseNormalizedConversation(malformed),
+    ).toThrowError(NormalizedContentError);
+  });
+
   it("fails conservatively for non-JSON future evidence rather than recursively treating it as understood content", () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;

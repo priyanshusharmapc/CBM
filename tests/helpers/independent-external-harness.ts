@@ -418,7 +418,7 @@ export async function createIndependentHarnessRoundTrip(
          '1.0.0',
          1,
          NULL,
-         'harness-commit-1',
+         NULL,
          '2026-10-04T00:20:00.000Z'
        )`,
     );
@@ -633,7 +633,7 @@ export async function createIndependentHarnessRoundTrip(
          'initial',
          1,
          NULL,
-         'harness-commit-1'
+         NULL
        )`,
       [conversationId],
     );
@@ -674,6 +674,16 @@ export async function createIndependentHarnessRoundTrip(
          NULL
        )`,
       [conversationId, rawSha256],
+    );
+
+    execute(
+      database,
+      "UPDATE archive_state SET last_commit_id = 'harness-commit-1' WHERE id = 1",
+    );
+    execute(
+      database,
+      "UPDATE run_items SET commit_id = 'harness-commit-1' WHERE run_id = 'harness-run-1' AND conversation_id = ?1",
+      [conversationId],
     );
 
     execute(

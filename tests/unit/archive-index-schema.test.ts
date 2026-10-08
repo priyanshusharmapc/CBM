@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 import {
   assertArchiveIndexValid,
   initializeArchiveIndex,
+  projectIndexCompletionAxis,
   queryRows,
   readArchiveIndexState,
+  validateArchiveIndex,
   type SqliteDatabasePort,
 } from "../../src/index/archive-index.js";
 import {
@@ -55,6 +57,212 @@ describe("T011 SQLite Archive Index schema", () => {
         schemaVersion: 1,
         archiveStateCount: 1,
       });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("fails closed on archive contract-version drift in schema metadata or archive_state", async () => {
+    const sqlite = await runtime();
+    const database = openTransientSqliteDatabase(sqlite);
+    try {
+      initializeArchiveIndex(database, {
+        archiveUuid: "archive-contract-drift",
+        now: "2026-10-08T00:00:00.000Z",
+      });
+
+      database.exec(
+        "UPDATE schema_meta SET value = '9.9.9' WHERE key = 'archive_contract_version'",
+      );
+      expect(validateArchiveIndex(database).valid).toBe(false);
+
+      database.exec(
+        "UPDATE schema_meta SET value = '1.0.0' WHERE key = 'archive_contract_version'; " +
+          "UPDATE archive_state SET archive_contract_version = '9.9.9' WHERE id = 1",
+      );
+      const validation = validateArchiveIndex(database);
+      const state = readArchiveIndexState(database) ?? null;
+      expect(validation.valid).toBe(false);
+      expect(
+        projectIndexCompletionAxis(
+          validation,
+          state,
+        ).valid,
+      ).toBe(false);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("declares lineage FKs and still fails closed on externally injected orphan lineage", async () => {
+    const sqlite = await runtime();
+    const database = openTransientSqliteDatabase(sqlite);
+    try {
+      initializeArchiveIndex(database, {
+        archiveUuid: "archive-lineage-drift",
+        now: "2026-10-08T00:00:00.000Z",
+      });
+
+      type ForeignKeyRow = {
+        readonly table: string;
+        readonly from: string;
+        readonly to: string;
+        readonly on_delete: string;
+      };
+      expect(
+        queryRows<ForeignKeyRow>(
+          database,
+          "PRAGMA foreign_key_list(conversation_revisions)",
+        ),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            table: "runs",
+            from: "run_id",
+            to: "run_id",
+            on_delete: "SET NULL",
+          }),
+        ]),
+      );
+      expect(
+        queryRows<ForeignKeyRow>(
+          database,
+          "PRAGMA foreign_key_list(ingest_sources)",
+        ),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            table: "runs",
+            from: "run_id",
+            to: "run_id",
+            on_delete: "SET NULL",
+          }),
+        ]),
+      );
+      expect(
+        queryRows<ForeignKeyRow>(
+          database,
+          "PRAGMA foreign_key_list(run_items)",
+        ),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            table: "transactions",
+            from: "commit_id",
+            to: "commit_id",
+            on_delete: "SET NULL",
+          }),
+        ]),
+      );
+      expect(
+        queryRows<ForeignKeyRow>(
+          database,
+          "PRAGMA foreign_key_list(archive_state)",
+        ),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            table: "transactions",
+            from: "last_commit_id",
+            to: "commit_id",
+            on_delete: "SET NULL",
+          }),
+        ]),
+      );
+
+      database.exec("PRAGMA foreign_keys = OFF");
+      database.exec(`
+        INSERT INTO conversations(
+          conversation_id, display_title, canonical_relpath, source_scope,
+          current_revision, current_raw_sha256, completeness_state, status
+        ) VALUES(
+          'conversation-lineage', 'Lineage', 'General/Lineage/', 'general',
+          1, 'raw-lineage', 'COMPLETE', 'ACCEPTED'
+        );
+        INSERT INTO conversation_revisions(
+          conversation_id, revision_no, accepted_at, raw_relpath, raw_sha256,
+          source_fingerprint, source_class, completeness_state, message_count,
+          exchange_count, asset_count, acceptance_class, acceptance_reason,
+          run_id, is_current
+        ) VALUES(
+          'conversation-lineage', 1, '2026-10-08T00:00:00.000Z',
+          'General/Lineage/Raw Conversation.json', 'raw-lineage',
+          'fingerprint-lineage', 'STRUCTURED_COMPLETE', 'COMPLETE',
+          1, 1, 0, 'initial', 'test', 'missing-run', 1
+        );
+        INSERT INTO ingest_sources(
+          ingest_id, run_id, source_type, trust_class, completeness_state,
+          metadata_json, created_at
+        ) VALUES(
+          'ingest-lineage', 'missing-run-2', 'fixture', 'structured-complete',
+          'COMPLETE', '{}', '2026-10-08T00:00:00.000Z'
+        );
+        INSERT INTO runs(
+          run_id, mode, started_at, status, scope_json, settings_fingerprint
+        ) VALUES(
+          'run-lineage', 'incremental-sync', '2026-10-08T00:00:00.000Z',
+          'RUNNING', '{}', 'settings'
+        );
+        INSERT INTO run_items(
+          run_id, conversation_id, status, attempt_count, commit_id
+        ) VALUES(
+          'run-lineage', 'conversation-lineage', 'COMMITTED', 1,
+          'missing-commit'
+        );
+        UPDATE archive_state
+        SET last_commit_id = 'missing-archive-commit'
+        WHERE id = 1;
+      `);
+      database.exec("PRAGMA foreign_keys = ON");
+
+      const validation = validateArchiveIndex(database);
+      expect(validation.foreignKeyIssueCount).toBe(4);
+      expect(validation.lineageIssueCount).toBe(4);
+      expect(validation.valid).toBe(false);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("fails closed when conversations disagree with their sole current revision", async () => {
+    const sqlite = await runtime();
+    const database = openTransientSqliteDatabase(sqlite);
+    try {
+      initializeArchiveIndex(database, {
+        archiveUuid: "archive-current-drift",
+        now: "2026-10-08T00:00:00.000Z",
+      });
+      database.exec(`
+        INSERT INTO conversations(
+          conversation_id, display_title, canonical_relpath, source_scope,
+          current_revision, current_raw_sha256, completeness_state, status
+        ) VALUES
+          (
+            'conversation-current', 'Current', 'General/Current/', 'general',
+            1, 'raw-expected', 'COMPLETE', 'ACCEPTED'
+          ),
+          (
+            'conversation-discovered', 'Discovered', 'General/Discovered/', 'general',
+            0, NULL, 'UNKNOWN', 'DISCOVERED'
+          );
+        INSERT INTO conversation_revisions(
+          conversation_id, revision_no, accepted_at, raw_relpath, raw_sha256,
+          source_fingerprint, source_class, completeness_state, message_count,
+          exchange_count, asset_count, acceptance_class, acceptance_reason,
+          run_id, is_current
+        ) VALUES(
+          'conversation-current', 1, '2026-10-08T00:00:00.000Z',
+          'General/Current/Raw Conversation.json', 'raw-actual',
+          'fingerprint-current', 'STRUCTURED_COMPLETE', 'COMPLETE',
+          1, 1, 0, 'initial', 'test', NULL, 1
+        );
+      `);
+
+      const validation = validateArchiveIndex(database);
+      expect(
+        validation.logicalCurrentRevisionIssueCount,
+      ).toBe(1);
+      expect(validation.valid).toBe(false);
     } finally {
       database.close();
     }

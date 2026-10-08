@@ -21,17 +21,17 @@ export type ArchiveIndexRow =
 export const DETERMINISTIC_REBUILD_TABLES = [
   "projects",
   "conversations",
+  "runs",
   "conversation_revisions",
   "assets",
   "project_sources",
   "ingest_sources",
-  "runs",
+  "transactions",
   "conversation_outputs",
   "conversation_assets",
   "run_items",
   "problems",
   "collisions",
-  "transactions",
   "change_ledger",
   "verification_results",
   "methodology_snapshots",
@@ -383,6 +383,9 @@ export function rebuildDeterministicArchiveIndex(
     }
     execute(database, "DELETE FROM archive_state");
 
+    const requestedLastCommitId =
+      snapshot.archiveState.last_commit_id ?? null;
+
     insertRow(
       database,
       "archive_state",
@@ -401,6 +404,7 @@ export function rebuildDeterministicArchiveIndex(
         id: 1,
         schema_version: ARCHIVE_INDEX_SCHEMA_VERSION,
         archive_contract_version: ARCHIVE_INDEX_CONTRACT_VERSION,
+        last_commit_id: null,
       },
     );
 
@@ -408,6 +412,14 @@ export function rebuildDeterministicArchiveIndex(
       for (const row of snapshot.rows[table] ?? []) {
         insertRow(database, table, TABLE_COLUMNS[table], row);
       }
+    }
+
+    if (requestedLastCommitId !== null) {
+      execute(
+        database,
+        "UPDATE archive_state SET last_commit_id = ?1 WHERE id = 1",
+        [requestedLastCommitId],
+      );
     }
 
     execute(

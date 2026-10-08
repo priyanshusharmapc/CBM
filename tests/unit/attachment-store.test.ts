@@ -21,10 +21,13 @@ import {
   openTransientSqliteDatabase,
   type SqliteRuntimePort,
 } from "../../src/index/sqlite-runtime.js";
+import { sha256Bytes } from "../../src/shared/sha256.js";
 import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
 
-const HASH_A = "a".repeat(64);
-const HASH_B = "b".repeat(64);
+const BYTES_A = new Uint8Array([1, 2, 3]);
+const BYTES_B = new Uint8Array([4, 5, 6]);
+const HASH_A = sha256Bytes(BYTES_A);
+const HASH_B = sha256Bytes(BYTES_B);
 const RAW_1 = "1".repeat(64);
 const RAW_2 = "2".repeat(64);
 
@@ -306,6 +309,45 @@ describe("T009 immutable attachment identity and physical store", () => {
     }
   });
 
+  it("rejects same-size staged bytes whose digest does not match the claimed SHA-256", async () => {
+    const runtime = await sqlite();
+    const database = await seededDatabase(runtime);
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    memory.setFile(
+      "_transactions/asset-wrong-digest/report.pdf",
+      BYTES_A,
+    );
+
+    try {
+      await expect(
+        storeAcceptedAttachment(
+          database,
+          filesystem,
+          baseInput({
+            providerId: "provider-wrong-digest",
+            sha256: HASH_B,
+            stagedPath:
+              "_transactions/asset-wrong-digest/report.pdf",
+            logicalRelpath:
+              "General/Attachment Test/Attachments/attachment_wrong.pdf",
+          }),
+        ),
+      ).rejects.toMatchObject({
+        code: "STAGED_BYTES_MISMATCH",
+      });
+
+      expect(
+        queryRows<{ count: number }>(
+          database,
+          "SELECT COUNT(*) AS count FROM assets WHERE provider_id = 'provider-wrong-digest'",
+        )[0]?.count,
+      ).toBe(0);
+    } finally {
+      database.close();
+    }
+  });
+
   it("surfaces same-provider-ID hash drift without overwriting accepted bytes or creating a new revisioned asset", async () => {
     const runtime = await sqlite();
     const database = await seededDatabase(runtime);
@@ -407,7 +449,9 @@ describe("T009 immutable attachment identity and physical store", () => {
       );
       expect(first.attachment.relpath).toBe(
         CONTENT_ADDRESSED_ASSET_STORE_ROOT +
-          "/aa/" +
+          "/" +
+          HASH_A.slice(0, 2) +
+          "/" +
           HASH_A +
           ".blob",
       );

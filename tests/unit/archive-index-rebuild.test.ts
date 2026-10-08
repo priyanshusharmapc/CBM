@@ -146,6 +146,25 @@ function snapshot(): ArchiveIndexRebuildSnapshot {
           integrity_state: "VERIFIED",
         },
       ],
+      transactions: [
+        {
+          commit_id: "commit-2",
+          conversation_id: "conversation-general",
+          run_id: null,
+          base_revision: null,
+          candidate_revision: 1,
+          state: "COMMITTED",
+          stage_relpath: "_transactions/commit-2/",
+          base_raw_sha256: null,
+          candidate_raw_sha256: "raw-general",
+          base_index_sha256: null,
+          candidate_index_sha256: null,
+          started_at: "2026-10-03T00:01:00.000Z",
+          committed_at: "2026-10-03T00:02:00.000Z",
+          recovered_at: null,
+          recovery_action: null,
+        },
+      ],
     },
   };
 }

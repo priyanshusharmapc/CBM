@@ -1111,19 +1111,37 @@ export function normalizeProviderExposedNonMessageObject(
   });
 }
 
+function assertUniqueMessageIds(
+  messages: readonly NormalizedMessage[],
+): void {
+  const seen = new Set<string>();
+  for (const message of messages) {
+    if (seen.has(message.messageId)) {
+      throw new NormalizedContentError(
+        "INVALID_CONTENT",
+        "normalized conversation contains duplicate messageId: " +
+          message.messageId,
+      );
+    }
+    seen.add(message.messageId);
+  }
+}
+
 export function normalizeProviderExposedConversation(
   input: ProviderExposedConversationInput,
 ): NormalizedConversation {
+  const messages = Object.freeze(
+    input.messages.map((message) =>
+      normalizeProviderExposedMessage(message),
+    ),
+  );
+  assertUniqueMessageIds(messages);
   return Object.freeze({
     conversationId: nonEmpty(
       input.conversationId,
       "conversationId",
     ),
-    messages: Object.freeze(
-      input.messages.map((message) =>
-        normalizeProviderExposedMessage(message),
-      ),
-    ),
+    messages,
     nonMessageObjects: Object.freeze(
       (input.nonMessageObjects ?? []).map((object) =>
         normalizeProviderExposedNonMessageObject(object),
@@ -1653,6 +1671,9 @@ function validateNormalizedConversation(
   for (const message of value.messages) {
     validateNormalizedMessage(message);
   }
+  assertUniqueMessageIds(
+    value.messages as readonly NormalizedMessage[],
+  );
   for (const object of value.nonMessageObjects) {
     validateNormalizedNonMessageObject(object);
   }

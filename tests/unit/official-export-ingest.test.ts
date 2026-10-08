@@ -437,6 +437,41 @@ describe("T016 official OpenAI export ingestion", () => {
     await source.close();
   });
 
+  it("rejects a candidate whose rawSource disagrees with its asserted rawJson/rawSha256", () => {
+    const candidate = createCanonicalIngestionCandidate({
+      conversationId: "conversation-raw-binding",
+      displayTitle: "Raw Binding",
+      rawSource: {
+        source: "A",
+        value: 1,
+      },
+      normalized: {
+        conversationId: "conversation-raw-binding",
+        messages: [],
+        nonMessageObjects: [],
+        sourceExtras: null,
+      },
+      producerType: "fixture",
+      producerId: "fixture-producer",
+      sourceRef: "fixture://raw-binding",
+    });
+
+    const malformed = Object.freeze({
+      ...candidate,
+      rawSource: {
+        source: "B",
+        value: 2,
+      },
+    });
+
+    const verification =
+      verifyCanonicalIngestionCandidate(malformed);
+    expect(verification.valid).toBe(false);
+    expect(verification.errorCodes).toContain(
+      "RAW_SOURCE_BINDING_MISMATCH",
+    );
+  });
+
   it("proves official-export and equivalent native producers converge at the source-neutral candidate boundary", async () => {
     const source = createOfficialExportFileMapSource({
       "conversations.json": JSON.stringify([

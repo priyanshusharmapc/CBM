@@ -57,6 +57,7 @@ export interface CanonicalIngestionVerification {
   readonly valid: boolean;
   readonly identityValid: boolean;
   readonly rawHashValid: boolean;
+  readonly rawSourceBindingValid: boolean;
   readonly normalizedHashValid: boolean;
   readonly normalizedReadbackValid: boolean;
   readonly errorCodes: readonly string[];
@@ -260,6 +261,23 @@ export function verifyCanonicalIngestionCandidate(
     errors.push("RAW_HASH_MISMATCH");
   }
 
+  let rawSourceBindingValid = false;
+  try {
+    rawSourceBindingValid =
+      serializeCanonicalJson(
+        candidate.rawSource,
+      ) +
+        "\n" ===
+      candidate.rawJson;
+  } catch {
+    rawSourceBindingValid = false;
+  }
+  if (!rawSourceBindingValid) {
+    errors.push(
+      "RAW_SOURCE_BINDING_MISMATCH",
+    );
+  }
+
   const normalizedHashValid =
     sha256Text(candidate.normalizedJson) ===
     candidate.normalizedSha256;
@@ -288,10 +306,12 @@ export function verifyCanonicalIngestionCandidate(
     valid:
       identityValid &&
       rawHashValid &&
+      rawSourceBindingValid &&
       normalizedHashValid &&
       normalizedReadbackValid,
     identityValid,
     rawHashValid,
+    rawSourceBindingValid,
     normalizedHashValid,
     normalizedReadbackValid,
     errorCodes: Object.freeze(errors),

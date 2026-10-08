@@ -9,6 +9,7 @@ import {
   attachmentLogicalIdentity,
   type AttachmentLogicalIdentity,
 } from "../domain/attachment-identity.js";
+import { IncrementalSha256 } from "../shared/sha256.js";
 
 export const CONTENT_ADDRESSED_ASSET_STORE_ROOT =
   "Asset Store/SHA-256" as const;
@@ -285,11 +286,15 @@ function asAcceptedAttachment(
   });
 }
 
-async function measureFile(
+async function measureAndHashFile(
   filesystem: ArchiveFileSystem,
   path: string,
-): Promise<number> {
+): Promise<{
+  readonly byteSize: number;
+  readonly sha256: string;
+}> {
   let total = 0;
+  const hasher = new IncrementalSha256();
   for await (const chunk of filesystem.readChunks(path)) {
     total += chunk.byteLength;
     if (!Number.isSafeInteger(total)) {
@@ -298,8 +303,12 @@ async function measureFile(
         "attachment byte length exceeds safe integer range",
       );
     }
+    hasher.update(chunk);
   }
-  return total;
+  return Object.freeze({
+    byteSize: total,
+    sha256: hasher.digestHex(),
+  });
 }
 
 function relationExists(
@@ -449,6 +458,7 @@ async function verifyStagedBytes(
   filesystem: ArchiveFileSystem,
   stagedPath: string,
   expectedByteSize: number,
+  expectedSha256: string,
 ): Promise<void> {
   if (!(await filesystem.fileExists(stagedPath))) {
     throw new AttachmentStoreError(
@@ -456,14 +466,20 @@ async function verifyStagedBytes(
       "staged attachment bytes are missing",
     );
   }
-  const actualByteSize = await measureFile(
+  const measured = await measureAndHashFile(
     filesystem,
     stagedPath,
   );
-  if (actualByteSize !== expectedByteSize) {
+  if (measured.byteSize !== expectedByteSize) {
     throw new AttachmentStoreError(
       "BYTE_SIZE_MISMATCH",
       "staged attachment byte size does not match accepted metadata",
+    );
+  }
+  if (measured.sha256 !== expectedSha256) {
+    throw new AttachmentStoreError(
+      "STAGED_BYTES_MISMATCH",
+      "staged attachment SHA-256 does not match accepted metadata",
     );
   }
 }
@@ -717,6 +733,7 @@ export async function storeAcceptedAttachment(
         filesystem,
         stagedPath,
         input.byteSize,
+        acceptedSha256,
       );
       if (
         !(await filesystem.filesEqual(
@@ -767,6 +784,7 @@ export async function storeAcceptedAttachment(
     filesystem,
     stagedPath,
     input.byteSize,
+    acceptedSha256,
   );
 
   const physicalRelpath = physicalAttachmentRelpath({

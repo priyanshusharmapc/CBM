@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS archive_state (
   archive_contract_version TEXT NOT NULL,
   current_index_generation INTEGER NOT NULL DEFAULT 0 CHECK (current_index_generation >= 0),
   current_index_sha256 TEXT,
-  last_commit_id TEXT,
+  last_commit_id TEXT REFERENCES transactions(commit_id) ON DELETE SET NULL,
   updated_at TEXT NOT NULL
 );
 
@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS conversation_revisions (
   previous_raw_sha256 TEXT,
   acceptance_class TEXT NOT NULL,
   acceptance_reason TEXT NOT NULL,
-  run_id TEXT,
+  run_id TEXT REFERENCES runs(run_id) ON DELETE SET NULL,
   is_current INTEGER NOT NULL CHECK (is_current IN (0, 1)),
   PRIMARY KEY (conversation_id, revision_no)
 );
@@ -161,7 +161,7 @@ CREATE TABLE IF NOT EXISTS project_sources (
 
 CREATE TABLE IF NOT EXISTS ingest_sources (
   ingest_id TEXT PRIMARY KEY,
-  run_id TEXT,
+  run_id TEXT REFERENCES runs(run_id) ON DELETE SET NULL,
   source_type TEXT NOT NULL,
   source_ref TEXT,
   trust_class TEXT NOT NULL,
@@ -192,7 +192,7 @@ CREATE TABLE IF NOT EXISTS run_items (
   candidate_class TEXT,
   attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
   error_code TEXT,
-  commit_id TEXT,
+  commit_id TEXT REFERENCES transactions(commit_id) ON DELETE SET NULL,
   PRIMARY KEY (run_id, conversation_id)
 );
 
