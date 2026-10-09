@@ -430,7 +430,7 @@ check(
     releaseEvidence.qualification
       .productionEntrypoint
       .workflowExecution
-      ?.recovery === "unchanged-1" &&
+      ?.recovery === "unavailable-1" &&
     releaseEvidence.qualification
       .productionEntrypoint
       .canonicalArchiveEvidence
@@ -512,7 +512,6 @@ check(
         "current-thread",
         "full-export",
         "incremental-sync",
-        "recovery",
       ]) &&
     Number.isSafeInteger(
       releaseEvidence.qualification
@@ -542,7 +541,7 @@ check(
     releaseEvidence.qualification
       .productionEntrypoint
       .unexpectedNetworkRequestCount === 0,
-  "built userscript production composition passed, all canonical workflow modes are actionable, T028/T030 final authority is persisted and healthy for all four modes, and the evidence is hash-bound to T049 exact-source evidence",
+  "built userscript production composition passed, all canonical workflow modes are actionable, final authority is persisted for all four modes, the deliberately damaged Recovery case is explicitly unavailable/non-clean, and the clean-complete mode set is hash-bound to T049 exact-source evidence",
 );
 
 check(
