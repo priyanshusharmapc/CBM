@@ -781,6 +781,7 @@ export async function prepareProductionLiveSource(
               context.conversationId,
             projectId:
               context.projectId,
+            maxBytes,
           });
       if (
         bytes.byteLength >

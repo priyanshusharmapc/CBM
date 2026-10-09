@@ -1005,6 +1005,694 @@ describe("signed-in ChatGPT live client", () => {
     requestScheduler.dispose();
   });
 
+  it("retries retryable inventory listing failures under one bounded policy", async () => {
+    let listingCalls = 0;
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-inventory-retry",
+          origin: "foreground-user",
+        }),
+      retryPolicy: Object.freeze({
+        version: 1 as const,
+        immediateRetryCount: 1,
+        lateRetryRounds: 0,
+        default429CooldownMs: 1,
+        lateRetryDelayMs: 1,
+      }),
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (
+          url.startsWith(
+            "/backend-api/conversations?",
+          )
+        ) {
+          listingCalls += 1;
+          return listingCalls === 1
+            ? jsonResponse(
+                { error: "retry" },
+                503,
+              )
+            : jsonResponse({
+                total: 0,
+                items: [],
+              });
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      },
+    });
+
+    await expect(
+      client.inventory(["general"]),
+    ).resolves.toMatchObject({
+      general: [],
+    });
+    expect(listingCalls).toBe(2);
+    requestScheduler.dispose();
+  });
+
+  it("fails closed when provider total remains unmet but a later offset page is empty", async () => {
+    let listingCalls = 0;
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-empty-page-total",
+          origin: "foreground-user",
+        }),
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (
+          url.startsWith(
+            "/backend-api/conversations?",
+          )
+        ) {
+          listingCalls += 1;
+          return listingCalls === 1
+            ? jsonResponse({
+                total: 2,
+                items: [
+                  {
+                    id: "one",
+                    title: "One",
+                  },
+                ],
+              })
+            : jsonResponse({
+                total: 2,
+                items: [],
+              });
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      },
+      pageSize: 1,
+    });
+
+    await expect(
+      client.inventory(["general"]),
+    ).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+    expect(listingCalls).toBe(2);
+    requestScheduler.dispose();
+  });
+
+  it("carries attachment throttling cooldown into the next provider operation", async () => {
+    let nowMs = 0;
+    const waits: number[] = [];
+    let fileCalls = 0;
+    let listingCalls = 0;
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-file-cooldown",
+          origin: "foreground-user",
+        }),
+      retryPolicy: Object.freeze({
+        version: 1 as const,
+        immediateRetryCount: 0,
+        lateRetryRounds: 0,
+        default429CooldownMs: 60_000,
+        lateRetryDelayMs: 1,
+      }),
+      retryTiming: {
+        nowMs: () => nowMs,
+        nowIso: () =>
+          new Date(nowMs).toISOString(),
+        setTimeout: (callback, delayMs) => {
+          waits.push(delayMs);
+          nowMs += delayMs;
+          queueMicrotask(callback);
+          return Symbol("retry-wait");
+        },
+        clearTimeout: () => undefined,
+      },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (
+          url ===
+          "/backend-api/files/cooldown-asset/download"
+        ) {
+          fileCalls += 1;
+          return jsonResponse(
+            { error: "throttled" },
+            429,
+            { "retry-after": "0.05" },
+          );
+        }
+        if (
+          url.startsWith(
+            "/backend-api/conversations?",
+          )
+        ) {
+          listingCalls += 1;
+          return jsonResponse({
+            total: 0,
+            items: [],
+          });
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      },
+    });
+
+    await expect(
+      client.downloadFile({
+        fileId: "cooldown-asset",
+      }),
+    ).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(fileCalls).toBe(1);
+    expect(waits).toEqual([]);
+
+    await expect(
+      client.inventory(["general"]),
+    ).resolves.toMatchObject({
+      general: [],
+    });
+    expect(waits).toEqual([50]);
+    expect(listingCalls).toBe(1);
+    requestScheduler.dispose();
+  });
+
+  it("retries provider file throttling before surfacing an attachment failure", async () => {
+    let fileCalls = 0;
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-file-retry",
+          origin: "foreground-user",
+        }),
+      retryPolicy: Object.freeze({
+        version: 1 as const,
+        immediateRetryCount: 0,
+        lateRetryRounds: 1,
+        default429CooldownMs: 1,
+        lateRetryDelayMs: 1,
+      }),
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (
+          url ===
+          "/backend-api/files/asset-retry/download"
+        ) {
+          fileCalls += 1;
+          return fileCalls === 1
+            ? jsonResponse(
+                { error: "throttled" },
+                429,
+                { "retry-after": "0" },
+              )
+            : new Response(
+                new Uint8Array([1, 2, 3]),
+                {
+                  status: 200,
+                  headers: {
+                    "content-type":
+                      "application/octet-stream",
+                  },
+                },
+              );
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      },
+    });
+
+    await expect(
+      client.downloadFile({
+        fileId: "asset-retry",
+      }),
+    ).resolves.toEqual(
+      new Uint8Array([1, 2, 3]),
+    );
+    expect(fileCalls).toBe(2);
+    requestScheduler.dispose();
+  });
+
+  it("retries throttled signed download URLs within the shared file retry policy", async () => {
+    let directCalls = 0;
+    let signedCalls = 0;
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-signed-file-retry",
+          origin: "foreground-user",
+        }),
+      retryPolicy: Object.freeze({
+        version: 1 as const,
+        immediateRetryCount: 0,
+        lateRetryRounds: 1,
+        default429CooldownMs: 1,
+        lateRetryDelayMs: 1,
+      }),
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (
+          url ===
+          "/backend-api/files/asset-signed/download"
+        ) {
+          directCalls += 1;
+          return jsonResponse({
+            download_url:
+              "https://files.example.test/signed",
+          });
+        }
+        if (
+          url ===
+          "https://files.example.test/signed"
+        ) {
+          signedCalls += 1;
+          return signedCalls === 1
+            ? new Response(
+                "throttled",
+                {
+                  status: 429,
+                  headers: {
+                    "retry-after": "0",
+                  },
+                },
+              )
+            : new Response(
+                new Uint8Array([7, 8, 9]),
+                { status: 200 },
+              );
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      },
+    });
+
+    await expect(
+      client.downloadFile({
+        fileId: "asset-signed",
+      }),
+    ).resolves.toEqual(
+      new Uint8Array([7, 8, 9]),
+    );
+    expect(directCalls).toBe(1);
+    expect(signedCalls).toBe(2);
+    requestScheduler.dispose();
+  });
+
+  it("does not continue sibling inventory scopes after one scope fails", async () => {
+    const listingCalls: string[] = [];
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-inventory-sibling-stop",
+          origin: "foreground-user",
+        }),
+      retryPolicy: Object.freeze({
+        version: 1 as const,
+        immediateRetryCount: 0,
+        lateRetryRounds: 0,
+        default429CooldownMs: 1,
+        lateRetryDelayMs: 1,
+      }),
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (
+          url.startsWith(
+            "/backend-api/conversations?",
+          )
+        ) {
+          const parsed = new URL(
+            "https://chatgpt.test" + url,
+          );
+          const archived =
+            parsed.searchParams.get(
+              "is_archived",
+            );
+          listingCalls.push(
+            archived ?? "missing",
+          );
+          if (archived === "false") {
+            return jsonResponse(
+              { error: "general failed" },
+              503,
+            );
+          }
+          return jsonResponse({
+            total: 0,
+            items: [],
+          });
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      },
+    });
+
+    await expect(
+      client.inventory([
+        "general",
+        "archived",
+      ]),
+    ).rejects.toMatchObject({
+      status: 503,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(listingCalls).toEqual([
+      "false",
+    ]);
+    requestScheduler.dispose();
+  });
+
+  it("keeps scheduler occupancy through provider response body consumption", async () => {
+    let releaseBody!: () => void;
+    const encoder = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode('{"accessToken":"'),
+        );
+        releaseBody = () => {
+          controller.enqueue(
+            encoder.encode('token"}'),
+          );
+          controller.close();
+        };
+      },
+    });
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-body-occupancy",
+          origin: "foreground-user",
+        }),
+      fetchImpl: async () =>
+        new Response(body, {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+          },
+        }),
+    });
+
+    const pending = client.session();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(
+      requestScheduler.snapshot().running,
+    ).toBe(1);
+    expect(
+      requestScheduler.snapshot().succeeded,
+    ).toBe(0);
+
+    releaseBody();
+    await expect(pending).resolves.toMatchObject({
+      authenticated: true,
+    });
+    expect(
+      requestScheduler.snapshot().running,
+    ).toBe(0);
+    expect(
+      requestScheduler.snapshot().succeeded,
+    ).toBe(1);
+    requestScheduler.dispose();
+  });
+
+  it("records non-success HTTP responses as scheduler failures", async () => {
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-http-failure-outcome",
+          origin: "foreground-user",
+        }),
+      fetchImpl: async () =>
+        jsonResponse(
+          { error: "unavailable" },
+          503,
+        ),
+    });
+
+    await expect(
+      client.session(),
+    ).rejects.toMatchObject({
+      code: "HTTP_ERROR",
+      status: 503,
+    });
+    expect(
+      requestScheduler.snapshot(),
+    ).toMatchObject({
+      succeeded: 0,
+      failed: 1,
+      running: 0,
+    });
+    requestScheduler.dispose();
+  });
+
+  it("cancels streamed JSON when the configured byte ceiling is crossed", async () => {
+    let cancelled = false;
+    let pullCount = 0;
+    const chunks = [
+      '{"access',
+      'Token":"',
+      'token"}',
+    ].map(
+      (chunk) =>
+        new TextEncoder().encode(chunk),
+    );
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const chunk = chunks[pullCount];
+        pullCount += 1;
+        if (chunk === undefined) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-json-byte-bound",
+          origin: "foreground-user",
+        }),
+      fetchImpl: async () =>
+        new Response(body, {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+          },
+        }),
+      maxJsonBytes: 10,
+    });
+
+    await expect(
+      client.session(),
+    ).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+    expect(cancelled).toBe(true);
+    expect(pullCount).toBeLessThan(
+      chunks.length + 1,
+    );
+    requestScheduler.dispose();
+  });
+
+  it("enforces attachment byte limits while the provider body is streaming", async () => {
+    let cancelled = false;
+    let filePullCount = 0;
+    const fileChunks = [
+      new Uint8Array([1, 2, 3, 4]),
+      new Uint8Array([5, 6, 7, 8]),
+      new Uint8Array([9, 10, 11, 12]),
+    ];
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-file-byte-bound",
+          origin: "foreground-user",
+        }),
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (
+          url ===
+          "/backend-api/files/asset-1/download"
+        ) {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              pull(controller) {
+                const chunk =
+                  fileChunks[filePullCount];
+                filePullCount += 1;
+                if (chunk === undefined) {
+                  controller.close();
+                  return;
+                }
+                controller.enqueue(chunk);
+              },
+              cancel() {
+                cancelled = true;
+              },
+            }),
+            {
+              status: 200,
+              headers: {
+                "content-type":
+                  "application/octet-stream",
+              },
+            },
+          );
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      },
+    });
+
+    await expect(
+      client.downloadFile({
+        fileId: "asset-1",
+        maxBytes: 6,
+      } as Parameters<
+        ChatGptLiveClient["downloadFile"]
+      >[0]),
+    ).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+    expect(cancelled).toBe(true);
+    expect(filePullCount).toBeLessThan(
+      fileChunks.length + 1,
+    );
+    requestScheduler.dispose();
+  });
+
+  it("rejects a response whose body outlives the scheduler phase timeout", async () => {
+    const timeoutPolicy: RequestTimingPolicy =
+      Object.freeze({
+        ...IMMEDIATE_POLICY,
+        phaseTimeouts: Object.freeze({
+          inventoryMs: 20,
+          conversationMs: 20,
+          fileMs: 20,
+        }),
+      });
+    const requestScheduler =
+      new CentralRequestScheduler({
+        timingPolicy: timeoutPolicy,
+        random: () => 0,
+      });
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-body-timeout",
+          origin: "foreground-user",
+        }),
+      fetchImpl: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull() {
+              return new Promise<void>(
+                () => undefined,
+              );
+            },
+          }),
+          {
+            status: 200,
+            headers: {
+              "content-type":
+                "application/json",
+            },
+          },
+        ),
+    });
+
+    const outcome = await Promise.race([
+      client.session().then(
+        () => "resolved",
+        (error: unknown) =>
+          error instanceof Error
+            ? error.name
+            : "rejected",
+      ),
+      new Promise<string>((resolve) =>
+        setTimeout(
+          () => resolve("still-pending"),
+          100,
+        ),
+      ),
+    ]);
+    expect(outcome).not.toBe(
+      "still-pending",
+    );
+    expect(
+      requestScheduler.snapshot()
+        .cancelled,
+    ).toBe(1);
+    requestScheduler.dispose();
+  });
+
   it("rejects forged live permissions before provider execution", async () => {
     const requestScheduler =
       scheduler();

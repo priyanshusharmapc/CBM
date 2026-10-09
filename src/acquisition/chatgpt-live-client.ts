@@ -25,6 +25,15 @@ import {
 import type {
   LocalProcessingPool,
 } from "../workers/local-processing-pool.js";
+import {
+  DEFAULT_RETRY_POLICY,
+  RetryCoordinator,
+  type RetryPolicy,
+} from "../scheduler/retry-policy.js";
+import {
+  SYSTEM_REQUEST_TIMING_PORT,
+  type RequestTimingPort,
+} from "../scheduler/request-timing.js";
 
 export const CHATGPT_LIVE_CLIENT_VERSION =
   "chatgpt-live-client-1" as const;
@@ -81,6 +90,9 @@ export interface ChatGptLiveClientOptions {
   readonly maxJsonBytes?: number;
   readonly localProcessingPool?:
     LocalProcessingPool;
+  readonly retryPolicy?: RetryPolicy;
+  readonly retryTiming?:
+    RequestTimingPort;
   readonly resume?:
     RemoteRequestResumeContext;
 }
@@ -383,6 +395,124 @@ function projectItems(
   return Object.freeze([]);
 }
 
+class ScheduledProviderResponseError extends Error {
+  readonly response: Response;
+
+  constructor(response: Response) {
+    super(
+      "provider response returned HTTP " +
+        String(response.status),
+    );
+    this.name = "ScheduledProviderResponseError";
+    this.response = response;
+  }
+}
+
+async function readBoundedResponseBytes(
+  response: Response,
+  maxBytes: number,
+  signal: AbortSignal,
+): Promise<Uint8Array> {
+  const declaredLength = Number(
+    response.headers.get("content-length") ?? "0",
+  );
+  if (
+    Number.isFinite(declaredLength) &&
+    declaredLength > maxBytes
+  ) {
+    throw new ChatGptLiveClientError(
+      "INVALID_RESPONSE",
+      "response exceeds configured byte limit",
+      {
+        path: response.url || "/provider-response",
+        status: response.status,
+      },
+    );
+  }
+
+  if (response.body === null) {
+    return new Uint8Array();
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const abortError = () =>
+    signal.reason instanceof Error
+      ? signal.reason
+      : new DOMException("request aborted", "AbortError");
+
+  try {
+    while (true) {
+      if (signal.aborted) {
+        await reader.cancel(signal.reason).catch(() => undefined);
+        throw abortError();
+      }
+
+      const read = reader.read();
+      const result = await new Promise<ReadableStreamReadResult<Uint8Array>>(
+        (resolve, reject) => {
+          const onAbort = () => {
+            reader.cancel(signal.reason).catch(() => undefined);
+            reject(abortError());
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+          read.then(resolve, reject).finally(() => {
+            signal.removeEventListener("abort", onAbort);
+          });
+        },
+      );
+
+      if (result.done) {
+        break;
+      }
+      const chunk = result.value;
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel("response byte limit exceeded").catch(
+          () => undefined,
+        );
+        throw new ChatGptLiveClientError(
+          "INVALID_RESPONSE",
+          "response exceeds configured byte limit",
+          {
+            path: response.url || "/provider-response",
+            status: response.status,
+          },
+        );
+      }
+      chunks.push(chunk);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+function bufferedResponse(
+  response: Response,
+  bytes: Uint8Array,
+): Response {
+  const body =
+    bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset +
+        bytes.byteLength,
+    ) as ArrayBuffer;
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: new Headers(response.headers),
+  });
+}
+
 export class ChatGptLiveClient {
   readonly version =
     CHATGPT_LIVE_CLIENT_VERSION;
@@ -395,6 +525,8 @@ export class ChatGptLiveClient {
   readonly #maxJsonBytes: number;
   readonly #localProcessingPool:
     LocalProcessingPool | null;
+  readonly #retryCoordinator:
+    RetryCoordinator;
   readonly #resume:
     RemoteRequestResumeContext | null;
   #token: string | null = null;
@@ -419,6 +551,13 @@ export class ChatGptLiveClient {
     this.#localProcessingPool =
       options.localProcessingPool ??
       null;
+    this.#retryCoordinator =
+      new RetryCoordinator(
+        options.retryPolicy ??
+          DEFAULT_RETRY_POLICY,
+        options.retryTiming ??
+          SYSTEM_REQUEST_TIMING_PORT,
+      );
     this.#resume =
       options.resume ??
       null;
@@ -478,6 +617,7 @@ export class ChatGptLiveClient {
     path: string,
     input: RequestInit,
     kind: RemoteRequestKind,
+    maxResponseBytes = this.#maxJsonBytes,
   ): Promise<Response> {
     const requestId =
       this.#requestId(kind);
@@ -591,7 +731,23 @@ export class ChatGptLiveClient {
                   ),
               }),
             });
-            return response;
+            const bytes =
+              await readBoundedResponseBytes(
+                response,
+                maxResponseBytes,
+                context.signal,
+              );
+            const buffered =
+              bufferedResponse(
+                response,
+                bytes,
+              );
+            if (!buffered.ok) {
+              throw new ScheduledProviderResponseError(
+                buffered,
+              );
+            }
+            return buffered;
           } catch (error) {
             recordOperationalActivity({
               category: "api",
@@ -624,7 +780,17 @@ export class ChatGptLiveClient {
           }
         },
       });
-    return handle.result;
+    try {
+      return await handle.result;
+    } catch (error) {
+      if (
+        error instanceof
+        ScheduledProviderResponseError
+      ) {
+        return error.response;
+      }
+      throw error;
+    }
   }
 
   async #readJsonWithByteCount(
@@ -867,6 +1033,7 @@ export class ChatGptLiveClient {
     inputHeaders:
       Readonly<Record<string, string>> = {},
     retryAuth = true,
+    maxResponseBytes = this.#maxJsonBytes,
   ): Promise<Response> {
     await this.#session(false);
     const headers =
@@ -905,6 +1072,7 @@ export class ChatGptLiveClient {
           headers,
         },
         kind,
+        maxResponseBytes,
       );
 
     if (
@@ -928,6 +1096,7 @@ export class ChatGptLiveClient {
             kind,
             inputHeaders,
             false,
+            maxResponseBytes,
           );
       }
     }
@@ -952,6 +1121,50 @@ export class ChatGptLiveClient {
     return response;
   }
 
+  async #retryRemote<T>(
+    id: string,
+    execute: () => Promise<T>,
+  ): Promise<T> {
+    const batch =
+      await this.#retryCoordinator
+        .runBatch([
+          Object.freeze({
+            id,
+            execute,
+          }),
+        ]);
+    const result =
+      batch.results[0];
+    if (
+      result?.state === "SUCCEEDED" &&
+      result.value !== null
+    ) {
+      return result.value;
+    }
+    if (result?.lastFailure instanceof Error) {
+      throw result.lastFailure;
+    }
+    if (result?.lastFailure !== null &&
+        result?.lastFailure !== undefined) {
+      throw new ChatGptLiveClientError(
+        "HTTP_ERROR",
+        result.lastFailure.message,
+        {
+          path: id,
+          status:
+            result.lastFailure.status,
+          retryAfter:
+            result.lastFailure.retryAfter,
+        },
+      );
+    }
+    throw new ChatGptLiveClientError(
+      "HTTP_ERROR",
+      "provider operation did not complete after bounded retries",
+      { path: id },
+    );
+  }
+
   async #jsonWithByteCount(
     path: string,
     kind: RemoteRequestKind,
@@ -961,30 +1174,40 @@ export class ChatGptLiveClient {
     readonly data: JsonRecord;
     readonly byteCount: number;
   }> {
-    const response =
-      await this.#request(
-        path,
-        { method: "GET" },
-        kind,
-        headers,
-      );
-    const parsed =
-      await this.#readJsonWithByteCount(
-        response,
-        path,
-      );
-    if (!isRecord(parsed.value)) {
-      throw new ChatGptLiveClientError(
-        "INVALID_RESPONSE",
-        "ChatGPT JSON response is not an object",
-        { path },
-      );
-    }
-    return Object.freeze({
-      data: parsed.value,
-      byteCount:
-        parsed.byteCount,
-    });
+    const load = async () => {
+      const response =
+        await this.#request(
+          path,
+          { method: "GET" },
+          kind,
+          headers,
+        );
+      const parsed =
+        await this.#readJsonWithByteCount(
+          response,
+          path,
+        );
+      if (!isRecord(parsed.value)) {
+        throw new ChatGptLiveClientError(
+          "INVALID_RESPONSE",
+          "ChatGPT JSON response is not an object",
+          { path },
+        );
+      }
+      return Object.freeze({
+        data: parsed.value,
+        byteCount:
+          parsed.byteCount,
+      });
+    };
+
+    return kind === "inventory" ||
+      kind === "conversation-page"
+      ? this.#retryRemote(
+          "listing:" + path,
+          load,
+        )
+      : load();
   }
 
   async #json(
@@ -1470,40 +1693,40 @@ export class ChatGptLiveClient {
       PaginationProof[] = [];
     const projectConversationProofs:
       PaginationProof[] = [];
-    const [
-      general,
-      archived,
-      starred,
-      projects,
-    ] = await Promise.all([
+    // The scheduler already enforces provider concurrency = 1. Running
+    // independent inventory scopes sequentially avoids leaving sibling
+    // provider work queued or active after one scope fails.
+    const general =
       selected.has("general")
-        ? this.listGeneralConversations(
+        ? await this.listGeneralConversations(
             {},
             generalProofs,
           )
-        : Promise.resolve([]),
+        : Object.freeze([]);
+    const archived =
       selected.has("archived")
-        ? this.listGeneralConversations(
+        ? await this.listGeneralConversations(
             {
               archived: true,
             },
             archivedProofs,
           )
-        : Promise.resolve([]),
+        : Object.freeze([]);
+    const starred =
       selected.has("starred")
-        ? this.listGeneralConversations(
+        ? await this.listGeneralConversations(
             {
               starred: true,
             },
             starredProofs,
           )
-        : Promise.resolve([]),
+        : Object.freeze([]);
+    const projects =
       selected.has("projects")
-        ? this.listProjects(
+        ? await this.listProjects(
             projectProofs,
           )
-        : Promise.resolve([]),
-    ]);
+        : Object.freeze([]);
     const projectConversations =
       new Map<
         string,
@@ -1710,6 +1933,7 @@ export class ChatGptLiveClient {
       readonly fileId: string;
       readonly conversationId?: string | null;
       readonly projectId?: string | null;
+      readonly maxBytes?: number;
     },
   ): Promise<Uint8Array> {
     const fileId =
@@ -1764,16 +1988,23 @@ export class ChatGptLiveClient {
     for (const path of candidates) {
       try {
         const response =
-          await this.#request(
-            path,
-            { method: "GET" },
-            "attachment-file",
-            input.projectId == null
-              ? {}
-              : {
-                  "chatgpt-project-id":
-                    input.projectId,
-                },
+          await this.#retryRemote(
+            "file:" + path,
+            () =>
+              this.#request(
+                path,
+                { method: "GET" },
+                "attachment-file",
+                input.projectId == null
+                  ? {}
+                  : {
+                      "chatgpt-project-id":
+                        input.projectId,
+                    },
+                true,
+                input.maxBytes ??
+                  Number.MAX_SAFE_INTEGER,
+              ),
           );
         const contentType =
           response.headers.get(
@@ -1803,33 +2034,42 @@ export class ChatGptLiveClient {
                 envelope.download_url,
               );
             const signed =
-              await this.#scheduledFetch(
-                url,
-                {
-                  method: "GET",
-                  credentials:
-                    "omit",
+              await this.#retryRemote(
+                "signed-file:" + url,
+                async () => {
+                  const response =
+                    await this.#scheduledFetch(
+                      url,
+                      {
+                        method: "GET",
+                        credentials:
+                          "omit",
+                      },
+                      "attachment-file",
+                      input.maxBytes ??
+                        Number.MAX_SAFE_INTEGER,
+                    );
+                  if (!response.ok) {
+                    throw new ChatGptLiveClientError(
+                      "HTTP_ERROR",
+                      "signed file download failed with HTTP " +
+                        String(
+                          response.status,
+                        ),
+                      {
+                        path: url,
+                        status:
+                          response.status,
+                        retryAfter:
+                          response.headers.get(
+                            "retry-after",
+                          ),
+                      },
+                    );
+                  }
+                  return response;
                 },
-                "attachment-file",
               );
-            if (!signed.ok) {
-              throw new ChatGptLiveClientError(
-                "HTTP_ERROR",
-                "signed file download failed with HTTP " +
-                  String(
-                    signed.status,
-                  ),
-                {
-                  path: url,
-                  status:
-                    signed.status,
-                  retryAfter:
-                    signed.headers.get(
-                      "retry-after",
-                    ),
-                },
-              );
-            }
             return new Uint8Array(
               await signed
                 .arrayBuffer(),

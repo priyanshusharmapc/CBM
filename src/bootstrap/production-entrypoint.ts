@@ -2232,6 +2232,9 @@ export function installProductionEntrypoint(
       "Scanning the signed-in ChatGPT account for conversations and Projects.";
     manager.setWorkflowStage("scan");
     try {
+      const activeSettings =
+        runtimeSettings ??
+        settingsPanel.runtimeSettings();
       const permission =
         createLiveChatGptRemoteRequestPermission({
           runId:
@@ -2244,10 +2247,11 @@ export function installProductionEntrypoint(
         permission,
         fetchImpl:
           windowValue.fetch.bind(windowValue),
+        retryPolicy:
+          retryPolicyFromSettings(
+            activeSettings,
+          ),
       });
-      const activeSettings =
-        runtimeSettings ??
-        settingsPanel.runtimeSettings();
       const remoteInventory =
         await client.inventory(
           activeSettings.acquisition
@@ -2563,6 +2567,10 @@ export function installProductionEntrypoint(
             windowValue,
           ),
         localProcessingPool,
+        retryPolicy:
+          retryPolicyFromSettings(
+            activeSettings,
+          ),
       });
 
     try {

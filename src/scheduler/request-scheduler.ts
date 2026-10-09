@@ -1174,6 +1174,8 @@ export class CentralRequestScheduler {
     }
 
     this.#queue.length = 0;
-    this.#activeRequestId = null;
+    // Keep a physically running executor occupying the provider slot until
+    // it actually settles, even after dispose() has terminalized callers.
+    // This preserves truthful liveness/occupancy for teardown coordination.
   }
 }

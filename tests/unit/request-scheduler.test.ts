@@ -387,6 +387,45 @@ describe("T023 central remote request admission", () => {
     scheduler.dispose();
   });
 
+  it("keeps physical occupancy after dispose until an abort-ignoring executor settles", async () => {
+    const scheduler = testScheduler();
+    const gate = deferred<string>();
+    const handle = scheduler.submit({
+      requestId: "remote-dispose-physical",
+      kind: "attachment-file",
+      permission: syntheticPermission(
+        "dispose-physical",
+      ),
+      execute: async () =>
+        gate.promise,
+    });
+
+    expect(
+      scheduler.snapshot().running,
+    ).toBe(1);
+    scheduler.dispose();
+
+    await expect(
+      handle.result,
+    ).rejects.toMatchObject({
+      code: "REMOTE_REQUEST_CANCELLED",
+    });
+    expect(
+      scheduler.snapshot(),
+    ).toMatchObject({
+      running: 1,
+      cancelled: 1,
+    });
+
+    gate.resolve("ignored-abort-result");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(
+      scheduler.snapshot().running,
+    ).toBe(0);
+  });
+
   it("rejects forged permission/admission state and unsupported request kinds", async () => {
     const scheduler = testScheduler();
 
@@ -637,7 +676,7 @@ describe("T023 central remote request admission", () => {
     expect(scheduler.snapshot()).toMatchObject({
       disposed: true,
       queued: 0,
-      running: 0,
+      running: 1,
       cancelled: 2,
       totalAdmissions: 1,
     });
@@ -649,6 +688,9 @@ describe("T023 central remote request admission", () => {
     await Promise.resolve();
     await Promise.resolve();
 
+    expect(
+      scheduler.snapshot().running,
+    ).toBe(0);
     expect(
       running.snapshot().state,
     ).toBe("CANCELLED");

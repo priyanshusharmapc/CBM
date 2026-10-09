@@ -388,11 +388,13 @@ describe("production live-source failure provenance", () => {
         fileId: "file-shared",
         conversationId: "conversation-a",
         projectId: "project-a",
+        maxBytes: 1024,
       },
       {
         fileId: "file-shared",
         conversationId: "conversation-b",
         projectId: "project-b",
+        maxBytes: 1024,
       },
     ]);
   });
