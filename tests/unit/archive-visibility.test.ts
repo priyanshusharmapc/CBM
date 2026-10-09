@@ -25,7 +25,11 @@ import {
 } from "../../src/render/redacted-share-copy.js";
 import {
   projectArchiveVisibility,
+  renderArchiveRefreshFailure,
 } from "../../src/ui/archive-visibility.js";
+import type {
+  OperationalManagerController,
+} from "../../src/ui/operational-manager.js";
 
 async function sqlite(): Promise<SqliteRuntimePort> {
   return (await sqlite3InitModule()) as unknown as SqliteRuntimePort;
@@ -208,7 +212,82 @@ function durableReport(): ExecutionReport {
   } as unknown as ExecutionReport;
 }
 
+class FakeVisibilityElement {
+  readonly dataset: Record<string, string> = {};
+  className = "";
+  textContent: string | null = null;
+  children: FakeVisibilityElement[] = [];
+
+  replaceChildren(
+    ...nodes: FakeVisibilityElement[]
+  ): void {
+    this.children = [...nodes];
+  }
+
+  append(
+    ...nodes: FakeVisibilityElement[]
+  ): void {
+    this.children.push(...nodes);
+  }
+}
+
+function refreshFailureFixture(): {
+  readonly manager: OperationalManagerController;
+  readonly section: FakeVisibilityElement;
+} {
+  const section =
+    new FakeVisibilityElement();
+  const documentValue = {
+    createElement() {
+      return new FakeVisibilityElement();
+    },
+  };
+  const shadow = {
+    querySelector(selector: string) {
+      return selector ===
+        '[data-cbm-section="archive-visibility"]'
+        ? section
+        : null;
+    },
+  };
+  const manager = {
+    host: {
+      shadowRoot: shadow,
+      ownerDocument:
+        documentValue,
+    },
+  } as unknown as
+    OperationalManagerController;
+  return { manager, section };
+}
+
 describe("T045 archive visibility projection", () => {
+  it("renders an explicit non-authoritative refresh failure state instead of leaving stale healthy archive visibility", () => {
+    const {
+      manager,
+      section,
+    } = refreshFailureFixture();
+
+    renderArchiveRefreshFailure(
+      manager,
+      "synthetic index refresh failure",
+    );
+
+    expect(
+      section.dataset.cbmArchiveStatus,
+    ).toBe("refresh-failed");
+    expect(
+      section.children.map(
+        (child) =>
+          child.textContent,
+      ),
+    ).toEqual([
+      "Archive refresh failed",
+      "The attached archive could not be revalidated. Ordinary workflow actions remain blocked until Refresh Archive or Recovery succeeds.",
+      "synthetic index refresh failure",
+    ]);
+  });
+
   it("projects reader/share separation, SQLite revision/index health, semantic lag/work and durable reports", async () => {
     const runtime = await sqlite();
     const database = openTransientSqliteDatabase(runtime);
