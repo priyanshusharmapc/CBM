@@ -148,6 +148,9 @@ export interface ProductionCanonicalSource {
   readEntryBytes(
     path: string,
     maxBytes: number,
+    context?: {
+      readonly conversationId: string;
+    },
   ): Promise<Uint8Array>;
 }
 
@@ -921,6 +924,13 @@ async function prepareCandidateAttachments(
       await input.source.readEntryBytes(
         reference.sourceEntryPath,
         maxBytes,
+        {
+          conversationId:
+            String(
+              input.candidate
+                .identity.id,
+            ),
+        },
       );
     const sha256 =
       await productionSha256(

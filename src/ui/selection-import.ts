@@ -158,6 +158,9 @@ export interface PreparedImportSource {
   readEntryBytes(
     path: string,
     maxBytes: number,
+    context?: {
+      readonly conversationId: string;
+    },
   ): Promise<Uint8Array>;
   close(): Promise<void>;
 }

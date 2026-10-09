@@ -114,44 +114,62 @@ function failureMessage(
       : null;
 }
 
-function uniqueConversationSummaries(
-  inventory: ChatGptLiveInventory,
-): readonly ChatGptLiveConversationSummary[] {
-  const byId =
-    new Map<string, ChatGptLiveConversationSummary>();
-  for (
-    const item of [
-      ...inventory.general,
-      ...inventory.archived,
-      ...inventory.starred,
-      ...Array.from(
-        inventory.projectConversations.values(),
-      ).flat(),
-    ]
-  ) {
-    const existing =
-      byId.get(item.id);
-    byId.set(
-      item.id,
-      existing === undefined
-        ? item
-        : Object.freeze({
-            ...existing,
-            isArchived:
-              existing.isArchived ||
-              item.isArchived,
-            isStarred:
-              existing.isStarred ||
-              item.isStarred,
-            projectId:
-              existing.projectId ??
-              item.projectId,
-          }),
+function addConversationObservation(
+  observations: ArchiveInventoryObservation[],
+  conversation: ChatGptLiveConversationSummary,
+  scope:
+    | "general"
+    | "projects"
+    | "archived"
+    | "starred",
+  projectId: string | null,
+): void {
+  const identity =
+    conversationIdentity(
+      conversation.id,
+    );
+  const project =
+    projectId === null
+      ? null
+      : projectIdentity(
+          projectId,
+        );
+  observations.push({
+    kind: "conversation",
+    identity,
+    displayTitle:
+      conversation.title,
+    scope,
+    ...(project === null
+      ? {}
+      : {
+          projectIdentity:
+            project,
+        }),
+  });
+}
+
+function addConversationStateObservations(
+  observations: ArchiveInventoryObservation[],
+  conversation: ChatGptLiveConversationSummary,
+  projectId: string | null,
+): void {
+  if (conversation.isArchived) {
+    addConversationObservation(
+      observations,
+      conversation,
+      "archived",
+      projectId,
     );
   }
-  return Object.freeze(
-    Array.from(byId.values()),
-  );
+  if (conversation.isStarred) {
+    addConversationObservation(
+      observations,
+      conversation,
+      "starred",
+      projectId,
+    );
+  }
 }
 
 export async function buildProductionLiveInventory(
@@ -176,71 +194,81 @@ export async function buildProductionLiveInventory(
     });
   }
 
-  for (
-    const conversation of
-      uniqueConversationSummaries(
-        input,
-      )
-  ) {
-    const identity =
-      conversationIdentity(
-        conversation.id,
+  for (const conversation of input.general) {
+    addConversationObservation(
+      observations,
+      conversation,
+      "general",
+      null,
+    );
+    if (conversation.projectId !== null) {
+      addConversationObservation(
+        observations,
+        conversation,
+        "projects",
+        conversation.projectId,
       );
-    const project =
-      conversation.projectId === null
-        ? null
-        : projectIdentity(
-            conversation.projectId,
-          );
-    observations.push({
-      kind: "conversation",
-      identity,
-      displayTitle:
-        conversation.title,
-      scope:
-        project === null
-          ? "general"
-          : "projects",
-      ...(project === null
-        ? {}
-        : {
-            projectIdentity:
-              project,
-          }),
-    });
-    if (
-      conversation.isArchived
-    ) {
-      observations.push({
-        kind: "conversation",
-        identity,
-        displayTitle:
-          conversation.title,
-        scope: "archived",
-        ...(project === null
-          ? {}
-          : {
-              projectIdentity:
-                project,
-            }),
-      });
     }
-    if (
-      conversation.isStarred
-    ) {
-      observations.push({
-        kind: "conversation",
-        identity,
-        displayTitle:
-          conversation.title,
-        scope: "starred",
-        ...(project === null
-          ? {}
-          : {
-              projectIdentity:
-                project,
-            }),
-      });
+    addConversationStateObservations(
+      observations,
+      conversation,
+      conversation.projectId,
+    );
+  }
+
+  for (const conversation of input.archived) {
+    addConversationObservation(
+      observations,
+      conversation,
+      "archived",
+      conversation.projectId,
+    );
+  }
+
+  for (const conversation of input.starred) {
+    addConversationObservation(
+      observations,
+      conversation,
+      "starred",
+      conversation.projectId,
+    );
+  }
+
+  for (
+    const [
+      projectId,
+      conversations,
+    ] of
+      input.projectConversations
+  ) {
+    for (const conversation of conversations) {
+      addConversationObservation(
+        observations,
+        conversation,
+        "projects",
+        projectId,
+      );
+      addConversationStateObservations(
+        observations,
+        conversation,
+        projectId,
+      );
+      if (
+        conversation.projectId !== null &&
+        conversation.projectId !== projectId
+      ) {
+        addConversationObservation(
+          observations,
+          conversation,
+          "projects",
+          conversation.projectId,
+        );
+        addConversationStateObservations(
+          observations,
+          conversation,
+          conversation.projectId,
+        );
+      }
     }
   }
 
@@ -249,11 +277,46 @@ export async function buildProductionLiveInventory(
   );
 }
 
-function projectContextByConversation(
+function projectContextsByConversation(
   inventory: ChatGptLiveInventory,
-): ReadonlyMap<string, string> {
-  const map =
-    new Map<string, string>();
+): ReadonlyMap<string, readonly string[]> {
+  const byConversation =
+    new Map<string, Set<string>>();
+
+  const addContext = (
+    conversationId: string,
+    projectId: string | null,
+  ): void => {
+    if (projectId === null) {
+      return;
+    }
+    let contexts =
+      byConversation.get(
+        conversationId,
+      );
+    if (contexts === undefined) {
+      contexts = new Set<string>();
+      byConversation.set(
+        conversationId,
+        contexts,
+      );
+    }
+    contexts.add(projectId);
+  };
+
+  for (
+    const conversation of [
+      ...inventory.general,
+      ...inventory.archived,
+      ...inventory.starred,
+    ]
+  ) {
+    addContext(
+      conversation.id,
+      conversation.projectId,
+    );
+  }
+
   for (
     const [
       projectId,
@@ -261,17 +324,29 @@ function projectContextByConversation(
     ] of
       inventory.projectConversations
   ) {
-    for (
-      const conversation of
-        conversations
-    ) {
-      map.set(
+    for (const conversation of conversations) {
+      addContext(
         conversation.id,
         projectId,
       );
+      addContext(
+        conversation.id,
+        conversation.projectId,
+      );
     }
   }
-  return map;
+
+  return new Map(
+    Array.from(
+      byConversation.entries(),
+      ([conversationId, contexts]) => [
+        conversationId,
+        Object.freeze(
+          Array.from(contexts).sort(),
+        ),
+      ] as const,
+    ),
+  );
 }
 
 export async function prepareProductionLiveSource(
@@ -286,10 +361,13 @@ export async function prepareProductionLiveSource(
       RetryPolicy;
   },
 ): Promise<PreparedImportSource> {
-  const projectByConversation =
+  const projectContexts =
     input.inventory === null
-      ? new Map<string, string>()
-      : projectContextByConversation(
+      ? new Map<
+          string,
+          readonly string[]
+        >()
+      : projectContextsByConversation(
           input.inventory,
         );
   const uniqueIds =
@@ -310,16 +388,46 @@ export async function prepareProductionLiveSource(
   const diagnostics:
     CanonicalIngestionDiagnostic[] =
     [];
-  const assetContext =
+  const assetContexts =
     new Map<
       string,
-      {
-        readonly conversationId:
-          string;
-        readonly projectId:
-          string | null;
-      }
+      Map<
+        string,
+        {
+          readonly conversationId:
+            string;
+          readonly projectId:
+            string | null;
+        }
+      >
     >();
+  const ambiguousProjectIds =
+    new Set<string>();
+
+  for (const id of uniqueIds) {
+    const contexts =
+      projectContexts.get(id) ??
+      Object.freeze([]);
+    if (contexts.length <= 1) {
+      continue;
+    }
+    ambiguousProjectIds.add(id);
+    diagnostics.push({
+      code:
+        "LIVE_CONVERSATION_PROJECT_CONTEXT_AMBIGUOUS",
+      severity: "error",
+      detail:
+        "live conversation " +
+        id +
+        " was observed in multiple Projects (" +
+        contexts.join(", ") +
+        "); provider detail acquisition is blocked until Project context is unambiguous",
+      sourcePath: id,
+      retryState:
+        "non-retryable-failure",
+      retryEligible: false,
+    });
+  }
 
   const retry =
     await new RetryCoordinator(
@@ -327,21 +435,27 @@ export async function prepareProductionLiveSource(
         DEFAULT_RETRY_POLICY,
       SYSTEM_REQUEST_TIMING_PORT,
     ).runBatch(
-      uniqueIds.map((id) => {
-        const projectId =
-          projectByConversation.get(
+      uniqueIds
+        .filter(
+          (id) =>
+            !ambiguousProjectIds.has(id),
+        )
+        .map((id) => {
+          const contexts =
+            projectContexts.get(id) ??
+            Object.freeze([]);
+          const projectId =
+            contexts[0] ?? null;
+          return Object.freeze({
             id,
-          ) ?? null;
-        return Object.freeze({
-          id,
-          execute: async () =>
-            input.client
-              .fetchCandidate(
-                id,
-                projectId,
-              ),
-        });
-      }),
+            execute: async () =>
+              input.client
+                .fetchCandidate(
+                  id,
+                  projectId,
+                ),
+          });
+        }),
     );
 
   for (const item of retry.results) {
@@ -402,9 +516,12 @@ export async function prepareProductionLiveSource(
       candidate,
     );
     const projectId =
-      projectByConversation.get(
-        item.id,
-      ) ?? null;
+      (
+        projectContexts.get(
+          item.id,
+        ) ??
+        Object.freeze([])
+      )[0] ?? null;
     for (
       const reference of
         candidate.assetReferences
@@ -415,13 +532,24 @@ export async function prepareProductionLiveSource(
       ) {
         continue;
       }
-      assetContext.set(
-        reference.providerId,
-        {
+      let contexts =
+        assetContexts.get(
+          reference.providerId,
+        );
+      if (contexts === undefined) {
+        contexts = new Map();
+        assetContexts.set(
+          reference.providerId,
+          contexts,
+        );
+      }
+      contexts.set(
+        item.id,
+        Object.freeze({
           conversationId:
             item.id,
           projectId,
-        },
+        }),
       );
     }
   }
@@ -429,7 +557,7 @@ export async function prepareProductionLiveSource(
   const assetCatalog:
     OfficialExportAssetCatalogEntry[] =
     Array.from(
-      assetContext.keys(),
+      assetContexts.keys(),
     )
       .sort(
         (left, right) =>
@@ -584,17 +712,67 @@ export async function prepareProductionLiveSource(
     async readEntryBytes(
       path: string,
       maxBytes: number,
+      requestContext?: {
+        readonly conversationId: string;
+      },
     ): Promise<Uint8Array> {
-      const context =
-        assetContext.get(path);
+      const contexts =
+        assetContexts.get(path);
       if (
-        context === undefined
+        contexts === undefined ||
+        contexts.size === 0
       ) {
         throw new Error(
           "live asset context is unavailable for " +
             path,
         );
       }
+
+      const requestedConversationId =
+        requestContext?.conversationId
+          .trim() ?? "";
+      let context:
+        | {
+            readonly conversationId:
+              string;
+            readonly projectId:
+              string | null;
+          }
+        | undefined;
+      if (
+        requestedConversationId.length > 0
+      ) {
+        context =
+          contexts.get(
+            requestedConversationId,
+          );
+        if (context === undefined) {
+          throw new Error(
+            "live asset context does not match conversation " +
+              requestedConversationId +
+              " for " +
+              path,
+          );
+        }
+      } else if (contexts.size === 1) {
+        context =
+          contexts.values().next()
+            .value;
+      } else {
+        throw new Error(
+          "live asset context is ambiguous for " +
+            path +
+            "; candidate conversation context is required",
+        );
+      }
+
+      if (context === undefined) {
+        throw new Error(
+          "live asset context is unavailable for " +
+            path,
+        );
+      }
+
       const bytes =
         await input.client
           .downloadFile({

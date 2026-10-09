@@ -318,6 +318,39 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("passes canonical conversation identity into attachment byte reads", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/application/production-canonical-engine.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const start = source.indexOf(
+      "async function prepareCandidateAttachments(",
+    );
+    const end = source.indexOf(
+      "function singleCandidateSource(",
+      start,
+    );
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const body = source.slice(start, end);
+
+    expect(body).toContain(
+      "input.source.readEntryBytes(",
+    );
+    expect(body).toContain(
+      "conversationId:",
+    );
+    expect(body).toContain(
+      "input.candidate",
+    );
+    expect(body).toContain(
+      ".identity.id",
+    );
+  });
+
   it("creates the canonical required root directories and wires T030-owned backup completion evidence", () => {
     const runtimeSource = readFileSync(
       new URL(
