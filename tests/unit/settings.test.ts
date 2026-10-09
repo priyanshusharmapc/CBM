@@ -25,6 +25,7 @@ import {
   liveLogCategoryVisible,
   localProcessingPoolOptionsFromSettings,
   projectSourceSelectedBySettings,
+  resumeCompatibilitySettings,
   retryPolicyFromSettings,
   runtimeValueForSetting,
 } from "../../src/settings/settings-runtime.js";
@@ -290,6 +291,90 @@ describe("T027 settings schema, persistence, migration, and runtime binding", ()
           )?.currentValue,
       ).toEqual(definition.defaultValue);
     }
+  });
+
+  it("limits Resume compatibility to semantic settings and normalizes scan-scope ordering", async () => {
+    const persistence =
+      new MemorySettingsPersistence();
+    const store =
+      new SettingsStore(persistence);
+    await store.load();
+
+    const runtime =
+      buildRuntimeSettings(
+        store.snapshot(),
+      );
+    const baseline =
+      resumeCompatibilitySettings(
+        runtime,
+      );
+
+    const reversedRuntime = {
+      ...runtime,
+      acquisition: {
+        ...runtime.acquisition,
+        scanScopes: Object.freeze([
+          ...runtime.acquisition.scanScopes,
+        ].reverse()),
+      },
+    };
+    expect(
+      resumeCompatibilitySettings(
+        reversedRuntime,
+      ),
+    ).toEqual(baseline);
+
+    await store.set(
+      "ui.density",
+      "compact",
+    );
+    await store.set(
+      "logging.verbosity",
+      "verbose",
+    );
+    await store.set(
+      "acquisition.requestSpacingMs",
+      2_100,
+    );
+    await store.set(
+      "processing.workerConcurrency",
+      4,
+    );
+    expect(
+      resumeCompatibilitySettings(
+        buildRuntimeSettings(
+          store.snapshot(),
+        ),
+      ),
+    ).toEqual(baseline);
+
+    await store.set(
+      "processing.attachmentsInheritParent",
+      false,
+    );
+    expect(
+      resumeCompatibilitySettings(
+        buildRuntimeSettings(
+          store.snapshot(),
+        ),
+      ),
+    ).not.toEqual(baseline);
+
+    await store.set(
+      "processing.attachmentsInheritParent",
+      true,
+    );
+    await store.set(
+      "archive.verifyAfterRun",
+      false,
+    );
+    expect(
+      resumeCompatibilitySettings(
+        buildRuntimeSettings(
+          store.snapshot(),
+        ),
+      ),
+    ).not.toEqual(baseline);
   });
 
   it("keeps mandatory/fixed settings read-only and aligned with implemented runtime invariants", async () => {

@@ -85,6 +85,25 @@ export interface RuntimeSettings {
   readonly ui: UiRuntimeSettings;
 }
 
+export const RESUME_COMPATIBILITY_SETTINGS_VERSION =
+  "resume-compatibility-settings-1" as const;
+
+export interface ResumeCompatibilitySettings {
+  readonly version:
+    typeof RESUME_COMPATIBILITY_SETTINGS_VERSION;
+  readonly acquisition: {
+    readonly scanScopes:
+      readonly SupportedArchiveScanScope[];
+  };
+  readonly processing: {
+    readonly attachmentsInheritParent: boolean;
+    readonly projectSourcesSelectedOnly: boolean;
+  };
+  readonly archive: {
+    readonly verifyAfterRun: boolean;
+  };
+}
+
 function valueFor(
   snapshot: SettingsSnapshot,
   id: SettingId,
@@ -329,6 +348,35 @@ export function buildRuntimeSettings(
         ["system", "reduce", "no-preference"],
         "ui.reducedMotion",
       ),
+    }),
+  });
+}
+
+export function resumeCompatibilitySettings(
+  runtime: RuntimeSettings,
+): ResumeCompatibilitySettings {
+  const scanScopes =
+    Object.freeze(
+      [...runtime.acquisition.scanScopes]
+        .sort(),
+    ) as readonly SupportedArchiveScanScope[];
+  return Object.freeze({
+    version:
+      RESUME_COMPATIBILITY_SETTINGS_VERSION,
+    acquisition: Object.freeze({
+      scanScopes,
+    }),
+    processing: Object.freeze({
+      attachmentsInheritParent:
+        runtime.processing
+          .attachmentsInheritParent,
+      projectSourcesSelectedOnly:
+        runtime.processing
+          .projectSourcesSelectedOnly,
+    }),
+    archive: Object.freeze({
+      verifyAfterRun:
+        runtime.archive.verifyAfterRun,
     }),
   });
 }
