@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   ArchiveIndexWorkerClient,
@@ -171,6 +171,53 @@ describe("SQLite worker client failure propagation", () => {
       /response type mismatch/i,
     );
     client.dispose();
+  });
+
+  it("times out a silent worker request and quarantines the client", async () => {
+    vi.useFakeTimers();
+    const worker =
+      new CrashableArchiveIndexWorker();
+    const client =
+      new ArchiveIndexWorkerClient(
+        worker,
+      );
+
+    try {
+      const pending =
+        client.validate();
+      void pending.catch(
+        () => undefined,
+      );
+
+      expect(
+        vi.getTimerCount(),
+      ).toBeGreaterThan(0);
+
+      await vi.advanceTimersByTimeAsync(
+        120_000,
+      );
+      await expect(
+        pending,
+      ).rejects.toThrow(
+        /worker request.*timed out/i,
+      );
+
+      const requestCount =
+        worker.requests.length;
+      await expect(
+        client.validate(),
+      ).rejects.toThrow(
+        /worker request.*timed out/i,
+      );
+      expect(
+        worker.requests,
+      ).toHaveLength(
+        requestCount,
+      );
+    } finally {
+      client.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it("rejects calls after dispose without posting new worker messages", async () => {
