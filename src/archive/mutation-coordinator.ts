@@ -1112,6 +1112,9 @@ export function createArchiveMutationCoordinator(
               await renewalTail;
             };
 
+          let primaryFailure:
+            unknown = undefined;
+          let hasPrimaryFailure = false;
           try {
             scheduleHeartbeat();
             const result = await action(context);
@@ -1121,34 +1124,70 @@ export function createArchiveMutationCoordinator(
             }
             await assertHeld();
             return result;
+          } catch (error) {
+            hasPrimaryFailure = true;
+            primaryFailure = error;
+            throw error;
           } finally {
-            await stopHeartbeat();
-            const current = await readLease(
-              options.filesystem,
-            );
-            if (
-              current !== null &&
-              current.archiveUuid ===
-                archiveUuid &&
-              current.state === "ACTIVE" &&
-              current.ownerKind === ownerKind &&
-              current.ownerId === ownerId &&
-              current.runOrCommitId ===
-                runOrCommitId &&
-              current.nonce === lease.nonce &&
-              current.leaseId === lease.leaseId
-            ) {
-              const releasedAt =
-                options.now();
-              timestampMs(releasedAt);
-              lease = releasedLease(
-                lease,
-                releasedAt,
-              );
-              await persistLease(
+            try {
+              await stopHeartbeat();
+              const current = await readLease(
                 options.filesystem,
-                lease,
               );
+              if (
+                current !== null &&
+                current.archiveUuid ===
+                  archiveUuid &&
+                current.state === "ACTIVE" &&
+                current.ownerKind === ownerKind &&
+                current.ownerId === ownerId &&
+                current.runOrCommitId ===
+                  runOrCommitId &&
+                current.nonce === lease.nonce &&
+                current.leaseId === lease.leaseId
+              ) {
+                const releasedAt =
+                  options.now();
+                timestampMs(releasedAt);
+                lease = releasedLease(
+                  lease,
+                  releasedAt,
+                );
+                await persistLease(
+                  options.filesystem,
+                  lease,
+                );
+              }
+            } catch (cleanupFailure) {
+              if (!hasPrimaryFailure) {
+                throw cleanupFailure;
+              }
+              if (
+                (
+                  typeof primaryFailure ===
+                    "object" &&
+                  primaryFailure !== null
+                ) ||
+                typeof primaryFailure ===
+                  "function"
+              ) {
+                try {
+                  Object.defineProperty(
+                    primaryFailure,
+                    "archiveMutationCleanupFailure",
+                    {
+                      value:
+                        cleanupFailure,
+                      configurable: true,
+                      enumerable: false,
+                      writable: false,
+                    },
+                  );
+                } catch {
+                  // Preserve the primary mutation failure even when
+                  // the thrown value cannot accept secondary evidence.
+                }
+              }
             }
           }
         },

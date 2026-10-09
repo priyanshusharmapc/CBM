@@ -59,6 +59,79 @@ class ImmediateLockPort implements ArchiveExclusiveLockPort {
   }
 }
 
+class ReleaseFailingArchiveFileSystem
+  extends FileSystemAccessArchiveAdapter {
+  readonly releaseFailure =
+    new Error(
+      "simulated lease release persistence failure",
+    );
+
+  override async writeChunks(
+    path: string,
+    chunks:
+      | AsyncIterable<Uint8Array>
+      | Iterable<Uint8Array>,
+    options?: {
+      readonly chunkSize?: number;
+    },
+  ): Promise<void> {
+    const parts: Uint8Array[] = [];
+    for await (const chunk of chunks) {
+      parts.push(
+        new Uint8Array(chunk),
+      );
+    }
+    const byteSize =
+      parts.reduce(
+        (sum, part) =>
+          sum + part.byteLength,
+        0,
+      );
+    const bytes =
+      new Uint8Array(byteSize);
+    let offset = 0;
+    for (const part of parts) {
+      bytes.set(part, offset);
+      offset += part.byteLength;
+    }
+
+    if (
+      path ===
+        ARCHIVE_MUTATION_LEASE_PATH +
+          ".next"
+    ) {
+      try {
+        const lease = JSON.parse(
+          new TextDecoder().decode(
+            bytes,
+          ),
+        ) as {
+          readonly state?: string;
+        };
+        if (
+          lease.state ===
+          "RELEASED"
+        ) {
+          throw this.releaseFailure;
+        }
+      } catch (error) {
+        if (
+          error ===
+          this.releaseFailure
+        ) {
+          throw error;
+        }
+      }
+    }
+
+    await super.writeChunks(
+      path,
+      [bytes],
+      options,
+    );
+  }
+}
+
 class RenewalBlockingFileSystem implements ArchiveFileSystem {
   readonly authority = "selected-local-archive-root" as const;
   readonly browserPrivateStateAuthoritative = false as const;
@@ -937,4 +1010,75 @@ describe("T052 archive mutation coordination", () => {
       filesystem.releasedBeforeHeartbeatFinished,
     ).toBe(false);
   });
+
+  it("preserves the primary mutation error when lease cleanup also fails", async () => {
+    const memory =
+      new MemoryFileSystemAccess();
+    const filesystem =
+      new ReleaseFailingArchiveFileSystem(
+        memory.root,
+      );
+    const primaryError =
+      new Error(
+        "primary mutation failed",
+      );
+    const coordinator =
+      createArchiveMutationCoordinator({
+        filesystem,
+        lockPort:
+          new ImmediateLockPort(),
+        archiveUuid:
+          "archive-primary-error",
+        ownerKind: "browser",
+        ownerId:
+          "owner-primary-error",
+        runOrCommitId:
+          "commit-primary-error",
+        leaseDurationMs: 60_000,
+        now: (() => {
+          let tick = 0;
+          return () =>
+            new Date(
+              Date.UTC(
+                2026,
+                9,
+                9,
+                18,
+                0,
+                tick++,
+              ),
+            ).toISOString();
+        })(),
+        observeAcceptedBase:
+          async () => OLD_BASE,
+      });
+
+    let caught: unknown = null;
+    try {
+      await coordinator.runExclusive(
+        OLD_BASE,
+        async () => {
+          throw primaryError;
+        },
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBe(
+      primaryError,
+    );
+    expect(
+      (
+        caught as Error & {
+          archiveMutationCleanupFailure?:
+            unknown;
+        }
+      )
+        .archiveMutationCleanupFailure,
+    ).toBe(
+      filesystem.releaseFailure,
+    );
+  });
+
 });
