@@ -315,6 +315,90 @@ describe("T023 central remote request admission", () => {
     scheduler.dispose();
   });
 
+  it("bounds retained scheduler history across 10k sequential requests without losing cumulative truth", async () => {
+    const scheduler =
+      testScheduler();
+    let finalHandle:
+      ReturnType<
+        CentralRequestScheduler["submit"]
+      > | null = null;
+
+    for (
+      let index = 0;
+      index < 10_000;
+      index += 1
+    ) {
+      const handle =
+        scheduler.submit({
+          requestId:
+            "scale-" + index,
+          kind:
+            "other-provider-read",
+          permission:
+            syntheticPermission(
+              "scale-" + index,
+            ),
+          execute:
+            async () => index,
+        });
+      finalHandle = handle;
+      await expect(
+        handle.result,
+      ).resolves.toBe(index);
+    }
+
+    const snapshot =
+      scheduler.snapshot() as
+        ReturnType<
+          CentralRequestScheduler["snapshot"]
+        > & {
+          readonly retainedJobs?:
+            number;
+          readonly eventHistoryDropped?:
+            number;
+        };
+
+    expect(snapshot).toMatchObject({
+      queued: 0,
+      running: 0,
+      succeeded: 10_000,
+      failed: 0,
+      cancelled: 0,
+      totalAdmissions: 10_000,
+    });
+    expect(
+      snapshot.events.length,
+    ).toBeLessThanOrEqual(512);
+    expect(
+      snapshot.retainedJobs,
+    ).toBe(0);
+    expect(
+      snapshot.eventHistoryDropped,
+    ).toBeGreaterThan(0);
+    expect(
+      finalHandle?.snapshot().state,
+    ).toBe("SUCCEEDED");
+
+    expect(() =>
+      scheduler.submit({
+        requestId:
+          "scale-9999",
+        kind:
+          "other-provider-read",
+        permission:
+          syntheticPermission(
+            "scale-duplicate",
+          ),
+        execute:
+          async () => null,
+      }),
+    ).toThrow(
+      /requestId already exists/i,
+    );
+
+    scheduler.dispose();
+  });
+
   it("keeps the sole remote slot occupied after cancellation until the underlying executor settles", async () => {
     const scheduler = testScheduler();
     const firstGate = deferred<string>();
