@@ -11,6 +11,7 @@ import {
   finishProductionArchiveRun,
   readProductionCompletionIndexEvidence,
   readProductionConversationAttachments,
+  readProductionProblems,
   readProductionSemanticStatuses,
   readRecentProductionRuns,
   settleProductionRunItemAttempt,
@@ -22,6 +23,10 @@ import {
   openTransientSqliteDatabase,
   type SqliteRuntimePort,
 } from "../../src/index/sqlite-runtime.js";
+import {
+  projectProblemCompletionAxis,
+  recordHttp5xxProblemOccurrence,
+} from "../../src/index/problem-registry.js";
 
 async function database():
   Promise<SqliteDatabasePort> {
@@ -130,6 +135,120 @@ function seedAcceptedConversation(
     ],
   );
 }
+
+describe(
+  "production problem projection",
+  () => {
+    it(
+      "keeps USER_REVIEWED problems visible and blocking until RECOVERED",
+      async () => {
+        const db =
+          await database();
+        try {
+          seedAcceptedConversation(
+            db,
+          );
+          startProductionArchiveRun(
+            db,
+            {
+              runId:
+                "run-reviewed-problem",
+              mode:
+                "incremental-sync",
+              startedAt:
+                "2026-10-09T18:40:00.000Z",
+              scopeJson:
+                JSON.stringify({
+                  selectedConversationIds: [
+                    "conversation-1",
+                  ],
+                }),
+              settingsFingerprint:
+                "settings-reviewed-problem",
+            },
+          );
+          const problem =
+            recordHttp5xxProblemOccurrence(
+              db,
+              {
+                severity: "ERROR",
+                retryEligible: false,
+                occurredAt:
+                  "2026-10-09T18:40:01.000Z",
+                runId:
+                  "run-reviewed-problem",
+                attemptNumber: 1,
+                httpStatus: 503,
+                errorCode:
+                  "HTTP_503",
+                errorMessage:
+                  "reviewed but not recovered",
+                retryState:
+                  "user-reviewed",
+                context: {
+                  conversationId:
+                    "conversation-1",
+                  conversationTitle:
+                    "Production Semantic Test",
+                  scope:
+                    "general",
+                  projectId: null,
+                  projectName: null,
+                  archiveRelpath:
+                    "General/Production Semantic Test/",
+                },
+              },
+            );
+          execute(
+            db,
+            `UPDATE problems
+             SET state = 'USER_REVIEWED',
+                 retry_eligible = 0
+             WHERE problem_id = ?1`,
+            [
+              problem.problemId,
+            ],
+          );
+
+          const projected =
+            readProductionProblems(
+              db,
+              {
+                runId:
+                  "run-reviewed-problem",
+                conversationIds: [
+                  "conversation-1",
+                ],
+              },
+            );
+          expect(projected).toHaveLength(
+            1,
+          );
+          expect(
+            projected[0],
+          ).toMatchObject({
+            problemId:
+              problem.problemId,
+            state:
+              "USER_REVIEWED",
+          });
+          expect(
+            projectProblemCompletionAxis(
+              projected,
+            ),
+          ).toMatchObject({
+            unresolvedCount: 1,
+            errorBearing: true,
+            blocksCleanComplete:
+              true,
+          });
+        } finally {
+          db.close();
+        }
+      },
+    );
+  },
+);
 
 describe(
   "production semantic status projection",
