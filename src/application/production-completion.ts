@@ -1,6 +1,7 @@
 import {
   evaluateCompletion,
   persistExecutionReport,
+  readExecutionReport,
   type CompletionEvaluationInput,
   type ExecutionReport,
   type ObservedObjectState,
@@ -13,6 +14,7 @@ import type {
   ProductionArchiveRuntime,
 } from "./production-archive-runtime.js";
 import {
+  ARCHIVE_CONTRACT,
   buildArchiveSystemArtifacts,
 } from "../interop/archive-system/index.js";
 import {
@@ -40,6 +42,21 @@ import {
 import {
   sha256Bytes,
 } from "../shared/sha256.js";
+import {
+  compareCodeUnitStrings,
+  stringifyDeterministicJson,
+} from "../shared/deterministic-json.js";
+import {
+  cleanupSafeReplaceEvidence,
+  inspectSafeReplace,
+  promoteStagedReplacement,
+  recoverSafeReplace,
+  safeReplacePaths,
+  stageReplacement,
+} from "../filesystem/safe-replace.js";
+import {
+  CANONICAL_ARCHIVE_INDEX_PATH,
+} from "../index/schema.js";
 import type {
   ProductionCompletionIndexEvidence,
   ProductionConversationIndexState,
@@ -1046,6 +1063,45 @@ const INTEGRITY_MANIFEST_PATH =
   "_integrity/archive-manifest.json";
 const INTEGRITY_HASH_LEDGER_PATH =
   "_integrity/hash-ledger.ndjson";
+export const BACKUP_COMPLETE_PATH =
+  "BACKUP_COMPLETE.json" as const;
+const PRODUCTION_INTEGRITY_SCHEMA_VERSION = 1 as const;
+const BACKUP_COMPLETE_SCHEMA_VERSION = 1 as const;
+
+interface ProductionIntegrityLedgerEntry {
+  readonly path: string;
+  readonly byteLength: number;
+  readonly sha256: string;
+}
+
+interface ProductionIntegrityManifest {
+  readonly schemaVersion:
+    typeof PRODUCTION_INTEGRITY_SCHEMA_VERSION;
+  readonly archiveUuid: string;
+  readonly runId: string;
+  readonly generatedAt: string;
+  readonly files: readonly string[];
+  readonly requiredRootPaths: readonly string[];
+}
+
+interface ProductionBackupCompleteMarker {
+  readonly schemaVersion:
+    typeof BACKUP_COMPLETE_SCHEMA_VERSION;
+  readonly authority: "T030";
+  readonly archiveUuid: string;
+  readonly runId: string;
+  readonly completedAt: string;
+  readonly executionReportPath: string;
+  readonly executionReportSha256: string;
+  readonly integrityManifestSha256: string;
+  readonly integrityHashLedgerSha256: string;
+}
+
+export interface BackupCompletePrecondition {
+  readonly valid: boolean;
+  readonly priorCompletedRunId: string | null;
+  readonly issueCodes: readonly string[];
+}
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {
   return (
@@ -1055,10 +1111,846 @@ function isJsonObject(value: unknown): value is Record<string, unknown> {
   );
 }
 
+function nonEmptyString(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.trim().length > 0
+  );
+}
+
+function sameOrderedStrings(
+  left: readonly string[],
+  right: readonly string[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every(
+      (value, index) =>
+        value === right[index],
+    )
+  );
+}
+
+function integrityLedgerPaths(): readonly string[] {
+  return Object.freeze(
+    [
+      CANONICAL_ARCHIVE_INDEX_PATH,
+      ...buildArchiveSystemArtifacts().map(
+        (artifact) => artifact.path,
+      ),
+    ].sort(compareCodeUnitStrings),
+  );
+}
+
+function encodeDeterministicJson(
+  value: unknown,
+): Uint8Array {
+  return new TextEncoder().encode(
+    stringifyDeterministicJson(
+      value,
+      2,
+    ) + "\n",
+  );
+}
+
+function encodeIntegrityLedger(
+  entries: readonly ProductionIntegrityLedgerEntry[],
+): Uint8Array {
+  return new TextEncoder().encode(
+    entries
+      .map((entry) =>
+        stringifyDeterministicJson(
+          entry,
+        ),
+      )
+      .join("\n") + "\n",
+  );
+}
+
+async function readIntegrityTarget(
+  filesystem: ProductionArchiveRuntime["filesystem"],
+  path: string,
+): Promise<Uint8Array> {
+  return filesystem.readAllBytes(
+    path,
+    {
+      maxBytes:
+        path === CANONICAL_ARCHIVE_INDEX_PATH
+          ? 512 * 1024 * 1024
+          : 16 * 1024 * 1024,
+    },
+  );
+}
+
+async function reconcileControlReplacement(
+  filesystem: ProductionArchiveRuntime["filesystem"],
+  path: string,
+): Promise<void> {
+  const paths = safeReplacePaths(path);
+  const inspection =
+    await inspectSafeReplace(
+      filesystem,
+      paths,
+    );
+
+  switch (inspection.state) {
+    case "empty":
+    case "stable-target":
+      return;
+    case "staged-new-target":
+      await recoverSafeReplace(
+        filesystem,
+        paths,
+        "reapply-staged",
+      );
+      await cleanupSafeReplaceEvidence(
+        filesystem,
+        paths,
+        {
+          removeStaged: true,
+          removePrevious: true,
+        },
+      );
+      return;
+    case "staged-existing-target":
+      await filesystem.removeFile(
+        paths.stagedPath,
+      );
+      return;
+    case "recoverable-promotion":
+      if (
+        await filesystem.filesEqual(
+          paths.targetPath,
+          paths.stagedPath,
+        )
+      ) {
+        await cleanupSafeReplaceEvidence(
+          filesystem,
+          paths,
+          {
+            removeStaged: true,
+            removePrevious: true,
+          },
+        );
+        return;
+      }
+      if (
+        await filesystem.filesEqual(
+          paths.targetPath,
+          paths.previousPath,
+        )
+      ) {
+        await cleanupSafeReplaceEvidence(
+          filesystem,
+          paths,
+          {
+            removeStaged: true,
+            removePrevious: true,
+          },
+        );
+        return;
+      }
+      await recoverSafeReplace(
+        filesystem,
+        paths,
+        "restore-previous",
+      );
+      await cleanupSafeReplaceEvidence(
+        filesystem,
+        paths,
+        {
+          removeStaged: true,
+          removePrevious: true,
+        },
+      );
+      return;
+    case "previous-only-recovery":
+      await recoverSafeReplace(
+        filesystem,
+        paths,
+        "restore-previous",
+      );
+      await cleanupSafeReplaceEvidence(
+        filesystem,
+        paths,
+        {
+          removeStaged: false,
+          removePrevious: true,
+        },
+      );
+      return;
+    case "ambiguous-residue":
+      throw new Error(
+        "ambiguous safe-replace residue for " +
+          path,
+      );
+  }
+}
+
+async function replaceControlFile(
+  filesystem: ProductionArchiveRuntime["filesystem"],
+  path: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  const slash = path.lastIndexOf("/");
+  if (slash > 0) {
+    await filesystem.ensureDirectory(
+      path.slice(0, slash),
+    );
+  }
+  await reconcileControlReplacement(
+    filesystem,
+    path,
+  );
+  const paths = safeReplacePaths(path);
+  await stageReplacement(
+    filesystem,
+    paths,
+    [bytes],
+  );
+  await promoteStagedReplacement(
+    filesystem,
+    paths,
+  );
+  if (
+    !(await filesystem.filesEqual(
+      paths.targetPath,
+      paths.stagedPath,
+    ))
+  ) {
+    throw new Error(
+      "safe replacement readback failed for " +
+        path,
+    );
+  }
+  await cleanupSafeReplaceEvidence(
+    filesystem,
+    paths,
+    {
+      removeStaged: true,
+      removePrevious: true,
+    },
+  );
+}
+
+function parseIntegrityManifest(
+  value: unknown,
+): ProductionIntegrityManifest | null {
+  if (!isJsonObject(value)) {
+    return null;
+  }
+  if (
+    value.schemaVersion !==
+      PRODUCTION_INTEGRITY_SCHEMA_VERSION ||
+    !nonEmptyString(value.archiveUuid) ||
+    !nonEmptyString(value.runId) ||
+    !nonEmptyString(value.generatedAt) ||
+    !Array.isArray(value.files) ||
+    !Array.isArray(value.requiredRootPaths)
+  ) {
+    return null;
+  }
+  const files = value.files;
+  const requiredRootPaths =
+    value.requiredRootPaths;
+  if (
+    !files.every(nonEmptyString) ||
+    !requiredRootPaths.every(
+      nonEmptyString,
+    )
+  ) {
+    return null;
+  }
+  const expectedFiles =
+    integrityLedgerPaths();
+  const normalizedFiles =
+    [...files].sort(
+      compareCodeUnitStrings,
+    );
+  if (
+    new Set(normalizedFiles).size !==
+      normalizedFiles.length ||
+    !sameOrderedStrings(
+      normalizedFiles,
+      expectedFiles,
+    ) ||
+    !sameOrderedStrings(
+      requiredRootPaths,
+      ARCHIVE_CONTRACT.requiredRootPaths,
+    )
+  ) {
+    return null;
+  }
+  return Object.freeze({
+    schemaVersion:
+      PRODUCTION_INTEGRITY_SCHEMA_VERSION,
+    archiveUuid: value.archiveUuid,
+    runId: value.runId,
+    generatedAt: value.generatedAt,
+    files: Object.freeze(
+      [...files],
+    ),
+    requiredRootPaths:
+      Object.freeze([
+        ...requiredRootPaths,
+      ]),
+  });
+}
+
+function parseIntegrityLedger(
+  text: string,
+): readonly ProductionIntegrityLedgerEntry[] | null {
+  const lines = text
+    .split("\n")
+    .filter(
+      (line) =>
+        line.trim().length > 0,
+    );
+  if (lines.length === 0) {
+    return null;
+  }
+  const entries:
+    ProductionIntegrityLedgerEntry[] =
+    [];
+  try {
+    for (const line of lines) {
+      const value =
+        JSON.parse(line) as unknown;
+      if (
+        !isJsonObject(value) ||
+        !nonEmptyString(value.path) ||
+        !Number.isSafeInteger(
+          value.byteLength,
+        ) ||
+        Number(value.byteLength) < 0 ||
+        typeof value.sha256 !== "string" ||
+        !/^[0-9a-f]{64}$/.test(
+          value.sha256,
+        )
+      ) {
+        return null;
+      }
+      entries.push(
+        Object.freeze({
+          path: value.path,
+          byteLength:
+            Number(value.byteLength),
+          sha256: value.sha256,
+        }),
+      );
+    }
+  } catch {
+    return null;
+  }
+  const sorted = entries.sort(
+    (left, right) =>
+      compareCodeUnitStrings(
+        left.path,
+        right.path,
+      ),
+  );
+  if (
+    new Set(
+      sorted.map(
+        (entry) => entry.path,
+      ),
+    ).size !== sorted.length ||
+    !sameOrderedStrings(
+      sorted.map(
+        (entry) => entry.path,
+      ),
+      integrityLedgerPaths(),
+    )
+  ) {
+    return null;
+  }
+  return Object.freeze(sorted);
+}
+
+export async function refreshProductionIntegrityArtifacts(
+  runtime: ProductionArchiveRuntime,
+  runId: string,
+  generatedAt: string,
+): Promise<void> {
+  if (
+    runId.trim().length === 0 ||
+    generatedAt.trim().length === 0
+  ) {
+    throw new TypeError(
+      "integrity refresh requires runId and generatedAt",
+    );
+  }
+  const expectedIndexSha256 =
+    await runtime.currentIndexSha256();
+  const coordinator =
+    runtime.createCoordinator(
+      runId + "-integrity",
+      async () =>
+        Object.freeze({
+          baseRevision: null,
+          baseRawSha256: null,
+          baseIndexSha256:
+            await runtime.currentIndexSha256(),
+        }),
+    );
+
+  await coordinator.runExclusive(
+    {
+      baseRevision: null,
+      baseRawSha256: null,
+      baseIndexSha256:
+        expectedIndexSha256,
+    },
+    async (context) => {
+      await context.assertHeld();
+      const entries:
+        ProductionIntegrityLedgerEntry[] =
+        [];
+      for (
+        const path of
+          integrityLedgerPaths()
+      ) {
+        if (
+          !(await runtime.filesystem.fileExists(
+            path,
+          ))
+        ) {
+          throw new Error(
+            "canonical integrity target is missing: " +
+              path,
+          );
+        }
+        const bytes =
+          await readIntegrityTarget(
+            runtime.filesystem,
+            path,
+          );
+        entries.push(
+          Object.freeze({
+            path,
+            byteLength:
+              bytes.byteLength,
+            sha256:
+              sha256Bytes(bytes),
+          }),
+        );
+      }
+      const manifest:
+        ProductionIntegrityManifest =
+        Object.freeze({
+          schemaVersion:
+            PRODUCTION_INTEGRITY_SCHEMA_VERSION,
+          archiveUuid:
+            runtime.archiveUuid,
+          runId,
+          generatedAt,
+          files: Object.freeze(
+            entries.map(
+              (entry) =>
+                entry.path,
+            ),
+          ),
+          requiredRootPaths:
+            Object.freeze([
+              ...ARCHIVE_CONTRACT
+                .requiredRootPaths,
+            ]),
+        });
+      const ledgerBytes =
+        encodeIntegrityLedger(
+          entries,
+        );
+      const manifestBytes =
+        encodeDeterministicJson(
+          manifest,
+        );
+
+      await context.assertHeld();
+      await replaceControlFile(
+        runtime.filesystem,
+        INTEGRITY_HASH_LEDGER_PATH,
+        ledgerBytes,
+      );
+      await context.assertHeld();
+      await replaceControlFile(
+        runtime.filesystem,
+        INTEGRITY_MANIFEST_PATH,
+        manifestBytes,
+      );
+      await context.assertHeld();
+    },
+  );
+}
+
+export async function verifyBackupCompletePrecondition(
+  runtime: ProductionArchiveRuntime,
+  currentRunId: string,
+): Promise<BackupCompletePrecondition> {
+  const issues = new Set<string>();
+  const recentRuns =
+    await runtime.worker.client
+      .productionRecentRuns(100);
+  const priorTerminal =
+    recentRuns.find(
+      (run) =>
+        run.runId !== currentRunId &&
+        run.endedAt !== null &&
+        (
+          run.status === "COMPLETED" ||
+          run.status === "PARTIAL" ||
+          run.status === "FAILED" ||
+          run.status === "CANCELLED"
+        ),
+    ) ?? null;
+  const markerExists =
+    await runtime.filesystem.fileExists(
+      BACKUP_COMPLETE_PATH,
+    );
+
+  if (
+    priorTerminal === null ||
+    priorTerminal.status !== "COMPLETED"
+  ) {
+    return Object.freeze({
+      valid: true,
+      priorCompletedRunId: null,
+      issueCodes: Object.freeze([]),
+    });
+  }
+
+  if (!markerExists) {
+    issues.add(
+      "backup-complete-missing",
+    );
+    return Object.freeze({
+      valid: false,
+      priorCompletedRunId:
+        priorTerminal.runId,
+      issueCodes: Object.freeze([
+        ...issues,
+      ]),
+    });
+  }
+
+  let marker:
+    ProductionBackupCompleteMarker | null =
+    null;
+  try {
+    const bytes =
+      await runtime.filesystem.readAllBytes(
+        BACKUP_COMPLETE_PATH,
+        { maxBytes: 1024 * 1024 },
+      );
+    const value = JSON.parse(
+      new TextDecoder(
+        "utf-8",
+        { fatal: true },
+      ).decode(bytes),
+    ) as unknown;
+    if (
+      isJsonObject(value) &&
+      value.schemaVersion ===
+        BACKUP_COMPLETE_SCHEMA_VERSION &&
+      value.authority === "T030" &&
+      value.archiveUuid ===
+        runtime.archiveUuid &&
+      value.runId ===
+        priorTerminal.runId &&
+      nonEmptyString(
+        value.completedAt,
+      ) &&
+      nonEmptyString(
+        value.executionReportPath,
+      ) &&
+      typeof value.executionReportSha256 ===
+        "string" &&
+      /^[0-9a-f]{64}$/.test(
+        value.executionReportSha256,
+      ) &&
+      typeof value.integrityManifestSha256 ===
+        "string" &&
+      /^[0-9a-f]{64}$/.test(
+        value.integrityManifestSha256,
+      ) &&
+      typeof value.integrityHashLedgerSha256 ===
+        "string" &&
+      /^[0-9a-f]{64}$/.test(
+        value.integrityHashLedgerSha256,
+      )
+    ) {
+      marker =
+        value as unknown as
+          ProductionBackupCompleteMarker;
+    }
+  } catch {
+    marker = null;
+  }
+
+  if (marker === null) {
+    issues.add(
+      "backup-complete-malformed",
+    );
+  } else {
+    try {
+      const report =
+        await readExecutionReport(
+          runtime.filesystem,
+          priorTerminal.runId,
+        );
+      const reportBytes =
+        await runtime.filesystem.readAllBytes(
+          report.relativePath,
+          { maxBytes: 16 * 1024 * 1024 },
+        );
+      if (
+        report.cleanComplete !== true ||
+        report.headline !==
+          "clean-complete" ||
+        marker.executionReportPath !==
+          report.relativePath ||
+        marker.executionReportSha256 !==
+          sha256Bytes(reportBytes)
+      ) {
+        issues.add(
+          "backup-complete-report-mismatch",
+        );
+      }
+    } catch {
+      issues.add(
+        "backup-complete-report-mismatch",
+      );
+    }
+
+    try {
+      const [
+        manifestBytes,
+        ledgerBytes,
+      ] = await Promise.all([
+        runtime.filesystem.readAllBytes(
+          INTEGRITY_MANIFEST_PATH,
+          { maxBytes: 16 * 1024 * 1024 },
+        ),
+        runtime.filesystem.readAllBytes(
+          INTEGRITY_HASH_LEDGER_PATH,
+          { maxBytes: 16 * 1024 * 1024 },
+        ),
+      ]);
+      if (
+        marker.integrityManifestSha256 !==
+          sha256Bytes(
+            manifestBytes,
+          ) ||
+        marker.integrityHashLedgerSha256 !==
+          sha256Bytes(
+            ledgerBytes,
+          )
+      ) {
+        issues.add(
+          "backup-complete-integrity-mismatch",
+        );
+      }
+    } catch {
+      issues.add(
+        "backup-complete-integrity-mismatch",
+      );
+    }
+
+    try {
+      const integrityState =
+        await verifyProductionIntegrityArtifacts(
+          runtime.filesystem,
+          runtime.archiveUuid,
+        );
+      if (!integrityState.valid) {
+        issues.add(
+          "backup-complete-integrity-state-mismatch",
+        );
+      }
+    } catch {
+      issues.add(
+        "backup-complete-integrity-state-mismatch",
+      );
+    }
+  }
+
+  return Object.freeze({
+    valid: issues.size === 0,
+    priorCompletedRunId:
+      priorTerminal.runId,
+    issueCodes: Object.freeze([
+      ...issues,
+    ].sort(compareCodeUnitStrings)),
+  });
+}
+
+export async function invalidateBackupCompleteMarker(
+  runtime: ProductionArchiveRuntime,
+  runId: string,
+): Promise<void> {
+  if (
+    !(await runtime.filesystem.fileExists(
+      BACKUP_COMPLETE_PATH,
+    ))
+  ) {
+    return;
+  }
+  const expectedIndexSha256 =
+    await runtime.currentIndexSha256();
+  const coordinator =
+    runtime.createCoordinator(
+      runId + "-backup-invalidate",
+      async () =>
+        Object.freeze({
+          baseRevision: null,
+          baseRawSha256: null,
+          baseIndexSha256:
+            await runtime.currentIndexSha256(),
+        }),
+    );
+  await coordinator.runExclusive(
+    {
+      baseRevision: null,
+      baseRawSha256: null,
+      baseIndexSha256:
+        expectedIndexSha256,
+    },
+    async (context) => {
+      await context.assertHeld();
+      await reconcileControlReplacement(
+        runtime.filesystem,
+        BACKUP_COMPLETE_PATH,
+      );
+      if (
+        await runtime.filesystem.fileExists(
+          BACKUP_COMPLETE_PATH,
+        )
+      ) {
+        await runtime.filesystem.removeFile(
+          BACKUP_COMPLETE_PATH,
+        );
+      }
+      if (
+        await runtime.filesystem.fileExists(
+          BACKUP_COMPLETE_PATH,
+        )
+      ) {
+        throw new Error(
+          "BACKUP_COMPLETE invalidation did not remove the marker",
+        );
+      }
+      await context.assertHeld();
+    },
+  );
+}
+
+export async function persistBackupCompleteMarker(
+  runtime: ProductionArchiveRuntime,
+  completion: ProductionCompletionResult,
+  completedAt: string,
+): Promise<void> {
+  if (
+    completion.report.cleanComplete !==
+      true ||
+    completion.report.headline !==
+      "clean-complete"
+  ) {
+    throw new Error(
+      "BACKUP_COMPLETE may be written only for a clean T030 completion",
+    );
+  }
+  await refreshProductionIntegrityArtifacts(
+    runtime,
+    completion.report.runId,
+    completedAt,
+  );
+  const [
+    reportBytes,
+    manifestBytes,
+    ledgerBytes,
+  ] = await Promise.all([
+    runtime.filesystem.readAllBytes(
+      completion.artifact.path,
+      { maxBytes: 16 * 1024 * 1024 },
+    ),
+    runtime.filesystem.readAllBytes(
+      INTEGRITY_MANIFEST_PATH,
+      { maxBytes: 16 * 1024 * 1024 },
+    ),
+    runtime.filesystem.readAllBytes(
+      INTEGRITY_HASH_LEDGER_PATH,
+      { maxBytes: 16 * 1024 * 1024 },
+    ),
+  ]);
+  const marker:
+    ProductionBackupCompleteMarker =
+    Object.freeze({
+      schemaVersion:
+        BACKUP_COMPLETE_SCHEMA_VERSION,
+      authority: "T030",
+      archiveUuid:
+        runtime.archiveUuid,
+      runId:
+        completion.report.runId,
+      completedAt,
+      executionReportPath:
+        completion.artifact.path,
+      executionReportSha256:
+        sha256Bytes(reportBytes),
+      integrityManifestSha256:
+        sha256Bytes(
+          manifestBytes,
+        ),
+      integrityHashLedgerSha256:
+        sha256Bytes(
+          ledgerBytes,
+        ),
+    });
+  const expectedIndexSha256 =
+    await runtime.currentIndexSha256();
+  const coordinator =
+    runtime.createCoordinator(
+      completion.report.runId +
+        "-backup-complete",
+      async () =>
+        Object.freeze({
+          baseRevision: null,
+          baseRawSha256: null,
+          baseIndexSha256:
+            await runtime.currentIndexSha256(),
+        }),
+    );
+  await coordinator.runExclusive(
+    {
+      baseRevision: null,
+      baseRawSha256: null,
+      baseIndexSha256:
+        expectedIndexSha256,
+    },
+    async (context) => {
+      await context.assertHeld();
+      await replaceControlFile(
+        runtime.filesystem,
+        BACKUP_COMPLETE_PATH,
+        encodeDeterministicJson(
+          marker,
+        ),
+      );
+      await context.assertHeld();
+    },
+  );
+}
+
 export async function verifyProductionIntegrityArtifacts(
   filesystem: ProductionArchiveRuntime["filesystem"],
+  expectedArchiveUuid?: string,
 ): Promise<ProductionIntegrityVerification> {
   const issues = new Set<string>();
+  let manifest:
+    ProductionIntegrityManifest | null =
+    null;
+  let ledger:
+    readonly ProductionIntegrityLedgerEntry[] | null =
+    null;
 
   const readBounded = async (
     path: string,
@@ -1098,16 +1990,32 @@ export async function verifyProductionIntegrityArtifacts(
   );
   if (manifestBytes !== null) {
     try {
-      const parsed = JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(
-          manifestBytes,
-        ),
-      ) as unknown;
-      if (!isJsonObject(parsed)) {
-        issues.add("integrity-manifest-malformed");
+      manifest = parseIntegrityManifest(
+        JSON.parse(
+          new TextDecoder("utf-8", {
+            fatal: true,
+          }).decode(
+            manifestBytes,
+          ),
+        ) as unknown,
+      );
+      if (manifest === null) {
+        issues.add(
+          "integrity-manifest-malformed",
+        );
+      } else if (
+        expectedArchiveUuid !== undefined &&
+        manifest.archiveUuid !==
+          expectedArchiveUuid
+      ) {
+        issues.add(
+          "integrity-manifest-archive-mismatch",
+        );
       }
     } catch {
-      issues.add("integrity-manifest-malformed");
+      issues.add(
+        "integrity-manifest-malformed",
+      );
     }
   }
 
@@ -1117,36 +2025,93 @@ export async function verifyProductionIntegrityArtifacts(
   );
   if (ledgerBytes !== null) {
     try {
-      const text = new TextDecoder("utf-8", {
-        fatal: true,
-      }).decode(ledgerBytes);
-      const lines = text
-        .split("\n")
-        .filter((line) => line.trim().length > 0);
-      if (lines.length === 0) {
-        issues.add("integrity-hash-ledger-malformed");
-      } else {
-        for (const line of lines) {
-          const parsed = JSON.parse(line) as unknown;
-          if (!isJsonObject(parsed)) {
-            issues.add("integrity-hash-ledger-malformed");
-            break;
-          }
-        }
+      ledger = parseIntegrityLedger(
+        new TextDecoder("utf-8", {
+          fatal: true,
+        }).decode(ledgerBytes),
+      );
+      if (ledger === null) {
+        issues.add(
+          "integrity-hash-ledger-malformed",
+        );
       }
     } catch {
-      issues.add("integrity-hash-ledger-malformed");
+      issues.add(
+        "integrity-hash-ledger-malformed",
+      );
+    }
+  }
+
+  if (
+    manifest !== null &&
+    ledger !== null
+  ) {
+    const ledgerPaths =
+      ledger.map(
+        (entry) => entry.path,
+      );
+    if (
+      !sameOrderedStrings(
+        [...manifest.files].sort(
+          compareCodeUnitStrings,
+        ),
+        ledgerPaths,
+      )
+    ) {
+      issues.add(
+        "integrity-manifest-ledger-mismatch",
+      );
+    }
+
+    for (const entry of ledger) {
+      if (
+        !(await filesystem.fileExists(
+          entry.path,
+        ))
+      ) {
+        issues.add(
+          "integrity-ledger-file-missing",
+        );
+        continue;
+      }
+      try {
+        const bytes =
+          await readIntegrityTarget(
+            filesystem,
+            entry.path,
+          );
+        if (
+          bytes.byteLength !==
+            entry.byteLength ||
+          sha256Bytes(bytes) !==
+            entry.sha256
+        ) {
+          issues.add(
+            "integrity-ledger-file-mismatch",
+          );
+        }
+      } catch {
+        issues.add(
+          "integrity-ledger-file-mismatch",
+        );
+      }
     }
   }
 
   return Object.freeze({
     valid: issues.size === 0,
-    issueCodes: Object.freeze([...issues].sort()),
+    issueCodes: Object.freeze(
+      [...issues].sort(
+        compareCodeUnitStrings,
+      ),
+    ),
   });
 }
 
 async function archiveSystemIntegrity(
   runtime: ProductionArchiveRuntime,
+  backupCompletePrecondition:
+    BackupCompletePrecondition,
 ): Promise<{
   readonly reconciled: boolean;
   readonly integrityReconciled: boolean;
@@ -1177,19 +2142,54 @@ async function archiveSystemIntegrity(
     }
   }
 
+  let requiredRootIssueCount = 0;
+  for (
+    const requiredPath of
+      ARCHIVE_CONTRACT.requiredRootPaths
+  ) {
+    if (
+      requiredPath ===
+        BACKUP_COMPLETE_PATH
+    ) {
+      continue;
+    }
+    const present =
+      requiredPath.endsWith("/")
+        ? await runtime.filesystem
+            .directoryExists(
+              requiredPath.slice(
+                0,
+                -1,
+              ),
+            )
+        : await runtime.filesystem
+            .fileExists(
+              requiredPath,
+            );
+    if (!present) {
+      requiredRootIssueCount += 1;
+    }
+  }
+
   const integrity =
     await verifyProductionIntegrityArtifacts(
       runtime.filesystem,
+      runtime.archiveUuid,
     );
 
   return Object.freeze({
     reconciled:
-      archiveSystemIssueCount === 0,
+      archiveSystemIssueCount === 0 &&
+      requiredRootIssueCount === 0 &&
+      backupCompletePrecondition.valid,
     integrityReconciled:
       integrity.valid,
     issueCount:
       archiveSystemIssueCount +
-      integrity.issueCodes.length,
+      requiredRootIssueCount +
+      integrity.issueCodes.length +
+      backupCompletePrecondition
+        .issueCodes.length,
   });
 }
 
@@ -1559,9 +2559,20 @@ export async function finalizeProductionCompletion(
   const inspected =
     await input.runtime.worker.client
       .inspect(indexBytes);
+  const backupCompletePrecondition =
+    await verifyBackupCompletePrecondition(
+      input.runtime,
+      input.workflow.runId,
+    );
+  await refreshProductionIntegrityArtifacts(
+    input.runtime,
+    input.workflow.runId,
+    input.endedAt,
+  );
   const system =
     await archiveSystemIntegrity(
       input.runtime,
+      backupCompletePrecondition,
     );
   filesystemIssueCount +=
     system.issueCount;

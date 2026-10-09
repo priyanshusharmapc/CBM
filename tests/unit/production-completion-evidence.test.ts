@@ -1,13 +1,27 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  invalidateBackupCompleteMarker,
+  persistBackupCompleteMarker,
   reconcileProductionCompletionEvidence,
   resolveProductionAttemptTransactionState,
+  verifyBackupCompletePrecondition,
   verifyProductionIntegrityArtifacts,
 } from "../../src/application/production-completion.js";
 import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system-access.js";
 import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
 import { sha256Bytes } from "../../src/shared/sha256.js";
+import {
+  ARCHIVE_CONTRACT,
+  buildArchiveSystemArtifacts,
+} from "../../src/interop/archive-system/index.js";
+import {
+  CANONICAL_ARCHIVE_INDEX_PATH,
+} from "../../src/index/schema.js";
+import {
+  ensureProductionRequiredRootDirectories,
+  type ProductionArchiveRuntime,
+} from "../../src/application/production-archive-runtime.js";
 import type {
   ProductionCompletionIndexEvidence,
   ProductionConversationIndexState,
@@ -179,23 +193,169 @@ describe("production completion canonical integrity evidence", () => {
     return { memory, filesystem };
   }
 
-  it("accepts non-empty canonical integrity manifest and NDJSON ledger syntax", async () => {
-    const { memory, filesystem } = integrityHarness();
+  function backupPreconditionRuntime(
+    filesystem: FileSystemAccessArchiveAdapter,
+    runs: readonly {
+      readonly runId: string;
+      readonly status: string;
+      readonly endedAt: string | null;
+    }[],
+  ): ProductionArchiveRuntime {
+    return {
+      archiveUuid: "archive-integrity",
+      filesystem,
+      worker: {
+        client: {
+          productionRecentRuns:
+            async () => runs,
+        },
+      },
+    } as unknown as ProductionArchiveRuntime;
+  }
+
+  function integrityWriterRuntime(
+    filesystem: FileSystemAccessArchiveAdapter,
+  ): ProductionArchiveRuntime {
+    return {
+      archiveUuid: "archive-integrity",
+      filesystem,
+      currentIndexSha256: async () => {
+        const indexBytes =
+          await filesystem.readAllBytes(
+            CANONICAL_ARCHIVE_INDEX_PATH,
+            { maxBytes: 1024 * 1024 },
+          );
+        return sha256Bytes(indexBytes);
+      },
+      createCoordinator: () => ({
+        runExclusive: async (
+          _expected: unknown,
+          action: (context: unknown) => Promise<unknown>,
+        ) =>
+          action({
+            assertHeld: async () => undefined,
+          }),
+      }),
+    } as unknown as ProductionArchiveRuntime;
+  }
+
+  function seedIntegrityTargets(
+    memory: MemoryFileSystemAccess,
+  ): void {
+    memory.setFile(
+      CANONICAL_ARCHIVE_INDEX_PATH,
+      encoder.encode("sqlite-integrity-fixture"),
+    );
+    for (
+      const artifact of
+        buildArchiveSystemArtifacts()
+    ) {
+      memory.setFile(
+        artifact.path,
+        encoder.encode(artifact.content),
+      );
+    }
+  }
+
+  function seedBoundIntegrity(
+    memory: MemoryFileSystemAccess,
+    options: {
+      readonly omitIndex?: boolean;
+    } = {},
+  ): void {
+    const entries: Array<{
+      path: string;
+      byteLength: number;
+      sha256: string;
+    }> = [];
+
+    const add = (
+      path: string,
+      data: Uint8Array,
+      persist = true,
+    ): void => {
+      if (persist) {
+        memory.setFile(path, data);
+      }
+      entries.push({
+        path,
+        byteLength: data.byteLength,
+        sha256: sha256Bytes(data),
+      });
+    };
+
+    add(
+      CANONICAL_ARCHIVE_INDEX_PATH,
+      encoder.encode("sqlite-integrity-fixture"),
+      options.omitIndex !== true,
+    );
+    for (
+      const artifact of
+        buildArchiveSystemArtifacts()
+    ) {
+      add(
+        artifact.path,
+        encoder.encode(
+          artifact.content,
+        ),
+      );
+    }
+    entries.sort((left, right) =>
+      left.path < right.path
+        ? -1
+        : left.path > right.path
+          ? 1
+          : 0,
+    );
+
     memory.setFile(
       "_integrity/archive-manifest.json",
-      encoder.encode('{"schemaVersion":1,"archiveGeneration":7}\n'),
+      encoder.encode(
+        JSON.stringify(
+          {
+            schemaVersion: 1,
+            archiveUuid:
+              "archive-integrity",
+            runId: "run-integrity",
+            generatedAt:
+              "2026-10-09T00:00:00.000Z",
+            files: entries.map(
+              (entry) => entry.path,
+            ),
+            requiredRootPaths:
+              ARCHIVE_CONTRACT
+                .requiredRootPaths,
+          },
+          null,
+          2,
+        ) + "\n",
+      ),
     );
     memory.setFile(
       "_integrity/hash-ledger.ndjson",
       encoder.encode(
-        '{"path":"General/A/Raw Conversation.json","sha256":"' +
-          "a".repeat(64) +
-          '"}\n',
+        entries
+          .map(
+            (entry) =>
+              JSON.stringify(
+                entry,
+              ),
+          )
+          .join("\n") +
+          "\n",
       ),
     );
+  }
+
+  it("accepts hash-bound canonical integrity evidence", async () => {
+    const { memory, filesystem } = integrityHarness();
+    seedBoundIntegrity(memory);
 
     await expect(
-      verifyProductionIntegrityArtifacts(filesystem),
+      verifyProductionIntegrityArtifacts(
+        filesystem,
+        "archive-integrity",
+      ),
     ).resolves.toEqual({
       valid: true,
       issueCodes: [],
@@ -235,6 +395,227 @@ describe("production completion canonical integrity evidence", () => {
       "integrity-hash-ledger-malformed",
       "integrity-manifest-malformed",
     ]);
+  });
+
+  it("does not accept hash-bound integrity metadata when its declared canonical file is absent", async () => {
+    const { memory, filesystem } = integrityHarness();
+    seedBoundIntegrity(memory, {
+      omitIndex: true,
+    });
+
+    const result =
+      await verifyProductionIntegrityArtifacts(
+        filesystem,
+        "archive-integrity",
+      );
+    expect(result.valid).toBe(false);
+    expect(result.issueCodes).toContain(
+      "integrity-ledger-file-missing",
+    );
+  });
+
+  it("rejects canonical file drift against the marker-bound integrity ledger", async () => {
+    const { memory, filesystem } = integrityHarness();
+    seedBoundIntegrity(memory);
+    memory.setFile(
+      CANONICAL_ARCHIVE_INDEX_PATH,
+      encoder.encode("sqlite-integrity-fixture-tampered"),
+    );
+
+    const result =
+      await verifyProductionIntegrityArtifacts(
+        filesystem,
+        "archive-integrity",
+      );
+    expect(result.valid).toBe(false);
+    expect(result.issueCodes).toContain(
+      "integrity-ledger-file-mismatch",
+    );
+  });
+
+  it("materializes every canonical required root and invalidates BACKUP_COMPLETE after a non-clean run", async () => {
+    const { memory, filesystem } = integrityHarness();
+    await ensureProductionRequiredRootDirectories(
+      filesystem,
+    );
+    seedIntegrityTargets(memory);
+    const runtime =
+      integrityWriterRuntime(filesystem);
+    const reportPath =
+      "_logs/run-clean/execution-report.json";
+    memory.setFile(
+      reportPath,
+      encoder.encode("{\"clean\":true}\n"),
+    );
+
+    await persistBackupCompleteMarker(
+      runtime,
+      {
+        report: {
+          cleanComplete: true,
+          headline: "clean-complete",
+          runId: "run-clean",
+        },
+        artifact: {
+          path: reportPath,
+        },
+      } as never,
+      "2026-10-09T00:05:00.000Z",
+    );
+
+    await expect(
+      filesystem.fileExists(
+        "_integrity/archive-manifest.json",
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      filesystem.fileExists(
+        "_integrity/hash-ledger.ndjson",
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      filesystem.fileExists(
+        "BACKUP_COMPLETE.json",
+      ),
+    ).resolves.toBe(true);
+
+    for (
+      const requiredPath of
+        ARCHIVE_CONTRACT.requiredRootPaths
+    ) {
+      if (requiredPath.endsWith("/")) {
+        await expect(
+          filesystem.directoryExists(
+            requiredPath.slice(0, -1),
+          ),
+        ).resolves.toBe(true);
+      } else {
+        await expect(
+          filesystem.fileExists(
+            requiredPath,
+          ),
+        ).resolves.toBe(true);
+      }
+    }
+
+    await invalidateBackupCompleteMarker(
+      runtime,
+      "run-partial",
+    );
+    await expect(
+      filesystem.fileExists(
+        "BACKUP_COMPLETE.json",
+      ),
+    ).resolves.toBe(false);
+  });
+
+  it("allows first-clean bootstrap without a prior BACKUP_COMPLETE marker", async () => {
+    const { filesystem } = integrityHarness();
+    const runtime =
+      backupPreconditionRuntime(
+        filesystem,
+        [
+          {
+            runId: "run-current",
+            status: "RUNNING",
+            endedAt: null,
+          },
+        ],
+      );
+
+    await expect(
+      verifyBackupCompletePrecondition(
+        runtime,
+        "run-current",
+      ),
+    ).resolves.toEqual({
+      valid: true,
+      priorCompletedRunId: null,
+      issueCodes: [],
+    });
+  });
+
+  it("blocks later clean completion when the prior BACKUP_COMPLETE marker is missing or malformed", async () => {
+    const { memory, filesystem } = integrityHarness();
+    const runtime =
+      backupPreconditionRuntime(
+        filesystem,
+        [
+          {
+            runId: "run-current",
+            status: "RUNNING",
+            endedAt: null,
+          },
+          {
+            runId: "run-prior",
+            status: "COMPLETED",
+            endedAt:
+              "2026-10-08T23:59:00.000Z",
+          },
+        ],
+      );
+
+    const missing =
+      await verifyBackupCompletePrecondition(
+        runtime,
+        "run-current",
+      );
+    expect(missing.valid).toBe(false);
+    expect(missing.issueCodes).toContain(
+      "backup-complete-missing",
+    );
+
+    memory.setFile(
+      "BACKUP_COMPLETE.json",
+      encoder.encode("{}\n"),
+    );
+    const malformed =
+      await verifyBackupCompletePrecondition(
+        runtime,
+        "run-current",
+      );
+    expect(malformed.valid).toBe(false);
+    expect(malformed.issueCodes).toContain(
+      "backup-complete-malformed",
+    );
+  });
+
+  it("allows a later recovery run to re-establish completeness after a non-clean terminal run", async () => {
+    const { filesystem } = integrityHarness();
+    const runtime =
+      backupPreconditionRuntime(
+        filesystem,
+        [
+          {
+            runId: "run-current",
+            status: "RUNNING",
+            endedAt: null,
+          },
+          {
+            runId: "run-partial",
+            status: "PARTIAL",
+            endedAt:
+              "2026-10-09T00:01:00.000Z",
+          },
+          {
+            runId: "run-clean-before-partial",
+            status: "COMPLETED",
+            endedAt:
+              "2026-10-08T23:59:00.000Z",
+          },
+        ],
+      );
+
+    await expect(
+      verifyBackupCompletePrecondition(
+        runtime,
+        "run-current",
+      ),
+    ).resolves.toEqual({
+      valid: true,
+      priorCompletedRunId: null,
+      issueCodes: [],
+    });
   });
 });
 

@@ -25,6 +25,8 @@ import {
 } from "../application/durable-run-review.js";
 import {
   finalizeProductionCompletion,
+  invalidateBackupCompleteMarker,
+  persistBackupCompleteMarker,
   type ProductionCompletionResult,
 } from "../application/production-completion.js";
 import {
@@ -4079,6 +4081,18 @@ export function installProductionEntrypoint(
             }),
       );
       runStarted = false;
+      if (status === "COMPLETED") {
+        await persistBackupCompleteMarker(
+          activeRuntime,
+          completion,
+          workflowEndedAt,
+        );
+      } else {
+        await invalidateBackupCompleteMarker(
+          activeRuntime,
+          id,
+        );
+      }
 
       const firstEngineFailure =
         report.objectExecutions.find(

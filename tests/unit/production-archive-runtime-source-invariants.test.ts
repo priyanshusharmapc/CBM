@@ -2,7 +2,47 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import {
+  ensureProductionRequiredRootDirectories,
+} from "../../src/application/production-archive-runtime.js";
+import {
+  FileSystemAccessArchiveAdapter,
+} from "../../src/filesystem/file-system-access.js";
+import {
+  ARCHIVE_CONTRACT,
+} from "../../src/interop/archive-system/index.js";
+import {
+  MemoryFileSystemAccess,
+} from "../helpers/memory-file-system-access.js";
+
 describe("production archive runtime source invariants", () => {
+  it("materializes every directory-form canonical requiredRootPath", async () => {
+    const memory =
+      new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(
+        memory.root,
+      );
+
+    await ensureProductionRequiredRootDirectories(
+      filesystem,
+    );
+
+    for (
+      const requiredPath of
+        ARCHIVE_CONTRACT.requiredRootPaths
+    ) {
+      if (!requiredPath.endsWith("/")) {
+        continue;
+      }
+      await expect(
+        filesystem.directoryExists(
+          requiredPath.slice(0, -1),
+        ),
+      ).resolves.toBe(true);
+    }
+  });
+
   it("uses prepared-source discovery evidence instead of hardcoded complete booleans", () => {
     const source = readFileSync(
       new URL(
@@ -275,6 +315,71 @@ describe("production archive runtime source invariants", () => {
     );
     expect(body).not.toContain(
       "createOfficialExportFileMapSource(",
+    );
+  });
+
+  it("creates the canonical required root directories and wires T030-owned backup completion evidence", () => {
+    const runtimeSource = readFileSync(
+      new URL(
+        "../../src/application/production-archive-runtime.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(runtimeSource).toContain(
+      "ensureProductionRequiredRootDirectories(",
+    );
+    expect(runtimeSource).toContain(
+      "ARCHIVE_CONTRACT.requiredRootPaths",
+    );
+
+    const completionSource = readFileSync(
+      new URL(
+        "../../src/application/production-completion.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(completionSource).toContain(
+      "BACKUP_COMPLETE.json",
+    );
+    expect(completionSource).toContain(
+      "refreshProductionIntegrityArtifacts(",
+    );
+    expect(completionSource).toContain(
+      "verifyBackupCompletePrecondition(",
+    );
+    const preconditionStart =
+      completionSource.indexOf(
+        "export async function verifyBackupCompletePrecondition(",
+      );
+    const preconditionEnd =
+      completionSource.indexOf(
+        "export async function invalidateBackupCompleteMarker(",
+        preconditionStart,
+      );
+    expect(preconditionStart).toBeGreaterThanOrEqual(0);
+    expect(preconditionEnd).toBeGreaterThan(
+      preconditionStart,
+    );
+    expect(
+      completionSource.slice(
+        preconditionStart,
+        preconditionEnd,
+      ),
+    ).toContain(
+      "verifyProductionIntegrityArtifacts(",
+    );
+
+    const entrypointSource = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(entrypointSource).toContain(
+      "persistBackupCompleteMarker(",
     );
   });
 });

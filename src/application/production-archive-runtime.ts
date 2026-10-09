@@ -2,6 +2,7 @@ import {
   recordOperationalActivity,
 } from "../logging/operational-activity.js";
 import {
+  ARCHIVE_CONTRACT,
   buildArchiveSystemArtifacts,
   REQUIRED_ARCHIVE_SYSTEM_PATHS,
 } from "../interop/archive-system/index.js";
@@ -138,6 +139,20 @@ function randomId(
     )
     .slice(0, 96);
   return `${prefix}-${normalized}`;
+}
+
+export async function ensureProductionRequiredRootDirectories(
+  filesystem: FileSystemAccessArchiveAdapter,
+): Promise<void> {
+  for (const requiredPath of ARCHIVE_CONTRACT.requiredRootPaths) {
+    if (!requiredPath.endsWith("/")) {
+      continue;
+    }
+    const directory = requiredPath.slice(0, -1);
+    if (directory.length > 0) {
+      await filesystem.ensureDirectory(directory);
+    }
+  }
 }
 
 async function assertStableIndexReplaceState(
@@ -373,6 +388,9 @@ export async function openProductionArchiveRuntime(
         "archive",
         input.idFactory,
       );
+      await ensureProductionRequiredRootDirectories(
+        filesystem,
+      );
       await worker.client.initialize(
         archiveUuid,
         now(),
@@ -412,6 +430,9 @@ export async function openProductionArchiveRuntime(
       archiveUuid =
         inspected.state.archiveUuid;
       await assertArchiveSystemComplete(
+        filesystem,
+      );
+      await ensureProductionRequiredRootDirectories(
         filesystem,
       );
       await worker.client.initialize(
