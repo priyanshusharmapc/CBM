@@ -160,6 +160,73 @@ export function readArchiveIndexState(
   });
 }
 
+function repairLegacyRunItemsAttemptScope(
+  database: SqliteDatabasePort,
+): void {
+  const foreignKeys = queryRows<{
+    readonly table: string;
+    readonly from: string;
+  }>(
+    database,
+    "PRAGMA foreign_key_list(run_items)",
+  );
+  const legacyConversationForeignKey =
+    foreignKeys.some(
+      (row) =>
+        row.table === "conversations" &&
+        row.from === "conversation_id",
+    );
+  if (!legacyConversationForeignKey) {
+    return;
+  }
+
+  execute(database, "BEGIN IMMEDIATE");
+  try {
+    database.exec(
+      `CREATE TABLE run_items_attempt_scope_repair (
+         run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+         conversation_id TEXT NOT NULL,
+         status TEXT NOT NULL,
+         candidate_class TEXT,
+         attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+         error_code TEXT,
+         commit_id TEXT REFERENCES transactions(commit_id) ON DELETE SET NULL,
+         PRIMARY KEY (run_id, conversation_id)
+       );
+       INSERT INTO run_items_attempt_scope_repair(
+         run_id,
+         conversation_id,
+         status,
+         candidate_class,
+         attempt_count,
+         error_code,
+         commit_id
+       )
+       SELECT
+         run_id,
+         conversation_id,
+         status,
+         candidate_class,
+         attempt_count,
+         error_code,
+         commit_id
+       FROM run_items;
+       DROP TABLE run_items;
+       ALTER TABLE run_items_attempt_scope_repair RENAME TO run_items;
+       CREATE INDEX IF NOT EXISTS idx_run_items_status
+         ON run_items(run_id, status);`,
+    );
+    execute(database, "COMMIT");
+  } catch (error) {
+    try {
+      execute(database, "ROLLBACK");
+    } catch {
+      // Preserve the migration failure.
+    }
+    throw error;
+  }
+}
+
 export function initializeArchiveIndex(
   database: SqliteDatabasePort,
   initialization: ArchiveIndexInitialization,
@@ -199,6 +266,7 @@ export function initializeArchiveIndex(
   }
 
   database.exec(ARCHIVE_INDEX_SCHEMA_SQL);
+  repairLegacyRunItemsAttemptScope(database);
 
   execute(
     database,

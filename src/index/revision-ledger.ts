@@ -418,7 +418,11 @@ function upsertRunItem(
      ON CONFLICT(run_id, conversation_id) DO UPDATE SET
        status = excluded.status,
        candidate_class = excluded.candidate_class,
-       attempt_count = run_items.attempt_count + 1,
+       attempt_count = CASE
+         WHEN run_items.status = 'RUNNING'
+           THEN run_items.attempt_count
+         ELSE run_items.attempt_count + 1
+       END,
        error_code = excluded.error_code,
        commit_id = excluded.commit_id`,
     [

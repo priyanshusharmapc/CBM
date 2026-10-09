@@ -34,7 +34,9 @@ import {
   readProductionSemanticStatuses,
   readRecentProductionRuns,
   recordProductionCollisionResolution,
+  settleProductionRunItemAttempt,
   startProductionArchiveRun,
+  startProductionRunItemAttempt,
 } from "./production-operations.js";
 import {
   recordProblemOccurrence,
@@ -305,6 +307,28 @@ export function createArchiveIndexWorkerSession(
             type: request.type,
             result:
               finishProductionArchiveRun(
+                requireDatabase(),
+                request.input,
+              ),
+          });
+        case "production-start-run-item-attempt":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              startProductionRunItemAttempt(
+                requireDatabase(),
+                request.input,
+              ),
+          });
+        case "production-settle-run-item-attempt":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              settleProductionRunItemAttempt(
                 requireDatabase(),
                 request.input,
               ),

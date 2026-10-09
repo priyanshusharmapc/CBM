@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   execute,
   initializeArchiveIndex,
+  queryRows,
   type SqliteDatabasePort,
 } from "../../src/index/archive-index.js";
 import {
@@ -12,7 +13,9 @@ import {
   readProductionConversationAttachments,
   readProductionSemanticStatuses,
   readRecentProductionRuns,
+  settleProductionRunItemAttempt,
   startProductionArchiveRun,
+  startProductionRunItemAttempt,
 } from "../../src/index/production-operations.js";
 import {
   openTransientSqliteDatabase,
@@ -342,6 +345,101 @@ describe(
           ).toEqual([
             "asset-current",
           ]);
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    it(
+      "tracks run-item attempts before acceptance and preserves truthful retry counts",
+      async () => {
+        const db =
+          await database();
+        try {
+          startProductionArchiveRun(
+            db,
+            {
+              runId:
+                "run-attempt-truth",
+              mode:
+                "incremental-sync",
+              startedAt:
+                "2026-10-09T00:00:00.000Z",
+              scopeJson:
+                "{}",
+              settingsFingerprint:
+                "settings-attempt-truth",
+            },
+          );
+
+          expect(
+            startProductionRunItemAttempt(
+              db,
+              {
+                runId:
+                  "run-attempt-truth",
+                conversationId:
+                  "conversation-before-acceptance",
+              },
+            ),
+          ).toMatchObject({
+            status: "RUNNING",
+            attemptCount: 1,
+            commitId: null,
+          });
+
+          expect(
+            settleProductionRunItemAttempt(
+              db,
+              {
+                runId:
+                  "run-attempt-truth",
+                conversationId:
+                  "conversation-before-acceptance",
+                status: "UNAVAILABLE",
+                candidateClass:
+                  "SOURCE_UNAVAILABLE",
+                errorCode:
+                  "HTTP_503",
+              },
+            ),
+          ).toMatchObject({
+            status: "UNAVAILABLE",
+            attemptCount: 1,
+            candidateClass:
+              "SOURCE_UNAVAILABLE",
+            errorCode: "HTTP_503",
+          });
+
+          expect(
+            startProductionRunItemAttempt(
+              db,
+              {
+                runId:
+                  "run-attempt-truth",
+                conversationId:
+                  "conversation-before-acceptance",
+              },
+            ),
+          ).toMatchObject({
+            status: "RUNNING",
+            attemptCount: 2,
+            candidateClass: null,
+            errorCode: null,
+          });
+
+          expect(
+            queryRows<{
+              count: number;
+            }>(
+              db,
+              `SELECT COUNT(*) AS count
+               FROM conversations
+               WHERE conversation_id =
+                 'conversation-before-acceptance'`,
+            )[0]?.count,
+          ).toBe(0);
         } finally {
           db.close();
         }

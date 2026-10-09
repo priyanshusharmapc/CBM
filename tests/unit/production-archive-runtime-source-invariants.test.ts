@@ -351,6 +351,25 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("durably opens each non-preserved T021 attempt before engine execution and settles non-success outcomes", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain(
+      ".startProductionRunItemAttempt(",
+    );
+    expect(source).toContain(
+      ".settleProductionRunItemAttempt(",
+    );
+    expect(source.indexOf(".startProductionRunItemAttempt(")).toBeLessThan(
+      source.indexOf("engine.processConversation("),
+    );
+  });
+
   it("creates the canonical required root directories and wires T030-owned backup completion evidence", () => {
     const runtimeSource = readFileSync(
       new URL(

@@ -513,6 +513,65 @@ describe("T030 completion evaluator", () => {
     expect(persisted.sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it("restores the prior validated execution report after an interrupted replacement", async () => {
+    const initial =
+      evaluateCompletion(baseInput());
+    const replacement =
+      evaluateCompletion(
+        baseInput({
+          problems: [
+            httpProblem("OPEN"),
+          ],
+        }),
+      );
+    const memory =
+      new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(
+        memory.root,
+      );
+    const first =
+      await persistExecutionReport(
+        filesystem,
+        initial,
+      );
+    expect(first.report.cleanComplete).toBe(
+      true,
+    );
+
+    const target =
+      "_logs/run-t030/execution-report.json";
+    memory.setFaults({
+      partialWriteFailureFor:
+        new Set([target]),
+    });
+    await expect(
+      persistExecutionReport(
+        filesystem,
+        replacement,
+      ),
+    ).rejects.toThrow();
+    memory.clearFaults();
+
+    const recovered =
+      await readExecutionReport(
+        filesystem,
+        RUN_ID,
+      );
+    expect(recovered.cleanComplete).toBe(
+      true,
+    );
+    expect(recovered.blockingReasons).toEqual(
+      [],
+    );
+    expect(
+      memory.getFile(target + ".next"),
+    ).toBeUndefined();
+    expect(
+      memory.getFile(target + ".prev"),
+    ).toBeUndefined();
+  });
+
   it("blocks clean completion when T039 passes but T040 evidence is missing", async () => {
     const passed = evaluateCompletion(baseInput({
       markdownFidelityEvidence: [

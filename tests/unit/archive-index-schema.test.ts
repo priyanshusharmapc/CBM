@@ -224,6 +224,159 @@ describe("T011 SQLite Archive Index schema", () => {
     }
   });
 
+  it("migrates the legacy run_items conversation foreign key without losing durable attempt rows", async () => {
+    const sqlite = await runtime();
+    const database = openTransientSqliteDatabase(sqlite);
+    try {
+      initializeArchiveIndex(database, {
+        archiveUuid: "archive-run-items-migration",
+        now: "2026-10-09T00:00:00.000Z",
+      });
+      database.exec(`
+        INSERT INTO conversations(
+          conversation_id, display_title, canonical_relpath, source_scope,
+          completeness_state, status
+        ) VALUES(
+          'conversation-existing',
+          'Existing',
+          'General/Existing/',
+          'general',
+          'UNKNOWN',
+          'DISCOVERED'
+        );
+        INSERT INTO runs(
+          run_id, mode, started_at, status, scope_json, settings_fingerprint
+        ) VALUES(
+          'run-existing',
+          'incremental-sync',
+          '2026-10-09T00:00:00.000Z',
+          'RUNNING',
+          '{}',
+          'settings'
+        );
+        DROP TABLE run_items;
+        CREATE TABLE run_items (
+          run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
+          conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+          status TEXT NOT NULL,
+          candidate_class TEXT,
+          attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+          error_code TEXT,
+          commit_id TEXT REFERENCES transactions(commit_id) ON DELETE SET NULL,
+          PRIMARY KEY (run_id, conversation_id)
+        );
+        CREATE INDEX idx_run_items_status
+          ON run_items(run_id, status);
+        INSERT INTO run_items(
+          run_id, conversation_id, status, candidate_class,
+          attempt_count, error_code, commit_id
+        ) VALUES(
+          'run-existing',
+          'conversation-existing',
+          'FAILED',
+          'ENGINE_FAILURE',
+          2,
+          'Error',
+          NULL
+        );
+      `);
+
+      initializeArchiveIndex(database, {
+        archiveUuid: "archive-run-items-migration",
+        now: "2026-10-09T00:01:00.000Z",
+      });
+
+      expect(
+        queryRows<{
+          table: string;
+          from: string;
+        }>(
+          database,
+          "PRAGMA foreign_key_list(run_items)",
+        ),
+      ).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            table: "conversations",
+            from: "conversation_id",
+          }),
+        ]),
+      );
+      expect(
+        queryRows<{
+          conversation_id: string;
+          status: string;
+          attempt_count: number;
+        }>(
+          database,
+          `SELECT conversation_id, status, attempt_count
+           FROM run_items
+           WHERE run_id = 'run-existing'`,
+        ),
+      ).toEqual([
+        {
+          conversation_id: "conversation-existing",
+          status: "FAILED",
+          attempt_count: 2,
+        },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("allows run_items to durably track a selected attempt before first conversation acceptance", async () => {
+    const sqlite = await runtime();
+    const database = openTransientSqliteDatabase(sqlite);
+    try {
+      initializeArchiveIndex(database, {
+        archiveUuid: "archive-run-attempt-scope",
+        now: "2026-10-09T00:00:00.000Z",
+      });
+
+      database.exec(
+        `INSERT INTO runs(
+           run_id, mode, started_at, status, scope_json, settings_fingerprint
+         ) VALUES(
+           'run-attempt-scope', 'incremental-sync',
+           '2026-10-09T00:00:00.000Z', 'RUNNING', '{}', 'settings'
+         )`,
+      );
+
+      expect(() =>
+        database.exec(
+          `INSERT INTO run_items(
+             run_id, conversation_id, status, attempt_count
+           ) VALUES(
+             'run-attempt-scope', 'conversation-not-yet-accepted', 'RUNNING', 1
+           )`,
+        ),
+      ).not.toThrow();
+
+      expect(
+        queryRows<{
+          conversation_id: string;
+          status: string;
+          attempt_count: number;
+        }>(
+          database,
+          `SELECT conversation_id, status, attempt_count
+           FROM run_items
+           WHERE run_id = 'run-attempt-scope'`,
+        ),
+      ).toEqual([
+        {
+          conversation_id:
+            "conversation-not-yet-accepted",
+          status: "RUNNING",
+          attempt_count: 1,
+        },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("fails closed when conversations disagree with their sole current revision", async () => {
     const sqlite = await runtime();
     const database = openTransientSqliteDatabase(sqlite);

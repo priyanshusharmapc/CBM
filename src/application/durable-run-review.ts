@@ -170,11 +170,23 @@ export function projectDurableRunReview(
     }
   }
 
+  const changed =
+    counter(accounting, "changedCount");
+  const repairCount =
+    counter(accounting, "repairCount");
+  const acceptedIncrementCount =
+    counter(accounting, "acceptedIncrementCount");
+  if (
+    repairCount + acceptedIncrementCount >
+    changed
+  ) {
+    throw new TypeError(
+      "execution report changed subcategories exceed changedCount",
+    );
+  }
   const committed =
     counter(accounting, "newCount") +
-    counter(accounting, "changedCount") +
-    counter(accounting, "repairCount") +
-    counter(accounting, "acceptedIncrementCount");
+    changed;
   const unchanged =
     counter(accounting, "unchangedCount");
   const rejected =

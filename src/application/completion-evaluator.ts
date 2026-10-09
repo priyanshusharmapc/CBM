@@ -1,5 +1,13 @@
 import type { ArchiveFileSystem } from "../filesystem/file-system-access.js";
 import {
+  cleanupSafeReplaceEvidence,
+  inspectSafeReplace,
+  promoteStagedReplacement,
+  recoverSafeReplace,
+  safeReplacePaths,
+  stageReplacement,
+} from "../filesystem/safe-replace.js";
+import {
   REQUIRED_TRANSACTION_ARTIFACT_ROLES,
   projectTransactionCompletionAxis,
   type RequiredTransactionArtifactRole,
@@ -1746,6 +1754,266 @@ function markdownEvidenceConsistent(report: ExecutionReport): boolean {
     );
 }
 
+function parsePersistedExecutionReportBytes(
+  bytes: Uint8Array,
+  expectedPath: string,
+): ExecutionReport {
+  let parsed: ExecutionReport;
+  try {
+    parsed = JSON.parse(
+      new TextDecoder().decode(bytes),
+    ) as ExecutionReport;
+  } catch {
+    fail(
+      "CORRUPT_REPORT",
+      "execution report is not JSON",
+    );
+  }
+  assertDurableReport(parsed);
+  if (
+    parsed.persisted !== true ||
+    parsed.relativePath !== expectedPath
+  ) {
+    fail(
+      "CORRUPT_REPORT",
+      "execution report is not a persisted T030 report",
+    );
+  }
+  return parsed;
+}
+
+async function durableExecutionReportFileValid(
+  filesystem: ArchiveFileSystem,
+  filePath: string,
+  canonicalPath: string,
+): Promise<boolean> {
+  if (!(await filesystem.fileExists(filePath))) {
+    return false;
+  }
+  try {
+    parsePersistedExecutionReportBytes(
+      await readAll(filesystem, filePath),
+      canonicalPath,
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function reconcileExecutionReportReplacement(
+  filesystem: ArchiveFileSystem,
+  canonicalPath: string,
+): Promise<void> {
+  const paths = safeReplacePaths(canonicalPath);
+  const inspection =
+    await inspectSafeReplace(
+      filesystem,
+      paths,
+    );
+
+  switch (inspection.state) {
+    case "empty":
+    case "stable-target":
+      return;
+
+    case "staged-new-target":
+      await cleanupSafeReplaceEvidence(
+        filesystem,
+        paths,
+        {
+          removeStaged: true,
+          removePrevious: false,
+        },
+      );
+      return;
+
+    case "staged-existing-target": {
+      if (
+        await durableExecutionReportFileValid(
+          filesystem,
+          paths.targetPath,
+          canonicalPath,
+        )
+      ) {
+        await cleanupSafeReplaceEvidence(
+          filesystem,
+          paths,
+          {
+            removeStaged: true,
+            removePrevious: false,
+          },
+        );
+        return;
+      }
+      if (
+        await durableExecutionReportFileValid(
+          filesystem,
+          paths.stagedPath,
+          canonicalPath,
+        )
+      ) {
+        await recoverSafeReplace(
+          filesystem,
+          paths,
+          "reapply-staged",
+        );
+        if (
+          !(await durableExecutionReportFileValid(
+            filesystem,
+            paths.targetPath,
+            canonicalPath,
+          ))
+        ) {
+          fail(
+            "DURABLE_REPORT_MISMATCH",
+            "recovered execution report did not validate",
+          );
+        }
+        await cleanupSafeReplaceEvidence(
+          filesystem,
+          paths,
+          {
+            removeStaged: true,
+            removePrevious: false,
+          },
+        );
+        return;
+      }
+      fail(
+        "CORRUPT_REPORT",
+        "execution report replacement residue contains no valid report",
+      );
+    }
+
+    case "recoverable-promotion": {
+      if (
+        await durableExecutionReportFileValid(
+          filesystem,
+          paths.previousPath,
+          canonicalPath,
+        )
+      ) {
+        await recoverSafeReplace(
+          filesystem,
+          paths,
+          "restore-previous",
+        );
+        if (
+          !(await durableExecutionReportFileValid(
+            filesystem,
+            paths.targetPath,
+            canonicalPath,
+          ))
+        ) {
+          fail(
+            "DURABLE_REPORT_MISMATCH",
+            "restored execution report did not validate",
+          );
+        }
+        await cleanupSafeReplaceEvidence(
+          filesystem,
+          paths,
+          {
+            removeStaged: true,
+            removePrevious: true,
+          },
+        );
+        return;
+      }
+      if (
+        await durableExecutionReportFileValid(
+          filesystem,
+          paths.targetPath,
+          canonicalPath,
+        )
+      ) {
+        await cleanupSafeReplaceEvidence(
+          filesystem,
+          paths,
+          {
+            removeStaged: true,
+            removePrevious: true,
+          },
+        );
+        return;
+      }
+      if (
+        await durableExecutionReportFileValid(
+          filesystem,
+          paths.stagedPath,
+          canonicalPath,
+        )
+      ) {
+        await recoverSafeReplace(
+          filesystem,
+          paths,
+          "reapply-staged",
+        );
+        if (
+          !(await durableExecutionReportFileValid(
+            filesystem,
+            paths.targetPath,
+            canonicalPath,
+          ))
+        ) {
+          fail(
+            "DURABLE_REPORT_MISMATCH",
+            "reapplied execution report did not validate",
+          );
+        }
+        await cleanupSafeReplaceEvidence(
+          filesystem,
+          paths,
+          {
+            removeStaged: true,
+            removePrevious: true,
+          },
+        );
+        return;
+      }
+      fail(
+        "CORRUPT_REPORT",
+        "execution report promotion residue contains no valid report",
+      );
+    }
+
+    case "previous-only-recovery":
+      if (
+        !(await durableExecutionReportFileValid(
+          filesystem,
+          paths.previousPath,
+          canonicalPath,
+        ))
+      ) {
+        fail(
+          "CORRUPT_REPORT",
+          "previous execution report recovery evidence is invalid",
+        );
+      }
+      await recoverSafeReplace(
+        filesystem,
+        paths,
+        "restore-previous",
+      );
+      await cleanupSafeReplaceEvidence(
+        filesystem,
+        paths,
+        {
+          removeStaged: false,
+          removePrevious: true,
+        },
+      );
+      return;
+
+    case "ambiguous-residue":
+      fail(
+        "CORRUPT_REPORT",
+        "execution report replacement residue is ambiguous",
+      );
+  }
+}
+
 export async function persistExecutionReport(
   filesystem: ArchiveFileSystem,
   report: ExecutionReport,
@@ -1757,17 +2025,60 @@ export async function persistExecutionReport(
   });
   const payload = stableStringify(durable);
   const bytes = textBytes(payload);
-  await filesystem.writeChunks(report.relativePath, [bytes]);
-  const readBack = await readAll(filesystem, report.relativePath);
-  const readText = new TextDecoder().decode(readBack);
+  const paths =
+    safeReplacePaths(
+      report.relativePath,
+    );
+
+  await reconcileExecutionReportReplacement(
+    filesystem,
+    report.relativePath,
+  );
+  await stageReplacement(
+    filesystem,
+    paths,
+    [bytes],
+  );
+  await promoteStagedReplacement(
+    filesystem,
+    paths,
+  );
+
+  const readBack = await readAll(
+    filesystem,
+    report.relativePath,
+  );
+  const readText =
+    new TextDecoder().decode(readBack);
   if (readText !== payload) {
-    fail("DURABLE_REPORT_MISMATCH", "execution report readback did not match");
+    fail(
+      "DURABLE_REPORT_MISMATCH",
+      "execution report readback did not match",
+    );
   }
-  const parsed = JSON.parse(readText) as ExecutionReport;
-  assertDurableReport(parsed);
-  if (parsed.persisted !== true || stableStringify(parsed) !== payload) {
-    fail("DURABLE_REPORT_MISMATCH", "persisted execution report was not durable");
+  const parsed =
+    parsePersistedExecutionReportBytes(
+      readBack,
+      report.relativePath,
+    );
+  if (
+    stableStringify(parsed) !== payload
+  ) {
+    fail(
+      "DURABLE_REPORT_MISMATCH",
+      "persisted execution report was not durable",
+    );
   }
+
+  await cleanupSafeReplaceEvidence(
+    filesystem,
+    paths,
+    {
+      removeStaged: true,
+      removePrevious: true,
+    },
+  );
+
   return Object.freeze({
     path: report.relativePath,
     sha256: sha256Bytes(bytes),
@@ -1780,20 +2091,30 @@ export async function readExecutionReport(
   filesystem: ArchiveFileSystem,
   runId: string,
 ): Promise<ExecutionReport> {
-  const path = executionReportPath(assertRunId(runId));
+  const path =
+    executionReportPath(
+      assertRunId(runId),
+    );
+  await reconcileExecutionReportReplacement(
+    filesystem,
+    path,
+  );
   if (!(await filesystem.fileExists(path))) {
-    fail("REPORT_NOT_FOUND", "durable execution report does not exist");
+    fail(
+      "REPORT_NOT_FOUND",
+      "durable execution report does not exist",
+    );
   }
-  const bytes = await readAll(filesystem, path);
-  let parsed: ExecutionReport;
-  try {
-    parsed = JSON.parse(new TextDecoder().decode(bytes)) as ExecutionReport;
-  } catch {
-    fail("CORRUPT_REPORT", "execution report is not JSON");
-  }
-  assertDurableReport(parsed);
-  if (parsed.runId !== runId || parsed.persisted !== true) {
-    fail("CORRUPT_REPORT", "execution report is not a persisted T030 report");
+  const parsed =
+    parsePersistedExecutionReportBytes(
+      await readAll(filesystem, path),
+      path,
+    );
+  if (parsed.runId !== runId) {
+    fail(
+      "CORRUPT_REPORT",
+      "execution report runId does not match its durable path",
+    );
   }
   return parsed;
 }

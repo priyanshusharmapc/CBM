@@ -120,6 +120,61 @@ describe("durable run Review projection", () => {
     });
   });
 
+  it("does not double-count changed repair/increment subcategories during reconnect", () => {
+    for (const accounting of [
+      {
+        newCount: 0,
+        changedCount: 1,
+        unchangedCount: 0,
+        repairCount: 1,
+        rejectedCount: 0,
+        acceptedIncrementCount: 0,
+      },
+      {
+        newCount: 0,
+        changedCount: 1,
+        unchangedCount: 0,
+        repairCount: 0,
+        rejectedCount: 0,
+        acceptedIncrementCount: 1,
+      },
+    ]) {
+      const projection = projectDurableRunReview(
+        {
+          authority: "T030",
+          runId: "run-changed",
+          mode: "incremental-sync",
+          headline: "clean-complete",
+          relativePath:
+            "_logs/run-changed/execution-report.json",
+          scope: {
+            conversationIds: ["conversation-1"],
+          },
+          accounting,
+          blockingReasons: [],
+          terminalPartition: {
+            objects: [
+              {
+                kind: "conversation",
+                terminalClass: "complete",
+              },
+            ],
+          },
+        },
+        {
+          runId: "run-changed",
+          mode: "incremental-sync",
+        },
+      );
+
+      expect(projection.summary).toMatchObject({
+        selected: 1,
+        committed: 1,
+        failed: 0,
+      });
+    }
+  });
+
   it("rejects a report that does not belong to the durable run", () => {
     expect(() =>
       projectDurableRunReview(

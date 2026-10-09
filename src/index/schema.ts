@@ -187,7 +187,7 @@ CREATE TABLE IF NOT EXISTS runs (
 
 CREATE TABLE IF NOT EXISTS run_items (
   run_id TEXT NOT NULL REFERENCES runs(run_id) ON DELETE CASCADE,
-  conversation_id TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL,
   status TEXT NOT NULL,
   candidate_class TEXT,
   attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),

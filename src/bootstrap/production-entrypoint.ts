@@ -3129,38 +3129,135 @@ export function installProductionEntrypoint(
             );
       const workflowEngine:
         CanonicalArchiveObjectEnginePort =
-        resumeContext === null
-          ? engine
-          : Object.freeze({
-              async processConversation(
-                request:
-                  Parameters<
-                    CanonicalArchiveObjectEnginePort[
-                      "processConversation"
-                    ]
-                  >[0],
-              ) {
-                const prior =
-                  preservedResumeItems.get(
-                    String(
-                      request.selection
-                        .conversationId,
-                    ),
-                  );
-                if (
-                  prior !== undefined
-                ) {
-                  return preservedResumeResult(
-                    prior,
-                    request.selection
-                      .conversationId,
-                  );
-                }
-                return engine.processConversation(
+        Object.freeze({
+          async processConversation(
+            request:
+              Parameters<
+                CanonicalArchiveObjectEnginePort[
+                  "processConversation"
+                ]
+              >[0],
+          ) {
+            const conversationId =
+              String(
+                request.selection
+                  .conversationId,
+              );
+            const prior =
+              preservedResumeItems.get(
+                conversationId,
+              );
+            if (prior !== undefined) {
+              return preservedResumeResult(
+                prior,
+                request.selection
+                  .conversationId,
+              );
+            }
+
+            await activeRuntime!.persistIndexMutation(
+              id +
+                "-attempt-" +
+                String(request.ordinal) +
+                "-start",
+              () =>
+                activeRuntime!.worker.client
+                  .startProductionRunItemAttempt({
+                    runId: id,
+                    conversationId,
+                  }),
+            );
+
+            try {
+              const result =
+                await engine.processConversation(
                   request,
                 );
-              },
-            });
+              const terminalDisposition =
+                result.terminalDisposition;
+              if (
+                terminalDisposition !==
+                  "COMMITTED" &&
+                terminalDisposition !==
+                  "UNCHANGED"
+              ) {
+                const failedStatus:
+                  | "REJECTED"
+                  | "UNAVAILABLE"
+                  | "FAILED" =
+                  terminalDisposition ===
+                    "REJECTED"
+                    ? "REJECTED"
+                    : terminalDisposition ===
+                        "UNAVAILABLE"
+                      ? "UNAVAILABLE"
+                      : "FAILED";
+                await activeRuntime!.persistIndexMutation(
+                  id +
+                    "-attempt-" +
+                    String(request.ordinal) +
+                    "-settle",
+                  () =>
+                    activeRuntime!.worker.client
+                      .settleProductionRunItemAttempt({
+                        runId: id,
+                        conversationId,
+                        status:
+                          failedStatus,
+                        candidateClass:
+                          result
+                            .comparisonDisposition,
+                        errorCode:
+                          result.evidenceIds[0] ??
+                          null,
+                      }),
+                );
+              }
+              return result;
+            } catch (error) {
+              const errorCode =
+                typeof error === "object" &&
+                error !== null &&
+                "code" in error &&
+                typeof (
+                  error as {
+                    readonly code?: unknown;
+                  }
+                ).code === "string"
+                  ? (
+                      error as {
+                        readonly code: string;
+                      }
+                    ).code
+                  : error instanceof Error
+                    ? error.name
+                    : "UNKNOWN_ENGINE_FAILURE";
+              try {
+                await activeRuntime!.persistIndexMutation(
+                  id +
+                    "-attempt-" +
+                    String(request.ordinal) +
+                    "-failed",
+                  () =>
+                    activeRuntime!.worker.client
+                      .settleProductionRunItemAttempt({
+                        runId: id,
+                        conversationId,
+                        status: "FAILED",
+                        candidateClass:
+                          "ENGINE_FAILURE",
+                        errorCode,
+                      }),
+                );
+              } catch {
+                // Preserve the primary engine failure. The durable RUNNING
+                // attempt remains explicitly resumable if settlement cannot
+                // itself be published.
+              }
+              throw error;
+            }
+          },
+        });
 
       const providerTelemetry = () => {
         const snapshot =

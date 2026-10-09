@@ -19,6 +19,9 @@ import type {
   ProductionArchiveRunStart,
   ProductionAttachmentIndexState,
   ProductionRunHistoryEntry,
+  ProductionRunItemAttemptSettlement,
+  ProductionRunItemAttemptStart,
+  ProductionRunItemAttemptState,
   ProductionConversationAttachmentEvidence,
   ProductionConversationIndexState,
   ProductionCompletionIndexEvidence,
@@ -84,6 +87,16 @@ export type ArchiveIndexWorkerRequest =
       readonly id: string;
       readonly type: "production-finish-run";
       readonly input: ProductionArchiveRunFinish;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-start-run-item-attempt";
+      readonly input: ProductionRunItemAttemptStart;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-settle-run-item-attempt";
+      readonly input: ProductionRunItemAttemptSettlement;
     }
   | {
       readonly id: string;
@@ -252,6 +265,18 @@ export type ArchiveIndexWorkerSuccess =
       readonly ok: true;
       readonly type: "production-finish-run";
       readonly result: ArchiveIndexState;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-start-run-item-attempt";
+      readonly result: ProductionRunItemAttemptState;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-settle-run-item-attempt";
+      readonly result: ProductionRunItemAttemptState;
     }
   | {
       readonly id: string;

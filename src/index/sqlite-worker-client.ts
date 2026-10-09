@@ -21,6 +21,8 @@ import type {
 import type {
   ProductionArchiveRunFinish,
   ProductionArchiveRunStart,
+  ProductionRunItemAttemptSettlement,
+  ProductionRunItemAttemptStart,
 } from "./production-operations.js";
 import type { ArchiveIndexRebuildSnapshot } from "./rebuild.js";
 
@@ -396,6 +398,34 @@ export class ArchiveIndexWorkerClient {
       await this.#send({
         id: this.#id(),
         type: "production-finish-run",
+        input,
+      })
+    ).result;
+  }
+
+  async startProductionRunItemAttempt(
+    input: ProductionRunItemAttemptStart,
+  ): Promise<
+    SuccessOf<"production-start-run-item-attempt">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-start-run-item-attempt",
+        input,
+      })
+    ).result;
+  }
+
+  async settleProductionRunItemAttempt(
+    input: ProductionRunItemAttemptSettlement,
+  ): Promise<
+    SuccessOf<"production-settle-run-item-attempt">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-settle-run-item-attempt",
         input,
       })
     ).result;

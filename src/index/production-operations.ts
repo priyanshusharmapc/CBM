@@ -61,6 +61,32 @@ export interface ProductionArchiveRunFinish {
     | "CANCELLED";
 }
 
+export interface ProductionRunItemAttemptStart {
+  readonly runId: string;
+  readonly conversationId: string;
+}
+
+export interface ProductionRunItemAttemptSettlement {
+  readonly runId: string;
+  readonly conversationId: string;
+  readonly status:
+    | "REJECTED"
+    | "UNAVAILABLE"
+    | "FAILED";
+  readonly candidateClass: string | null;
+  readonly errorCode: string | null;
+}
+
+export interface ProductionRunItemAttemptState {
+  readonly runId: string;
+  readonly conversationId: string;
+  readonly status: string;
+  readonly candidateClass: string | null;
+  readonly attemptCount: number;
+  readonly errorCode: string | null;
+  readonly commitId: string | null;
+}
+
 export interface ProductionRunHistoryEntry {
   readonly runId: string;
   readonly mode: string;
@@ -386,6 +412,194 @@ export function finishProductionArchiveRun(
   if (state === undefined) {
     throw new Error(
       "Archive Index state disappeared after run finish",
+    );
+  }
+  return state;
+}
+
+function requireOpenProductionRun(
+  database: SqliteDatabasePort,
+  runId: string,
+): void {
+  const run = queryRows<{
+    readonly status: string;
+    readonly ended_at: string | null;
+  }>(
+    database,
+    "SELECT status, ended_at FROM runs WHERE run_id = ?1",
+    [runId],
+  )[0];
+  if (run === undefined) {
+    throw new Error(
+      "run item attempt requires an existing production run",
+    );
+  }
+  if (
+    run.status !== "RUNNING" ||
+    run.ended_at !== null
+  ) {
+    throw new Error(
+      "run item attempt cannot mutate a terminal production run",
+    );
+  }
+}
+
+function readProductionRunItemAttemptState(
+  database: SqliteDatabasePort,
+  runId: string,
+  conversationId: string,
+): ProductionRunItemAttemptState | null {
+  const row = queryRows<{
+    readonly run_id: string;
+    readonly conversation_id: string;
+    readonly status: string;
+    readonly candidate_class: string | null;
+    readonly attempt_count: number | bigint;
+    readonly error_code: string | null;
+    readonly commit_id: string | null;
+  }>(
+    database,
+    `SELECT
+       run_id,
+       conversation_id,
+       status,
+       candidate_class,
+       attempt_count,
+       error_code,
+       commit_id
+     FROM run_items
+     WHERE run_id = ?1
+       AND conversation_id = ?2`,
+    [runId, conversationId],
+  )[0];
+  if (row === undefined) {
+    return null;
+  }
+  return Object.freeze({
+    runId: row.run_id,
+    conversationId: row.conversation_id,
+    status: row.status,
+    candidateClass: row.candidate_class,
+    attemptCount: countValue(
+      row.attempt_count,
+    ),
+    errorCode: row.error_code,
+    commitId: row.commit_id,
+  });
+}
+
+export function startProductionRunItemAttempt(
+  database: SqliteDatabasePort,
+  input: ProductionRunItemAttemptStart,
+): ProductionRunItemAttemptState {
+  const runId = nonEmpty(input.runId, "runId");
+  const conversationId = nonEmpty(
+    input.conversationId,
+    "conversationId",
+  );
+  requireOpenProductionRun(database, runId);
+
+  execute(
+    database,
+    `INSERT INTO run_items(
+       run_id,
+       conversation_id,
+       status,
+       candidate_class,
+       attempt_count,
+       error_code,
+       commit_id
+     ) VALUES(?1, ?2, 'RUNNING', NULL, 1, NULL, NULL)
+     ON CONFLICT(run_id, conversation_id) DO UPDATE SET
+       status = 'RUNNING',
+       candidate_class = NULL,
+       attempt_count = run_items.attempt_count + 1,
+       error_code = NULL,
+       commit_id = NULL`,
+    [runId, conversationId],
+  );
+
+  const state =
+    readProductionRunItemAttemptState(
+      database,
+      runId,
+      conversationId,
+    );
+  if (state === null) {
+    throw new Error(
+      "run item attempt disappeared after start",
+    );
+  }
+  return state;
+}
+
+export function settleProductionRunItemAttempt(
+  database: SqliteDatabasePort,
+  input: ProductionRunItemAttemptSettlement,
+): ProductionRunItemAttemptState {
+  const runId = nonEmpty(input.runId, "runId");
+  const conversationId = nonEmpty(
+    input.conversationId,
+    "conversationId",
+  );
+  requireOpenProductionRun(database, runId);
+  if (
+    input.candidateClass !== null
+  ) {
+    nonEmpty(
+      input.candidateClass,
+      "candidateClass",
+    );
+  }
+  if (input.errorCode !== null) {
+    nonEmpty(input.errorCode, "errorCode");
+  }
+
+  const existing =
+    readProductionRunItemAttemptState(
+      database,
+      runId,
+      conversationId,
+    );
+  if (existing === null) {
+    throw new Error(
+      "run item attempt must be started before settlement",
+    );
+  }
+  if (existing.attemptCount < 1) {
+    throw new Error(
+      "run item attempt count is invalid",
+    );
+  }
+
+  execute(
+    database,
+    `UPDATE run_items
+     SET status = ?1,
+         candidate_class =
+           COALESCE(candidate_class, ?2),
+         error_code =
+           COALESCE(error_code, ?3)
+     WHERE run_id = ?4
+       AND conversation_id = ?5`,
+    [
+      input.status,
+      input.candidateClass,
+      input.errorCode,
+      runId,
+      conversationId,
+    ],
+  );
+
+  const state =
+    readProductionRunItemAttemptState(
+      database,
+      runId,
+      conversationId,
+    );
+  if (state === null) {
+    throw new Error(
+      "run item attempt disappeared after settlement",
     );
   }
   return state;
