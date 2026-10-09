@@ -55,6 +55,25 @@ export interface ArchiveIndexWorkerTransport {
 type SuccessOf<T extends ArchiveIndexWorkerSuccess["type"]> =
   Extract<ArchiveIndexWorkerSuccess, { readonly type: T }>;
 
+export const DEFAULT_ARCHIVE_INDEX_WORKER_REQUEST_TIMEOUT_MS =
+  30_000 as const;
+export const LONG_ARCHIVE_INDEX_WORKER_REQUEST_TIMEOUT_MS =
+  120_000 as const;
+
+function archiveIndexWorkerRequestTimeoutMs(
+  type: ArchiveIndexWorkerRequest["type"],
+): number {
+  switch (type) {
+    case "initialize":
+    case "rebuild":
+    case "export":
+    case "inspect":
+      return LONG_ARCHIVE_INDEX_WORKER_REQUEST_TIMEOUT_MS;
+    default:
+      return DEFAULT_ARCHIVE_INDEX_WORKER_REQUEST_TIMEOUT_MS;
+  }
+}
+
 export class ArchiveIndexWorkerClient {
   readonly #worker: ArchiveIndexWorkerTransport;
   readonly #pending = new Map<
@@ -66,6 +85,8 @@ export class ArchiveIndexWorkerClient {
       readonly reject: (error: Error) => void;
       readonly expectedType:
         ArchiveIndexWorkerRequest["type"];
+      readonly timeoutHandle:
+        ReturnType<typeof setTimeout>;
     }
   >();
   #nextId = 1;
@@ -100,6 +121,9 @@ export class ArchiveIndexWorkerClient {
       }
 
       this.#pending.delete(event.data.id);
+      clearTimeout(
+        pending.timeoutHandle,
+      );
 
       if (!event.data.ok) {
         const error = new Error(event.data.error.message);
@@ -141,6 +165,9 @@ export class ArchiveIndexWorkerClient {
     }
     const failure = this.#terminalError;
     for (const pending of this.#pending.values()) {
+      clearTimeout(
+        pending.timeoutHandle,
+      );
       pending.reject(failure);
     }
     this.#pending.clear();
@@ -183,6 +210,32 @@ export class ArchiveIndexWorkerClient {
       }),
     });
     return new Promise((resolve, reject) => {
+      const timeoutMs =
+        archiveIndexWorkerRequestTimeoutMs(
+          request.type,
+        );
+      const timeoutHandle =
+        setTimeout(() => {
+          if (
+            !this.#pending.has(
+              request.id,
+            )
+          ) {
+            return;
+          }
+          const failure =
+            new Error(
+              "Archive Index worker request " +
+                request.type +
+                " timed out after " +
+                String(timeoutMs) +
+                " ms",
+            );
+          failure.name =
+            "ArchiveIndexWorkerTimeoutError";
+          this.#fail(failure);
+        }, timeoutMs);
+
       this.#pending.set(request.id, {
         resolve: (response) => {
           recordOperationalActivity({
@@ -236,12 +289,14 @@ export class ArchiveIndexWorkerClient {
           reject(error);
         },
         expectedType: request.type,
+        timeoutHandle,
       });
 
       try {
         this.#worker.postMessage(request, transfer);
       } catch (error) {
         this.#pending.delete(request.id);
+        clearTimeout(timeoutHandle);
         const failure =
           error instanceof Error
             ? error
@@ -728,6 +783,9 @@ export class ArchiveIndexWorkerClient {
     const error =
       new Error("Archive Index worker client disposed");
     for (const pending of this.#pending.values()) {
+      clearTimeout(
+        pending.timeoutHandle,
+      );
       pending.reject(error);
     }
     this.#pending.clear();
