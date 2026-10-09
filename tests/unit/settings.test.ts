@@ -377,7 +377,7 @@ describe("T027 settings schema, persistence, migration, and runtime binding", ()
     ).not.toEqual(baseline);
   });
 
-  it("keeps mandatory/fixed settings read-only and aligned with implemented runtime invariants", async () => {  it("keeps mandatory/fixed settings read-only and aligned with implemented runtime invariants", async () => {
+  it("keeps mandatory/fixed settings read-only and aligned with implemented runtime invariants", async () => {
     const persistence =
       new MemorySettingsPersistence();
     const store = new SettingsStore(persistence);
