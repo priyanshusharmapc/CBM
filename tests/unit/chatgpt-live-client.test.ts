@@ -1745,6 +1745,84 @@ describe("signed-in ChatGPT live client", () => {
     requestScheduler.dispose();
   });
 
+  it("enforces sandbox artifact byte limits while the interpreter body is streaming", async () => {
+    let cancelled = false;
+    let pullCount = 0;
+    const chunks = [
+      new Uint8Array([1, 2, 3, 4]),
+      new Uint8Array([5, 6, 7, 8]),
+      new Uint8Array([9, 10, 11, 12]),
+    ];
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId:
+            "run-sandbox-byte-bound",
+          origin: "foreground-user",
+        }),
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            accessToken: "token",
+          });
+        }
+        if (
+          url ===
+          "/backend-api/conversation/conversation-1/interpreter/download?message_id=message-1&sandbox_path=%2Fmnt%2Fdata%2Fgenerated.bin"
+        ) {
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              pull(controller) {
+                const chunk =
+                  chunks[pullCount];
+                pullCount += 1;
+                if (chunk === undefined) {
+                  controller.close();
+                  return;
+                }
+                controller.enqueue(chunk);
+              },
+              cancel() {
+                cancelled = true;
+              },
+            }),
+            {
+              status: 200,
+              headers: {
+                "content-type":
+                  "application/octet-stream",
+              },
+            },
+          );
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      },
+    });
+
+    await expect(
+      client.downloadSandboxArtifact({
+        conversationId:
+          "conversation-1",
+        messageId: "message-1",
+        sandboxPath:
+          "sandbox:/mnt/data/generated.bin",
+        maxBytes: 6,
+      }),
+    ).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+    expect(cancelled).toBe(true);
+    expect(pullCount).toBeLessThan(
+      chunks.length + 1,
+    );
+    requestScheduler.dispose();
+  });
+
   it("rejects a response whose body outlives the scheduler phase timeout", async () => {
     const timeoutPolicy: RequestTimingPolicy =
       Object.freeze({
