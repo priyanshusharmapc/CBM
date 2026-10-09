@@ -1,5 +1,8 @@
 import {
+  Reader,
+  SplitDataReader,
   SplitDataWriter,
+  ZipReader,
   ZipWriter,
   type WritableWriter,
 } from "@zip.js/zip.js";
@@ -105,7 +108,9 @@ export class ArchivePackageError extends Error {
     | "VOLUME_SET_CONFLICT"
     | "VOLUME_MISSING"
     | "VOLUME_SIZE_MISMATCH"
-    | "VOLUME_HASH_MISMATCH";
+    | "VOLUME_HASH_MISMATCH"
+    | "PACKAGE_ZIP_INVALID"
+    | "PACKAGE_ENTRY_MISMATCH";
   readonly partialManifest: ArchivePackageManifest | null;
 
   constructor(
@@ -230,6 +235,241 @@ function archiveFileReadableStream(
       await iterator.return?.();
     },
   });
+}
+
+class ArchivePackageVolumeReader extends Reader<null> {
+  readonly #filesystem: ArchiveFileSystem;
+  readonly #path: string;
+
+  constructor(
+    filesystem: ArchiveFileSystem,
+    path: string,
+    size: number,
+  ) {
+    super(null);
+    this.#filesystem = filesystem;
+    this.#path = path;
+    this.size = size;
+  }
+
+  async readUint8Array(
+    index: number,
+    length: number,
+  ): Promise<Uint8Array> {
+    if (
+      !Number.isSafeInteger(index) ||
+      index < 0 ||
+      !Number.isSafeInteger(length) ||
+      length < 0
+    ) {
+      throw new ArchivePackageError(
+        "PACKAGE_ZIP_INVALID",
+        "package ZIP reader received an invalid byte range",
+      );
+    }
+    if (index >= this.size || length === 0) {
+      return new Uint8Array();
+    }
+
+    const expectedLength = Math.min(
+      length,
+      this.size - index,
+    );
+    const output = new Uint8Array(expectedLength);
+    let sourceOffset = 0;
+    let outputOffset = 0;
+
+    for await (
+      const chunk of this.#filesystem.readChunks(
+        this.#path,
+      )
+    ) {
+      const chunkStart = sourceOffset;
+      const chunkEnd =
+        chunkStart + chunk.byteLength;
+      sourceOffset = chunkEnd;
+      if (chunkEnd <= index) {
+        continue;
+      }
+
+      const startInChunk = Math.max(
+        0,
+        index - chunkStart,
+      );
+      const take = Math.min(
+        chunk.byteLength - startInChunk,
+        expectedLength - outputOffset,
+      );
+      if (take > 0) {
+        output.set(
+          chunk.subarray(
+            startInChunk,
+            startInChunk + take,
+          ),
+          outputOffset,
+        );
+        outputOffset += take;
+      }
+      if (outputOffset === expectedLength) {
+        break;
+      }
+    }
+
+    if (outputOffset !== expectedLength) {
+      throw new ArchivePackageError(
+        "PACKAGE_ZIP_INVALID",
+        "package volume ended before the requested ZIP byte range: " +
+          this.#path,
+      );
+    }
+    return output;
+  }
+}
+
+function comparePackagePaths(
+  left: string,
+  right: string,
+): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function expectedPackageEntryPaths(
+  manifest: ArchivePackageManifest,
+): readonly string[] {
+  if (
+    manifest.entryCount !== manifest.entries.length
+  ) {
+    throw new ArchivePackageError(
+      "PACKAGE_ENTRY_MISMATCH",
+      "package manifest entryCount does not match entries",
+    );
+  }
+
+  const packagePaths = new Set<string>();
+  for (const entry of manifest.entries) {
+    try {
+      assertSafeArchiveRelativePath(
+        entry.sourcePath,
+      );
+      assertSafeArchiveRelativePath(
+        entry.packagePath,
+      );
+    } catch (error) {
+      throw new ArchivePackageError(
+        "PACKAGE_ENTRY_MISMATCH",
+        "package manifest contains an unsafe entry path: " +
+          String(error),
+      );
+    }
+    if (
+      entry.packagePath.endsWith("/") ||
+      packagePaths.has(entry.packagePath)
+    ) {
+      throw new ArchivePackageError(
+        "PACKAGE_ENTRY_MISMATCH",
+        "package manifest entry paths must be unique file paths",
+      );
+    }
+    packagePaths.add(entry.packagePath);
+  }
+
+  return Object.freeze(
+    [...packagePaths].sort(comparePackagePaths),
+  );
+}
+
+async function verifyPackageZipEntries(
+  filesystem: ArchiveFileSystem,
+  manifest: ArchivePackageManifest,
+  orderedVolumes:
+    readonly ArchivePackageVolume[],
+): Promise<void> {
+  const expectedPaths =
+    expectedPackageEntryPaths(manifest);
+  const splitReader = new SplitDataReader(
+    orderedVolumes.map(
+      (volume) =>
+        new ArchivePackageVolumeReader(
+          filesystem,
+          volume.path,
+          volume.byteSize,
+        ),
+    ),
+  );
+  const zipReader = new ZipReader(splitReader, {
+    useWebWorkers: false,
+    checkAmbiguity: true,
+    filenameValidation: "strict",
+    strictness: "strict",
+  });
+
+  try {
+    const entries =
+      await zipReader.getEntries({
+        checkAmbiguity: true,
+        filenameValidation: "strict",
+        strictness: "strict",
+      });
+    const actualPaths: string[] = [];
+    const seen = new Set<string>();
+
+    for (const entry of entries) {
+      if (entry.directory) {
+        continue;
+      }
+      const path = entry.filename.replace(
+        /\\/g,
+        "/",
+      );
+      try {
+        assertSafeArchiveRelativePath(path);
+      } catch (error) {
+        throw new ArchivePackageError(
+          "PACKAGE_ENTRY_MISMATCH",
+          "package ZIP contains an unsafe entry path: " +
+            String(error),
+        );
+      }
+      if (
+        path.endsWith("/") ||
+        seen.has(path)
+      ) {
+        throw new ArchivePackageError(
+          "PACKAGE_ENTRY_MISMATCH",
+          "package ZIP contains duplicate or invalid file entries",
+        );
+      }
+      seen.add(path);
+      actualPaths.push(path);
+    }
+
+    actualPaths.sort(comparePackagePaths);
+    if (
+      actualPaths.length !== expectedPaths.length ||
+      actualPaths.some(
+        (path, index) =>
+          path !== expectedPaths[index],
+      )
+    ) {
+      throw new ArchivePackageError(
+        "PACKAGE_ENTRY_MISMATCH",
+        "package ZIP entries do not match the manifest entry mapping",
+      );
+    }
+  } catch (error) {
+    if (error instanceof ArchivePackageError) {
+      throw error;
+    }
+    throw new ArchivePackageError(
+      "PACKAGE_ZIP_INVALID",
+      "package volumes do not form a valid strict ZIP archive: " +
+        String(error),
+    );
+  } finally {
+    await zipReader.close().catch(
+      () => undefined,
+    );
+  }
 }
 
 async function writeJsonSafely(
@@ -537,6 +777,28 @@ export async function verifyArchivePackage(
       "complete package must contain at least one volume",
     );
   }
+  try {
+    assertPackageId(manifest.packageId);
+  } catch (error) {
+    throw new ArchivePackageError(
+      "VOLUME_SET_CONFLICT",
+      "complete package has an invalid packageId: " +
+        String(error),
+    );
+  }
+  if (
+    manifest.indexPath !==
+      completeManifestPath(
+        manifest.packageId,
+      ) ||
+    manifest.reassembly.strategy !==
+      "zip.js SplitDataReader"
+  ) {
+    throw new ArchivePackageError(
+      "VOLUME_SET_CONFLICT",
+      "package manifest paths or reassembly strategy are not bound to the packageId",
+    );
+  }
 
   const ordered = manifest.volumes
     .slice()
@@ -555,6 +817,11 @@ export async function verifyArchivePackage(
     const expectedPart = index + 1;
     if (
       volume.partNumber !== expectedPart ||
+      volume.path !==
+        volumePath(
+          manifest.packageId,
+          expectedPart,
+        ) ||
       seenPaths.has(volume.path)
     ) {
       throw new ArchivePackageError(
@@ -614,6 +881,12 @@ export async function verifyArchivePackage(
       "reassembly order does not match volume metadata",
     );
   }
+
+  await verifyPackageZipEntries(
+    filesystem,
+    manifest,
+    ordered,
+  );
 
   return Object.freeze({
     complete: true as const,
