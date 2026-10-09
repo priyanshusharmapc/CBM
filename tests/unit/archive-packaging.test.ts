@@ -268,6 +268,80 @@ describe("T010 bounded streaming package output", () => {
     ).rejects.toMatchObject({ code: "VOLUME_HASH_MISMATCH" });
   });
 
+  it("rejects self-consistent non-ZIP volume bytes and manifest entry drift", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const source = bytes(512, 101);
+    memory.setFile("General/A/data.bin", source);
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+
+    const result = await buildArchivePackage(filesystem, {
+      enabled: true,
+      packageId: "verify-structure",
+      archiveGeneration: 12,
+      createdAt: "2026-10-09T00:00:00.000Z",
+      maxVolumeBytes: 16 * 1024,
+      entries: [
+        {
+          sourcePath: "General/A/data.bin",
+          packagePath: "General/A/data.bin",
+        },
+      ],
+    });
+    expect(result.state).toBe("COMPLETE");
+    if (result.state !== "COMPLETE") return;
+
+    const onlyVolume = result.manifest.volumes[0];
+    expect(onlyVolume).toBeDefined();
+    if (onlyVolume === undefined) return;
+    const originalVolume = memory.getFile(onlyVolume.path);
+    expect(originalVolume).toBeDefined();
+    if (originalVolume === undefined) return;
+
+    const arbitrary = bytes(onlyVolume.byteSize, 131);
+    memory.setFile(onlyVolume.path, arbitrary);
+    const arbitraryHasher = new StreamingSha256();
+    arbitraryHasher.update(arbitrary);
+    const arbitraryManifest = Object.freeze({
+      ...result.manifest,
+      volumes: Object.freeze([
+        Object.freeze({
+          ...onlyVolume,
+          byteSize: arbitrary.byteLength,
+          sha256: arbitraryHasher.digestHex(),
+        }),
+      ]),
+      reassembly: Object.freeze({
+        ...result.manifest.reassembly,
+        orderedVolumePaths: Object.freeze([
+          onlyVolume.path,
+        ]),
+      }),
+    }) as ArchivePackageManifest;
+
+    await expect(
+      verifyArchivePackage(filesystem, arbitraryManifest),
+    ).rejects.toMatchObject({
+      code: "PACKAGE_ZIP_INVALID",
+    });
+
+    memory.setFile(onlyVolume.path, originalVolume);
+    const entryDriftManifest = Object.freeze({
+      ...result.manifest,
+      entries: Object.freeze([
+        Object.freeze({
+          ...result.manifest.entries[0]!,
+          packagePath: "General/A/other.bin",
+        }),
+      ]),
+    }) as ArchivePackageManifest;
+
+    await expect(
+      verifyArchivePackage(filesystem, entryDriftManifest),
+    ).rejects.toMatchObject({
+      code: "PACKAGE_ENTRY_MISMATCH",
+    });
+  });
+
   it("leaves canonical sources intact and records partial derived-package evidence after interruption", async () => {
     const memory = new MemoryFileSystemAccess();
     const source = bytes(2400, 83);

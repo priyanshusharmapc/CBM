@@ -590,18 +590,69 @@ export async function createOfficialExportZipSource(
             );
           }
 
-          const bytes = new Uint8Array(
-            await entry.arrayBuffer({
-              checkCrc32: true,
-              checkOverlappingEntry: true,
-            }),
-          );
-          if (bytes.byteLength > maxBytes) {
-            throw new OfficialExportIngestError(
-              "ENTRY_TOO_LARGE",
-              "ZIP entry exceeds byte limit after extraction: " +
-                path,
+          const chunks: Uint8Array[] = [];
+          let totalBytes = 0;
+          let limitError:
+            OfficialExportIngestError | null = null;
+          const writable =
+            new WritableStream<Uint8Array>({
+              write(chunk) {
+                const nextTotal =
+                  totalBytes + chunk.byteLength;
+                if (
+                  !Number.isSafeInteger(
+                    nextTotal,
+                  ) ||
+                  nextTotal > maxBytes
+                ) {
+                  limitError =
+                    new OfficialExportIngestError(
+                      "ENTRY_TOO_LARGE",
+                      "ZIP entry exceeds byte limit during extraction: " +
+                        path,
+                    );
+                  throw limitError;
+                }
+                chunks.push(chunk.slice());
+                totalBytes = nextTotal;
+              },
+            });
+
+          try {
+            await entry.getData(
+              writable,
+              {
+                checkCrc32: true,
+                checkOverlappingEntry:
+                  true,
+                checkAmbiguity: true,
+              },
             );
+          } catch (error) {
+            if (limitError !== null) {
+              throw limitError;
+            }
+            if (
+              error instanceof
+              OfficialExportIngestError
+            ) {
+              throw error;
+            }
+            throw new OfficialExportIngestError(
+              "ZIP_READ_FAILED",
+              "unable to extract ZIP entry " +
+                path +
+                ": " +
+                String(error),
+            );
+          }
+
+          const bytes =
+            new Uint8Array(totalBytes);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
           }
           return bytes;
         },

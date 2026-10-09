@@ -1,9 +1,10 @@
 import {
   BlobWriter,
   TextReader,
+  ZipReader,
   ZipWriter,
 } from "@zip.js/zip.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   createCanonicalIngestionCandidate,
@@ -684,6 +685,81 @@ describe("T016 official OpenAI export ingestion", () => {
     ).rejects.toMatchObject({
       code: "SOURCE_CLOSED",
     });
+  });
+
+  it("enforces ZIP byte limits during decompression when entry metadata understates output", async () => {
+    let arrayBufferCalled = false;
+    let attemptedThirdChunk = false;
+    const getEntriesSpy = vi
+      .spyOn(ZipReader.prototype, "getEntries")
+      .mockResolvedValue([
+        {
+          filename: "conversations.json",
+          directory: false,
+          uncompressedSize: 1,
+          compressedSize: 1,
+          async arrayBuffer() {
+            arrayBufferCalled = true;
+            return new Uint8Array([
+              1, 2, 3, 4, 5, 6,
+            ]).buffer;
+          },
+          async getData(
+            writer:
+              | WritableStream<Uint8Array>
+              | {
+                  readonly writable:
+                    WritableStream<Uint8Array>;
+                },
+          ) {
+            const writable =
+              writer instanceof WritableStream
+                ? writer
+                : writer.writable;
+            const output = writable.getWriter();
+            try {
+              await output.write(
+                new Uint8Array([1, 2, 3]),
+              );
+              await output.write(
+                new Uint8Array([4, 5, 6]),
+              );
+              attemptedThirdChunk = true;
+              await output.write(
+                new Uint8Array([7, 8, 9]),
+              );
+              await output.close();
+            } finally {
+              output.releaseLock();
+            }
+          },
+        },
+      ] as never);
+    const closeSpy = vi
+      .spyOn(ZipReader.prototype, "close")
+      .mockResolvedValue();
+
+    try {
+      const source =
+        await createOfficialExportZipSource(
+          new Blob(["synthetic-zip"]),
+          "bounded.zip",
+        );
+      await expect(
+        source.readEntryBytes(
+          "conversations.json",
+          4,
+        ),
+      ).rejects.toMatchObject({
+        code: "ENTRY_TOO_LARGE",
+      });
+      expect(arrayBufferCalled).toBe(false);
+      expect(attemptedThirdChunk).toBe(false);
+      await source.close();
+    } finally {
+      getEntriesSpy.mockRestore();
+      closeSpy.mockRestore();
+    }
   });
 
   it("fails cleanly when no conversation JSON is present", async () => {
