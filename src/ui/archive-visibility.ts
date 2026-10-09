@@ -371,6 +371,58 @@ function textRow(
   return row;
 }
 
+export function renderArchiveRefreshFailure(
+  manager: OperationalManagerController,
+  message: string,
+): void {
+  const shadow = manager.host.shadowRoot;
+  if (shadow === null) {
+    throw new Error(
+      "T045 requires the T042 manager ShadowRoot",
+    );
+  }
+  const section =
+    shadow.querySelector<HTMLElement>(
+      '[data-cbm-section="archive-visibility"]',
+    );
+  if (section === null) {
+    throw new Error(
+      "T045 archive visibility slot is missing",
+    );
+  }
+
+  const documentValue =
+    manager.host.ownerDocument;
+  section.dataset.cbmArchiveStatus =
+    "refresh-failed";
+  section.replaceChildren();
+
+  const heading =
+    documentValue.createElement("h2");
+  heading.textContent =
+    "Archive refresh failed";
+  const warning =
+    documentValue.createElement("p");
+  warning.className =
+    "projection-note";
+  warning.textContent =
+    "The attached archive could not be revalidated. Ordinary workflow actions remain blocked until Refresh Archive or Recovery succeeds.";
+  const detail =
+    documentValue.createElement("p");
+  detail.className =
+    "problem-meta";
+  detail.textContent =
+    message.trim().length > 0
+      ? message
+      : "Archive refresh failed without a detailed error message.";
+
+  section.append(
+    heading,
+    warning,
+    detail,
+  );
+}
+
 export function renderNoArchiveSelected(
   manager: OperationalManagerController,
 ): void {

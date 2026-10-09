@@ -116,6 +116,7 @@ import {
   type ForensicLogger,
 } from "../logging/forensic-logger.js";
 import {
+  renderArchiveRefreshFailure,
   renderNoArchiveSelected,
   renderSelectedArchiveRuntime,
 } from "../ui/archive-visibility.js";
@@ -1647,6 +1648,99 @@ export function installProductionEntrypoint(
       );
   }
 
+  async function handleArchiveRefreshFailure(
+    error: unknown,
+  ): Promise<void> {
+    if (destroyed) {
+      return;
+    }
+    const message =
+      error instanceof Error
+        ? error.message
+        : String(error);
+    const errorName =
+      error instanceof Error
+        ? error.name
+        : "UnknownError";
+
+    localRecoveryHealth =
+      Object.freeze({
+        ready: false,
+        reason:
+          "Archive refresh failed: " +
+          message,
+      });
+    recoveryActionable = true;
+    manager.host.dataset
+      .cbmArchiveRefresh =
+      "failed";
+
+    recordOperationalActivity({
+      category: "catalog",
+      eventType:
+        "archive.health-refresh-failed",
+      severity: "error",
+      message:
+        "Archive health and hierarchy refresh failed. Ordinary workflows remain blocked until local archive state is revalidated.",
+      data: Object.freeze({
+        errorName,
+        errorMessage: message,
+        archiveUuid:
+          runtime?.archiveUuid ?? null,
+      }),
+    });
+
+    try {
+      renderArchiveRefreshFailure(
+        manager,
+        errorName + ": " + message,
+      );
+    } catch {
+      // Keep the primary refresh failure visible through the workflow
+      // status even if the Archive visibility slot itself is unavailable.
+    }
+
+    const visibleDetail =
+      "Archive refresh failed: " +
+      message +
+      " Ordinary backup actions are blocked until Refresh Archive or Recovery succeeds.";
+    workflowStatus(
+      manager,
+    ).textContent =
+      visibleDetail;
+
+    const problemsSection =
+      manager.host.shadowRoot?.querySelector<HTMLElement>(
+        '[data-cbm-section="problems"]',
+      );
+    if (
+      problemsSection !== null &&
+      problemsSection !== undefined
+    ) {
+      const documentValue =
+        manager.host.ownerDocument;
+      const heading =
+        documentValue.createElement(
+          "h2",
+        );
+      heading.textContent =
+        "Problems";
+      const item =
+        documentValue.createElement(
+          "div",
+        );
+      item.className = "problem";
+      item.textContent =
+        errorName + ": " + message;
+      problemsSection.replaceChildren(
+        heading,
+        item,
+      );
+    }
+
+    refreshWorkflowActionability();
+  }
+
   async function refreshArchiveVisibility():
     Promise<void> {
     if (runtime === null) {
@@ -2616,7 +2710,12 @@ export function installProductionEntrypoint(
     "refresh-archive",
   )) {
     button.addEventListener("click", () => {
-      void refreshArchiveVisibility();
+      void refreshArchiveVisibility().catch(
+        (error) =>
+          handleArchiveRefreshFailure(
+            error,
+          ),
+      );
     });
   }
 

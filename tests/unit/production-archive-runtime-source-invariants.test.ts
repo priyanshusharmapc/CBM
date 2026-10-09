@@ -907,6 +907,53 @@ describe("production archive runtime source invariants", () => {
     expect(notStartedHeading).toBeGreaterThan(guidance);
   });
 
+  it("catches Refresh Archive failures and blocks stale ordinary actionability with explicit evidence", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+
+    expect(source).toContain(
+      "async function handleArchiveRefreshFailure(",
+    );
+    expect(source).toContain(
+      '"archive.health-refresh-failed"',
+    );
+    expect(source).toContain(
+      "renderArchiveRefreshFailure(",
+    );
+    expect(source).toContain(
+      "recoveryActionable = true;",
+    );
+    expect(source).toContain(
+      "refreshWorkflowActionability();",
+    );
+
+    const buttonStart =
+      source.indexOf(
+        '"refresh-archive"',
+      );
+    const buttonEnd =
+      source.indexOf(
+        '"run-selected-sync"',
+        buttonStart,
+      );
+    const buttonBody =
+      source.slice(
+        buttonStart,
+        buttonEnd,
+      );
+    expect(buttonBody).toContain(
+      "refreshArchiveVisibility().catch(",
+    );
+    expect(buttonBody).toContain(
+      "handleArchiveRefreshFailure(",
+    );
+  });
+
   it("creates the canonical required root directories and wires T030-owned backup completion evidence", () => {
     const runtimeSource = readFileSync(
       new URL(
