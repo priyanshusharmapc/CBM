@@ -177,11 +177,14 @@ function runtimeFor(input: {
   readonly oldRawSha256: string;
   readonly oldNormalizedSha256: string;
   readonly candidateIndexBytes: Uint8Array;
+  readonly currentRevision?: number;
 }) {
   const filesystem =
     new FileSystemAccessArchiveAdapter(
       input.memory.root,
     );
+  const currentRevision =
+    input.currentRevision ?? 1;
   let changedInput:
     Readonly<Record<string, unknown>> | null =
     null;
@@ -213,7 +216,7 @@ function runtimeFor(input: {
               input.oldProjectId === null
                 ? "general"
                 : "projects",
-            currentRevision: 1,
+            currentRevision,
             currentRawSha256:
               input.oldRawSha256,
             currentNormalizedSha256:
@@ -235,8 +238,13 @@ function runtimeFor(input: {
             assetCount: 0,
             metrics: {
               syncCheckCount: 1,
-              acceptedRevisionNumber: 1,
-              incrementCount: 0,
+              acceptedRevisionNumber:
+                currentRevision,
+              incrementCount:
+                Math.max(
+                  0,
+                  currentRevision - 1,
+                ),
               repairCount: 0,
               rejectedCandidateCount: 0,
             },
@@ -256,7 +264,8 @@ function runtimeFor(input: {
         ) {
           changedInput = value;
           return {
-            revisionNumber: 2,
+            revisionNumber:
+              currentRevision + 1,
             transactionState: "COMMITTED",
           };
         },
@@ -461,6 +470,175 @@ describe(
         ],
       },
     ];
+
+    it("finalizes accepted Raw retention after production revision 4 closes", async () => {
+      const oldRecord = conversationRecord({
+        title: "Retention Production",
+        updateTime: 1_700_000_003,
+      });
+      const newRecord = conversationRecord({
+        title: "Retention Production",
+        updateTime: 1_700_000_004,
+      });
+      const oldCandidate =
+        candidateFor(oldRecord);
+      const newCandidate =
+        candidateFor(newRecord);
+      const oldBaseline =
+        await buildRawNormalizedBaseline({
+          raw: {
+            authority: "canonical-object",
+            value: oldCandidate.rawSource,
+          },
+          normalized:
+            oldCandidate.normalized,
+        });
+      const oldRawArtifact =
+        oldBaseline.artifacts.find(
+          (artifact) =>
+            artifact.role === "raw",
+        );
+      const oldNormalizedArtifact =
+        oldBaseline.artifacts.find(
+          (artifact) =>
+            artifact.role === "normalized",
+        );
+      expect(oldRawArtifact).toBeDefined();
+      expect(
+        oldNormalizedArtifact,
+      ).toBeDefined();
+
+      const root =
+        "General/Retention Production";
+      const memory =
+        new MemoryFileSystemAccess();
+      for (const artifact of oldBaseline.artifacts) {
+        memory.setFile(
+          root +
+            "/" +
+            artifact.relativePath,
+          artifact.bytes,
+        );
+      }
+      memory.setFile(
+        root + "/_verification.json",
+        encoder.encode(
+          "{\"previous\":true}\n",
+        ),
+      );
+      memory.setFile(
+        root +
+          "/Revisions/Revision 0001/Raw Conversation.json",
+        bytes(1),
+      );
+      memory.setFile(
+        root +
+          "/Revisions/Revision 0002/Raw Conversation.json",
+        bytes(2),
+      );
+      const oldIndexBytes =
+        bytes(1, 2, 3);
+      const candidateIndexBytes =
+        bytes(9, 8, 7, 6);
+      memory.setFile(
+        CANONICAL_ARCHIVE_INDEX_PATH,
+        oldIndexBytes,
+      );
+
+      const stub = runtimeFor({
+        memory,
+        oldCandidate,
+        oldRoot: root,
+        oldProjectId: null,
+        hierarchy: [
+          {
+            node_type: "conversation",
+            canonical_id:
+              "conversation-reorg",
+            canonical_relpath:
+              root + "/",
+          },
+        ],
+        oldRawSha256:
+          oldRawArtifact!.sha256,
+        oldNormalizedSha256:
+          oldNormalizedArtifact!.sha256,
+        candidateIndexBytes,
+        currentRevision: 3,
+      });
+      const source =
+        productionSource(newCandidate);
+      const inventory =
+        await buildProductionImportInventory(
+          source.result,
+        );
+      const engine =
+        createProductionCanonicalEngine({
+          runtime: stub.runtime,
+          source,
+          now: (() => {
+            let tick = 0;
+            return () =>
+              new Date(
+                Date.UTC(
+                  2026,
+                  9,
+                  10,
+                  0,
+                  0,
+                  tick++,
+                ),
+              ).toISOString();
+          })(),
+          nowMs: (() => {
+            let tick = 0;
+            return () => tick++;
+          })(),
+          sleep: async () => {},
+        });
+
+      const report =
+        await runIncrementalSync(
+          {
+            runId:
+              "run-production-retention",
+            inventory,
+            selectedConversationIds: [
+              String(
+                newCandidate.identity.id,
+              ),
+            ],
+          },
+          engine,
+        );
+
+      expect(report.summary).toMatchObject({
+        selected: 1,
+        committed: 1,
+        failed: 0,
+        rejected: 0,
+      });
+      expect(
+        memory.getFile(
+          root +
+            "/Revisions/Revision 0001/Raw Conversation.json",
+        ),
+      ).toBeUndefined();
+      expect(
+        memory.getFile(
+          root +
+            "/Revisions/Revision 0002/Raw Conversation.json",
+        ),
+      ).toEqual(bytes(2));
+      expect(
+        memory.getFile(
+          root +
+            "/Revisions/Revision 0003/Raw Conversation.json",
+        ),
+      ).toEqual(
+        oldRawArtifact!.bytes,
+      );
+    });
 
     for (const scenario of scenarios) {
       it(scenario.name, async () => {
