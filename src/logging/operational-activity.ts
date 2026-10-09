@@ -262,6 +262,15 @@ export class OperationalActivityJournal {
   async attachArchiveSink(
     sink: OperationalActivityArchiveSink,
   ): Promise<void> {
+    if (this.#archiveSink === sink) {
+      await this.flushArchive();
+      return;
+    }
+    if (this.#archiveSink !== null) {
+      await this.detachArchiveSink(
+        this.#archiveSink,
+      );
+    }
     this.#archiveSink = sink;
     const backlog = this.#events.filter(
       (event) =>
@@ -280,11 +289,21 @@ export class OperationalActivityJournal {
   async detachArchiveSink(
     sink?: OperationalActivityArchiveSink,
   ): Promise<void> {
-    await this.flushArchive();
+    const attached = this.#archiveSink;
     if (
-      sink === undefined ||
-      this.#archiveSink === sink
+      attached === null ||
+      (sink !== undefined &&
+        attached !== sink)
     ) {
+      return;
+    }
+    await this.flushArchive();
+    if (this.#archivePending.length > 0) {
+      throw new Error(
+        "cannot detach archive activity sink while unreconciled events remain pending",
+      );
+    }
+    if (this.#archiveSink === attached) {
       this.#archiveSink = null;
     }
   }

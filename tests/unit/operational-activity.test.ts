@@ -295,6 +295,136 @@ describe("operational activity journal", () => {
     });
   });
 
+  it("flushes the previous archive sink before switching destinations", async () => {
+    const journal =
+      new OperationalActivityJournal();
+    let releaseFirstSink!: () => void;
+    let firstSinkStarted!: () => void;
+    const firstSinkGate =
+      new Promise<void>((resolve) => {
+        releaseFirstSink = resolve;
+      });
+    const firstSinkStartedPromise =
+      new Promise<void>((resolve) => {
+        firstSinkStarted = resolve;
+      });
+    const firstSinkSequences: number[] = [];
+    const secondSinkSequences: number[] = [];
+    const firstSink = async (
+      events: readonly {
+        readonly activitySequence: number;
+      }[],
+    ): Promise<void> => {
+      firstSinkStarted();
+      await firstSinkGate;
+      firstSinkSequences.push(
+        ...events.map((event) =>
+          event.activitySequence,
+        ),
+      );
+    };
+    const secondSink = async (
+      events: readonly {
+        readonly activitySequence: number;
+      }[],
+    ): Promise<void> => {
+      secondSinkSequences.push(
+        ...events.map((event) =>
+          event.activitySequence,
+        ),
+      );
+    };
+
+    await journal.attachArchiveSink(
+      firstSink,
+    );
+    journal.record({
+      category: "filesystem",
+      eventType: "archive.before-switch",
+      occurredAt:
+        "2026-10-07T00:00:00.000Z",
+    });
+    await firstSinkStartedPromise;
+
+    const switching =
+      journal.attachArchiveSink(
+        secondSink,
+      );
+    releaseFirstSink();
+    await switching;
+
+    journal.record({
+      category: "filesystem",
+      eventType: "archive.after-switch",
+      occurredAt:
+        "2026-10-07T00:00:01.000Z",
+    });
+    await journal.flushArchive();
+
+    expect(firstSinkSequences).toEqual([
+      1,
+    ]);
+    expect(secondSinkSequences).toEqual([
+      2,
+    ]);
+  });
+
+  it("refuses to detach an archive sink while failed events remain unreconciled", async () => {
+    const journal =
+      new OperationalActivityJournal();
+    let shouldFail = true;
+    const persistedSequences: number[] = [];
+    const sink = async (
+      events: readonly {
+        readonly activitySequence: number;
+      }[],
+    ): Promise<void> => {
+      if (shouldFail) {
+        throw new Error(
+          "transient archive sink failure",
+        );
+      }
+      persistedSequences.push(
+        ...events.map((event) =>
+          event.activitySequence,
+        ),
+      );
+    };
+
+    await journal.attachArchiveSink(
+      sink,
+    );
+    journal.record({
+      category: "filesystem",
+      eventType: "archive.pending-detach",
+      occurredAt:
+        "2026-10-07T00:00:00.000Z",
+    });
+    await journal.flushArchive();
+
+    await expect(
+      journal.detachArchiveSink(
+        sink,
+      ),
+    ).rejects.toThrow(
+      /unreconciled/i,
+    );
+    expect(
+      journal.stats().archiveSinkAttached,
+    ).toBe(true);
+
+    shouldFail = false;
+    await journal.detachArchiveSink(
+      sink,
+    );
+    expect(persistedSequences).toEqual([
+      1,
+    ]);
+    expect(
+      journal.stats().archiveSinkAttached,
+    ).toBe(false);
+  });
+
   it("retries a failed archive batch without losing its activity sequence", async () => {
     const journal =
       new OperationalActivityJournal();

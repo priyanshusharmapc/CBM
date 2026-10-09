@@ -206,6 +206,101 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("uses an explicit replacement path when the operator attaches a new archive destination", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const attachHandlerStart =
+      source.indexOf(
+        '"attach-archive"',
+      );
+    const attachHandlerEnd =
+      source.indexOf(
+        "for (const button of actionButtons(",
+        attachHandlerStart + 1,
+      );
+    expect(attachHandlerStart).toBeGreaterThanOrEqual(0);
+    const attachHandler = source.slice(
+      attachHandlerStart,
+      attachHandlerEnd < 0
+        ? attachHandlerStart + 900
+        : attachHandlerEnd,
+    );
+    expect(attachHandler).toContain(
+      "attachArchiveDestination(true)",
+    );
+    expect(attachHandler).not.toContain(
+      "ensureRuntime().catch",
+    );
+  });
+
+  it("serializes archive destination attachment through one in-flight promise", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain(
+      "let archiveAttachmentPromise:",
+    );
+    const start = source.indexOf(
+      "async function attachArchiveDestination(",
+    );
+    const end = source.indexOf(
+      "async function ensureRuntime()",
+      start,
+    );
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const body = source.slice(start, end);
+    expect(body).toContain(
+      "archiveAttachmentPromise !== null",
+    );
+    expect(body).toContain(
+      "archiveAttachmentPromise =",
+    );
+    expect(body).toContain(
+      "archiveAttachmentPromise = null",
+    );
+  });
+
+  it("awaits activity sink detachment before closing a destroyed archive runtime", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(source).toContain(
+      "destroy(): Promise<void>",
+    );
+    const start = source.lastIndexOf(
+      "async destroy(): Promise<void>",
+    );
+    const end = source.indexOf(
+      "CONTROLLERS.set(",
+      start,
+    );
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    const body = source.slice(start, end);
+    const detachAt = body.indexOf(
+      "await detachOperationalActivityArchiveSink(",
+    );
+    const closeAt = body.indexOf(
+      ".close();",
+    );
+    expect(detachAt).toBeGreaterThanOrEqual(0);
+    expect(closeAt).toBeGreaterThan(detachAt);
+  });
+
   it("revalidates writer lease immediately before canonical index publication", () => {
     const source = readFileSync(
       new URL(

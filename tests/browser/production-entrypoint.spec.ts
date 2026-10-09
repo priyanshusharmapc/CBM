@@ -524,6 +524,10 @@ async function installMockArchiveFileSystem(
       new Set<string>([""]);
     const failWriteSuffixes =
       new Set<string>();
+    const pickerQueue: string[] = [];
+    const pickerState = {
+      count: 0,
+    };
 
     const normalize = (
       prefix: string,
@@ -877,8 +881,20 @@ async function installMockArchiveFileSystem(
       "showDirectoryPicker",
       {
         configurable: true,
-        value: async () =>
-          root,
+        value: async () => {
+          pickerState.count += 1;
+          const prefix =
+            pickerQueue.shift() ?? "";
+          if (
+            prefix.length === 0
+          ) {
+            return root;
+          }
+          directories.add(prefix);
+          return new MockDirectoryHandle(
+            prefix,
+          );
+        },
       },
     );
 
@@ -934,6 +950,21 @@ async function installMockArchiveFileSystem(
       }
     ).__cbmMockFailWriteSuffixes =
       failWriteSuffixes;
+    (
+      window as unknown as {
+        __cbmMockPickerQueue:
+          string[];
+      }
+    ).__cbmMockPickerQueue =
+      pickerQueue;
+    (
+      window as unknown as {
+        __cbmMockPickerState: {
+          count: number;
+        };
+      }
+    ).__cbmMockPickerState =
+      pickerState;
   });
 }
 
@@ -1391,6 +1422,359 @@ test("fresh Full Export persists its resumable run lineage before provider detai
     scopeResolution: "resolved",
     sourceMode: "live",
   });
+});
+
+test("archive attachment is single-flight and explicit reattach switches destinations cleanly", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({
+    width: 1440,
+    height: 900,
+  });
+  await page.route(
+    "https://chatgpt.com/**",
+    async (route) => {
+      if (
+        route.request()
+          .resourceType() ===
+        "document"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "text/html",
+          body: hostHtml(),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 404,
+        contentType:
+          "application/json",
+        body: JSON.stringify({
+          error:
+            "provider network is not expected during archive attachment",
+        }),
+      });
+    },
+  );
+
+  await page.goto(
+    "https://chatgpt.com/",
+  );
+  await installMockArchiveFileSystem(
+    page,
+  );
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __cbmMockPickerQueue:
+          string[];
+      }
+    ).__cbmMockPickerQueue.push(
+      "archive-a",
+      "archive-b",
+    );
+  });
+  await page.addScriptTag({
+    path:
+      "dist/chatgpt-backup-manager.user.js",
+  });
+
+  await page
+    .getByRole(
+      "button",
+      {
+        name:
+          "Open ChatGPT Backup Manager",
+      },
+    )
+    .click();
+  const dialog =
+    page.getByRole(
+      "dialog",
+      {
+        name:
+          "ChatGPT Backup Manager",
+      },
+    );
+  const attachButton =
+    dialog.locator(
+      'button[data-cbm-action="attach-archive"]',
+    ).first();
+
+  await attachButton.evaluate(
+    (button) => {
+      (
+        button as HTMLButtonElement
+      ).click();
+      (
+        button as HTMLButtonElement
+      ).click();
+    },
+  );
+  await expect(
+    dialog.locator(
+      "[data-cbm-destination-state]",
+    ),
+  ).toContainText(
+    "Attached",
+  );
+  await expect.poll(
+    () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __cbmMockPickerState: {
+                count: number;
+              };
+            }
+          ).__cbmMockPickerState
+            .count,
+      ),
+  ).toBe(1);
+
+  const readSession = async (
+    prefix: string,
+  ): Promise<{
+    readonly archiveUuid: string;
+    readonly path: string;
+  }> =>
+    page.evaluate((prefixValue) => {
+      const files =
+        (
+          window as unknown as {
+            __cbmMockFiles:
+              Map<
+                string,
+                Uint8Array
+              >;
+          }
+        ).__cbmMockFiles;
+      const entry =
+        [...files.entries()].find(
+          ([pathValue]) =>
+            pathValue.startsWith(
+              prefixValue +
+                "/_logs/_activity/",
+            ) &&
+            pathValue.endsWith(
+              "/session.json",
+            ),
+        );
+      if (entry === undefined) {
+        throw new Error(
+          "missing activity session for " +
+            prefixValue,
+        );
+      }
+      const parsed =
+        JSON.parse(
+          new TextDecoder().decode(
+            entry[1],
+          ),
+        ) as {
+          archiveUuid: string;
+        };
+      return {
+        archiveUuid:
+          parsed.archiveUuid,
+        path: entry[0],
+      };
+    }, prefix);
+
+  const firstSession =
+    await readSession(
+      "archive-a",
+    );
+  const archiveSection =
+    dialog.locator(
+      '[data-cbm-section="archive-visibility"]',
+    );
+  await expect(archiveSection)
+    .toContainText(
+      firstSession.archiveUuid,
+    );
+
+  await attachButton.click();
+  await expect.poll(
+    () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __cbmMockPickerState: {
+                count: number;
+              };
+            }
+          ).__cbmMockPickerState
+            .count,
+      ),
+  ).toBe(2);
+  await expect.poll(
+    () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __cbmMockFiles:
+                Map<
+                  string,
+                  Uint8Array
+                >;
+            }
+          ).__cbmMockFiles.has(
+            "archive-b/Index/Archive Index.sqlite",
+          ),
+      ),
+  ).toBe(true);
+
+  const secondSession =
+    await readSession(
+      "archive-b",
+    );
+  expect(
+    secondSession.archiveUuid,
+  ).not.toBe(
+    firstSession.archiveUuid,
+  );
+  await expect(archiveSection)
+    .toContainText(
+      secondSession.archiveUuid,
+    );
+
+  const firstArchiveActivity =
+    await page.evaluate(() =>
+      [...(
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+        }
+      ).__cbmMockFiles.entries()]
+        .filter(([pathValue]) =>
+          pathValue.startsWith(
+            "archive-a/_logs/_activity/",
+          ),
+        )
+        .map(
+          ([pathValue, bytes]) => [
+            pathValue,
+            Array.from(bytes),
+          ] as const,
+        )
+        .sort((left, right) =>
+          left[0].localeCompare(
+            right[0],
+          ),
+        ),
+    );
+
+  const maxActivitySequence = async (
+    prefix: string,
+  ): Promise<number> =>
+    page.evaluate((prefixValue) => {
+      let maximum = 0;
+      for (
+        const pathValue of
+        (
+          window as unknown as {
+            __cbmMockFiles:
+              Map<
+                string,
+                Uint8Array
+              >;
+          }
+        ).__cbmMockFiles.keys()
+      ) {
+        if (
+          !pathValue.startsWith(
+            prefixValue +
+              "/_logs/_activity/",
+          )
+        ) {
+          continue;
+        }
+        const match =
+          /events-\d+-(\d+)\.ndjson$/.exec(
+            pathValue,
+          );
+        if (match !== null) {
+          maximum = Math.max(
+            maximum,
+            Number(match[1]),
+          );
+        }
+      }
+      return maximum;
+    }, prefix);
+
+  const secondArchiveBefore =
+    await maxActivitySequence(
+      "archive-b",
+    );
+  await dialog
+    .getByRole("tab", {
+      name: "Settings",
+    })
+    .click();
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Refresh health",
+      },
+    )
+    .click();
+  await expect.poll(
+    () =>
+      maxActivitySequence(
+        "archive-b",
+      ),
+    {
+      timeout: 30_000,
+    },
+  ).toBeGreaterThan(
+    secondArchiveBefore,
+  );
+
+  const firstArchiveAfter =
+    await page.evaluate(() =>
+      [...(
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+        }
+      ).__cbmMockFiles.entries()]
+        .filter(([pathValue]) =>
+          pathValue.startsWith(
+            "archive-a/_logs/_activity/",
+          ),
+        )
+        .map(
+          ([pathValue, bytes]) => [
+            pathValue,
+            Array.from(bytes),
+          ] as const,
+        )
+        .sort((left, right) =>
+          left[0].localeCompare(
+            right[0],
+          ),
+        ),
+    );
+  expect(
+    firstArchiveAfter,
+  ).toEqual(
+    firstArchiveActivity,
+  );
 });
 
 test("built userscript executes all four canonical local/manual workflow modes without provider network access", async ({

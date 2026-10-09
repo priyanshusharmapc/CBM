@@ -147,7 +147,7 @@ export interface ProductionEntrypointController {
     typeof PRODUCTION_ENTRYPOINT_VERSION;
   readonly manager: OperationalManagerController;
   readonly selection: SelectionImportUiController;
-  destroy(): void;
+  destroy(): Promise<void>;
 }
 
 const CONTROLLERS = new WeakMap<
@@ -1336,6 +1336,11 @@ export function installProductionEntrypoint(
   let activityArchiveSink:
     OperationalActivityArchiveSink | null =
     null;
+  let archiveAttachmentPromise:
+    Promise<ProductionArchiveRuntime> | null =
+    null;
+  let destroyPromise:
+    Promise<void> | null = null;
   let selection:
     SelectionImportUiController;
   let settingsPanel:
@@ -1478,6 +1483,7 @@ export function installProductionEntrypoint(
     const workflowEnabled =
       !destroyed &&
       !running &&
+      archiveAttachmentPromise === null &&
       archiveReady;
     const ordinaryWorkflowEnabled =
       workflowEnabled &&
@@ -2042,141 +2048,248 @@ export function installProductionEntrypoint(
     });
   }
 
+  async function attachArchiveDestination(
+    replaceExisting: boolean,
+  ): Promise<ProductionArchiveRuntime> {
+    if (
+      !replaceExisting &&
+      runtime !== null
+    ) {
+      return runtime;
+    }
+    if (archiveAttachmentPromise !== null) {
+      return archiveAttachmentPromise;
+    }
+    if (destroyed) {
+      throw new Error(
+        "production entrypoint is destroyed",
+      );
+    }
+    if (replaceExisting && running) {
+      throw new Error(
+        "archive destination cannot change while a workflow is running",
+      );
+    }
+
+    const attachment =
+      (async (): Promise<ProductionArchiveRuntime> => {
+        const previousRuntime = runtime;
+        const previousActivityArchiveSink =
+          activityArchiveSink;
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType:
+            "archive.destination-picker-opened",
+          message:
+            replaceExisting &&
+            previousRuntime !== null
+              ? "Replacement canonical archive destination selection started."
+              : "Canonical archive destination selection started.",
+        });
+        const opened =
+          await selectAndOpenProductionArchiveRuntime({
+            pickerHost:
+              windowValue as unknown as DirectoryPickerHostLike,
+            windowValue,
+            navigatorValue:
+              windowValue.navigator,
+            now,
+          });
+        if (destroyed) {
+          opened.close();
+          throw new Error(
+            "production entrypoint was destroyed while archive selection was active",
+          );
+        }
+
+        const nextActivityArchiveSink:
+          OperationalActivityArchiveSink =
+          async (events) => {
+            if (events.length === 0) {
+              return;
+            }
+            const firstSequence =
+              String(
+                events[0]!.activitySequence,
+              ).padStart(8, "0");
+            const lastSequence =
+              String(
+                events.at(-1)!.activitySequence,
+              ).padStart(8, "0");
+            const path =
+              "_logs/_activity/" +
+              activitySessionId +
+              "/segments/events-" +
+              firstSequence +
+              "-" +
+              lastSequence +
+              ".ndjson";
+            await opened.filesystem.writeChunks(
+              path,
+              [
+                new TextEncoder().encode(
+                  events
+                    .map((event) =>
+                      JSON.stringify(event),
+                    )
+                    .join("\n") +
+                    "\n",
+                ),
+              ],
+            );
+          };
+
+        try {
+          await opened.filesystem.writeChunks(
+            "_logs/_activity/" +
+              activitySessionId +
+              "/session.json",
+            [
+              new TextEncoder().encode(
+                JSON.stringify(
+                  {
+                    schemaVersion: 1,
+                    sessionId:
+                      activitySessionId,
+                    startedAt: now(),
+                    archiveUuid:
+                      opened.archiveUuid,
+                    retentionPolicy:
+                      "run logs are retained without automatic pruning; the UI exposes at least the seven most recent indexed runs",
+                    eventStorage:
+                      "privacy-scrubbed ordered NDJSON batches under segments/; filenames encode inclusive first-last activity sequence",
+                  },
+                  null,
+                  2,
+                ) + "\n",
+              ),
+            ],
+          );
+          if (destroyed) {
+            throw new Error(
+              "production entrypoint was destroyed while archive selection was active",
+            );
+          }
+          if (
+            previousActivityArchiveSink !== null
+          ) {
+            await detachOperationalActivityArchiveSink(
+              previousActivityArchiveSink,
+            );
+          }
+          if (destroyed) {
+            throw new Error(
+              "production entrypoint was destroyed during archive handoff",
+            );
+          }
+          await attachOperationalActivityArchiveSink(
+            nextActivityArchiveSink,
+          );
+        } catch (error) {
+          opened.close();
+          if (
+            !destroyed &&
+            previousActivityArchiveSink !== null
+          ) {
+            try {
+              await attachOperationalActivityArchiveSink(
+                previousActivityArchiveSink,
+              );
+            } catch {
+              // Keep the original handoff failure authoritative.
+            }
+          }
+          throw error;
+        }
+
+        previousRuntime?.close();
+        runtime = opened;
+        activityArchiveSink =
+          nextActivityArchiveSink;
+        reviewedRunId = null;
+        resumableRun = null;
+        localRecoveryHealth =
+          Object.freeze({
+            ready: true,
+            reason:
+              "local transaction recovery state is stable",
+          });
+        recoveryActionable = false;
+        manager.host.dataset.cbmActivityLogPath =
+          "_logs/_activity/" +
+          activitySessionId +
+          "/";
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType:
+            "archive.activity-sink-attached",
+          message:
+            "Privacy-scrubbed operational activity persistence attached to the selected local archive.",
+          data: Object.freeze({
+            sessionId:
+              activitySessionId,
+          }),
+        });
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType:
+            previousRuntime === null
+              ? "archive.destination-attached"
+              : "archive.destination-switched",
+          message:
+            previousRuntime === null
+              ? "Canonical local archive attached and qualified."
+              : "Canonical local archive destination switched and qualified.",
+          data: Object.freeze({
+            archiveUuid:
+              opened.archiveUuid,
+            previousArchiveUuid:
+              previousRuntime?.archiveUuid ??
+              null,
+            runtimeVersion:
+              opened.version,
+          }),
+        });
+        manager.host.dataset.cbmArchiveAttached =
+          "true";
+        setTextSlots(
+          manager,
+          "[data-cbm-destination-state]",
+          "Attached",
+        );
+        setTextSlots(
+          manager,
+          "[data-cbm-settings-archive-state]",
+          "Canonical local archive attached.",
+        );
+        manager.setWorkflowStage("scan");
+        await refreshArchiveVisibility();
+        return opened;
+      })();
+
+    archiveAttachmentPromise = attachment;
+    refreshWorkflowActionability();
+    try {
+      return await attachment;
+    } finally {
+      if (
+        archiveAttachmentPromise ===
+        attachment
+      ) {
+        archiveAttachmentPromise = null;
+      }
+      if (!destroyed) {
+        refreshWorkflowActionability();
+      }
+    }
+  }
+
   async function ensureRuntime():
     Promise<ProductionArchiveRuntime> {
     if (runtime !== null) {
       return runtime;
     }
-    recordOperationalActivity({
-      category: "filesystem",
-      eventType:
-        "archive.destination-picker-opened",
-      message:
-        "Canonical archive destination selection started.",
-    });
-    const opened =
-      await selectAndOpenProductionArchiveRuntime({
-        pickerHost:
-          windowValue as unknown as DirectoryPickerHostLike,
-        windowValue,
-        navigatorValue:
-          windowValue.navigator,
-        now,
-      });
-    if (destroyed) {
-      opened.close();
-      throw new Error(
-        "production entrypoint was destroyed while archive selection was active",
-      );
-    }
-    runtime = opened;
-    activityArchiveSink =
-      async (events) => {
-        if (events.length === 0) {
-          return;
-        }
-        const firstSequence =
-          String(
-            events[0]!.activitySequence,
-          ).padStart(8, "0");
-        const lastSequence =
-          String(
-            events.at(-1)!.activitySequence,
-          ).padStart(8, "0");
-        const path =
-          "_logs/_activity/" +
-          activitySessionId +
-          "/segments/events-" +
-          firstSequence +
-          "-" +
-          lastSequence +
-          ".ndjson";
-        await opened.filesystem.writeChunks(
-          path,
-          [
-            new TextEncoder().encode(
-              events
-                .map((event) =>
-                  JSON.stringify(event),
-                )
-                .join("\n") +
-                "\n",
-            ),
-          ],
-        );
-      };
-    await attachOperationalActivityArchiveSink(
-      activityArchiveSink,
-    );
-    manager.host.dataset.cbmActivityLogPath =
-      "_logs/_activity/" +
-      activitySessionId +
-      "/";
-    await opened.filesystem.writeChunks(
-      "_logs/_activity/" +
-        activitySessionId +
-        "/session.json",
-      [
-        new TextEncoder().encode(
-          JSON.stringify(
-            {
-              schemaVersion: 1,
-              sessionId:
-                activitySessionId,
-              startedAt: now(),
-              archiveUuid:
-                opened.archiveUuid,
-              retentionPolicy:
-                "run logs are retained without automatic pruning; the UI exposes at least the seven most recent indexed runs",
-              eventStorage:
-                "privacy-scrubbed ordered NDJSON batches under segments/; filenames encode inclusive first-last activity sequence",
-            },
-            null,
-            2,
-          ) + "\n",
-        ),
-      ],
-    );
-    recordOperationalActivity({
-      category: "filesystem",
-      eventType:
-        "archive.activity-sink-attached",
-      message:
-        "Privacy-scrubbed operational activity persistence attached to the selected local archive.",
-      data: Object.freeze({
-        sessionId:
-          activitySessionId,
-      }),
-    });
-    recordOperationalActivity({
-      category: "filesystem",
-      eventType:
-        "archive.destination-attached",
-      message:
-        "Canonical local archive attached and qualified.",
-      data: Object.freeze({
-        archiveUuid:
-          opened.archiveUuid,
-        runtimeVersion:
-          opened.version,
-      }),
-    });
-    manager.host.dataset.cbmArchiveAttached =
-      "true";
-    setTextSlots(
-      manager,
-      "[data-cbm-destination-state]",
-      "Attached",
-    );
-    setTextSlots(
-      manager,
-      "[data-cbm-settings-archive-state]",
-      "Canonical local archive attached.",
-    );
-    manager.setWorkflowStage("scan");
-    await refreshArchiveVisibility();
-    refreshWorkflowActionability();
-    return opened;
+    return attachArchiveDestination(false);
   }
 
   selection = mountSelectionImportUi({
@@ -2402,14 +2515,16 @@ export function installProductionEntrypoint(
     "attach-archive",
   )) {
     button.addEventListener("click", () => {
-      void ensureRuntime().catch((error) => {
-        const message =
-          error instanceof Error
-            ? error.message
-            : String(error);
-        workflowStatus(manager).textContent =
-          `Archive attachment failed: ${message}`;
-      });
+      void attachArchiveDestination(true).catch(
+        (error) => {
+          const message =
+            error instanceof Error
+              ? error.message
+              : String(error);
+          workflowStatus(manager).textContent =
+            `Archive attachment failed: ${message}`;
+        },
+      );
     });
   }
 
@@ -5281,31 +5396,47 @@ export function installProductionEntrypoint(
         PRODUCTION_ENTRYPOINT_VERSION,
       manager,
       selection,
-      destroy(): void {
-        if (destroyed) {
-          return;
+      async destroy(): Promise<void> {
+        if (destroyPromise !== null) {
+          return destroyPromise;
         }
         destroyed = true;
-        selection.destroy();
-        settingsPanel.destroy();
-        collisionDecision.destroy();
-        runtime?.close();
-        requestScheduler.dispose();
-        manager.destroy();
-        if (
-          activityArchiveSink !== null
-        ) {
-          void detachOperationalActivityArchiveSink(
-            activityArchiveSink,
-          );
-          activityArchiveSink =
-            null;
-        }
-        runtime = null;
-        preparedSource = null;
-        CONTROLLERS.delete(
-          manager.host,
-        );
+        refreshWorkflowActionability();
+
+        const operation =
+          (async (): Promise<void> => {
+            if (
+              archiveAttachmentPromise !== null
+            ) {
+              try {
+                await archiveAttachmentPromise;
+              } catch {
+                // Destruction still owns cleanup after an interrupted attach.
+              }
+            }
+            if (
+              activityArchiveSink !== null
+            ) {
+              await detachOperationalActivityArchiveSink(
+                activityArchiveSink,
+              );
+              activityArchiveSink =
+                null;
+            }
+            runtime?.close();
+            runtime = null;
+            requestScheduler.dispose();
+            selection.destroy();
+            settingsPanel.destroy();
+            collisionDecision.destroy();
+            manager.destroy();
+            preparedSource = null;
+            CONTROLLERS.delete(
+              manager.host,
+            );
+          })();
+        destroyPromise = operation;
+        return operation;
       },
     });
   CONTROLLERS.set(
