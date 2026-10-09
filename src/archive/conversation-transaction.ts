@@ -1,4 +1,5 @@
 import type { ArchiveFileSystem } from "../filesystem/file-system-access.js";
+import { assertSafeArchiveRelativePath } from "../filesystem/path-safety.js";
 import {
   cleanupSafeReplaceEvidence,
   inspectSafeReplace,
@@ -83,11 +84,15 @@ export interface ConversationTransactionManifest {
   readonly baseRevision: number | null;
   readonly candidateRevision: number;
   readonly baseRawSha256: string | null;
+  /** Optional relocation-aware source for the previously accepted Raw bytes. */
+  readonly baseRawSourcePath?: string;
   readonly candidateRawSha256: string;
   readonly baseIndexSha256: string | null;
   readonly candidateIndexSha256: string;
   readonly indexExistedAtPrepare: boolean;
   readonly artifacts: readonly ConversationTransactionArtifactPlan[];
+  /** Current accepted artifact paths that become obsolete only after COMMITTED. */
+  readonly obsoleteAcceptedPaths?: readonly string[];
   readonly recoveryPreparedTargets: readonly string[];
   readonly promotedTargets: readonly string[];
   readonly indexRecoveryEvidencePrepared: boolean;
@@ -106,6 +111,7 @@ export interface ConversationTransactionPreparation {
   readonly baseRevision: number | null;
   readonly candidateRevision: number;
   readonly baseRawSha256: string | null;
+  readonly baseRawSourcePath?: string;
   readonly candidateRawSha256: string;
   readonly baseIndexSha256: string | null;
   readonly candidateIndexSha256: string;
@@ -115,6 +121,7 @@ export interface ConversationTransactionPreparation {
     readonly candidateSha256: string;
     readonly expectedByteLength: number;
   }[];
+  readonly obsoleteAcceptedPaths?: readonly string[];
 }
 
 export interface TransactionArtifactSource {
@@ -708,6 +715,28 @@ function assertManifest(
       "transaction base revision/Raw hash lineage is inconsistent",
     );
   }
+  if (manifest.baseRawSourcePath !== undefined) {
+    if (
+      baseRevision === null ||
+      !isNonEmptyString(manifest.baseRawSourcePath) ||
+      !manifest.baseRawSourcePath.endsWith("/Raw Conversation.json") ||
+      !(
+        manifest.baseRawSourcePath.startsWith("General/") ||
+        manifest.baseRawSourcePath.startsWith("Projects/")
+      )
+    ) {
+      durableManifestCorrupt(
+        "transaction base Raw source path is malformed",
+      );
+    }
+    try {
+      assertSafeArchiveRelativePath(manifest.baseRawSourcePath);
+    } catch {
+      durableManifestCorrupt(
+        "transaction base Raw source path is unsafe",
+      );
+    }
+  }
   if (
     typeof manifest.indexExistedAtPrepare !==
       "boolean" ||
@@ -864,6 +893,41 @@ function assertManifest(
     durableManifestCorrupt(
       "transaction Raw artifact hash does not match candidateRawSha256",
     );
+  }
+
+  if (
+    manifest.obsoleteAcceptedPaths !== undefined
+  ) {
+    if (!Array.isArray(manifest.obsoleteAcceptedPaths)) {
+      durableManifestCorrupt(
+        "transaction obsoleteAcceptedPaths must be an array",
+      );
+    }
+    const seenObsolete = new Set<string>();
+    for (const path of manifest.obsoleteAcceptedPaths) {
+      if (
+        !isNonEmptyString(path) ||
+        !(
+          path.startsWith("General/") ||
+          path.startsWith("Projects/")
+        ) ||
+        targetPaths.has(path) ||
+        path === CANONICAL_ARCHIVE_INDEX_PATH ||
+        seenObsolete.has(path)
+      ) {
+        durableManifestCorrupt(
+          "transaction obsolete accepted paths are malformed or overlap promoted targets",
+        );
+      }
+      try {
+        assertSafeArchiveRelativePath(path);
+      } catch {
+        durableManifestCorrupt(
+          "transaction obsolete accepted path is unsafe",
+        );
+      }
+      seenObsolete.add(path);
+    }
   }
 
   const recoveryPreparedTargets =
@@ -1090,6 +1154,11 @@ async function committedCleanupPending(
   filesystem: ArchiveFileSystem,
   manifest: ConversationTransactionManifest,
 ): Promise<boolean> {
+  for (const path of manifest.obsoleteAcceptedPaths ?? []) {
+    if (await filesystem.fileExists(path)) {
+      return true;
+    }
+  }
   for (const artifact of manifest.artifacts) {
     if (
       await filesystem.fileExists(
@@ -1320,6 +1389,34 @@ export async function prepareConversationTransaction(
   assertSha256(input.candidateRawSha256, "candidateRawSha256");
   assertSha256(input.baseIndexSha256, "baseIndexSha256");
   assertSha256(input.candidateIndexSha256, "candidateIndexSha256");
+  if (input.baseRawSourcePath !== undefined) {
+    if (input.baseRevision === null) {
+      throw new ConversationTransactionError(
+        "INVALID_ARTIFACT_SET",
+        "initial transaction cannot declare a base Raw source path",
+      );
+    }
+    try {
+      assertSafeArchiveRelativePath(input.baseRawSourcePath);
+    } catch {
+      throw new ConversationTransactionError(
+        "INVALID_ARTIFACT_SET",
+        "base Raw source path is unsafe",
+      );
+    }
+    if (
+      !input.baseRawSourcePath.endsWith("/Raw Conversation.json") ||
+      !(
+        input.baseRawSourcePath.startsWith("General/") ||
+        input.baseRawSourcePath.startsWith("Projects/")
+      )
+    ) {
+      throw new ConversationTransactionError(
+        "INVALID_ARTIFACT_SET",
+        "base Raw source path must be a canonical conversation Raw path",
+      );
+    }
+  }
 
   const requiredRoles = new Set<RequiredTransactionArtifactRole>();
   const targetPaths = new Set<string>();
@@ -1362,6 +1459,36 @@ export async function prepareConversationTransaction(
     if (artifact.role === "raw") {
       rawCandidateSha256 = artifact.candidateSha256;
     }
+  }
+
+  const obsoleteAcceptedPaths = Object.freeze([
+    ...(input.obsoleteAcceptedPaths ?? []),
+  ]);
+  const obsoleteKeys = new Set<string>();
+  for (const path of obsoleteAcceptedPaths) {
+    try {
+      assertSafeArchiveRelativePath(path);
+    } catch {
+      throw new ConversationTransactionError(
+        "INVALID_ARTIFACT_SET",
+        "obsolete accepted artifact path is unsafe",
+      );
+    }
+    if (
+      !(
+        path.startsWith("General/") ||
+        path.startsWith("Projects/")
+      ) ||
+      targetPaths.has(path) ||
+      path === CANONICAL_ARCHIVE_INDEX_PATH ||
+      obsoleteKeys.has(path)
+    ) {
+      throw new ConversationTransactionError(
+        "INVALID_ARTIFACT_SET",
+        "obsolete accepted paths must be unique old conversation artifacts and cannot overlap transaction targets",
+      );
+    }
+    obsoleteKeys.add(path);
   }
 
   for (const role of REQUIRED_TRANSACTION_ARTIFACT_ROLES) {
@@ -1445,12 +1572,18 @@ export async function prepareConversationTransaction(
     baseRevision: input.baseRevision,
     candidateRevision: input.candidateRevision,
     baseRawSha256: input.baseRawSha256,
+    ...(input.baseRawSourcePath === undefined
+      ? {}
+      : { baseRawSourcePath: input.baseRawSourcePath }),
     candidateRawSha256: input.candidateRawSha256,
     baseIndexSha256: input.baseIndexSha256,
     candidateIndexSha256: input.candidateIndexSha256,
     indexExistedAtPrepare:
       await filesystem.fileExists(CANONICAL_ARCHIVE_INDEX_PATH),
     artifacts: Object.freeze(artifacts),
+    ...(obsoleteAcceptedPaths.length === 0
+      ? {}
+      : { obsoleteAcceptedPaths }),
     recoveryPreparedTargets: Object.freeze([]),
     promotedTargets: Object.freeze([]),
     indexRecoveryEvidencePrepared: false,
@@ -1788,6 +1921,21 @@ async function cleanupCommittedStages(
   return Object.freeze(pending);
 }
 
+async function cleanupCommittedObsoleteAcceptedPaths(
+  filesystem: ArchiveFileSystem,
+  manifest: ConversationTransactionManifest,
+): Promise<readonly string[]> {
+  const pending: string[] = [];
+  for (const path of manifest.obsoleteAcceptedPaths ?? []) {
+    try {
+      await filesystem.removeFile(path);
+    } catch {
+      pending.push(path);
+    }
+  }
+  return Object.freeze(pending);
+}
+
 export async function promoteConversationTransaction(
   filesystem: ArchiveFileSystem,
   commitId: string,
@@ -1982,10 +2130,16 @@ export async function promoteConversationTransaction(
         filesystem,
         committed,
       );
+    const obsoleteCleanupPendingPaths =
+      await cleanupCommittedObsoleteAcceptedPaths(
+        filesystem,
+        committed,
+      );
     const cleanupPendingPaths =
       Object.freeze([
         ...stageCleanupPendingPaths,
         ...replacementCleanupPendingPaths,
+        ...obsoleteCleanupPendingPaths,
       ]);
     recordOperationalActivity({
       category: "filesystem",
@@ -2180,6 +2334,10 @@ export async function recoverConversationTransaction(
       filesystem,
       manifest,
     );
+    await cleanupCommittedObsoleteAcceptedPaths(
+      filesystem,
+      manifest,
+    );
     return manifest;
   }
   if (manifest.state === "ABORTED") {
@@ -2253,6 +2411,10 @@ export async function recoverConversationTransaction(
         filesystem,
         committed,
       );
+      await cleanupCommittedObsoleteAcceptedPaths(
+        filesystem,
+        committed,
+      );
       return committed;
     }
 
@@ -2272,7 +2434,6 @@ export async function recoverConversationTransaction(
       manifest.indexExistedAtPrepare,
       manifest.indexRecoveryEvidencePrepared,
     );
-
     const aborted = manifestWith(manifest, {
       state: "ABORTED",
       updatedAt: now,

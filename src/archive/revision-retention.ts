@@ -6,6 +6,7 @@ import {
   stageReplacement,
 } from "../filesystem/safe-replace.js";
 import { CANONICAL_ARCHIVE_INDEX_PATH } from "../index/schema.js";
+import { IncrementalSha256 } from "../shared/sha256.js";
 import type { ConversationTransactionManifest } from "./conversation-transaction.js";
 
 export const ACCEPTED_RAW_RETENTION_WINDOW = 3 as const;
@@ -182,21 +183,62 @@ function parseRetainedManifest(
   if (
     typeof value !== "object" ||
     value === null ||
-    !("schemaVersion" in value) ||
-    !("conversationId" in value) ||
-    !("revisionNumber" in value) ||
-    !("rawSha256" in value) ||
-    !("rawPath" in value) ||
-    !("sourceRawPath" in value) ||
-    !("retainedAt" in value) ||
-    !("firstRetainingCommitId" in value)
+    Array.isArray(value)
   ) {
     throw new RevisionRetentionError(
       "SNAPSHOT_MANIFEST_CORRUPT",
       "revision manifest shape is invalid",
     );
   }
-  return value as RetainedRawRevisionManifest;
+  const record =
+    value as Record<string, unknown>;
+  if (
+    record.schemaVersion !==
+      REVISION_RETENTION_SCHEMA_VERSION ||
+    typeof record.conversationId !== "string" ||
+    record.conversationId.trim().length === 0 ||
+    typeof record.revisionNumber !== "number" ||
+    !Number.isSafeInteger(record.revisionNumber) ||
+    record.revisionNumber < 1 ||
+    typeof record.rawSha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(record.rawSha256) ||
+    typeof record.rawPath !== "string" ||
+    record.rawPath.trim().length === 0 ||
+    typeof record.sourceRawPath !== "string" ||
+    record.sourceRawPath.trim().length === 0 ||
+    typeof record.retainedAt !== "string" ||
+    record.retainedAt.trim().length === 0 ||
+    typeof record.firstRetainingCommitId !== "string" ||
+    record.firstRetainingCommitId.trim().length === 0
+  ) {
+    throw new RevisionRetentionError(
+      "SNAPSHOT_MANIFEST_CORRUPT",
+      "revision manifest fields are invalid",
+    );
+  }
+  return Object.freeze({
+    schemaVersion:
+      REVISION_RETENTION_SCHEMA_VERSION,
+    conversationId: record.conversationId,
+    revisionNumber: record.revisionNumber,
+    rawSha256: record.rawSha256,
+    rawPath: record.rawPath,
+    sourceRawPath: record.sourceRawPath,
+    retainedAt: record.retainedAt,
+    firstRetainingCommitId:
+      record.firstRetainingCommitId,
+  });
+}
+
+async function sha256ArchiveFile(
+  filesystem: ArchiveFileSystem,
+  path: string,
+): Promise<string> {
+  const hasher = new IncrementalSha256();
+  for await (const chunk of filesystem.readChunks(path)) {
+    hasher.update(chunk);
+  }
+  return hasher.digestHex();
 }
 
 async function writeNewRevisionManifest(
@@ -235,6 +277,177 @@ function assertExistingManifestMatches(
   }
 }
 
+async function copyRelocationRetentionWindow(
+  filesystem: ArchiveFileSystem,
+  manifest: ConversationTransactionManifest,
+  sourceRoot: string,
+  targetRoot: string,
+): Promise<void> {
+  if (
+    manifest.baseRevision === null ||
+    manifest.baseRevision <= 1
+  ) {
+    return;
+  }
+
+  const carriedHistoryCount =
+    Math.max(
+      0,
+      ACCEPTED_RAW_RETENTION_WINDOW - 2,
+    );
+  const firstRevision =
+    Math.max(
+      1,
+      manifest.baseRevision -
+        carriedHistoryCount,
+    );
+
+  for (
+    let revisionNumber = firstRevision;
+    revisionNumber < manifest.baseRevision;
+    revisionNumber += 1
+  ) {
+    const sourceRawPath =
+      acceptedRevisionRawPath(
+        sourceRoot,
+        revisionNumber,
+      );
+    const sourceManifestPath =
+      acceptedRevisionManifestPath(
+        sourceRoot,
+        revisionNumber,
+      );
+    if (
+      !(await filesystem.fileExists(
+        sourceRawPath,
+      )) ||
+      !(await filesystem.fileExists(
+        sourceManifestPath,
+      ))
+    ) {
+      throw new RevisionRetentionError(
+        "SNAPSHOT_CONFLICT",
+        "relocation requires the existing retained Raw window and manifests to remain complete",
+      );
+    }
+
+    const sourceManifest =
+      parseRetainedManifest(
+        await readBoundedText(
+          filesystem,
+          sourceManifestPath,
+        ),
+      );
+    if (
+      sourceManifest.conversationId !==
+        manifest.conversationId ||
+      sourceManifest.revisionNumber !==
+        revisionNumber ||
+      sourceManifest.rawPath !==
+        sourceRawPath
+    ) {
+      throw new RevisionRetentionError(
+        "SNAPSHOT_CONFLICT",
+        "retained history manifest does not match the relocation source",
+      );
+    }
+    if (
+      await sha256ArchiveFile(
+        filesystem,
+        sourceRawPath,
+      ) !== sourceManifest.rawSha256
+    ) {
+      throw new RevisionRetentionError(
+        "SNAPSHOT_CONFLICT",
+        "retained history Raw bytes do not match their manifest hash",
+      );
+    }
+
+    const targetRawPath =
+      acceptedRevisionRawPath(
+        targetRoot,
+        revisionNumber,
+      );
+    const targetManifestPath =
+      acceptedRevisionManifestPath(
+        targetRoot,
+        revisionNumber,
+      );
+    const targetDirectory =
+      targetRawPath.slice(
+        0,
+        targetRawPath.lastIndexOf("/"),
+      );
+    await filesystem.ensureDirectory(
+      targetDirectory,
+    );
+
+    if (
+      await filesystem.fileExists(
+        targetRawPath,
+      )
+    ) {
+      if (
+        !(await filesystem.filesEqual(
+          sourceRawPath,
+          targetRawPath,
+        ))
+      ) {
+        throw new RevisionRetentionError(
+          "SNAPSHOT_CONFLICT",
+          "existing relocated retained Raw conflicts with the source history",
+        );
+      }
+    } else {
+      await filesystem.copyFile(
+        sourceRawPath,
+        targetRawPath,
+      );
+      if (
+        !(await filesystem.filesEqual(
+          sourceRawPath,
+          targetRawPath,
+        ))
+      ) {
+        throw new RevisionRetentionError(
+          "SNAPSHOT_CONFLICT",
+          "relocated retained Raw readback does not match source history",
+        );
+      }
+    }
+
+    const relocatedManifest:
+      RetainedRawRevisionManifest =
+      Object.freeze({
+        ...sourceManifest,
+        rawPath: targetRawPath,
+      });
+    if (
+      await filesystem.fileExists(
+        targetManifestPath,
+      )
+    ) {
+      const existing =
+        parseRetainedManifest(
+          await readBoundedText(
+            filesystem,
+            targetManifestPath,
+          ),
+        );
+      assertExistingManifestMatches(
+        existing,
+        relocatedManifest,
+      );
+    } else {
+      await writeNewRevisionManifest(
+        filesystem,
+        targetManifestPath,
+        relocatedManifest,
+      );
+    }
+  }
+}
+
 export async function retainPriorAcceptedRawRevision(
   filesystem: ArchiveFileSystem,
   manifest: ConversationTransactionManifest,
@@ -253,6 +466,8 @@ export async function retainPriorAcceptedRawRevision(
 
   const raw = rawArtifact(manifest);
   const root = conversationRootFromRawPath(raw.targetPath);
+  const baseRawSourcePath =
+    manifest.baseRawSourcePath ?? raw.targetPath;
   const retainedRawPath = acceptedRevisionRawPath(
     root,
     manifest.baseRevision,
@@ -262,11 +477,39 @@ export async function retainPriorAcceptedRawRevision(
     manifest.baseRevision,
   );
 
-  if (!(await filesystem.fileExists(raw.targetPath))) {
+  if (!(await filesystem.fileExists(baseRawSourcePath))) {
     throw new RevisionRetentionError(
       "BASE_RAW_MISSING",
       "accepted base Raw is missing before promotion",
     );
+  }
+  if (manifest.baseRawSourcePath !== undefined) {
+    const observedBaseRawSha256 =
+      await sha256ArchiveFile(
+        filesystem,
+        baseRawSourcePath,
+      );
+    if (
+      observedBaseRawSha256 !==
+        manifest.baseRawSha256
+    ) {
+      throw new RevisionRetentionError(
+        "SNAPSHOT_CONFLICT",
+        "relocation base Raw source bytes do not match the transaction base Raw SHA-256",
+      );
+    }
+    const sourceRoot =
+      conversationRootFromRawPath(
+        baseRawSourcePath,
+      );
+    if (sourceRoot !== root) {
+      await copyRelocationRetentionWindow(
+        filesystem,
+        manifest,
+        sourceRoot,
+        root,
+      );
+    }
   }
 
   const revisionDirectory = retainedRawPath.slice(
@@ -279,7 +522,7 @@ export async function retainPriorAcceptedRawRevision(
   if (await filesystem.fileExists(retainedRawPath)) {
     if (
       !(await filesystem.filesEqual(
-        raw.targetPath,
+        baseRawSourcePath,
         retainedRawPath,
       ))
     ) {
@@ -289,11 +532,14 @@ export async function retainPriorAcceptedRawRevision(
       );
     }
   } else {
-    await filesystem.copyFile(raw.targetPath, retainedRawPath);
+    await filesystem.copyFile(
+      baseRawSourcePath,
+      retainedRawPath,
+    );
     created = true;
     if (
       !(await filesystem.filesEqual(
-        raw.targetPath,
+        baseRawSourcePath,
         retainedRawPath,
       ))
     ) {
@@ -311,7 +557,7 @@ export async function retainPriorAcceptedRawRevision(
       revisionNumber: manifest.baseRevision,
       rawSha256: manifest.baseRawSha256,
       rawPath: retainedRawPath,
-      sourceRawPath: raw.targetPath,
+      sourceRawPath: baseRawSourcePath,
       retainedAt,
       firstRetainingCommitId: manifest.commitId,
     });

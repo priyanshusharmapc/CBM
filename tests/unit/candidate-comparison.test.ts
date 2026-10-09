@@ -34,7 +34,7 @@ function makeCandidate(input: {
   readonly messages: readonly TestMessage[];
   readonly assets?: readonly CanonicalIngestionAssetReference[];
   readonly sourceExtras?: Readonly<
-    Record<string, string | number | boolean | null>
+    Record<string, NormalizedJsonValue>
   > | null;
   readonly nonMessageObjects?:
     readonly ProviderExposedNonMessageObjectInput[];
@@ -407,6 +407,142 @@ describe("T018 deterministic candidate comparison", () => {
         fullAcceptedNormalizedEvidencePreserved: true,
         sourceQualityDowngrade: false,
       },
+    });
+  });
+
+  it("permits bounded volatile conversation metadata changes during safe title and Project enrichment", () => {
+    const messages = [
+      {
+        id: "u1",
+        role: "user",
+        content: [
+          {
+            type: "text" as const,
+            text: "prompt",
+          },
+        ],
+      },
+    ];
+    const accepted = makeCandidate({
+      title: "Original title",
+      messages,
+      sourceExtras: {
+        sourceFormat: "openai-official-export",
+        sourcePath: "conversations.json",
+        shardPath: "conversations.json",
+        currentNodeId: "u1",
+        createTime: 10,
+        updateTime: 20,
+        mappingNodeCount: 1,
+        topLevelExtras: {
+          project_id: "project-1",
+          project_name: "Project One",
+          is_archived: false,
+          is_starred: false,
+          stable_provider_fact: "preserve-me",
+        },
+      },
+    });
+    const candidate = makeCandidate({
+      title: "Renamed title",
+      messages,
+      sourceExtras: {
+        sourceFormat: "openai-official-export",
+        sourcePath: "conversations.json",
+        shardPath: "conversations.json",
+        currentNodeId: "u1-later",
+        createTime: 10,
+        updateTime: 30,
+        mappingNodeCount: 2,
+        topLevelExtras: {
+          project_id: "project-2",
+          project_name: "Project Two",
+          is_archived: true,
+          is_starred: true,
+          stable_provider_fact: "preserve-me",
+        },
+      },
+    });
+
+    const comparison = compareCanonicalCandidates({
+      accepted,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: completeSource(candidate),
+      discovery: {
+        inventoryComplete: true,
+        paginationComplete: true,
+        detailTerminationProven: true,
+      },
+    });
+
+    expect(comparison).toMatchObject({
+      classification: "safe-enrichment",
+      disposition: "PROCEED_INCREMENT",
+      safeForReplacement: true,
+      ledgerKind: "increment",
+      evidence: {
+        fullAcceptedNormalizedEvidencePreserved: true,
+      },
+    });
+  });
+
+  it("still rejects non-volatile conversation source metadata changes", () => {
+    const messages = [
+      {
+        id: "u1",
+        role: "user",
+        content: [
+          {
+            type: "text" as const,
+            text: "prompt",
+          },
+        ],
+      },
+    ];
+    const accepted = makeCandidate({
+      title: "Original title",
+      messages,
+      sourceExtras: {
+        sourceFormat: "openai-official-export",
+        sourcePath: "conversations.json",
+        updateTime: 20,
+        mappingNodeCount: 1,
+        topLevelExtras: {
+          stable_provider_fact: "accepted",
+        },
+      },
+    });
+    const candidate = makeCandidate({
+      title: "Renamed title",
+      messages,
+      sourceExtras: {
+        sourceFormat: "openai-official-export",
+        sourcePath: "conversations.json",
+        updateTime: 30,
+        mappingNodeCount: 1,
+        topLevelExtras: {
+          stable_provider_fact: "changed",
+        },
+      },
+    });
+
+    const comparison = compareCanonicalCandidates({
+      accepted,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: completeSource(candidate),
+      discovery: {
+        inventoryComplete: true,
+        paginationComplete: true,
+        detailTerminationProven: true,
+      },
+    });
+
+    expect(comparison).toMatchObject({
+      classification: "uncertain",
+      disposition: "HOLD_UNCERTAIN",
+      safeForReplacement: false,
     });
   });
 

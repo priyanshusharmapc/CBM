@@ -588,12 +588,30 @@ async function planCandidateLocation(
       ? undefined
       : plan.projects[0];
 
+  const existingProjectRoot =
+    project.projectId === null
+      ? null
+      : (
+          await runtime.worker.client
+            .hierarchy()
+        ).find(
+          (row) =>
+            row.node_type === "project" &&
+            row.canonical_id ===
+              project.projectId,
+        )?.canonical_relpath.replace(
+          /\/+$/,
+          "",
+        ) ?? null;
+
   let projectRoot =
+    existingProjectRoot ??
     plannedProject?.root ??
     null;
   if (
     project.projectId !== null &&
-    projectRoot !== null
+    projectRoot !== null &&
+    existingProjectRoot === null
   ) {
     projectRoot =
       (
@@ -1577,10 +1595,13 @@ function verificationPreparation(
     readonly startedAt: string;
     readonly baseRevision: number | null;
     readonly baseRawSha256: string | null;
+    readonly baseRawSourcePath?: string;
     readonly baseIndexSha256: string | null;
     readonly candidateIndexSha256: string;
     readonly attachmentArtifacts:
       readonly PreparedProductionAttachmentArtifact[];
+    readonly obsoleteAcceptedPaths?:
+      readonly string[];
   },
 ): ConversationTransactionPreparation {
   const base =
@@ -1608,6 +1629,21 @@ function verificationPreparation(
     );
   return Object.freeze({
     ...base,
+    ...(input.baseRawSourcePath === undefined
+      ? {}
+      : {
+          baseRawSourcePath:
+            input.baseRawSourcePath,
+        }),
+    ...(input.obsoleteAcceptedPaths === undefined ||
+    input.obsoleteAcceptedPaths.length === 0
+      ? {}
+      : {
+          obsoleteAcceptedPaths:
+            Object.freeze([
+              ...input.obsoleteAcceptedPaths,
+            ]),
+        }),
     artifacts: Object.freeze([
       ...base.artifacts,
       Object.freeze({
@@ -1868,6 +1904,47 @@ async function commitAcceptedCandidate(input: {
     input.runtime,
     input.current,
   );
+  const targetRoot =
+    input.location.conversationRoot.replace(
+      /\/+$/,
+      "",
+    );
+  const previousRoot =
+    input.current === null
+      ? null
+      : input.current.canonicalRelpath.replace(
+          /\/+$/,
+          "",
+        );
+  const physicalRelocation =
+    previousRoot !== null &&
+    archivePathEquivalenceKey(
+      previousRoot,
+    ) !==
+      archivePathEquivalenceKey(
+        targetRoot,
+      );
+  const baseRawSourcePath =
+    physicalRelocation &&
+    input.current !== null &&
+    input.current.rawRelpath !== null
+      ? input.current.rawRelpath
+      : undefined;
+  const obsoleteAcceptedPaths =
+    physicalRelocation &&
+    previousRoot !== null
+      ? Object.freeze([
+          ...input.baseline.artifacts.map(
+            (artifact) =>
+              previousRoot +
+              "/" +
+              artifact.relativePath,
+          ),
+          previousRoot +
+            "/" +
+            verificationArtifact.relativePath,
+        ])
+      : Object.freeze([] as string[]);
 
   const observeAcceptedBase =
     async () => {
@@ -1923,17 +2000,15 @@ async function commitAcceptedCandidate(input: {
         async (context) => {
           await context.assertHeld();
 
-          if (input.current === null) {
-            await assertNewLocationSafeUnderLease({
-              runtime:
-                input.runtime,
-              candidate:
-                input.candidate,
-              location:
-                input.location,
-            });
-            await context.assertHeld();
-          }
+          await assertNewLocationSafeUnderLease({
+            runtime:
+              input.runtime,
+            candidate:
+              input.candidate,
+            location:
+              input.location,
+          });
+          await context.assertHeld();
 
           if (input.current === null) {
             await input.runtime.worker.client
@@ -2056,6 +2131,27 @@ async function commitAcceptedCandidate(input: {
                     ),
                   baseIndexSha256:
                     base.baseIndexSha256,
+                  location:
+                    Object.freeze({
+                      displayTitle:
+                        input.candidate
+                          .displayTitle,
+                      canonicalRelpath:
+                        input.location
+                          .conversationRelpath,
+                      sourceScope:
+                        input.location
+                          .sourceScope,
+                      projectId:
+                        input.location
+                          .projectId,
+                      projectDisplayName:
+                        input.location
+                          .projectDisplayName,
+                      projectCanonicalRelpath:
+                        input.location
+                          .projectCanonicalRelpath,
+                    }),
                 },
                 derivatives,
                 input.attachments.bindings,
@@ -2081,6 +2177,10 @@ async function commitAcceptedCandidate(input: {
                   base.baseRevision,
                 baseRawSha256:
                   base.baseRawSha256,
+                ...(baseRawSourcePath ===
+                undefined
+                  ? {}
+                  : { baseRawSourcePath }),
                 baseIndexSha256:
                   base.baseIndexSha256,
                 candidateIndexSha256:
@@ -2089,6 +2189,7 @@ async function commitAcceptedCandidate(input: {
                   ),
                 attachmentArtifacts:
                   input.attachments.artifacts,
+                obsoleteAcceptedPaths,
               },
             );
 
@@ -2540,39 +2641,20 @@ export function createProductionCanonicalEngine(
             candidate.identity.id,
           );
       const location =
-        current === null
-          ? await planCandidateLocation(
-              options.runtime,
-              candidate,
-              {
-                runId:
-                  request.runId,
-                now:
-                  options.now,
-                nowMs,
-                sleep,
-                decisionPort:
-                  options.collisionDecision,
-              },
-            )
-          : Object.freeze({
-              conversationRoot:
-                current.canonicalRelpath
-                  .replace(/\/+$/, ""),
-              conversationRelpath:
-                current.canonicalRelpath,
-              sourceScope:
-                current.sourceScope ===
-                  "projects"
-                  ? "projects" as const
-                  : "general" as const,
-              projectId:
-                current.projectId,
-              projectDisplayName:
-                null,
-              projectCanonicalRelpath:
-                null,
-            });
+        await planCandidateLocation(
+          options.runtime,
+          candidate,
+          {
+            runId:
+              request.runId,
+            now:
+              options.now,
+            nowMs,
+            sleep,
+            decisionPort:
+              options.collisionDecision,
+          },
+        );
 
       const baseline =
         await buildRawNormalizedBaseline({

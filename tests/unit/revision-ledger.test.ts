@@ -342,6 +342,15 @@ describe("T007 revision/increment/repair/rejection ledgers", () => {
           assetCount: 1,
         },
         baseIndexSha256: INDEX_1,
+        location: {
+          displayTitle: "Ledger Test Renamed",
+          canonicalRelpath:
+            "Projects/Project Two/Conversations/Ledger Test Renamed/",
+          sourceScope: "projects",
+          projectId: "project-2",
+          projectDisplayName: "Project Two",
+          projectCanonicalRelpath: "Projects/Project Two/",
+        },
       });
 
       expect(entry.changeType).toBe("ACCEPTED_INCREMENT");
@@ -404,6 +413,43 @@ describe("T007 revision/increment/repair/rejection ledgers", () => {
           revision_no: 2,
           is_current: 1,
           previous_raw_sha256: RAW_1,
+        },
+      ]);
+      expect(
+        queryRows<{
+          display_title: string;
+          canonical_relpath: string;
+          source_scope: string;
+          project_id: string | null;
+        }>(
+          database,
+          `SELECT display_title, canonical_relpath, source_scope, project_id
+           FROM conversations
+           WHERE conversation_id = 'conversation-1'`,
+        ),
+      ).toEqual([
+        {
+          display_title: "Ledger Test Renamed",
+          canonical_relpath:
+            "Projects/Project Two/Conversations/Ledger Test Renamed/",
+          source_scope: "projects",
+          project_id: "project-2",
+        },
+      ]);
+      expect(
+        queryRows<{
+          display_name: string;
+          canonical_relpath: string;
+        }>(
+          database,
+          `SELECT display_name, canonical_relpath
+           FROM projects
+           WHERE project_id = 'project-2'`,
+        ),
+      ).toEqual([
+        {
+          display_name: "Project Two",
+          canonical_relpath: "Projects/Project Two/",
         },
       ]);
       expect(

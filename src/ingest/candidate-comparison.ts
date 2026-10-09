@@ -226,6 +226,156 @@ function jsonMonotonicContains(
   });
 }
 
+const NON_COMPARABLE_CONVERSATION_SOURCE_KEYS =
+  new Set([
+    // Provider observations that legitimately evolve between revisions.
+    "currentNodeId",
+    "updateTime",
+    "mappingNodeCount",
+    // T031-derived output/integrity evidence that exists only in the
+    // persisted Normalized baseline and is independently verified.
+    "outputBaseline",
+    "rawIntegrity",
+    "branchTree",
+  ]);
+
+const VOLATILE_PROVIDER_TOP_LEVEL_KEYS =
+  new Set([
+    "project_id",
+    "project_name",
+    "is_archived",
+    "is_starred",
+  ]);
+
+function jsonRecord(
+  value: unknown,
+): Readonly<Record<string, unknown>> | null {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+  )
+    ? value as Readonly<Record<string, unknown>>
+    : null;
+}
+
+function withoutKeys(
+  value: Readonly<Record<string, unknown>>,
+  ignored: ReadonlySet<string>,
+): Readonly<Record<string, unknown>> {
+  const output: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    if (!ignored.has(key)) {
+      output[key] = value[key];
+    }
+  }
+  return output;
+}
+
+function normalizedProviderTopLevelExtras(
+  value: unknown,
+): unknown {
+  if (value === null || value === undefined) {
+    return {};
+  }
+  const record = jsonRecord(value);
+  if (record === null) {
+    return value;
+  }
+  return withoutKeys(
+    record,
+    VOLATILE_PROVIDER_TOP_LEVEL_KEYS,
+  );
+}
+
+function monotonicOptionalNumber(
+  accepted: unknown,
+  candidate: unknown,
+): boolean {
+  if (accepted === null || accepted === undefined) {
+    return (
+      candidate === null ||
+      candidate === undefined ||
+      (
+        typeof candidate === "number" &&
+        Number.isFinite(candidate)
+      )
+    );
+  }
+  return (
+    typeof accepted === "number" &&
+    Number.isFinite(accepted) &&
+    typeof candidate === "number" &&
+    Number.isFinite(candidate) &&
+    candidate >= accepted
+  );
+}
+
+/**
+ * Conversation-level source metadata contains a small set of provider facts
+ * that legitimately evolve while canonical message/content evidence remains
+ * unchanged. Those volatile facts must not turn a safe title/Project move
+ * into a false downgrade, but all other source extras remain monotonic.
+ */
+function conversationSourceExtrasPreserved(
+  accepted: unknown,
+  candidate: unknown,
+): boolean {
+  if (accepted === null || accepted === undefined) {
+    return candidate === null ||
+      candidate === undefined ||
+      jsonRecord(candidate) !== null;
+  }
+
+  const acceptedRecord = jsonRecord(accepted);
+  const candidateRecord = jsonRecord(candidate);
+  if (
+    acceptedRecord === null ||
+    candidateRecord === null
+  ) {
+    return false;
+  }
+
+  if (
+    !monotonicOptionalNumber(
+      acceptedRecord["updateTime"],
+      candidateRecord["updateTime"],
+    ) ||
+    !monotonicOptionalNumber(
+      acceptedRecord["mappingNodeCount"],
+      candidateRecord["mappingNodeCount"],
+    )
+  ) {
+    return false;
+  }
+
+  const acceptedStable = {
+    ...withoutKeys(
+      acceptedRecord,
+      NON_COMPARABLE_CONVERSATION_SOURCE_KEYS,
+    ),
+    topLevelExtras:
+      normalizedProviderTopLevelExtras(
+        acceptedRecord["topLevelExtras"],
+      ),
+  };
+  const candidateStable = {
+    ...withoutKeys(
+      candidateRecord,
+      NON_COMPARABLE_CONVERSATION_SOURCE_KEYS,
+    ),
+    topLevelExtras:
+      normalizedProviderTopLevelExtras(
+        candidateRecord["topLevelExtras"],
+      ),
+  };
+
+  return jsonMonotonicContains(
+    acceptedStable,
+    candidateStable,
+  );
+}
+
 function blockFullPreserved(
   accepted: NormalizedContentBlock,
   candidate: NormalizedContentBlock,
@@ -428,7 +578,7 @@ function normalizedEvidence(
     );
 
   const fullSourceExtrasPreserved =
-    jsonMonotonicContains(
+    conversationSourceExtrasPreserved(
       accepted.sourceExtras,
       candidate.sourceExtras,
     );

@@ -125,6 +125,15 @@ export interface RejectedCandidateLedgerEntry {
   readonly details: RejectedCandidateLedgerDetails;
 }
 
+export interface AcceptedRevisionLocation {
+  readonly displayTitle: string;
+  readonly canonicalRelpath: string;
+  readonly sourceScope: string;
+  readonly projectId: string | null;
+  readonly projectDisplayName: string | null;
+  readonly projectCanonicalRelpath: string | null;
+}
+
 export interface RecordAcceptedRevisionLedgerInput {
   readonly changeId: string;
   readonly commitId: string;
@@ -143,6 +152,7 @@ export interface RecordAcceptedRevisionLedgerInput {
   readonly completenessState: string;
   readonly counts: ConversationStructuralCounts;
   readonly baseIndexSha256: string | null;
+  readonly location?: AcceptedRevisionLocation;
 }
 
 export interface RecordUnchangedConversationCheckInput {
@@ -246,6 +256,58 @@ function assertCounts(counts: ConversationStructuralCounts): void {
       );
     }
   }
+}
+
+function assertAcceptedRevisionLocation(
+  location: AcceptedRevisionLocation,
+): void {
+  assertNonEmpty(location.displayTitle, "location.displayTitle");
+  assertNonEmpty(
+    location.canonicalRelpath,
+    "location.canonicalRelpath",
+  );
+  if (
+    location.sourceScope !== "general" &&
+    location.sourceScope !== "projects"
+  ) {
+    throw new RevisionLedgerError(
+      "INVALID_INPUT",
+      "location.sourceScope must be general or projects",
+    );
+  }
+  if (location.projectId === null) {
+    if (
+      location.sourceScope !== "general" ||
+      location.projectDisplayName !== null ||
+      location.projectCanonicalRelpath !== null
+    ) {
+      throw new RevisionLedgerError(
+        "INVALID_INPUT",
+        "general location cannot claim Project metadata",
+      );
+    }
+    return;
+  }
+
+  if (
+    location.sourceScope !== "projects" ||
+    location.projectDisplayName === null ||
+    location.projectCanonicalRelpath === null
+  ) {
+    throw new RevisionLedgerError(
+      "INVALID_INPUT",
+      "Project location requires project display name and canonical path",
+    );
+  }
+  assertNonEmpty(location.projectId, "location.projectId");
+  assertNonEmpty(
+    location.projectDisplayName,
+    "location.projectDisplayName",
+  );
+  assertNonEmpty(
+    location.projectCanonicalRelpath,
+    "location.projectCanonicalRelpath",
+  );
 }
 
 function assertCommonIdentity(
@@ -887,6 +949,9 @@ export function recordAcceptedRevisionLedger(
   assertSha256(input.currentRawSha256, "currentRawSha256");
   assertSha256(input.baseIndexSha256, "baseIndexSha256");
   assertCounts(input.counts);
+  if (input.location !== undefined) {
+    assertAcceptedRevisionLocation(input.location);
+  }
   requireRun(database, input.runId);
 
   const state = readConversationStateRow(
@@ -958,6 +1023,57 @@ export function recordAcceptedRevisionLedger(
   });
 
   return withImmediateTransaction(database, () => {
+    if (
+      input.location !== undefined &&
+      input.location.projectId !== null
+    ) {
+      execute(
+        database,
+        `INSERT INTO projects(
+           project_id,
+           display_name,
+           canonical_relpath,
+           source_scope,
+           source_fingerprint,
+           first_seen_at,
+           last_seen_at,
+           status
+         ) VALUES(
+           ?1, ?2, ?3, 'projects', NULL,
+           ?4, ?4, 'ACTIVE'
+         )
+         ON CONFLICT(project_id) DO UPDATE SET
+           display_name = excluded.display_name,
+           last_seen_at = excluded.last_seen_at,
+           status = 'ACTIVE'`,
+        [
+          input.location.projectId,
+          input.location.projectDisplayName,
+          input.location.projectCanonicalRelpath,
+          input.observedAt ?? input.acceptedAt,
+        ],
+      );
+    }
+
+    if (input.location !== undefined) {
+      execute(
+        database,
+        `UPDATE conversations
+         SET project_id = ?1,
+             display_title = ?2,
+             canonical_relpath = ?3,
+             source_scope = ?4
+         WHERE conversation_id = ?5`,
+        [
+          input.location.projectId,
+          input.location.displayTitle,
+          input.location.canonicalRelpath,
+          input.location.sourceScope,
+          input.conversationId,
+        ],
+      );
+    }
+
     execute(
       database,
       `UPDATE conversation_revisions

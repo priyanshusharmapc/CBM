@@ -802,6 +802,344 @@ describe("T006 conversation transaction state machine", () => {
     ).toBeUndefined();
   });
 
+  it("promotes a reorganization from the old accepted Raw source and durably cleans obsolete current paths", async () => {
+    const oldRoot = "General/Before Move";
+    const newRoot = "Projects/Project Two/Conversations/After Move";
+    const oldTargets = targetsFor(oldRoot);
+    const newTargets = targetsFor(newRoot);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of oldTargets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    memory.setFile(CANONICAL_ARCHIVE_INDEX_PATH, bytes(7, 7));
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const base = preparation(
+      "tx-reorganization",
+      "conversation-reorganization",
+      newRoot,
+      {
+        baseRevision: 1,
+        baseRawSha256: sha256Bytes(bytes(1)),
+      },
+    );
+    const input: ConversationTransactionPreparation = {
+      ...base,
+      baseRawSourcePath: oldRoot + "/Raw Conversation.json",
+      obsoleteAcceptedPaths: oldTargets.map(([, targetPath]) => targetPath),
+    };
+    const guard = await advanceToIndexStaged(
+      filesystem,
+      input,
+      newRoot,
+      2,
+    );
+    const cleanupFailurePath =
+      oldRoot + "/Normalized Conversation.json";
+    memory.setFaults({
+      failRemoveFor: new Set([cleanupFailurePath]),
+    });
+
+    const committed = await promoteConversationTransaction(
+      filesystem,
+      input.commitId,
+      guard,
+      "2026-10-03T18:14:00Z",
+    );
+
+    expect(committed.manifest.state).toBe("COMMITTED");
+    expect(committed.cleanupPendingPaths).toContain(
+      cleanupFailurePath,
+    );
+    expect(
+      memory.getFile(
+        newRoot + "/Revisions/Revision 0001/Raw Conversation.json",
+      ),
+    ).toEqual(bytes(1));
+    for (const [, targetPath] of newTargets) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(2));
+    }
+    expect(memory.getFile(cleanupFailurePath)).toEqual(bytes(1));
+    expect(
+      memory.getFile(oldRoot + "/Raw Conversation.json"),
+    ).toBeUndefined();
+
+    memory.clearFaults();
+    const recovered = await recoverConversationTransaction(
+      filesystem,
+      input.commitId,
+      "2026-10-03T18:15:00Z",
+    );
+    expect(recovered.state).toBe("COMMITTED");
+    expect(memory.getFile(cleanupFailurePath)).toBeUndefined();
+  });
+
+  it("carries the retained Raw window into the new conversation root during reorganization", async () => {
+    const oldRoot = "General/Reorganization History";
+    const newRoot =
+      "Projects/Project Two/Conversations/Reorganization History";
+    const oldTargets = targetsFor(oldRoot);
+    const newTargets = targetsFor(newRoot);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of oldTargets) {
+      memory.setFile(targetPath, bytes(2));
+    }
+    const oldRevisionOneRaw =
+      oldRoot +
+      "/Revisions/Revision 0001/Raw Conversation.json";
+    const oldRevisionOneManifest =
+      oldRoot +
+      "/Revisions/Revision 0001/revision-manifest.json";
+    memory.setFile(oldRevisionOneRaw, bytes(1));
+    memory.setFile(
+      oldRevisionOneManifest,
+      new TextEncoder().encode(
+        JSON.stringify({
+          schemaVersion: 1,
+          conversationId: "conversation-reorganization-history",
+          revisionNumber: 1,
+          rawSha256: sha256Bytes(bytes(1)),
+          rawPath: oldRevisionOneRaw,
+          sourceRawPath:
+            oldRoot + "/Raw Conversation.json",
+          retainedAt: "2026-10-03T17:00:00Z",
+          firstRetainingCommitId:
+            "tx-prior-revision-two",
+        }) + "\n",
+      ),
+    );
+    memory.setFile(
+      CANONICAL_ARCHIVE_INDEX_PATH,
+      bytes(7, 7),
+    );
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+    const base = preparation(
+      "tx-reorganization-history",
+      "conversation-reorganization-history",
+      newRoot,
+      {
+        baseRevision: 2,
+        baseRawSha256: sha256Bytes(bytes(2)),
+        candidateValue: 3,
+        candidateIndexSha256:
+          sha256Bytes(bytes(3, 3)),
+      },
+    );
+    const input: ConversationTransactionPreparation = {
+      ...base,
+      baseRawSourcePath:
+        oldRoot + "/Raw Conversation.json",
+      obsoleteAcceptedPaths:
+        oldTargets.map(([, targetPath]) => targetPath),
+    };
+    const guard = await advanceToIndexStaged(
+      filesystem,
+      input,
+      newRoot,
+      3,
+    );
+
+    const committed =
+      await promoteConversationTransaction(
+        filesystem,
+        input.commitId,
+        guard,
+        "2026-10-03T18:14:20Z",
+      );
+
+    expect(committed.manifest.state).toBe("COMMITTED");
+    for (const [, targetPath] of newTargets) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(3));
+    }
+    expect(
+      memory.getFile(
+        newRoot +
+          "/Revisions/Revision 0002/Raw Conversation.json",
+      ),
+    ).toEqual(bytes(2));
+    expect(
+      memory.getFile(
+        newRoot +
+          "/Revisions/Revision 0001/Raw Conversation.json",
+      ),
+    ).toEqual(bytes(1));
+    const relocatedManifestBytes =
+      memory.getFile(
+        newRoot +
+          "/Revisions/Revision 0001/revision-manifest.json",
+      );
+    expect(relocatedManifestBytes).toBeDefined();
+    const relocatedManifest = JSON.parse(
+      new TextDecoder().decode(relocatedManifestBytes),
+    ) as {
+      rawPath: string;
+      rawSha256: string;
+      conversationId: string;
+      revisionNumber: number;
+    };
+    expect(relocatedManifest).toMatchObject({
+      conversationId:
+        "conversation-reorganization-history",
+      revisionNumber: 1,
+      rawSha256: sha256Bytes(bytes(1)),
+      rawPath:
+        newRoot +
+        "/Revisions/Revision 0001/Raw Conversation.json",
+    });
+  });
+
+  it("rejects a relocation whose declared base Raw source does not match the accepted base hash", async () => {
+    const oldRoot = "General/Relocation Source Drift";
+    const newRoot = "Projects/Project Two/Conversations/Relocation Source Drift";
+    const oldTargets = targetsFor(oldRoot);
+    const newTargets = targetsFor(newRoot);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of oldTargets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    memory.setFile(
+      oldRoot + "/Raw Conversation.json",
+      bytes(9),
+    );
+    memory.setFile(
+      CANONICAL_ARCHIVE_INDEX_PATH,
+      bytes(7, 7),
+    );
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+    const base = preparation(
+      "tx-reorganization-source-drift",
+      "conversation-reorganization-source-drift",
+      newRoot,
+      {
+        baseRevision: 1,
+        baseRawSha256: sha256Bytes(bytes(1)),
+      },
+    );
+    const input: ConversationTransactionPreparation = {
+      ...base,
+      baseRawSourcePath:
+        oldRoot + "/Raw Conversation.json",
+      obsoleteAcceptedPaths:
+        oldTargets.map(([, targetPath]) => targetPath),
+    };
+    const guard = await advanceToIndexStaged(
+      filesystem,
+      input,
+      newRoot,
+      2,
+    );
+
+    await expect(
+      promoteConversationTransaction(
+        filesystem,
+        input.commitId,
+        guard,
+        "2026-10-03T18:14:30Z",
+      ),
+    ).rejects.toMatchObject({
+      code: "PROMOTION_FAILED",
+    });
+
+    for (const [, targetPath] of newTargets) {
+      expect(memory.getFile(targetPath)).toBeUndefined();
+    }
+    expect(
+      memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH),
+    ).toEqual(bytes(7, 7));
+    expect(
+      memory.getFile(oldRoot + "/Raw Conversation.json"),
+    ).toEqual(bytes(9));
+  });
+
+  it("preserves safe relocation retention evidence when interrupted promotion rolls back", async () => {
+    const oldRoot = "General/Reorganization Rollback";
+    const newRoot =
+      "Projects/Project Two/Conversations/Reorganization Rollback";
+    const oldTargets = targetsFor(oldRoot);
+    const newTargets = targetsFor(newRoot);
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of oldTargets) {
+      memory.setFile(targetPath, bytes(1));
+    }
+    memory.setFile(
+      CANONICAL_ARCHIVE_INDEX_PATH,
+      bytes(7, 7),
+    );
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(memory.root);
+    const base = preparation(
+      "tx-reorganization-rollback",
+      "conversation-reorganization-rollback",
+      newRoot,
+      {
+        baseRevision: 1,
+        baseRawSha256: sha256Bytes(bytes(1)),
+      },
+    );
+    const input: ConversationTransactionPreparation = {
+      ...base,
+      baseRawSourcePath:
+        oldRoot + "/Raw Conversation.json",
+      obsoleteAcceptedPaths:
+        oldTargets.map(([, targetPath]) => targetPath),
+    };
+    const guard = await advanceToIndexStaged(
+      filesystem,
+      input,
+      newRoot,
+      2,
+    );
+    memory.setFaults({
+      partialWriteFailureFor:
+        new Set([newTargets[1]![1]]),
+    });
+
+    await expect(
+      promoteConversationTransaction(
+        filesystem,
+        input.commitId,
+        guard,
+        "2026-10-03T18:14:40Z",
+      ),
+    ).rejects.toMatchObject({
+      code: "PROMOTION_FAILED",
+    });
+    expect(
+      memory.getFile(
+        newRoot +
+          "/Revisions/Revision 0001/Raw Conversation.json",
+      ),
+    ).toEqual(bytes(1));
+
+    memory.clearFaults();
+    const recovered =
+      await recoverConversationTransaction(
+        filesystem,
+        input.commitId,
+        "2026-10-03T18:15:40Z",
+      );
+    expect(recovered.state).toBe("ABORTED");
+    expect(
+      memory.getFile(
+        newRoot +
+          "/Revisions/Revision 0001/Raw Conversation.json",
+      ),
+    ).toEqual(bytes(1));
+    expect(
+      memory.getFile(
+        newRoot +
+          "/Revisions/Revision 0001/revision-manifest.json",
+      ),
+    ).toBeDefined();
+    for (const [, targetPath] of oldTargets) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(1));
+    }
+    expect(
+      memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH),
+    ).toEqual(bytes(7, 7));
+  });
+
   it("recovers an interrupted promotion back to the prior accepted state", async () => {
     const root = "General/C";
     const targets = targetsFor(root);
