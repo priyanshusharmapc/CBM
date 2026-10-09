@@ -252,7 +252,7 @@ class ArchivePackageVolumeReader extends Reader<null> {
     this.size = size;
   }
 
-  async readUint8Array(
+  override async readUint8Array(
     index: number,
     length: number,
   ): Promise<Uint8Array> {
