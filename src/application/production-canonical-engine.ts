@@ -27,6 +27,9 @@ import {
   type ConversationTransactionRecoveryHealth,
 } from "../archive/conversation-transaction.js";
 import {
+  finalizeAcceptedRawRetention,
+} from "../archive/revision-retention.js";
+import {
   COLLISION_DECISION_WINDOW_MS,
   classifyCollisionRequest,
   openCollisionDecisionWindow,
@@ -2273,6 +2276,93 @@ async function commitAcceptedCandidate(input: {
           return promotion;
         },
       );
+
+    if (input.current !== null) {
+      const semanticWorkCueEvidenceId =
+        identifier(
+          "semantic-work-cue",
+          [
+            input.candidate.identity.id,
+            String(
+              result.manifest
+                .candidateRevision,
+            ),
+            input.candidate
+              .sourceFingerprint,
+          ],
+        );
+      try {
+        const retention =
+          await finalizeAcceptedRawRetention(
+            input.runtime.filesystem,
+            result.manifest,
+            {
+              semanticWorkCueCommitted:
+                true,
+              semanticWorkCueEvidenceId,
+              finalizedAt:
+                input.now(),
+            },
+          );
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType:
+            "retention.accepted-raw-finalized",
+          severity:
+            retention
+              .cleanupPendingPaths
+              .length === 0
+              ? "info"
+              : "warn",
+          message:
+            "Accepted Raw retention finalization ran after the durable conversation commit.",
+          data: Object.freeze({
+            runId:
+              input.request.runId,
+            conversationId:
+              input.candidate.identity.id,
+            candidateRevision:
+              result.manifest
+                .candidateRevision,
+            semanticWorkCueEvidenceId,
+            prunedRawRevisionNumbers:
+              retention
+                .prunedRawRevisionNumbers,
+            alreadyAbsentRevisionNumbers:
+              retention
+                .alreadyAbsentRevisionNumbers,
+            cleanupPendingPaths:
+              retention
+                .cleanupPendingPaths,
+          }),
+        });
+      } catch (error) {
+        recordOperationalActivity({
+          category: "error",
+          eventType:
+            "retention.accepted-raw-deferred",
+          severity: "warn",
+          message:
+            "Accepted Raw retention finalization was deferred after the durable conversation commit.",
+          data: Object.freeze({
+            runId:
+              input.request.runId,
+            conversationId:
+              input.candidate.identity.id,
+            candidateRevision:
+              result.manifest
+                .candidateRevision,
+            semanticWorkCueEvidenceId,
+            error:
+              error instanceof Error
+                ? error.name +
+                  ": " +
+                  error.message
+                : String(error),
+          }),
+        });
+      }
+    }
 
     return Object.freeze({
       conversationId:
