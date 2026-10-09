@@ -102,6 +102,7 @@ import {
   detachOperationalActivityArchiveSink,
   detachOperationalActivityLogger,
   flushOperationalActivity,
+  operationalActivityStats,
   recordOperationalActivity,
   type OperationalActivityArchiveSink,
 } from "../logging/operational-activity.js";
@@ -3353,6 +3354,9 @@ export function installProductionEntrypoint(
         }
         runStarted = true;
       }
+      const forensicReplayBoundary =
+        operationalActivityStats()
+          .lastSequence ?? 0;
       const attemptStartedAt =
         now();
       runStartedAt =
@@ -3382,6 +3386,10 @@ export function installProductionEntrypoint(
         );
       await attachOperationalActivityLogger(
         forensicLogger,
+        {
+          replayAfterActivitySequence:
+            forensicReplayBoundary,
+        },
       );
       recordOperationalActivity({
         category: "logger",

@@ -56,6 +56,10 @@ export type OperationalActivityArchiveSink = (
   events: readonly OperationalActivityEvent[],
 ) => Promise<void>;
 
+export interface OperationalActivityForensicAttachOptions {
+  readonly replayAfterActivitySequence?: number;
+}
+
 function nonEmpty(value: string, label: string): void {
   if (value.trim().length === 0) {
     throw new TypeError(label + " must be non-empty");
@@ -223,7 +227,20 @@ export class OperationalActivityJournal {
 
   async attachForensicLogger(
     logger: ForensicLogger,
+    options: OperationalActivityForensicAttachOptions = {},
   ): Promise<void> {
+    const replayAfterActivitySequence =
+      options.replayAfterActivitySequence ?? 0;
+    if (
+      !Number.isSafeInteger(
+        replayAfterActivitySequence,
+      ) ||
+      replayAfterActivitySequence < 0
+    ) {
+      throw new TypeError(
+        "replayAfterActivitySequence must be a non-negative safe integer",
+      );
+    }
     if (
       this.#logger !== null &&
       this.#logger !== logger
@@ -233,10 +250,14 @@ export class OperationalActivityJournal {
       );
     }
     this.#logger = logger;
+    const replayBoundary = Math.max(
+      this.#durableThroughActivitySequence,
+      replayAfterActivitySequence,
+    );
     const backlog = this.#events.filter(
       (event) =>
         event.activitySequence >
-          this.#durableThroughActivitySequence &&
+          replayBoundary &&
         this.#shouldMirrorToForensic(
           event,
         ),
@@ -545,8 +566,12 @@ export function subscribeOperationalActivity(
 
 export async function attachOperationalActivityLogger(
   logger: ForensicLogger,
+  options: OperationalActivityForensicAttachOptions = {},
 ): Promise<void> {
-  await JOURNAL.attachForensicLogger(logger);
+  await JOURNAL.attachForensicLogger(
+    logger,
+    options,
+  );
 }
 
 export async function detachOperationalActivityLogger(
