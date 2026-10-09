@@ -108,6 +108,7 @@ import {
 } from "../logging/operational-activity.js";
 import {
   MIN_RETAINED_FORENSIC_RUNS,
+  amendFinalizedForensicRunSummary,
   openForensicLogger,
   verifyForensicRun,
   type ForensicLogger,
@@ -3282,6 +3283,12 @@ export function installProductionEntrypoint(
     let forensicLogger:
       ForensicLogger | null = null;
     let forensicFinalized = false;
+    let durableTerminalStatus:
+      ReturnType<
+        typeof finalStatusFromCompletion
+      > | null = null;
+    let durableTerminalPublishedAt:
+      string | null = null;
     let runStartedAt:
       string | null = null;
     let localProcessing:
@@ -4669,8 +4676,10 @@ export function installProductionEntrypoint(
           finalizedAt:
             workflowEndedAt,
           runStatus:
-            preliminaryStatus,
+            "T030_PENDING",
           importantPoints: [
+            "T021 preliminary status: " +
+              preliminaryStatus + ".",
             `T021 ${mode} settled with ${String(report.summary.committed)} committed, ${String(report.summary.unchanged)} unchanged, ${String(report.summary.rejected)} rejected, ${String(report.summary.unavailable)} unavailable, and ${String(report.summary.failed)} failed.`,
             "T030 remains the final completion authority.",
           ],
@@ -4714,6 +4723,8 @@ export function installProductionEntrypoint(
             ),
       );
 
+      const completionEvaluatedAt =
+        now();
       const completion =
         await finalizeProductionCompletion({
           runtime:
@@ -4722,7 +4733,7 @@ export function installProductionEntrypoint(
           startedAt:
             startedAt,
           endedAt:
-            workflowEndedAt,
+            completionEvaluatedAt,
           sourceFallback:
             source === null
               ? null
@@ -4742,6 +4753,39 @@ export function installProductionEntrypoint(
         finalStatusFromCompletion(
           completion,
         );
+      const forensicTerminalSummaryAt =
+        now();
+      await amendFinalizedForensicRunSummary(
+        activeRuntime.filesystem,
+        id,
+        {
+          finalizedAt:
+            forensicTerminalSummaryAt,
+          runStatus: status,
+          importantPoints: [
+            "T030 terminal classification: " +
+              completion.report.headline +
+              ".",
+            "The canonical run row is published only after this terminal summary is rebound and verified.",
+          ],
+        },
+      );
+      recordOperationalActivity({
+        category: "logger",
+        eventType:
+          "logger.terminal-summary-rebound",
+        message:
+          "Forensic summary was rebound to the T030 terminal classification.",
+        data: Object.freeze({
+          runId: id,
+          status,
+          completionHeadline:
+            completion.report.headline,
+        }),
+      });
+
+      const terminalPublishedAt =
+        now();
       recordOperationalActivity({
         category: "catalog",
         eventType:
@@ -4751,6 +4795,7 @@ export function installProductionEntrypoint(
         data: Object.freeze({
           runId: id,
           status,
+          terminalPublishedAt,
           completionHeadline:
             completion.report.headline,
         }),
@@ -4762,16 +4807,20 @@ export function installProductionEntrypoint(
             .finishProductionRun({
               runId: id,
               endedAt:
-                workflowEndedAt,
+                terminalPublishedAt,
               status,
             }),
       );
+      durableTerminalStatus =
+        status;
+      durableTerminalPublishedAt =
+        terminalPublishedAt;
       runStarted = false;
       if (status === "COMPLETED") {
         await persistBackupCompleteMarker(
           activeRuntime,
           completion,
-          workflowEndedAt,
+          terminalPublishedAt,
         );
       } else {
         await invalidateBackupCompleteMarker(
@@ -4918,6 +4967,94 @@ export function installProductionEntrypoint(
           : error instanceof Error
             ? error.name
             : "UNKNOWN_WORKFLOW_FAILURE";
+      if (
+        durableTerminalStatus !== null
+      ) {
+        const terminalTruthDetail =
+          "Run " +
+          id +
+          " remains durably " +
+          durableTerminalStatus +
+          (durableTerminalPublishedAt ===
+          null
+            ? "."
+            : " since " +
+              durableTerminalPublishedAt +
+              ".") +
+          " Post-terminal follow-up failed: " +
+          failureCode +
+          ": " +
+          message;
+        recordOperationalActivity({
+          category: "ui",
+          eventType:
+            "workflow.post-terminal-follow-up-failed",
+          severity: "error",
+          message:
+            "A post-terminal projection or follow-up failed without changing the durable run status.",
+          data: Object.freeze({
+            runId: id,
+            mode,
+            durableTerminalStatus,
+            durableTerminalPublishedAt,
+            failureCode,
+            errorMessage:
+              message,
+          }),
+        });
+        renderWorkflowRunState(
+          manager,
+          {
+            runId: id,
+            mode,
+            phase:
+              operationalPhase(
+                durableTerminalStatus,
+              ),
+            detail:
+              terminalTruthDetail,
+          },
+        );
+        workflowStatus(
+          manager,
+        ).textContent =
+          terminalTruthDetail;
+        const reviewSection =
+          manager.host.shadowRoot?.querySelector<HTMLElement>(
+            '[data-cbm-section="review"]',
+          );
+        if (
+          reviewSection !== null &&
+          reviewSection !== undefined
+        ) {
+          const heading =
+            documentValue.createElement(
+              "h2",
+            );
+          heading.textContent =
+            "Run status preserved";
+          const detail =
+            documentValue.createElement(
+              "p",
+            );
+          detail.className =
+            "projection-note";
+          detail.textContent =
+            terminalTruthDetail;
+          reviewSection.replaceChildren(
+            heading,
+            detail,
+          );
+        }
+        manager.setWorkflowStage(
+          "review",
+        );
+        manager.activateTab(
+          "review",
+        );
+        return;
+      }
+
       const preserveInterruptedRun =
         resumeContext !== null &&
         runStarted;
@@ -5100,6 +5237,40 @@ export function installProductionEntrypoint(
           // The primary workflow failure remains authoritative.
         }
       }
+      if (
+        forensicFinalized &&
+        forensicLogger !== null &&
+        activeRuntime !== null &&
+        !preserveInterruptedRun
+      ) {
+        const forensicFailureStatus =
+          terminalFailurePersisted
+            ? "FAILED"
+            : "RECOVERY_REQUIRED";
+        try {
+          await amendFinalizedForensicRunSummary(
+            activeRuntime.filesystem,
+            id,
+            {
+              finalizedAt:
+                failureAt,
+              runStatus:
+                forensicFailureStatus,
+              importantPoints: [
+                terminalFailurePersisted
+                  ? "The production run was durably terminalized as FAILED after forensic event closure."
+                  : "The production workflow failed after forensic event closure, and terminal run-state publication requires Recovery.",
+                failureCode +
+                  ": " +
+                  message,
+              ],
+            },
+          );
+        } catch {
+          // Preserve the primary workflow failure and the already-durable forensic event stream.
+        }
+      }
+
       const failureGuidance =
         resumableFailurePreserved
           ? durableFailureProblemPersisted
