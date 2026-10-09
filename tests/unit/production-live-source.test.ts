@@ -23,6 +23,11 @@ function liveCandidate(
   options: {
     readonly projectId?: string | null;
     readonly sharedProviderFileId?: string | null;
+    readonly sandboxArtifact?: {
+      readonly providerId: string;
+      readonly sandboxPath: string;
+      readonly messageId: string;
+    };
   } = {},
 ) {
   const normalized =
@@ -58,7 +63,40 @@ function liveCandidate(
       id,
       conversation_id: id,
       title: "Live " + id,
-      mapping: {},
+      mapping:
+        options.sandboxArtifact === undefined
+          ? {}
+          : {
+              "sandbox-node": {
+                id: "sandbox-node",
+                parent: null,
+                children: [],
+                message: {
+                  id:
+                    options.sandboxArtifact
+                      .messageId,
+                  author: {
+                    role: "assistant",
+                  },
+                  content: {
+                    content_type:
+                      "multimodal_text",
+                    parts: [
+                      {
+                        content_type:
+                          "computer_file",
+                        asset_pointer:
+                          options.sandboxArtifact
+                            .sandboxPath,
+                        name:
+                          options.sandboxArtifact
+                            .providerId,
+                      },
+                    ],
+                  },
+                },
+              },
+            },
       current_node: "terminal",
       ...(options.projectId == null
         ? {}
@@ -68,8 +106,8 @@ function liveCandidate(
     producerType: "chatgpt-live-web",
     producerId: "live-regression",
     sourceRef: "chatgpt-web://" + id,
-    assetReferences:
-      options.sharedProviderFileId == null
+    assetReferences: [
+      ...(options.sharedProviderFileId == null
         ? []
         : [
             {
@@ -84,7 +122,28 @@ function liveCandidate(
               mimeType:
                 "application/octet-stream",
             },
-          ],
+          ]),
+      ...(options.sandboxArtifact === undefined
+        ? []
+        : [
+            {
+              sourcePointer:
+                options.sandboxArtifact
+                  .sandboxPath,
+              providerId:
+                options.sandboxArtifact
+                  .providerId,
+              sourceEntryPath:
+                options.sandboxArtifact
+                  .providerId,
+              displayName:
+                options.sandboxArtifact
+                  .providerId,
+              mimeType:
+                "application/octet-stream",
+            },
+          ]),
+    ],
   });
 }
 
@@ -394,6 +453,108 @@ describe("production live-source failure provenance", () => {
         fileId: "file-shared",
         conversationId: "conversation-b",
         projectId: "project-b",
+        maxBytes: 1024,
+      },
+    ]);
+  });
+
+  it("routes sandbox artifacts through the interpreter downloader with exact message context", async () => {
+    const sandboxDownloads: Array<{
+      readonly conversationId: string;
+      readonly messageId: string;
+      readonly sandboxPath: string;
+      readonly projectId?: string | null;
+      readonly maxBytes?: number;
+    }> = [];
+    const fileDownloads: unknown[] = [];
+    const candidate = liveCandidate(
+      "conversation-sandbox",
+      {
+        projectId: "project-a",
+        sandboxArtifact: {
+          providerId: "generated.csv",
+          sandboxPath:
+            "sandbox:/mnt/data/generated.csv",
+          messageId: "message-code-output",
+        },
+      },
+    );
+    const inventory: ChatGptLiveInventory =
+      Object.freeze({
+        general: Object.freeze([]),
+        archived: Object.freeze([]),
+        starred: Object.freeze([]),
+        projects: Object.freeze([
+          Object.freeze({
+            id: "project-a",
+            name: "Project A",
+            raw: {},
+          }),
+        ]),
+        projectConversations: new Map([
+          [
+            "project-a",
+            Object.freeze([
+              liveSummary(
+                "conversation-sandbox",
+                "project-a",
+              ),
+            ]),
+          ],
+        ]),
+        paginationProofs: Object.freeze([]),
+      });
+    const client = {
+      async fetchCandidate() {
+        return candidate;
+      },
+      async downloadFile(input: unknown) {
+        fileDownloads.push(input);
+        return new Uint8Array([1]);
+      },
+      async downloadSandboxArtifact(input: {
+        readonly conversationId: string;
+        readonly messageId: string;
+        readonly sandboxPath: string;
+        readonly projectId?: string | null;
+        readonly maxBytes?: number;
+      }) {
+        sandboxDownloads.push(input);
+        return new Uint8Array([7, 8, 9]);
+      },
+    } as unknown as ChatGptLiveClient;
+
+    const source =
+      await prepareProductionLiveSource({
+        client,
+        inventory,
+        conversationIds: Object.freeze([
+          "conversation-sandbox",
+        ]),
+      });
+
+    await expect(
+      source.readEntryBytes(
+        "generated.csv",
+        1024,
+        {
+          conversationId:
+            "conversation-sandbox",
+        },
+      ),
+    ).resolves.toEqual(
+      new Uint8Array([7, 8, 9]),
+    );
+    expect(fileDownloads).toEqual([]);
+    expect(sandboxDownloads).toEqual([
+      {
+        conversationId:
+          "conversation-sandbox",
+        messageId:
+          "message-code-output",
+        sandboxPath:
+          "sandbox:/mnt/data/generated.csv",
+        projectId: "project-a",
         maxBytes: 1024,
       },
     ]);
