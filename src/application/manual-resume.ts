@@ -17,6 +17,11 @@ export const REMOTE_RESUME_STARTUP_POLICY =
 export const REMOTE_RESUME_AUTHORIZED_POLICY =
   "EXPLICIT_FOREGROUND_USER_ACTION" as const;
 
+export const MANUAL_RESUME_AUTHORIZATION_MAX_AGE_MS =
+  5 * 60_000;
+export const MANUAL_RESUME_AUTHORIZATION_MAX_FUTURE_SKEW_MS =
+  30_000;
+
 const MANUAL_RESUME_AUTHORIZATION_BRAND =
   Symbol("manual-resume-authorization");
 
@@ -120,6 +125,72 @@ export class ManualResumeError extends Error {
     super(message);
     this.name = "ManualResumeError";
     this.code = code;
+  }
+}
+
+function canonicalResumeTimestamp(
+  value: unknown,
+  label: string,
+): string {
+  if (typeof value !== "string") {
+    throw new ManualResumeError(
+      "INVALID_ISSUED_AT",
+      label + " must be a canonical ISO-8601 UTC timestamp",
+    );
+  }
+  const normalized = value.trim();
+  const parsed = Date.parse(normalized);
+  if (
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(
+      normalized,
+    ) ||
+    !Number.isFinite(parsed) ||
+    new Date(parsed).toISOString() !== normalized
+  ) {
+    throw new ManualResumeError(
+      "INVALID_ISSUED_AT",
+      label + " must be a canonical ISO-8601 UTC timestamp",
+    );
+  }
+  return normalized;
+}
+
+function assertAuthorizationFresh(
+  issuedAt: string,
+  nowIso: string,
+): void {
+  const issued =
+    Date.parse(
+      canonicalResumeTimestamp(
+        issuedAt,
+        "manual Resume issuedAt",
+      ),
+    );
+  const now =
+    Date.parse(
+      canonicalResumeTimestamp(
+        nowIso,
+        "manual Resume validation clock",
+      ),
+    );
+  if (
+    issued >
+    now +
+      MANUAL_RESUME_AUTHORIZATION_MAX_FUTURE_SKEW_MS
+  ) {
+    throw new ManualResumeError(
+      "INVALID_ISSUED_AT",
+      "manual Resume authorization is too far in the future",
+    );
+  }
+  if (
+    now - issued >
+    MANUAL_RESUME_AUTHORIZATION_MAX_AGE_MS
+  ) {
+    throw new ManualResumeError(
+      "INVALID_ISSUED_AT",
+      "manual Resume authorization has expired",
+    );
   }
 }
 
@@ -572,12 +643,11 @@ export function authorizeManualResume(
       "manual Resume requires a non-empty interactionId",
     );
   }
-  if (command.issuedAt.trim().length === 0) {
-    throw new ManualResumeError(
-      "INVALID_ISSUED_AT",
-      "manual Resume requires a non-empty issuedAt timestamp",
+  const issuedAt =
+    canonicalResumeTimestamp(
+      command.issuedAt,
+      "manual Resume issuedAt",
     );
-  }
   if (
     !run.archiveHealth.valid ||
     !localRecoveryHealth.ready
@@ -601,7 +671,7 @@ export function authorizeManualResume(
     lineageRunId: run.runId,
     mode: run.mode,
     interactionId: command.interactionId,
-    issuedAt: command.issuedAt,
+    issuedAt,
     settingsFingerprint:
       run.settingsFingerprint,
     scopeJson: run.scopeJson,
@@ -616,6 +686,7 @@ export function authorizeManualResume(
 export function assertManualResumeAuthorization(
   authorization: ManualResumeAuthorization,
   runId: string,
+  nowIso: string,
 ): void {
   if (
     authorization[MANUAL_RESUME_AUTHORIZATION_BRAND] !== true ||
@@ -625,6 +696,7 @@ export function assertManualResumeAuthorization(
       REMOTE_RESUME_AUTHORIZED_POLICY ||
     authorization.scheduled !== false ||
     authorization.automatic !== false ||
+    authorization.interactionId.trim().length === 0 ||
     authorization.lineageRunId !== runId ||
     authorization.runId !== runId
   ) {
@@ -633,4 +705,8 @@ export function assertManualResumeAuthorization(
       "remote resume admission lacks a valid manual Resume authorization for this run",
     );
   }
+  assertAuthorizationFresh(
+    authorization.issuedAt,
+    nowIso,
+  );
 }

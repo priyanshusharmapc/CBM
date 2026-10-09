@@ -6,6 +6,8 @@ import {
   authorizeManualResume,
   detectResumableRuns,
   findResumableRun,
+  MANUAL_RESUME_AUTHORIZATION_MAX_AGE_MS,
+  MANUAL_RESUME_AUTHORIZATION_MAX_FUTURE_SKEW_MS,
   ManualResumeError,
   REMOTE_RESUME_AUTHORIZED_POLICY,
   REMOTE_RESUME_STARTUP_POLICY,
@@ -599,8 +601,99 @@ describe("T022 manual Resume and startup remote gate", () => {
         assertManualResumeAuthorization(
           authorization,
           "run-open",
+          "2026-10-04T00:10:30.000Z",
         ),
       ).not.toThrow();
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rejects malformed and temporally invalid Resume authorization", async () => {
+    const db = await database();
+    try {
+      seedRuns(db);
+      const run = findResumableRun(db, "run-open");
+      if (run === null) {
+        throw new Error("expected resumable run");
+      }
+
+      expect(() =>
+        authorizeManualResume(run, {
+          action: "resume",
+          origin: "foreground-user",
+          runId: "run-open",
+          interactionId: "malformed-time",
+          issuedAt: "not-a-timestamp",
+        }),
+      ).toThrowError(
+        expect.objectContaining({
+          code: "INVALID_ISSUED_AT",
+        }),
+      );
+
+      const issuedAt =
+        "2026-10-04T00:10:00.000Z";
+      const authorization =
+        authorizeManualResume(run, {
+          action: "resume",
+          origin: "foreground-user",
+          runId: "run-open",
+          interactionId: "bounded-time",
+          issuedAt,
+        });
+
+      const staleAt = new Date(
+        Date.parse(issuedAt) +
+          MANUAL_RESUME_AUTHORIZATION_MAX_AGE_MS +
+          1,
+      ).toISOString();
+      expect(() =>
+        assertManualResumeAuthorization(
+          authorization,
+          "run-open",
+          staleAt,
+        ),
+      ).toThrowError(
+        expect.objectContaining({
+          code: "INVALID_ISSUED_AT",
+        }),
+      );
+
+      const futureIssuedAt = new Date(
+        Date.parse(issuedAt) +
+          MANUAL_RESUME_AUTHORIZATION_MAX_FUTURE_SKEW_MS +
+          1,
+      ).toISOString();
+      const futureAuthorization =
+        authorizeManualResume(run, {
+          action: "resume",
+          origin: "foreground-user",
+          runId: "run-open",
+          interactionId: "future-time",
+          issuedAt: futureIssuedAt,
+        });
+      expect(() =>
+        assertManualResumeAuthorization(
+          futureAuthorization,
+          "run-open",
+          issuedAt,
+        ),
+      ).toThrowError(
+        expect.objectContaining({
+          code: "INVALID_ISSUED_AT",
+        }),
+      );
+
+      // Reusing the same branded authorization after its bounded lifetime
+      // is equivalent to stale bearer reuse and must fail closed.
+      expect(() =>
+        assertManualResumeAuthorization(
+          authorization,
+          "run-open",
+          staleAt,
+        ),
+      ).toThrowError(ManualResumeError);
     } finally {
       db.close();
     }
@@ -674,6 +767,7 @@ describe("T022 manual Resume and startup remote gate", () => {
       assertManualResumeAuthorization(
         forged,
         "run-open",
+        "2026-10-04T00:10:30.000Z",
       ),
     ).toThrowError(ManualResumeError);
   });

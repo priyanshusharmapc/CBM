@@ -173,6 +173,7 @@ export class RemoteRequestSchedulerError extends Error {
   readonly code:
     | "INVALID_PERMISSION"
     | "LIVE_ACQUISITION_DISABLED"
+    | "RESUME_RUN_ID_MISMATCH"
     | "DUPLICATE_REQUEST_ID"
     | "INVALID_REQUEST_ID"
     | "INVALID_REQUEST_KIND"
@@ -675,7 +676,19 @@ export class CentralRequestScheduler {
       assertManualResumeAuthorization(
         job.resume.authorization,
         job.resume.runId,
+        this.#timing.nowIso(),
       );
+      if (
+        job.permission.kind ===
+          "live-chatgpt-web" &&
+        job.permission.runId !==
+          job.resume.runId
+      ) {
+        throw new RemoteRequestSchedulerError(
+          "RESUME_RUN_ID_MISMATCH",
+          "live provider permission and manual Resume authorization must identify the same run lineage",
+        );
+      }
     }
   }
 

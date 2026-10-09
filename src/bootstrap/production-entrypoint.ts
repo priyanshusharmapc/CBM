@@ -691,6 +691,19 @@ function setWorkflowBusy(
       );
     }
   }
+  const resumeRunSelect =
+    manager.host.shadowRoot
+      ?.querySelector<HTMLSelectElement>(
+        "[data-cbm-resume-run-select]",
+      );
+  if (
+    resumeRunSelect !== null &&
+    resumeRunSelect !== undefined
+  ) {
+    resumeRunSelect.disabled =
+      busy ||
+      resumeRunSelect.options.length === 0;
+  }
   manager.host.dataset.cbmWorkflowBusy =
     String(busy);
 }
@@ -1616,36 +1629,71 @@ export function installProductionEntrypoint(
         conversationCount,
       },
     );
+    const previouslySelectedRunId =
+      resumableRun?.runId ?? null;
     resumableRun =
-      resumableRuns[0] ?? null;
+      (
+        previouslySelectedRunId === null
+          ? undefined
+          : resumableRuns.find(
+              (candidate) =>
+                candidate.runId ===
+                previouslySelectedRunId,
+            )
+      ) ??
+      resumableRuns[0] ??
+      null;
     const resumeState =
       manager.host.shadowRoot?.querySelector<HTMLElement>(
         "[data-cbm-resume-state]",
       );
-    if (
-      resumeState !== null &&
-      resumeState !== undefined
-    ) {
-      if (resumableRun === null) {
-        resumeState.textContent =
-          "No resumable interrupted run is currently detected.";
-        delete manager.host.dataset
-          .cbmResumableRunId;
-      } else if (
-        !localRecoveryHealth.ready
-      ) {
-        resumeState.textContent =
-          "Interrupted " +
-          resumableRun.mode +
-          " run " +
-          resumableRun.runId +
-          " detected, but Resume is blocked until local Recovery completes: " +
-          localRecoveryHealth.reason +
-          ".";
+    const resumeRunSelect =
+      manager.host.shadowRoot?.querySelector<HTMLSelectElement>(
+        "[data-cbm-resume-run-select]",
+      );
+    const renderResumableRunSelection =
+      (): void => {
+        manager.host.dataset
+          .cbmResumableRunCount =
+          String(resumableRuns.length);
+        if (
+          resumeState === null ||
+          resumeState === undefined
+        ) {
+          return;
+        }
+        if (resumableRun === null) {
+          resumeState.textContent =
+            "No resumable interrupted run is currently detected.";
+          delete manager.host.dataset
+            .cbmResumableRunId;
+          return;
+        }
         manager.host.dataset
           .cbmResumableRunId =
           resumableRun.runId;
-      } else {
+        const multiRunNote =
+          resumableRuns.length > 1
+            ? " " +
+              String(
+                resumableRuns.length,
+              ) +
+              " resumable lineages are available; the selector above controls the exact lineage."
+            : "";
+        if (
+          !localRecoveryHealth.ready
+        ) {
+          resumeState.textContent =
+            "Interrupted " +
+            resumableRun.mode +
+            " run " +
+            resumableRun.runId +
+            " detected, but Resume is blocked until local Recovery completes: " +
+            localRecoveryHealth.reason +
+            "." +
+            multiRunNote;
+          return;
+        }
         resumeState.textContent =
           "Interrupted " +
           resumableRun.mode +
@@ -1663,12 +1711,56 @@ export function installProductionEntrypoint(
           String(
             resumableRun.counts.pending,
           ) +
-          ". Provider requests remain blocked until you explicitly choose Resume interrupted run.";
-        manager.host.dataset
-          .cbmResumableRunId =
+          ". Provider requests remain blocked until you explicitly choose Resume interrupted run." +
+          multiRunNote;
+      };
+
+    if (
+      resumeRunSelect !== null &&
+      resumeRunSelect !== undefined
+    ) {
+      const options =
+        resumableRuns.map((run) => {
+          const option =
+            manager.host.ownerDocument
+              .createElement("option");
+          option.value = run.runId;
+          option.textContent =
+            run.mode +
+            " · " +
+            run.runId +
+            " · " +
+            run.startedAt;
+          return option;
+        });
+      resumeRunSelect.replaceChildren(
+        ...options,
+      );
+      resumeRunSelect.hidden =
+        resumableRuns.length === 0;
+      resumeRunSelect.disabled =
+        running ||
+        resumableRuns.length === 0;
+      if (resumableRun !== null) {
+        resumeRunSelect.value =
           resumableRun.runId;
       }
+      resumeRunSelect.onchange = () => {
+        const selected =
+          resumableRuns.find(
+            (candidate) =>
+              candidate.runId ===
+              resumeRunSelect.value,
+          );
+        if (selected === undefined) {
+          return;
+        }
+        resumableRun = selected;
+        renderResumableRunSelection();
+        refreshWorkflowActionability();
+      };
     }
+    renderResumableRunSelection();
     refreshWorkflowActionability();
     const recentRunsSection =
       manager.host.shadowRoot?.querySelector<HTMLElement>(
@@ -4899,6 +4991,15 @@ export function installProductionEntrypoint(
           return;
         }
         void (async () => {
+          const selectedRunId =
+            resumableRun?.runId ?? null;
+          if (selectedRunId === null) {
+            workflowStatus(
+              manager,
+            ).textContent =
+              "No resumable interrupted run is selected. Refresh Archive before retrying.";
+            return;
+          }
           const liveRuns =
             await runtime!.worker.client
               .productionResumableRuns();
@@ -4906,9 +5007,8 @@ export function installProductionEntrypoint(
             liveRuns.find(
               (candidate) =>
                 candidate.runId ===
-                resumableRun?.runId,
+                selectedRunId,
             ) ??
-            liveRuns[0] ??
             null;
           if (liveRun === null) {
             resumableRun = null;

@@ -2901,6 +2901,351 @@ test("built userscript executes all four canonical local/manual workflow modes w
 });
 
 
+test("Manual Resume exposes every open lineage through an exact run selector", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({
+    width: 1440,
+    height: 900,
+  });
+  await page.route(
+    "https://chatgpt.com/**",
+    async (route) => {
+      if (
+        route.request()
+          .resourceType() ===
+        "document"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: hostHtml(),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 404,
+        contentType:
+          "application/json",
+        body: JSON.stringify({
+          error:
+            "no provider request expected in run-selector regression",
+        }),
+      });
+    },
+  );
+
+  await page.goto(
+    "https://chatgpt.com/",
+  );
+  await installMockArchiveFileSystem(
+    page,
+  );
+  await page.addScriptTag({
+    path:
+      "dist/chatgpt-backup-manager.user.js",
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .getElementById(
+          "chatgpt-backup-manager-ui",
+        )
+        ?.dataset
+        .cbmProductionComposition ===
+      "production-entrypoint-1",
+  );
+
+  await page
+    .getByRole("button", {
+      name:
+        "Open ChatGPT Backup Manager",
+    })
+    .click();
+  let dialog =
+    page.getByRole("dialog", {
+      name:
+        "ChatGPT Backup Manager",
+    });
+  await dialog
+    .locator(
+      'button[data-cbm-action="attach-archive"]',
+    )
+    .first()
+    .click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-destination-state]",
+    ),
+  ).toContainText("Attached");
+  await page.waitForFunction(
+    () =>
+      (
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+        }
+      ).__cbmMockFiles.has(
+        "Index/Archive Index.sqlite",
+      ),
+  );
+
+  const newerRunId =
+    "run-resume-newer";
+  const olderRunId =
+    "run-resume-older";
+  await mutateMockArchiveIndex(
+    page,
+    (database) => {
+      for (
+        const [
+          runIdValue,
+          startedAt,
+          status,
+        ] of [
+          [
+            newerRunId,
+            "2026-10-09T06:10:00.000Z",
+            "RUNNING",
+          ],
+          [
+            olderRunId,
+            "2026-10-09T06:00:00.000Z",
+            "INTERRUPTED",
+          ],
+        ] as const
+      ) {
+        execute(
+          database,
+          `INSERT INTO runs(
+             run_id,
+             mode,
+             started_at,
+             ended_at,
+             status,
+             scope_json,
+             settings_fingerprint,
+             archive_base_generation,
+             archive_final_generation,
+             summary_relpath,
+             forensic_manifest_relpath
+           ) VALUES(
+             ?1,
+             'incremental-sync',
+             ?2,
+             NULL,
+             ?3,
+             ?4,
+             ?5,
+             0,
+             NULL,
+             NULL,
+             NULL
+           )`,
+          [
+            runIdValue,
+            startedAt,
+            status,
+            JSON.stringify({
+              destination:
+                "Archive Root",
+              selectedConversationIds:
+                [],
+            }),
+            "settings-" +
+              runIdValue,
+          ],
+        );
+      }
+    },
+  );
+
+  const snapshot =
+    await page.evaluate(() => {
+      const host =
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+          __cbmMockDirectories:
+            Set<string>;
+        };
+      return {
+        files: Array.from(
+          host.__cbmMockFiles
+            .entries(),
+          ([filePath, bytes]) => [
+            filePath,
+            Array.from(bytes),
+          ] as const,
+        ),
+        directories:
+          Array.from(
+            host
+              .__cbmMockDirectories,
+          ),
+      };
+    });
+
+  await page.reload();
+  await installMockArchiveFileSystem(
+    page,
+  );
+  await page.evaluate(
+    (archiveSnapshot) => {
+      const host =
+        window as unknown as {
+          __cbmMockFiles:
+            Map<
+              string,
+              Uint8Array
+            >;
+          __cbmMockDirectories:
+            Set<string>;
+        };
+      host.__cbmMockFiles.clear();
+      for (
+        const [
+          filePath,
+          bytes,
+        ] of archiveSnapshot.files
+      ) {
+        host.__cbmMockFiles.set(
+          filePath,
+          Uint8Array.from(bytes),
+        );
+      }
+      host
+        .__cbmMockDirectories
+        .clear();
+      for (
+        const directory of
+          archiveSnapshot.directories
+      ) {
+        host
+          .__cbmMockDirectories
+          .add(directory);
+      }
+    },
+    snapshot,
+  );
+  await page.addScriptTag({
+    path:
+      "dist/chatgpt-backup-manager.user.js",
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .getElementById(
+          "chatgpt-backup-manager-ui",
+        )
+        ?.dataset
+        .cbmProductionComposition ===
+      "production-entrypoint-1",
+  );
+
+  const launcher =
+    page.getByRole("button", {
+      name:
+        "Open ChatGPT Backup Manager",
+    });
+  if (
+    await launcher.getAttribute(
+      "aria-expanded",
+    ) !== "true"
+  ) {
+    await launcher.click();
+  }
+  dialog =
+    page.getByRole("dialog", {
+      name:
+        "ChatGPT Backup Manager",
+    });
+  await dialog
+    .locator(
+      'button[data-cbm-action="attach-archive"]',
+    )
+    .first()
+    .click();
+  await dialog
+    .getByRole("tab", {
+      name: "Run",
+    })
+    .click();
+
+  const runSelector =
+    dialog.locator(
+      "select[data-cbm-resume-run-select]",
+    );
+  await expect(
+    runSelector,
+  ).toHaveCount(1);
+  await expect(
+    runSelector.locator("option"),
+  ).toHaveCount(2);
+  await expect(
+    runSelector,
+  ).toHaveValue(newerRunId);
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-resumable-run-id",
+    newerRunId,
+  );
+
+  const resumeButton =
+    dialog.getByRole("button", {
+      name:
+        "Resume interrupted run",
+    });
+  await expect(
+    resumeButton,
+  ).toBeEnabled();
+
+  await runSelector.selectOption(
+    olderRunId,
+  );
+  await expect(
+    runSelector,
+  ).toHaveValue(olderRunId);
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-resumable-run-id",
+    olderRunId,
+  );
+  await expect(
+    dialog.locator(
+      "[data-cbm-resume-state]",
+    ),
+  ).toContainText(olderRunId);
+  await expect(
+    resumeButton,
+  ).toBeEnabled();
+
+  await runSelector.selectOption(
+    newerRunId,
+  );
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-resumable-run-id",
+    newerRunId,
+  );
+});
+
 test("Manual Resume survives reload, preserves run lineage, and does not replay completed promotion", async ({
   page,
 }) => {
@@ -3252,7 +3597,6 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
       "RUNNING",
     attempt_count: 1,
   });
-
 
   const archiveSnapshot =
     await page.evaluate(() => {

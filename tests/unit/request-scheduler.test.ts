@@ -8,6 +8,7 @@ import {
   CentralRequestScheduler,
   RemoteRequestSchedulerError,
   assertCentralSchedulerAdmission,
+  createLiveChatGptRemoteRequestPermission,
   createSyntheticRemoteRequestPermission,
   type RemoteRequestExecutionContext,
 } from "../../src/scheduler/request-scheduler.js";
@@ -61,6 +62,26 @@ function testScheduler(): CentralRequestScheduler {
   return new CentralRequestScheduler({
     timingPolicy: IMMEDIATE_TEST_TIMING_POLICY,
     random: () => 0,
+  });
+}
+
+function testSchedulerAt(
+  nowIso: string,
+): CentralRequestScheduler {
+  const nowMs = Date.parse(nowIso);
+  return new CentralRequestScheduler({
+    timingPolicy: IMMEDIATE_TEST_TIMING_POLICY,
+    random: () => 0,
+    timing: {
+      nowMs: () => nowMs,
+      nowIso: () => nowIso,
+      setTimeout: (callback, delayMs) =>
+        globalThis.setTimeout(callback, delayMs),
+      clearTimeout: (handle) =>
+        globalThis.clearTimeout(
+          handle as ReturnType<typeof setTimeout>,
+        ),
+    },
   });
 }
 
@@ -412,7 +433,10 @@ describe("T023 central remote request admission", () => {
   });
 
   it("accepts T022 manual-Resume authorization only when it is genuine and run-bound", async () => {
-    const scheduler = testScheduler();
+    const scheduler =
+      testSchedulerAt(
+        "2026-10-04T00:11:30.000Z",
+      );
     const run = validResumeRun();
     const authorization = authorizeManualResume(run, {
       action: "resume",
@@ -425,7 +449,11 @@ describe("T023 central remote request admission", () => {
     const allowed = scheduler.submit({
       requestId: "resume-allowed",
       kind: "conversation-page",
-      permission: syntheticPermission("resume-allowed"),
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: run.runId,
+          origin: "foreground-user",
+        }),
       resume: {
         runId: run.runId,
         authorization,
@@ -452,6 +480,52 @@ describe("T023 central remote request admission", () => {
     });
     await expect(forged.result).rejects.toBeInstanceOf(Error);
     expect(forged.snapshot().state).toBe("FAILED");
+
+    scheduler.dispose();
+  });
+
+  it("rejects a Resume request when live permission and Resume lineage identify different runs before execution", async () => {
+    const scheduler =
+      testSchedulerAt(
+        "2026-10-04T00:11:30.000Z",
+      );
+    const run = validResumeRun();
+    const authorization = authorizeManualResume(run, {
+      action: "resume",
+      origin: "foreground-user",
+      runId: run.runId,
+      interactionId: "click-resume-mismatch",
+      issuedAt: "2026-10-04T00:11:00.000Z",
+    });
+    let executed = false;
+
+    const mismatched = scheduler.submit({
+      requestId: "resume-lineage-mismatch",
+      kind: "conversation-detail",
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "different-live-run",
+          origin: "foreground-user",
+        }),
+      resume: {
+        runId: run.runId,
+        authorization,
+      },
+      execute: async () => {
+        executed = true;
+        return "must-not-run";
+      },
+    });
+
+    await expect(
+      mismatched.result,
+    ).rejects.toMatchObject({
+      code: "RESUME_RUN_ID_MISMATCH",
+    });
+    expect(executed).toBe(false);
+    expect(
+      mismatched.snapshot().state,
+    ).toBe("FAILED");
 
     scheduler.dispose();
   });

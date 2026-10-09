@@ -38,6 +38,26 @@ function scheduler(): CentralRequestScheduler {
   });
 }
 
+function schedulerAt(
+  nowIso: string,
+): CentralRequestScheduler {
+  const nowMs = Date.parse(nowIso);
+  return new CentralRequestScheduler({
+    timingPolicy: IMMEDIATE_POLICY,
+    random: () => 0,
+    timing: {
+      nowMs: () => nowMs,
+      nowIso: () => nowIso,
+      setTimeout: (callback, delayMs) =>
+        globalThis.setTimeout(callback, delayMs),
+      clearTimeout: (handle) =>
+        globalThis.clearTimeout(
+          handle as ReturnType<typeof setTimeout>,
+        ),
+    },
+  });
+}
+
 function jsonResponse(
   value: unknown,
   status = 200,
@@ -884,7 +904,9 @@ describe("signed-in ChatGPT live client", () => {
         },
       );
     const requestScheduler =
-      scheduler();
+      schedulerAt(
+        "2026-10-07T05:13:30.000Z",
+      );
     let called = 0;
     const client =
       new ChatGptLiveClient({
