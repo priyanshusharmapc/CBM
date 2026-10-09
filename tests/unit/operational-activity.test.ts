@@ -132,6 +132,77 @@ describe("operational activity journal", () => {
     ).toBe(false);
   });
 
+  it("does not backfill pre-run operational failures across an explicit forensic replay boundary", async () => {
+    const journal =
+      new OperationalActivityJournal();
+    journal.record({
+      category: "api",
+      eventType:
+        "api.pre-run-failure",
+      occurredAt:
+        "2026-10-10T00:00:00.000Z",
+      severity: "error",
+      message:
+        "unrelated pre-run failure",
+    });
+    const boundary =
+      journal.stats().lastSequence ?? 0;
+
+    const runEvents:
+      unknown[] = [];
+    const logger = {
+      async record(
+        event: unknown,
+      ): Promise<void> {
+        runEvents.push(event);
+      },
+    } as unknown as ForensicLogger;
+
+    await (
+      journal.attachForensicLogger as unknown as (
+        logger: ForensicLogger,
+        options: {
+          readonly replayAfterActivitySequence:
+            number;
+        },
+      ) => Promise<void>
+    )(
+      logger,
+      {
+        replayAfterActivitySequence:
+          boundary,
+      },
+    );
+
+    journal.record({
+      category: "api",
+      eventType:
+        "api.current-run-failure",
+      occurredAt:
+        "2026-10-10T00:00:01.000Z",
+      severity: "error",
+      message:
+        "current run failure",
+    });
+    await journal.flush();
+
+    expect(
+      runEvents,
+    ).toHaveLength(1);
+    expect(
+      JSON.stringify(
+        runEvents[0],
+      ),
+    ).toContain(
+      "api.current-run-failure",
+    );
+    expect(
+      JSON.stringify(runEvents),
+    ).not.toContain(
+      "api.pre-run-failure",
+    );
+  });
+
   it("persists every detail locally while mirroring only high-severity operational failures into T028", async () => {
     const journal =
       new OperationalActivityJournal();
