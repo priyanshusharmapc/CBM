@@ -120,6 +120,9 @@ export function createProductionCollisionDecisionUi(
   let activeResolve:
     ((value: number | null) => void) | null =
       null;
+  let activeReject:
+    ((reason?: unknown) => void) | null =
+      null;
   let destroyed = false;
 
   function decide(
@@ -127,11 +130,16 @@ export function createProductionCollisionDecisionUi(
       ProductionCollisionDecisionRequest,
   ): Promise<number | null> {
     if (destroyed) {
-      return Promise.resolve(null);
+      return Promise.reject(
+        new Error(
+          "collision decision cancelled because the decision UI was destroyed",
+        ),
+      );
     }
     if (
       activeCleanup !== null ||
-      activeResolve !== null
+      activeResolve !== null ||
+      activeReject !== null
     ) {
       return Promise.reject(
         new Error(
@@ -141,7 +149,7 @@ export function createProductionCollisionDecisionUi(
     }
 
     return new Promise<number | null>(
-      (resolve) => {
+      (resolve, reject) => {
         let settled = false;
         const overlay =
           documentValue.createElement(
@@ -231,6 +239,7 @@ export function createProductionCollisionDecisionUi(
           overlay.remove();
           activeCleanup = null;
           activeResolve = null;
+          activeReject = null;
         };
 
         const settle = (
@@ -246,6 +255,7 @@ export function createProductionCollisionDecisionUi(
 
         activeCleanup = cleanup;
         activeResolve = settle;
+        activeReject = reject;
 
         const refreshCountdown =
           (): void => {
@@ -340,8 +350,14 @@ export function createProductionCollisionDecisionUi(
         return;
       }
       destroyed = true;
-      if (activeResolve !== null) {
-        activeResolve(null);
+      const reject = activeReject;
+      if (reject !== null) {
+        activeCleanup?.();
+        reject(
+          new Error(
+            "collision decision cancelled because the decision UI was destroyed",
+          ),
+        );
       } else {
         activeCleanup?.();
       }
