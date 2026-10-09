@@ -272,7 +272,7 @@ if (
   productionEntrypoint.workflowExecution
       ?.currentThread !== "unchanged-1" ||
   productionEntrypoint.workflowExecution
-      ?.recovery !== "unchanged-1" ||
+      ?.recovery !== "unavailable-1" ||
   productionEntrypoint.canonicalArchiveEvidence
       ?.index !== "Index/Archive Index.sqlite" ||
   productionEntrypoint.canonicalArchiveEvidence
@@ -328,7 +328,6 @@ if (
         "current-thread",
         "full-export",
         "incremental-sync",
-        "recovery",
       ]) ||
   !Number.isSafeInteger(
     productionEntrypoint

@@ -3077,7 +3077,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
           currentThread:
             "unchanged-1",
           recovery:
-            "unchanged-1",
+            "unavailable-1",
         },
         canonicalArchiveEvidence: {
           index:

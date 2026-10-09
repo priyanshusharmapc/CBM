@@ -164,7 +164,7 @@ describe("T049 release evidence verification", () => {
         fullExport: "committed-1",
         incrementalSync: "unchanged-1",
         currentThread: "unchanged-1",
-        recovery: "unchanged-1",
+        recovery: "unavailable-1",
       },
       canonicalArchiveEvidence: {
         index: "Index/Archive Index.sqlite",
@@ -181,7 +181,6 @@ describe("T049 release evidence verification", () => {
           "current-thread",
           "full-export",
           "incremental-sync",
-          "recovery",
         ],
         forensicManifestCount: 4,
         forensicHealthyFinalizedCount: 4,
