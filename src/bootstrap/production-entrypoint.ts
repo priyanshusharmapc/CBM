@@ -4969,6 +4969,76 @@ export function installProductionEntrypoint(
           forensicVerification,
           backupCompletePrecondition,
         });
+      if (
+        activeSettings.archive
+          .verifyAfterRun
+      ) {
+        recordOperationalActivity({
+          category: "verification",
+          eventType:
+            "verification.optional-archive-audit-started",
+          message:
+            "Optional archive-level post-run verification started after mandatory T030 evidence collection.",
+          data: Object.freeze({
+            runId: id,
+          }),
+        });
+        const optionalValidation =
+          await activeRuntime.worker.client
+            .validate();
+        const optionalIndexBytes =
+          await activeRuntime
+            .currentIndexBytes();
+        const optionalInspection =
+          await activeRuntime.worker.client
+            .inspect(
+              optionalIndexBytes,
+            );
+        const optionalAuditValid =
+          optionalValidation.valid &&
+          optionalInspection.validation
+            .valid &&
+          optionalInspection.state !==
+            null &&
+          optionalInspection.state
+            .archiveUuid ===
+            activeRuntime.archiveUuid;
+        recordOperationalActivity({
+          category: "verification",
+          eventType:
+            "verification.optional-archive-audit-complete",
+          severity:
+            optionalAuditValid
+              ? "info"
+              : "error",
+          message:
+            optionalAuditValid
+              ? "Optional archive-level post-run verification passed."
+              : "Optional archive-level post-run verification failed.",
+          data: Object.freeze({
+            runId: id,
+            valid:
+              optionalAuditValid,
+          }),
+        });
+        if (!optionalAuditValid) {
+          throw new Error(
+            "optional archive-level post-run verification failed",
+          );
+        }
+      } else {
+        recordOperationalActivity({
+          category: "verification",
+          eventType:
+            "verification.optional-archive-audit-skipped",
+          message:
+            "Optional archive-level post-run verification is disabled; mandatory per-object and T030 verification remain active.",
+          data: Object.freeze({
+            runId: id,
+          }),
+        });
+      }
+
       const status =
         finalStatusFromCompletion(
           completion,
