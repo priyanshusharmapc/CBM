@@ -265,9 +265,26 @@ export class SettingsStore {
   > = Object.freeze({});
   #loadStatus: SettingsLoadStatus = "DEFAULTS";
   #recoveryError: string | null = null;
+  #mutationTail: Promise<void> =
+    Promise.resolve();
 
   constructor(persistence: SettingsPersistencePort) {
     this.#persistence = persistence;
+  }
+
+  #enqueueMutation<T>(
+    mutation: () => Promise<T>,
+  ): Promise<T> {
+    const result =
+      this.#mutationTail.then(
+        mutation,
+      );
+    this.#mutationTail =
+      result.then(
+        () => undefined,
+        () => undefined,
+      );
+    return result;
   }
 
   snapshot(): SettingsSnapshot {
@@ -385,32 +402,36 @@ export class SettingsStore {
       rawValue,
     );
 
-    const nextOverrides = {
-      ...this.#overrides,
-    } as Partial<Record<SettingId, SettingValue>>;
+    return this.#enqueueMutation(
+      async () => {
+        const nextOverrides = {
+          ...this.#overrides,
+        } as Partial<Record<SettingId, SettingValue>>;
 
-    if (
-      JSON.stringify(value) ===
-      JSON.stringify(definition.defaultValue)
-    ) {
-      delete nextOverrides[id];
-    } else {
-      nextOverrides[id] = value;
-    }
+        if (
+          JSON.stringify(value) ===
+          JSON.stringify(definition.defaultValue)
+        ) {
+          delete nextOverrides[id];
+        } else {
+          nextOverrides[id] = value;
+        }
 
-    const normalized =
-      normalizeSettingsValues(nextOverrides);
-    await this.#persistence.write(
-      serializeEnvelope(
-        normalized.acceptedOverrides,
-      ),
+        const normalized =
+          normalizeSettingsValues(nextOverrides);
+        await this.#persistence.write(
+          serializeEnvelope(
+            normalized.acceptedOverrides,
+          ),
+        );
+        this.#values = normalized.values;
+        this.#overrides =
+          normalized.acceptedOverrides;
+        this.#loadStatus = "LOADED";
+        this.#recoveryError = null;
+        return this.snapshot();
+      },
     );
-    this.#values = normalized.values;
-    this.#overrides =
-      normalized.acceptedOverrides;
-    this.#loadStatus = "LOADED";
-    this.#recoveryError = null;
-    return this.snapshot();
   }
 
   async reset(
@@ -421,33 +442,41 @@ export class SettingsStore {
       return this.snapshot();
     }
 
-    const nextOverrides = {
-      ...this.#overrides,
-    } as Partial<Record<SettingId, SettingValue>>;
-    delete nextOverrides[id];
+    return this.#enqueueMutation(
+      async () => {
+        const nextOverrides = {
+          ...this.#overrides,
+        } as Partial<Record<SettingId, SettingValue>>;
+        delete nextOverrides[id];
 
-    const normalized =
-      normalizeSettingsValues(nextOverrides);
-    await this.#persistence.write(
-      serializeEnvelope(
-        normalized.acceptedOverrides,
-      ),
+        const normalized =
+          normalizeSettingsValues(nextOverrides);
+        await this.#persistence.write(
+          serializeEnvelope(
+            normalized.acceptedOverrides,
+          ),
+        );
+        this.#values = normalized.values;
+        this.#overrides =
+          normalized.acceptedOverrides;
+        this.#loadStatus = "LOADED";
+        this.#recoveryError = null;
+        return this.snapshot();
+      },
     );
-    this.#values = normalized.values;
-    this.#overrides =
-      normalized.acceptedOverrides;
-    this.#loadStatus = "LOADED";
-    this.#recoveryError = null;
-    return this.snapshot();
   }
 
   async resetAll(): Promise<SettingsSnapshot> {
-    await this.#persistence.remove();
-    this.#values = defaultSettingsValues();
-    this.#overrides = Object.freeze({});
-    this.#loadStatus = "DEFAULTS";
-    this.#recoveryError = null;
-    return this.snapshot();
+    return this.#enqueueMutation(
+      async () => {
+        await this.#persistence.remove();
+        this.#values = defaultSettingsValues();
+        this.#overrides = Object.freeze({});
+        this.#loadStatus = "DEFAULTS";
+        this.#recoveryError = null;
+        return this.snapshot();
+      },
+    );
   }
 
   controls():
