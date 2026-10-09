@@ -180,7 +180,9 @@ function indexEvidence(): ProductionCompletionIndexEvidence {
   };
 }
 
-function artifactBytes(value = verificationValue()): Uint8Array {
+function artifactBytes(
+  value: unknown = verificationValue(),
+): Uint8Array {
   return encoder.encode(JSON.stringify(value) + "\n");
 }
 
@@ -630,6 +632,102 @@ describe("production completion durable evidence reconciliation", () => {
         core: { disposition: "pass", checks: checks.T038 },
         markdown: { disposition: "pass", checks: checks.T039 },
         docx: { disposition: "pass", checks: checks.T040 },
+      },
+    });
+
+    expect(result.valid).toBe(true);
+    expect(result.issueCodes).toEqual([]);
+  });
+
+  it("accepts canonical record evidence in addition to the six required completion roles", () => {
+    const record = {
+      relativePath: "_record.json",
+      bytes: bytes('{"record":true}\n'),
+    };
+    const value = verificationValue();
+    value.outputs.push({
+      role: "other",
+      relativePath: record.relativePath,
+      sha256: sha256Bytes(record.bytes),
+      byteLength: record.bytes.byteLength,
+    });
+    const result = reconcileProductionCompletionEvidence({
+      state: state(),
+      indexEvidence: indexEvidence(),
+      artifacts: [...files, record],
+      verificationArtifactBytes: artifactBytes(value),
+      freshVerification: {
+        core: { disposition: "pass", checks: checks.T038 },
+        markdown: { disposition: "pass", checks: checks.T039 },
+        docx: { disposition: "pass", checks: checks.T040 },
+      },
+    });
+
+    expect(result.valid).toBe(true);
+    expect(result.issueCodes).toEqual([]);
+  });
+
+  it("reconciles T038 local replay when only pagination-proof detail is non-reopenable", () => {
+    const durableCoreChecks = [
+      {
+        id: "source-completeness",
+        disposition: "pass",
+        detail:
+          "structured-complete source has explicit pagination termination",
+      },
+      ...checks.T038,
+    ];
+    const freshCoreChecks = [
+      {
+        id: "source-completeness",
+        disposition: "pass",
+        detail:
+          "structured-complete source is explicitly non-paginated",
+      },
+      ...checks.T038,
+    ];
+    const baseValue = verificationValue();
+    const value = {
+      ...baseValue,
+      verifiers: {
+        ...baseValue.verifiers,
+        T038: {
+          ...baseValue.verifiers.T038,
+          checks: durableCoreChecks,
+        },
+      },
+    };
+    const evidence = indexEvidence();
+    const reboundEvidence: ProductionCompletionIndexEvidence = {
+      ...evidence,
+      verifications: evidence.verifications.map((verification) =>
+        verification.verifier === "T038"
+          ? {
+              ...verification,
+              checksJson:
+                JSON.stringify(durableCoreChecks),
+            }
+          : verification
+      ),
+    };
+    const result = reconcileProductionCompletionEvidence({
+      state: state(),
+      indexEvidence: reboundEvidence,
+      artifacts: files,
+      verificationArtifactBytes: artifactBytes(value),
+      freshVerification: {
+        core: {
+          disposition: "pass",
+          checks: freshCoreChecks,
+        },
+        markdown: {
+          disposition: "pass",
+          checks: checks.T039,
+        },
+        docx: {
+          disposition: "pass",
+          checks: checks.T040,
+        },
       },
     });
 

@@ -301,6 +301,39 @@ describe("T030 completion evaluator", () => {
     ).toBe(true);
   });
 
+  it("allows a clean unchanged conversation with no current T006 transaction", () => {
+    const report = evaluateCompletion(
+      baseInput({
+        transactions: [
+          {
+            objectId: "conv-1",
+            state: "NOT_APPLICABLE",
+          },
+        ],
+        accounting: {
+          newCount: 0,
+          changedCount: 0,
+          unchangedCount: 1,
+          repairCount: 0,
+          rejectedCount: 0,
+          acceptedIncrementCount: 0,
+        },
+      }),
+    );
+
+    expect(report.cleanComplete).toBe(true);
+    expect(report.headline).toBe("clean-complete");
+    expect(
+      report.blockingReasons,
+    ).not.toContain("transaction-missing");
+    expect(
+      report.axes.transaction,
+    ).toEqual({
+      owner: "T006",
+      blocksCleanComplete: false,
+    });
+  });
+
   it("surfaces exact completion-evidence failures as durable blocking reasons", () => {
     const report = evaluateCompletion(baseInput({
       filesystem: {

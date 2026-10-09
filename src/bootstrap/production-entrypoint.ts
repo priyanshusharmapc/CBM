@@ -27,6 +27,8 @@ import {
   finalizeProductionCompletion,
   invalidateBackupCompleteMarker,
   persistBackupCompleteMarker,
+  verifyBackupCompletePrecondition,
+  type BackupCompletePrecondition,
   type ProductionCompletionResult,
 } from "../application/production-completion.js";
 import {
@@ -868,6 +870,83 @@ function preservedResumeSelection(
   });
 }
 
+function backupCompletePreconditionFromScope(
+  scopeJson: string,
+): BackupCompletePrecondition | null {
+  try {
+    const parsed =
+      JSON.parse(scopeJson) as unknown;
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return null;
+    }
+    const value =
+      (
+        parsed as {
+          readonly backupCompletePrecondition?:
+            unknown;
+        }
+      ).backupCompletePrecondition;
+    if (
+      typeof value !== "object" ||
+      value === null ||
+      Array.isArray(value)
+    ) {
+      return null;
+    }
+    const record =
+      value as Record<string, unknown>;
+    if (
+      typeof record.valid !==
+        "boolean" ||
+      !(
+        record.priorCompletedRunId ===
+          null ||
+        (
+          typeof record.priorCompletedRunId ===
+            "string" &&
+          record.priorCompletedRunId
+            .trim().length > 0
+        )
+      ) ||
+      !Array.isArray(
+        record.issueCodes,
+      ) ||
+      !record.issueCodes.every(
+        (issue) =>
+          typeof issue ===
+            "string" &&
+          issue.trim().length > 0,
+      )
+    ) {
+      return null;
+    }
+    const issueCodes =
+      Object.freeze([
+        ...record.issueCodes as string[],
+      ]);
+    if (
+      record.valid
+        ? issueCodes.length !== 0
+        : issueCodes.length === 0
+    ) {
+      return null;
+    }
+    return Object.freeze({
+      valid: record.valid,
+      priorCompletedRunId:
+        record.priorCompletedRunId as
+          string | null,
+      issueCodes,
+    });
+  } catch {
+    return null;
+  }
+}
+
 function preservedResumeReport(
   run: ResumableRunSnapshot,
 ): ArchiveWorkflowRunReport {
@@ -963,6 +1042,119 @@ function preservedResumeReport(
       "T030" as const,
     finalCompletionClassified:
       false as const,
+  });
+}
+
+function mergePreservedResumeReport(
+  run: ResumableRunSnapshot,
+  freshReport: ArchiveWorkflowRunReport,
+): ArchiveWorkflowRunReport {
+  const freshByConversationId =
+    new Map(
+      freshReport.objectExecutions.map(
+        (execution) => [
+          String(
+            execution.selection
+              .conversationId,
+          ),
+          execution,
+        ],
+      ),
+    );
+  const objectExecutions:
+    WorkflowObjectExecution[] =
+    run.items.map((item) => {
+      if (
+        item.classification ===
+        "completed"
+      ) {
+        const selection =
+          preservedResumeSelection(
+            item,
+          );
+        return Object.freeze({
+          kind:
+            "engine-result" as const,
+          selection,
+          result:
+            preservedResumeResult(
+              item,
+              selection.conversationId,
+            ),
+        });
+      }
+
+      const fresh =
+        freshByConversationId.get(
+          item.conversationId,
+        );
+      if (fresh === undefined) {
+        throw new Error(
+          "manual Resume did not settle unfinished durable run item " +
+            item.conversationId,
+        );
+      }
+      return fresh;
+    });
+
+  let engineResults = 0;
+  let engineFailures = 0;
+  let committed = 0;
+  let unchanged = 0;
+  let rejected = 0;
+  let unavailable = 0;
+  let failed = 0;
+
+  for (const execution of objectExecutions) {
+    if (
+      execution.kind ===
+      "engine-failure"
+    ) {
+      engineFailures += 1;
+      failed += 1;
+      continue;
+    }
+    engineResults += 1;
+    switch (
+      execution.result
+        .terminalDisposition
+    ) {
+      case "COMMITTED":
+        committed += 1;
+        break;
+      case "UNCHANGED":
+        unchanged += 1;
+        break;
+      case "REJECTED":
+        rejected += 1;
+        break;
+      case "UNAVAILABLE":
+        unavailable += 1;
+        break;
+      case "FAILED":
+        failed += 1;
+        break;
+    }
+  }
+
+  return Object.freeze({
+    ...freshReport,
+    objectExecutions:
+      Object.freeze([
+        ...objectExecutions,
+      ]),
+    summary:
+      Object.freeze({
+        selected:
+          objectExecutions.length,
+        engineResults,
+        engineFailures,
+        committed,
+        unchanged,
+        rejected,
+        unavailable,
+        failed,
+      }),
   });
 }
 
@@ -1245,6 +1437,9 @@ export function installProductionEntrypoint(
       !destroyed &&
       !running &&
       archiveReady;
+    const ordinaryWorkflowEnabled =
+      workflowEnabled &&
+      resumableRun === null;
 
     for (const button of workflowButtons(
       manager,
@@ -1254,7 +1449,7 @@ export function installProductionEntrypoint(
           "recovery"
           ? workflowEnabled &&
             recoveryActionable
-          : workflowEnabled;
+          : ordinaryWorkflowEnabled;
       button.disabled =
         !buttonEnabled;
       button.setAttribute(
@@ -1266,7 +1461,7 @@ export function installProductionEntrypoint(
     }
 
     const selectedReady =
-      workflowEnabled &&
+      ordinaryWorkflowEnabled &&
       selectedCount > 0;
     for (const button of actionButtons(
       manager,
@@ -1320,7 +1515,7 @@ export function installProductionEntrypoint(
     manager.host.dataset
       .cbmWorkflowActionable =
       String(
-        workflowEnabled,
+        ordinaryWorkflowEnabled,
       );
     manager.host.dataset
       .cbmRunSelectedActionable =
@@ -2621,6 +2816,36 @@ export function installProductionEntrypoint(
     }
 
     if (
+      resumeContext === null &&
+      mode !== "recovery" &&
+      resumableRun !== null
+    ) {
+      recordOperationalActivity({
+        category: "ui",
+        eventType:
+          "run.preflight-blocked",
+        severity: "warn",
+        message:
+          "A new ordinary backup run was blocked because an interrupted run is still open.",
+        data: Object.freeze({
+          mode,
+          reason:
+            "resumable-run-open",
+          resumableRunId:
+            resumableRun.runId,
+        }),
+      });
+      workflowStatus(
+        manager,
+      ).textContent =
+        "Resume or recover interrupted run " +
+        resumableRun.runId +
+        " before starting another Full Export, Incremental Sync, or Current Thread run.";
+      refreshWorkflowActionability();
+      return;
+    }
+
+    if (
       mode === "recovery" &&
       resumeContext === null
     ) {
@@ -3118,15 +3343,23 @@ export function installProductionEntrypoint(
               item,
             ]),
         );
-      const workflowSelectedConversationIds =
-        resumeContext === null
-          ? selected
+      const resolvedScopeConversationIds =
+        selected.length > 0
+          ? Object.freeze([
+              ...selected,
+            ])
           : Object.freeze(
-              resumeContext.run.items.map(
-                (item) =>
-                  item.conversationId,
+              inventory.conversations.map(
+                (record) =>
+                  String(
+                    record.identity.id,
+                  ),
               ),
             );
+      const workflowSelectedConversationIds =
+        resumeContext === null
+          ? resolvedScopeConversationIds
+          : unfinishedResumeIds;
       const workflowEngine:
         CanonicalArchiveObjectEnginePort =
         Object.freeze({
@@ -3540,6 +3773,21 @@ export function installProductionEntrypoint(
         },
       );
 
+      const backupCompletePrecondition =
+        resumeContext === null
+          ? await verifyBackupCompletePrecondition(
+              activeRuntime,
+              id,
+            )
+          : backupCompletePreconditionFromScope(
+                resumeContext.run
+                  .scopeJson,
+              ) ??
+              await verifyBackupCompletePrecondition(
+                activeRuntime,
+                id,
+              );
+
       if (
         resumeContext === null
       ) {
@@ -3553,7 +3801,7 @@ export function installProductionEntrypoint(
             runId: id,
             mode,
             selectedCount:
-              selected.length,
+              workflowSelectedConversationIds.length,
           }),
         });
         await activeRuntime.persistIndexMutation(
@@ -3568,7 +3816,8 @@ export function installProductionEntrypoint(
                   JSON.stringify({
                     mode,
                     selectedConversationIds:
-                      selected,
+                      workflowSelectedConversationIds,
+                    backupCompletePrecondition,
                     sourceRef:
                       source?.result.sourceRef ??
                       null,
@@ -3593,7 +3842,7 @@ export function installProductionEntrypoint(
             runId: id,
             mode,
             selectedCount:
-              selected.length,
+              workflowSelectedConversationIds.length,
             priorCompleted:
               resumeContext.run.counts
                 .completed,
@@ -3606,6 +3855,11 @@ export function installProductionEntrypoint(
           }),
         });
       }
+
+      await invalidateBackupCompleteMarker(
+        activeRuntime,
+        id,
+      );
 
       renderWorkflowRunState(
         manager,
@@ -3765,6 +4019,17 @@ export function installProductionEntrypoint(
           break;
         }
       }
+      }
+
+      if (
+        resumeContext !== null &&
+        !resumeNeedsLocalFinalization
+      ) {
+        report =
+          mergePreservedResumeReport(
+            resumeContext.run,
+            report,
+          );
       }
 
       recordOperationalActivity({
@@ -4148,6 +4413,7 @@ export function installProductionEntrypoint(
                 },
           forensicManifest,
           forensicVerification,
+          backupCompletePrecondition,
         });
       const status =
         finalStatusFromCompletion(

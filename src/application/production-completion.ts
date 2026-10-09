@@ -138,6 +138,13 @@ export interface ProductionCompletionInput {
     ForensicRunManifest;
   readonly forensicVerification:
     ForensicVerificationResult;
+  /**
+   * T087/KBUG-144: captured before the current run mutates the canonical
+   * Archive Index. Resume reuses the durable scope copy rather than
+   * revalidating a prior-complete marker against current-run mutations.
+   */
+  readonly backupCompletePrecondition:
+    BackupCompletePrecondition;
 }
 
 export interface ProductionCompletionResult {
@@ -354,6 +361,33 @@ function jsonEvidenceEqual(left: unknown, right: unknown): boolean {
   }
 }
 
+function comparableVerifierChecks(
+  verifier: "T038" | "T039" | "T040",
+  checks: unknown,
+): unknown {
+  if (
+    verifier !== "T038" ||
+    !Array.isArray(checks)
+  ) {
+    return checks;
+  }
+  return checks.map((item) => {
+    const record = evidenceRecord(item);
+    if (
+      record === null ||
+      record.id !==
+        "source-completeness"
+    ) {
+      return item;
+    }
+    return Object.freeze({
+      ...record,
+      detail:
+        "<durable-source-completeness-detail>",
+    });
+  });
+}
+
 const COMPLETION_ROLE_PATHS = Object.freeze({
   raw: "Raw Conversation.json",
   normalized: "Normalized Conversation.json",
@@ -511,9 +545,20 @@ export function reconcileProductionCompletionEvidence(input: {
     const record = evidenceRecord(output);
     if (
       record === null ||
-      typeof record.role !== "string" ||
-      outputByRole.has(record.role)
+      typeof record.role !== "string"
     ) {
+      issues.add("verification-artifact-output-mismatch");
+      continue;
+    }
+    if (
+      !Object.prototype.hasOwnProperty.call(
+        COMPLETION_ROLE_PATHS,
+        record.role,
+      )
+    ) {
+      continue;
+    }
+    if (outputByRole.has(record.role)) {
       issues.add("verification-artifact-output-mismatch");
       continue;
     }
@@ -587,8 +632,14 @@ export function reconcileProductionCompletionEvidence(input: {
       persisted.disposition !== fresh.disposition ||
       !Array.isArray(persisted.checks) ||
       !jsonEvidenceEqual(
-        persisted.checks,
-        fresh.checks,
+        comparableVerifierChecks(
+          verifier,
+          persisted.checks,
+        ),
+        comparableVerifierChecks(
+          verifier,
+          fresh.checks,
+        ),
       )
     ) {
       issues.add(
@@ -811,7 +862,11 @@ async function verifyConversation(
   const core =
     await verifyCoreSourceOutput({
       artifacts:
-        artifactBytes,
+        artifactBytes.filter(
+          (artifact) =>
+            artifact.relativePath !==
+            DOWNSTREAM_VERIFICATION_FILENAME,
+        ),
       sourceCompleteness: {
         completenessState:
           source.completenessState,
@@ -2560,10 +2615,7 @@ export async function finalizeProductionCompletion(
     await input.runtime.worker.client
       .inspect(indexBytes);
   const backupCompletePrecondition =
-    await verifyBackupCompletePrecondition(
-      input.runtime,
-      input.workflow.runId,
-    );
+    input.backupCompletePrecondition;
   await refreshProductionIntegrityArtifacts(
     input.runtime,
     input.workflow.runId,

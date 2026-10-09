@@ -447,6 +447,109 @@ describe(
     );
 
     it(
+      "rejects a competing ordinary run while an unfinished run lineage is open",
+      async () => {
+        const db =
+          await database();
+        try {
+          startProductionArchiveRun(
+            db,
+            {
+              runId:
+                "run-open-primary",
+              mode:
+                "full-export",
+              startedAt:
+                "2026-10-09T00:00:00.000Z",
+              scopeJson:
+                JSON.stringify({
+                  selectedConversationIds: [
+                    "conversation-1",
+                  ],
+                }),
+              settingsFingerprint:
+                "settings-open-primary",
+            },
+          );
+
+          expect(() =>
+            startProductionArchiveRun(
+              db,
+              {
+                runId:
+                  "run-open-competing",
+                mode:
+                  "incremental-sync",
+                startedAt:
+                  "2026-10-09T00:00:01.000Z",
+                scopeJson:
+                  JSON.stringify({
+                    selectedConversationIds: [
+                      "conversation-2",
+                    ],
+                  }),
+                settingsFingerprint:
+                  "settings-open-competing",
+              },
+            ),
+          ).toThrow(
+            /unfinished.*run|open.*run|resumable/i,
+          );
+
+          expect(
+            queryRows<{
+              run_id: string;
+            }>(
+              db,
+              "SELECT run_id FROM runs WHERE ended_at IS NULL ORDER BY run_id",
+            ),
+          ).toEqual([
+            {
+              run_id:
+                "run-open-primary",
+            },
+          ]);
+
+          finishProductionArchiveRun(
+            db,
+            {
+              runId:
+                "run-open-primary",
+              endedAt:
+                "2026-10-09T00:01:00.000Z",
+              status:
+                "CANCELLED",
+            },
+          );
+
+          expect(() =>
+            startProductionArchiveRun(
+              db,
+              {
+                runId:
+                  "run-open-after-close",
+                mode:
+                  "incremental-sync",
+                startedAt:
+                  "2026-10-09T00:01:01.000Z",
+                scopeJson:
+                  JSON.stringify({
+                    selectedConversationIds: [
+                      "conversation-2",
+                    ],
+                  }),
+                settingsFingerprint:
+                  "settings-open-after-close",
+              },
+            ),
+          ).not.toThrow();
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    it(
       "keeps a terminal production run immutable after its first finish",
       async () => {
         const db =

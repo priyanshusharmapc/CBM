@@ -1007,6 +1007,7 @@ async function inspectMockArchiveIndex(
     readonly run_id: string;
     readonly status: string;
     readonly ended_at: string | null;
+    readonly scope_json: string;
   }[];
   readonly runItems: readonly {
     readonly run_id: string;
@@ -1021,6 +1022,26 @@ async function inspectMockArchiveIndex(
     readonly severity: string;
     readonly state: string;
     readonly detail_json: string;
+  }[];
+  readonly outputs: readonly {
+    readonly conversation_id: string;
+    readonly revision_no: number | bigint;
+    readonly output_kind: string;
+    readonly relpath: string;
+    readonly sha256: string;
+    readonly byte_size: number | bigint;
+    readonly verifier_state: string;
+    readonly verified_at: string | null;
+  }[];
+  readonly verifications: readonly {
+    readonly verification_id: string;
+    readonly run_id: string | null;
+    readonly verifier: string;
+    readonly scope: string;
+    readonly state: string;
+    readonly checks_json: string;
+    readonly evidence_relpath: string | null;
+    readonly created_at: string;
   }[];
 }> {
   const bytes =
@@ -1051,7 +1072,7 @@ async function inspectMockArchiveIndex(
     return {
       runs: queryRows(
         database,
-        "SELECT run_id, status, ended_at FROM runs ORDER BY started_at DESC",
+        "SELECT run_id, status, ended_at, scope_json FROM runs ORDER BY started_at DESC",
       ),
       runItems: queryRows(
         database,
@@ -1060,6 +1081,14 @@ async function inspectMockArchiveIndex(
       problems: queryRows(
         database,
         "SELECT run_id, category, severity, state, detail_json FROM problems ORDER BY rowid DESC",
+      ),
+      outputs: queryRows(
+        database,
+        "SELECT conversation_id, revision_no, output_kind, relpath, sha256, byte_size, verifier_state, verified_at FROM conversation_outputs ORDER BY conversation_id, revision_no, output_kind",
+      ),
+      verifications: queryRows(
+        database,
+        "SELECT verification_id, run_id, verifier, scope, state, checks_json, evidence_relpath, created_at FROM verification_results ORDER BY created_at, verifier",
       ),
     };
   } finally {
@@ -1753,12 +1782,45 @@ test("built userscript executes all four canonical local/manual workflow modes w
     "full-export settled: committed 1",
     30_000,
   );
+  const fullExportScopeIndex =
+    await inspectMockArchiveIndex(
+      page,
+    );
   await expect(
     operational,
   ).toHaveAttribute(
     "data-cbm-runtime-status",
     "complete",
   );
+  const fullExportScope =
+    JSON.parse(
+      fullExportScopeIndex.runs[0]!
+        .scope_json,
+    ) as {
+      readonly selectedConversationIds?:
+        readonly string[];
+      readonly backupCompletePrecondition?: {
+        readonly valid: boolean;
+        readonly priorCompletedRunId:
+          string | null;
+        readonly issueCodes:
+          readonly string[];
+      };
+    };
+  expect(
+    fullExportScope
+      .selectedConversationIds,
+  ).toEqual([
+    "entrypoint-conv",
+  ]);
+  expect(
+    fullExportScope
+      .backupCompletePrecondition,
+  ).toEqual({
+    valid: true,
+    priorCompletedRunId: null,
+    issueCodes: [],
+  });
 
   await dialog
     .getByRole("tab", {
@@ -1779,6 +1841,33 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "incremental-sync settled: committed 0, unchanged 1",
       { timeout: 30_000 },
     );
+  const incrementalScopeIndex =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  const incrementalScope =
+    JSON.parse(
+      incrementalScopeIndex.runs[0]!
+        .scope_json,
+    ) as {
+      readonly backupCompletePrecondition?: {
+        readonly valid: boolean;
+        readonly priorCompletedRunId:
+          string | null;
+        readonly issueCodes:
+          readonly string[];
+      };
+    };
+  expect(
+    incrementalScope
+      .backupCompletePrecondition,
+  ).toEqual({
+    valid: true,
+    priorCompletedRunId:
+      fullExportScopeIndex.runs[0]!
+        .run_id,
+    issueCodes: [],
+  });
 
   await dialog
     .getByRole("tab", {
@@ -2100,9 +2189,10 @@ test("built userscript executes all four canonical local/manual workflow modes w
     recoveryReport?.blockingReasons,
   ).toEqual(
     expect.arrayContaining([
+      "completion-evidence:verification-artifact-verifier-mismatch",
+      "filesystem-unhealthy",
       "missing-content",
       "terminal-not-complete",
-      "transaction-object-disagreement",
       "unresolved-problem",
       "verifier-failed",
     ]),
@@ -2822,6 +2912,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
 
   let providerRequestCount = 0;
   let resumeSourceFailure = false;
+  let completedResumeAVisible = true;
   await page.route(
     "https://chatgpt.com/**",
     async (route) => {
@@ -2881,6 +2972,42 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
           requestUrl.searchParams
             .get("is_starred") ===
           "true";
+        const visibleItems =
+          completedResumeAVisible
+            ? [
+                {
+                  id:
+                    "resume-a",
+                  title:
+                    "Production entrypoint import",
+                  create_time:
+                    1_700_002_000,
+                  update_time:
+                    1_700_002_010,
+                },
+                {
+                  id:
+                    "resume-b",
+                  title:
+                    "Production entrypoint import",
+                  create_time:
+                    1_700_003_000,
+                  update_time:
+                    1_700_003_010,
+                },
+              ]
+            : [
+                {
+                  id:
+                    "resume-b",
+                  title:
+                    "Production entrypoint import",
+                  create_time:
+                    1_700_003_000,
+                  update_time:
+                    1_700_003_010,
+                },
+              ];
         await route.fulfill({
           status: 200,
           contentType:
@@ -2890,33 +3017,12 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
               archived ||
               starred
                 ? 0
-                : 2,
+                : visibleItems.length,
             items:
               archived ||
               starred
                 ? []
-                : [
-                    {
-                      id:
-                        "resume-a",
-                      title:
-                        "Production entrypoint import",
-                      create_time:
-                        1_700_002_000,
-                      update_time:
-                        1_700_002_010,
-                    },
-                    {
-                      id:
-                        "resume-b",
-                      title:
-                        "Production entrypoint import",
-                      create_time:
-                        1_700_003_000,
-                      update_time:
-                        1_700_003_010,
-                    },
-                  ],
+                : visibleItems,
           }),
         });
         return;
@@ -3103,6 +3209,14 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
     status: "RUNNING",
     ended_at: null,
   });
+  expect(
+    JSON.parse(
+      interruptedRun.scope_json,
+    ).selectedConversationIds,
+  ).toEqual([
+    "resume-a",
+    "resume-b",
+  ]);
   const interruptedItems =
     interrupted.runItems.filter(
       (item) =>
@@ -3111,14 +3225,31 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
     );
   expect(
     interruptedItems,
-  ).toHaveLength(1);
+  ).toHaveLength(2);
   expect(
-    interruptedItems[0],
+    interruptedItems.find(
+      (item) =>
+        item.conversation_id ===
+        "resume-a",
+    ),
   ).toMatchObject({
     conversation_id:
       "resume-a",
     status:
       "ACCEPTED_NEW",
+    attempt_count: 1,
+  });
+  expect(
+    interruptedItems.find(
+      (item) =>
+        item.conversation_id ===
+        "resume-b",
+    ),
+  ).toMatchObject({
+    conversation_id:
+      "resume-b",
+    status:
+      "RUNNING",
     attempt_count: 1,
   });
 
@@ -3231,6 +3362,14 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
         [
           JSON.stringify(scope),
           interruptedRun.run_id,
+        ],
+      );
+      execute(
+        database,
+        "DELETE FROM run_items WHERE run_id = ?1 AND conversation_id = ?2",
+        [
+          interruptedRun.run_id,
+          "resume-b",
         ],
       );
     },
@@ -3429,6 +3568,19 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
   await expect(
     resumeButton,
   ).toBeEnabled();
+  for (const mode of [
+    "full-export",
+    "incremental-sync",
+    "current-thread",
+  ]) {
+    await expect(
+      dialog.locator(
+        'button[data-cbm-mode="' +
+          mode +
+          '"]',
+      ),
+    ).toBeDisabled();
+  }
   expect(
     providerRequestCount,
   ).toBe(
@@ -3581,6 +3733,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
     .toBeEnabled();
 
   resumeSourceFailure = false;
+  completedResumeAVisible = false;
   await resumeButton.click();
   await expect(
     page.locator(
@@ -3739,7 +3892,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
     .toMatchObject({
       status:
         "ACCEPTED_NEW",
-      attempt_count: 1,
+      attempt_count: 2,
     });
 
   const forensicManifest =

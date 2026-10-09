@@ -235,6 +235,26 @@ export function startProductionArchiveRun(
   );
   JSON.parse(input.scopeJson);
 
+  if (mode !== "recovery") {
+    const unfinishedRun = queryRows<{
+      readonly run_id: string;
+    }>(
+      database,
+      `SELECT run_id
+       FROM runs
+       WHERE ended_at IS NULL
+       ORDER BY started_at DESC, run_id
+       LIMIT 1`,
+    )[0];
+    if (unfinishedRun !== undefined) {
+      throw new Error(
+        "cannot start a new production run while unfinished resumable run " +
+          unfinishedRun.run_id +
+          " remains open",
+      );
+    }
+  }
+
   execute(
     database,
     `INSERT INTO runs(

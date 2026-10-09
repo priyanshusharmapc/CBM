@@ -980,7 +980,12 @@ export function evaluateCompletion(
     if (assigned.terminalClass === "failed") {
       pushReason(reasons, "failed-object");
     }
-    if (assigned.terminalClass === "complete") {
+    if (
+      assigned.terminalClass === "complete" &&
+      transactionById.get(
+        object.objectId,
+      )?.state === "COMMITTED"
+    ) {
       committedIds.push(object.objectId);
     }
 
