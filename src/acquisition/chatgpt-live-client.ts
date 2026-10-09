@@ -1201,13 +1201,20 @@ export class ChatGptLiveClient {
       });
     };
 
-    return kind === "inventory" ||
+    if (
+      kind === "inventory" ||
       kind === "conversation-page"
-      ? this.#retryRemote(
-          "listing:" + path,
-          load,
-        )
-      : load();
+    ) {
+      // Session establishment is a separate provider operation. Do not
+      // reclassify its failures as listing/page failures and amplify them
+      // through endpoint retry rounds.
+      await this.#session(false);
+      return this.#retryRemote(
+        "listing:" + path,
+        load,
+      );
+    }
+    return load();
   }
 
   async #json(
@@ -1981,6 +1988,10 @@ export class ChatGptLiveClient {
         encodeURIComponent(fileId) +
         "/download",
     );
+
+    // Establish the signed-in session once before file-endpoint retry
+    // accounting so a session outage is not multiplied as a file failure.
+    await this.#session(false);
 
     let lastError:
       ChatGptLiveClientError | null =

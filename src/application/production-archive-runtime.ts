@@ -63,7 +63,8 @@ export class ProductionArchiveRuntimeError
     | "INDEX_INVALID"
     | "INDEX_MISSING"
     | "ARCHIVE_SYSTEM_INCOMPLETE"
-    | "INDEX_REPLACEMENT_RECOVERY_REQUIRED";
+    | "INDEX_REPLACEMENT_RECOVERY_REQUIRED"
+    | "RUNTIME_QUARANTINED";
 
   constructor(
     code: ProductionArchiveRuntimeError["code"],
@@ -447,6 +448,51 @@ export async function openProductionArchiveRuntime(
   }
 
   let closed = false;
+  let mutationQuarantine:
+    Error | null = null;
+
+  function assertMutationAvailable():
+    void {
+    if (mutationQuarantine === null) {
+      return;
+    }
+    throw new ProductionArchiveRuntimeError(
+      "RUNTIME_QUARANTINED",
+      "production archive runtime is quarantined after worker recovery failed; close and freshly reopen the archive before any further mutation. Recovery failure: " +
+        mutationQuarantine.message,
+    );
+  }
+
+  function quarantineRuntime(
+    recoveryFailure: unknown,
+  ): void {
+    mutationQuarantine =
+      recoveryFailure instanceof Error
+        ? recoveryFailure
+        : new Error(
+            String(recoveryFailure),
+          );
+    recordOperationalActivity({
+      category: "error",
+      eventType:
+        "archive.runtime-quarantined",
+      severity: "error",
+      message:
+        "Production archive runtime was quarantined because canonical worker recovery failed. A fresh archive reopen is required before further mutation.",
+      data: Object.freeze({
+        recoveryErrorName:
+          mutationQuarantine.name,
+        recoveryErrorMessage:
+          mutationQuarantine.message,
+      }),
+    });
+    try {
+      worker.dispose();
+    } catch {
+      // Quarantine remains authoritative if worker disposal itself fails.
+    }
+  }
+
   const runtime:
     ProductionArchiveRuntime =
     Object.freeze({
@@ -520,6 +566,7 @@ export async function openProductionArchiveRuntime(
       async reconcileCanonicalIndexReplacement(
         runOrCommitId: string,
       ): Promise<void> {
+        assertMutationAvailable();
         if (
           !(await runtime
             .indexReplacementRecoveryRequired())
@@ -581,6 +628,7 @@ export async function openProductionArchiveRuntime(
       async replaceCanonicalIndex(
         bytes: Uint8Array,
       ): Promise<void> {
+        assertMutationAvailable();
         recordOperationalActivity({
           category: "filesystem",
           eventType:
@@ -615,6 +663,7 @@ export async function openProductionArchiveRuntime(
         runOrCommitId: string,
         mutate: () => Promise<T>,
       ): Promise<T> {
+        assertMutationAvailable();
         const mutationStartedAt =
           Date.now();
         recordOperationalActivity({
@@ -714,7 +763,8 @@ export async function openProductionArchiveRuntime(
             await runtime
               .reloadWorkerFromCanonicalIndex();
           } catch {
-            // Preserve the primary failure.
+            // reloadWorkerFromCanonicalIndex() quarantines the runtime on
+            // recovery failure. Preserve the primary mutation failure here.
           }
           throw error;
         }
@@ -722,28 +772,34 @@ export async function openProductionArchiveRuntime(
 
       async reloadWorkerFromCanonicalIndex():
         Promise<void> {
-        const bytes =
-          await runtime.currentIndexBytes();
-        const inspected =
-          await worker.client.inspect(
+        assertMutationAvailable();
+        try {
+          const bytes =
+            await runtime.currentIndexBytes();
+          const inspected =
+            await worker.client.inspect(
+              bytes,
+            );
+          if (
+            !inspected.validation.valid ||
+            inspected.state === null ||
+            inspected.state.archiveUuid !==
+              archiveUuid
+          ) {
+            throw new ProductionArchiveRuntimeError(
+              "INDEX_INVALID",
+              "canonical Archive Index cannot reinitialize the production worker",
+            );
+          }
+          await worker.client.initialize(
+            archiveUuid,
+            now(),
             bytes,
           );
-        if (
-          !inspected.validation.valid ||
-          inspected.state === null ||
-          inspected.state.archiveUuid !==
-            archiveUuid
-        ) {
-          throw new ProductionArchiveRuntimeError(
-            "INDEX_INVALID",
-            "canonical Archive Index cannot reinitialize the production worker",
-          );
+        } catch (error) {
+          quarantineRuntime(error);
+          throw error;
         }
-        await worker.client.initialize(
-          archiveUuid,
-          now(),
-          bytes,
-        );
       },
 
       createCoordinator(
@@ -751,6 +807,7 @@ export async function openProductionArchiveRuntime(
         observeAcceptedBase:
           () => Promise<AcceptedBaseSnapshot>,
       ): ArchiveMutationCoordinator {
+        assertMutationAvailable();
         return createArchiveMutationCoordinator({
           filesystem,
           archiveUuid,

@@ -219,6 +219,105 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("quarantines the runtime when mutation recovery cannot reload the canonical worker", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/application/production-archive-runtime.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const runtimeStart = source.indexOf(
+      "let closed = false;",
+    );
+    expect(runtimeStart).toBeGreaterThanOrEqual(0);
+    expect(source).toContain(
+      '"RUNTIME_QUARANTINED"',
+    );
+    expect(source).toContain(
+      "let mutationQuarantine:",
+    );
+    expect(source).toContain(
+      "function assertMutationAvailable(",
+    );
+
+    for (const marker of [
+      "async reconcileCanonicalIndexReplacement(",
+      "async replaceCanonicalIndex(",
+      "async persistIndexMutation<T>(",
+      "async reloadWorkerFromCanonicalIndex()",
+      "createCoordinator(\n        runOrCommitId: string,",
+    ]) {
+      const start = source.indexOf(
+        marker,
+        runtimeStart,
+      );
+      expect(start).toBeGreaterThanOrEqual(0);
+      const body = source.slice(
+        start,
+        start + 700,
+      );
+      expect(body).toContain(
+        "assertMutationAvailable();",
+      );
+    }
+
+    const quarantineStart = source.indexOf(
+      "function quarantineRuntime(",
+      runtimeStart,
+    );
+    const runtimeObjectStart = source.indexOf(
+      "const runtime:",
+      quarantineStart,
+    );
+    const quarantineBody = source.slice(
+      quarantineStart,
+      runtimeObjectStart,
+    );
+    expect(quarantineBody).toContain(
+      "mutationQuarantine =",
+    );
+    expect(quarantineBody).toContain(
+      '"archive.runtime-quarantined"',
+    );
+    expect(quarantineBody).toContain(
+      "worker.dispose();",
+    );
+
+    const persistStart = source.indexOf(
+      "async persistIndexMutation<T>(",
+      runtimeStart,
+    );
+    const reloadStart = source.indexOf(
+      "async reloadWorkerFromCanonicalIndex()",
+      persistStart,
+    );
+    const persistBody = source.slice(
+      persistStart,
+      reloadStart,
+    );
+    expect(persistBody).toContain(
+      ".reloadWorkerFromCanonicalIndex();",
+    );
+    expect(persistBody).toContain(
+      "Preserve the primary mutation failure here.",
+    );
+    expect(persistBody).toContain(
+      "throw error;",
+    );
+
+    const reloadBody = source.slice(
+      reloadStart,
+      source.indexOf(
+        "createCoordinator(",
+        reloadStart,
+      ),
+    );
+    expect(reloadBody).toContain(
+      "quarantineRuntime(error);",
+    );
+  });
+
   it("uses filesystem-equivalent keys for in-flight attachment path reservations", () => {
     const source = readFileSync(
       new URL(

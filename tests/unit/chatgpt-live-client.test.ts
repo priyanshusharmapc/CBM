@@ -1005,6 +1005,124 @@ describe("signed-in ChatGPT live client", () => {
     requestScheduler.dispose();
   });
 
+  it("does not reclassify session establishment failure as a retryable inventory-page failure", async () => {
+    let sessionCalls = 0;
+    let nowMs = 0;
+    const waits: number[] = [];
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-session-failure-boundary",
+          origin: "foreground-user",
+        }),
+      retryPolicy: Object.freeze({
+        version: 1 as const,
+        immediateRetryCount: 2,
+        lateRetryRounds: 2,
+        default429CooldownMs: 60_000,
+        lateRetryDelayMs: 30_000,
+      }),
+      retryTiming: {
+        nowMs: () => nowMs,
+        nowIso: () =>
+          new Date(nowMs).toISOString(),
+        setTimeout: (callback, delayMs) => {
+          waits.push(delayMs);
+          nowMs += delayMs;
+          queueMicrotask(callback);
+          return Symbol("retry-wait");
+        },
+        clearTimeout: () => undefined,
+      },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          sessionCalls += 1;
+          return jsonResponse(
+            { error: "session unavailable" },
+            503,
+          );
+        }
+        throw new Error(
+          "inventory endpoint must not be reached when session establishment fails",
+        );
+      },
+    });
+
+    await expect(
+      client.inventory(["general"]),
+    ).rejects.toMatchObject({
+      code: "HTTP_ERROR",
+      status: 503,
+      path: "/api/auth/session",
+    });
+    expect(sessionCalls).toBe(1);
+    expect(waits).toEqual([]);
+    requestScheduler.dispose();
+  });
+
+  it("does not reclassify session establishment failure as a retryable file failure", async () => {
+    let sessionCalls = 0;
+    let nowMs = 0;
+    const waits: number[] = [];
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-file-session-failure-boundary",
+          origin: "foreground-user",
+        }),
+      retryPolicy: Object.freeze({
+        version: 1 as const,
+        immediateRetryCount: 2,
+        lateRetryRounds: 2,
+        default429CooldownMs: 60_000,
+        lateRetryDelayMs: 30_000,
+      }),
+      retryTiming: {
+        nowMs: () => nowMs,
+        nowIso: () =>
+          new Date(nowMs).toISOString(),
+        setTimeout: (callback, delayMs) => {
+          waits.push(delayMs);
+          nowMs += delayMs;
+          queueMicrotask(callback);
+          return Symbol("retry-wait");
+        },
+        clearTimeout: () => undefined,
+      },
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          sessionCalls += 1;
+          return jsonResponse(
+            { error: "session unavailable" },
+            503,
+          );
+        }
+        throw new Error(
+          "file endpoint must not be reached when session establishment fails",
+        );
+      },
+    });
+
+    await expect(
+      client.downloadFile({
+        fileId: "asset-session-failure",
+      }),
+    ).rejects.toMatchObject({
+      code: "HTTP_ERROR",
+      status: 503,
+      path: "/api/auth/session",
+    });
+    expect(sessionCalls).toBe(1);
+    expect(waits).toEqual([]);
+    requestScheduler.dispose();
+  });
+
   it("retries retryable inventory listing failures under one bounded policy", async () => {
     let listingCalls = 0;
     const requestScheduler = scheduler();
