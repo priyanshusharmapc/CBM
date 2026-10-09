@@ -760,6 +760,94 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("uses a narrowed Resume compatibility fingerprint and durably preserves the original runtime settings evidence", () => {
+    const entrypointSource =
+      readFileSync(
+        new URL(
+          "../../src/bootstrap/production-entrypoint.ts",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+    const settingsRuntimeSource =
+      readFileSync(
+        new URL(
+          "../../src/settings/settings-runtime.ts",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+
+    const helperStart =
+      settingsRuntimeSource.indexOf(
+        "export function resumeCompatibilitySettings(",
+      );
+    const helperEnd =
+      settingsRuntimeSource.indexOf(
+        "\n}\n",
+        helperStart,
+      );
+    expect(helperStart).toBeGreaterThanOrEqual(0);
+    expect(helperEnd).toBeGreaterThan(helperStart);
+    const helperBody =
+      settingsRuntimeSource.slice(
+        helperStart,
+        helperEnd + 3,
+      );
+    expect(helperBody).toContain(
+      "scanScopes",
+    );
+    expect(helperBody).toContain(
+      ".sort()",
+    );
+    expect(helperBody).toContain(
+      "attachmentsInheritParent",
+    );
+    expect(helperBody).toContain(
+      "projectSourcesSelectedOnly",
+    );
+    expect(helperBody).toContain(
+      "verifyAfterRun",
+    );
+    expect(helperBody).not.toContain(
+      "requestSpacingMs",
+    );
+    expect(helperBody).not.toContain(
+      "workerConcurrency",
+    );
+    expect(helperBody).not.toContain(
+      "runtime.logging",
+    );
+    expect(helperBody).not.toContain(
+      "runtime.ui",
+    );
+
+    expect(entrypointSource).toContain(
+      "activeResumeCompatibilitySettings",
+    );
+    expect(entrypointSource).toContain(
+      "production-entrypoint-resume-settings-v1:",
+    );
+    expect(entrypointSource).toContain(
+      "legacyRuntimeSettingsFingerprint(",
+    );
+    expect(entrypointSource).not.toContain(
+      '"production-entrypoint-settings-v2:" +\n          JSON.stringify(\n            activeSettings,',
+    );
+    expect(entrypointSource).toContain(
+      "runtimeSettingsSnapshot:\n                      activeSettings",
+    );
+    expect(entrypointSource).toContain(
+      "resumeCompatibilitySettings:\n                      activeResumeCompatibilitySettings",
+    );
+    expect(entrypointSource).toContain(
+      'durableRuntimeSettingsSnapshot !==\n              undefined',
+    );
+    expect(entrypointSource).toContain(
+      "...resumeSettingsEvidence",
+    );
+  });
+
   it("never claims a durable terminal run when setup failed before lineage creation", () => {
     const source = readFileSync(
       new URL(
