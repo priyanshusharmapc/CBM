@@ -1029,7 +1029,7 @@ describe("T052 archive mutation coordination", () => {
           new ImmediateLockPort(),
         archiveUuid:
           "archive-primary-error",
-        ownerKind: "browser-tab",
+        ownerKind: "browser",
         ownerId:
           "owner-primary-error",
         runOrCommitId:
