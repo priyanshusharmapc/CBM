@@ -640,6 +640,126 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("publishes terminal truth after T030 and never lets later projection errors overwrite it", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+
+    const t021 = source.indexOf(
+      "const workflowEndedAt =",
+    );
+    const forensicFinalize =
+      source.indexOf(
+        "await forensicLogger.finalize({",
+        t021,
+      );
+    const t030 = source.indexOf(
+      "await finalizeProductionCompletion({",
+      forensicFinalize,
+    );
+    const amendSuccess = source.indexOf(
+      "amendFinalizedForensicRunSummary(",
+      t030,
+    );
+    const terminalTime =
+      source.indexOf(
+        "const terminalPublishedAt =",
+        amendSuccess,
+      );
+    const finish = source.indexOf(
+      ".finishProductionRun({",
+      terminalTime,
+    );
+    const durableStatus = source.indexOf(
+      "durableTerminalStatus =",
+      finish,
+    );
+    const catchStart = source.indexOf(
+      "} catch (error) {",
+      amendSuccess,
+    );
+    const terminalGuard = source.indexOf(
+      "durableTerminalStatus !== null",
+      catchStart,
+    );
+    const failureSummaryStatus =
+      source.indexOf(
+        "const forensicFailureStatus =",
+        terminalGuard,
+      );
+    const failureSummaryAmend =
+      source.indexOf(
+        "amendFinalizedForensicRunSummary(",
+        failureSummaryStatus,
+      );
+    const genericFailedProjection =
+      source.indexOf(
+        'phase: "failed"',
+        catchStart,
+      );
+
+    expect(t021).toBeGreaterThanOrEqual(0);
+    expect(forensicFinalize).toBeGreaterThan(
+      t021,
+    );
+    expect(t030).toBeGreaterThan(
+      forensicFinalize,
+    );
+    expect(
+      source.slice(
+        forensicFinalize,
+        t030,
+      ),
+    ).toContain(
+      'runStatus:\n            "T030_PENDING"',
+    );
+    expect(amendSuccess).toBeGreaterThan(
+      t030,
+    );
+    expect(terminalTime).toBeGreaterThan(
+      amendSuccess,
+    );
+    expect(finish).toBeGreaterThan(
+      terminalTime,
+    );
+    expect(
+      source.slice(
+        finish,
+        finish + 700,
+      ),
+    ).toContain(
+      "endedAt:\n                terminalPublishedAt",
+    );
+    expect(durableStatus).toBeGreaterThan(
+      finish,
+    );
+    expect(catchStart).toBeGreaterThan(
+      durableStatus,
+    );
+    expect(terminalGuard).toBeGreaterThan(
+      catchStart,
+    );
+    expect(
+      failureSummaryStatus,
+    ).toBeGreaterThan(
+      terminalGuard,
+    );
+    expect(
+      failureSummaryAmend,
+    ).toBeGreaterThan(
+      failureSummaryStatus,
+    );
+    expect(
+      genericFailedProjection,
+    ).toBeGreaterThan(
+      terminalGuard,
+    );
+  });
+
   it("creates the canonical required root directories and wires T030-owned backup completion evidence", () => {
     const runtimeSource = readFileSync(
       new URL(

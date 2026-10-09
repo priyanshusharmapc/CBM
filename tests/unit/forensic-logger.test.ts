@@ -8,6 +8,7 @@ import {
 import {
   DEFAULT_FORENSIC_SEGMENT_MAX_BYTES,
   FORENSIC_EVENT_CATEGORIES,
+  amendFinalizedForensicRunSummary,
   ForensicLoggerError,
   forensicEventSegmentPath,
   forensicRunManifestPath,
@@ -450,6 +451,97 @@ describe("T028 forensic logging core", () => {
     expect(verification.issues).toContain(
       "ATTEMPT_HISTORY_MISMATCH",
     );
+  });
+
+  it("rebinds a finalized forensic summary to later durable terminal truth without mutating events", async () => {
+    const { memory, filesystem } =
+      harness();
+    const runId =
+      "run-terminal-summary-amendment";
+    const logger =
+      await openForensicLogger(
+        filesystem,
+        {
+          runId,
+          attemptId: "attempt-1",
+          attemptReason:
+            "terminal-summary-amendment",
+          startedAt:
+            "2026-10-10T00:00:00.000Z",
+          segmentMaxBytes: 4096,
+          eventMaxBytes: 2048,
+          clock: new FakeClock(),
+        },
+      );
+    await logger.record({
+      category: "processing",
+      eventType:
+        "workflow.t021-settled",
+      occurredAt:
+        "2026-10-10T00:01:00.000Z",
+      message:
+        "Object execution settled before T030.",
+    });
+    const initial =
+      await logger.finalize({
+        finalizedAt:
+          "2026-10-10T00:01:01.000Z",
+        runStatus:
+          "T030_PENDING",
+        importantPoints: [
+          "T030 remains the terminal authority.",
+        ],
+      });
+    const beforeEvents =
+      await events(
+        filesystem,
+        runId,
+      );
+
+    const amended =
+      await amendFinalizedForensicRunSummary(
+        filesystem,
+        runId,
+        {
+          finalizedAt:
+            "2026-10-10T00:01:05.000Z",
+          runStatus: "FAILED",
+          importantPoints: [
+            "T030 failed after forensic event closure.",
+          ],
+        },
+      );
+
+    const summary =
+      textFile(
+        memory,
+        forensicRunSummaryPath(runId),
+      );
+    expect(summary).toContain(
+      "Run status: FAILED",
+    );
+    expect(summary).not.toContain(
+      "Run status: T030_PENDING",
+    );
+    expect(
+      amended.summarySha256,
+    ).not.toBe(
+      initial.summarySha256,
+    );
+    expect(
+      await events(
+        filesystem,
+        runId,
+      ),
+    ).toEqual(beforeEvents);
+    expect(
+      (
+        await verifyForensicRun(
+          filesystem,
+          runId,
+        )
+      ).valid,
+    ).toBe(true);
   });
 
   it("integrity-binds Run Summary.md to the finalized manifest", async () => {

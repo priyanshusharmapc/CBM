@@ -1835,6 +1835,116 @@ function renderRunSummary(
   ].join("\n");
 }
 
+export async function amendFinalizedForensicRunSummary(
+  filesystem: ArchiveFileSystem,
+  runId: string,
+  input: FinalizeForensicLoggerInput,
+): Promise<ForensicRunManifest> {
+  assertSafeId(runId, "runId");
+  assertNonEmpty(
+    input.finalizedAt,
+    "finalizedAt",
+  );
+  assertNonEmpty(
+    input.runStatus,
+    "runStatus",
+  );
+
+  const current =
+    await readDurableManifest(
+      filesystem,
+      runId,
+    );
+  if (current === null) {
+    throw new ForensicLoggerError(
+      "DURABLE_CONTROL_CORRUPT",
+      "forensic manifest is missing",
+    );
+  }
+  if (
+    current.state !== "FINALIZED" &&
+    current.state !== "FAILED"
+  ) {
+    throw new ForensicLoggerError(
+      "RUN_TERMINAL",
+      "forensic summary can be amended only after terminal logger closure",
+    );
+  }
+
+  let amended = manifestWith(
+    current,
+    {
+      updatedAt: input.finalizedAt,
+    },
+  );
+  let summary = renderRunSummary(
+    amended,
+    input,
+  );
+
+  try {
+    const firstWrite =
+      await writeDurableReplacement(
+        filesystem,
+        amended.summaryPath,
+        [textBytes(summary)],
+      );
+    if (firstWrite.cleanupWarning) {
+      amended = manifestWith(
+        amended,
+        {
+          loggerHealth: maxHealth(
+            amended.loggerHealth,
+            "DEGRADED",
+          ),
+        },
+      );
+      summary = renderRunSummary(
+        amended,
+        input,
+      );
+      await writeDurableReplacement(
+        filesystem,
+        amended.summaryPath,
+        [textBytes(summary)],
+      );
+    }
+
+    amended = manifestWith(
+      amended,
+      {
+        summarySha256:
+          sha256Text(summary),
+      },
+    );
+    await persistManifest(
+      filesystem,
+      amended,
+    );
+  } catch (error) {
+    throw new ForensicLoggerError(
+      "FINAL_FLUSH_FAILED",
+      error instanceof Error
+        ? error.message
+        : "forensic summary amendment failed",
+    );
+  }
+
+  const verification =
+    await verifyForensicRun(
+      filesystem,
+      runId,
+    );
+  if (!verification.valid) {
+    throw new ForensicLoggerError(
+      "FINAL_RECONCILIATION_FAILED",
+      "forensic summary amendment verification failed: " +
+        verification.issues.join(","),
+    );
+  }
+  return verification.manifest;
+}
+
 export async function verifyForensicRun(
   filesystem: ArchiveFileSystem,
   runId: string,
