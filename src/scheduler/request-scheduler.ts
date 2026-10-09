@@ -19,6 +19,7 @@ import {
 
 export const CENTRAL_REQUEST_SCHEDULER_SCHEMA_VERSION = 1 as const;
 export const PROVIDER_REQUEST_CONCURRENCY = 1 as const;
+export const MAX_RETAINED_SCHEDULER_EVENTS = 512 as const;
 
 export const REMOTE_REQUEST_KINDS = Object.freeze([
   "inventory",
@@ -166,6 +167,8 @@ export interface CentralRequestSchedulerSnapshot {
   readonly adaptiveSlowdownExtraMs: number;
   readonly timingPolicy: RequestTimingPolicy;
   readonly disposed: boolean;
+  readonly retainedJobs: number;
+  readonly eventHistoryDropped: number;
   readonly events: readonly RemoteRequestSchedulerEvent[];
 }
 
@@ -223,6 +226,7 @@ interface InternalJob {
   timeoutHandle: unknown | null;
   timedOut: boolean;
   resultSettled: boolean;
+  terminalCounted: boolean;
 }
 
 function nonEmpty(value: string, label: string): string {
@@ -398,6 +402,7 @@ export interface CentralRequestSchedulerOptions {
 
 export class CentralRequestScheduler {
   readonly #jobs = new Map<string, InternalJob>();
+  readonly #seenRequestIds = new Set<string>();
   readonly #queue: string[] = [];
   readonly #events: RemoteRequestSchedulerEvent[] = [];
   readonly #timingPolicy: RequestTimingPolicy;
@@ -408,6 +413,11 @@ export class CentralRequestScheduler {
   #eventSequence = 0;
   #admissionSequence = 0;
   #maxObservedRunning = 0;
+  #queuedCount = 0;
+  #succeededCount = 0;
+  #failedCount = 0;
+  #cancelledCount = 0;
+  #eventHistoryDropped = 0;
   #lastAdmissionStartedAtMs: number | null = null;
   #pacingTimer: unknown | null = null;
   #pacingRequestId: string | null = null;
@@ -469,6 +479,17 @@ export class CentralRequestScheduler {
           job.adaptiveSlowdownMs,
       });
     this.#events.push(snapshot);
+    const eventOverflow =
+      this.#events.length -
+      MAX_RETAINED_SCHEDULER_EVENTS;
+    if (eventOverflow > 0) {
+      this.#events.splice(
+        0,
+        eventOverflow,
+      );
+      this.#eventHistoryDropped +=
+        eventOverflow;
+    }
     recordOperationalActivity({
       category: "api",
       eventType:
@@ -506,6 +527,28 @@ export class CentralRequestScheduler {
           job.errorMessage,
       }),
     });
+  }
+
+  #markTerminal(job: InternalJob): void {
+    if (job.terminalCounted) {
+      return;
+    }
+    switch (job.state) {
+      case "SUCCEEDED":
+        this.#succeededCount += 1;
+        break;
+      case "FAILED":
+        this.#failedCount += 1;
+        break;
+      case "CANCELLED":
+        this.#cancelledCount += 1;
+        break;
+      case "QUEUED":
+      case "RUNNING":
+        return;
+    }
+    job.terminalCounted = true;
+    this.#jobs.delete(job.requestId);
   }
 
   #clearExternalAbort(job: InternalJob): void {
@@ -554,7 +597,15 @@ export class CentralRequestScheduler {
   #removeQueuedRequest(requestId: string): void {
     const index = this.#queue.indexOf(requestId);
     if (index >= 0) {
+      const job =
+        this.#jobs.get(requestId);
       this.#queue.splice(index, 1);
+      if (
+        job?.state === "QUEUED" &&
+        this.#queuedCount > 0
+      ) {
+        this.#queuedCount -= 1;
+      }
     }
   }
 
@@ -609,6 +660,7 @@ export class CentralRequestScheduler {
     this.#removeQueuedRequest(job.requestId);
     job.state = "CANCELLED";
     this.#record(job, "CANCELLED");
+    this.#markTerminal(job);
     this.#rejectOnce(job, error);
     queueMicrotask(() => this.#drain());
   }
@@ -657,6 +709,7 @@ export class CentralRequestScheduler {
     // Physical provider occupancy remains until the executor settles.
     job.state = "CANCELLED";
     this.#record(job, "CANCELLED");
+    this.#markTerminal(job);
     this.#rejectOnce(job, error);
   }
 
@@ -735,6 +788,7 @@ export class CentralRequestScheduler {
         timeoutMs: job.timeoutMs ?? 1,
       });
       this.#record(job, "CANCELLED");
+      this.#markTerminal(job);
       this.#rejectOnce(job, cancellation);
       this.#drain();
       return;
@@ -748,6 +802,7 @@ export class CentralRequestScheduler {
         timeoutMs: job.timeoutMs ?? 1,
       });
       this.#record(job, "SUCCEEDED");
+      this.#markTerminal(job);
       this.#resolveOnce(job, outcome.value);
     } else {
       const failure =
@@ -763,6 +818,7 @@ export class CentralRequestScheduler {
         timeoutMs: job.timeoutMs ?? 1,
       });
       this.#record(job, "FAILED");
+      this.#markTerminal(job);
       this.#rejectOnce(job, failure);
     }
 
@@ -896,6 +952,7 @@ export class CentralRequestScheduler {
       job.errorMessage = failure.message;
       this.#clearExternalAbort(job);
       this.#record(job, "FAILED");
+      this.#markTerminal(job);
       this.#rejectOnce(job, failure);
       queueMicrotask(() => this.#drain());
       return;
@@ -969,12 +1026,13 @@ export class CentralRequestScheduler {
       "requestId",
     );
     assertRemoteRequestKind(task.kind);
-    if (this.#jobs.has(requestId)) {
+    if (this.#seenRequestIds.has(requestId)) {
       throw new RemoteRequestSchedulerError(
         "DUPLICATE_REQUEST_ID",
         "remote requestId already exists: " + requestId,
       );
     }
+    this.#seenRequestIds.add(requestId);
 
     let resolveResult:
       | ((value: unknown) => void)
@@ -1030,10 +1088,12 @@ export class CentralRequestScheduler {
       timeoutHandle: null,
       timedOut: false,
       resultSettled: false,
+      terminalCounted: false,
     };
 
     this.#jobs.set(requestId, job);
     this.#queue.push(requestId);
+    this.#queuedCount += 1;
     this.#record(job, "ENQUEUED");
 
     if (options.signal !== undefined) {
@@ -1075,40 +1135,19 @@ export class CentralRequestScheduler {
   }
 
   snapshot(): CentralRequestSchedulerSnapshot {
-    let queued = 0;
-    let succeeded = 0;
-    let failed = 0;
-    let cancelled = 0;
-
-    for (const job of this.#jobs.values()) {
-      switch (job.state) {
-        case "QUEUED":
-          queued += 1;
-          break;
-        case "RUNNING":
-          break;
-        case "SUCCEEDED":
-          succeeded += 1;
-          break;
-        case "FAILED":
-          failed += 1;
-          break;
-        case "CANCELLED":
-          cancelled += 1;
-          break;
-      }
-    }
-
     return Object.freeze({
       schemaVersion:
         CENTRAL_REQUEST_SCHEDULER_SCHEMA_VERSION,
       providerConcurrency:
         PROVIDER_REQUEST_CONCURRENCY,
-      queued,
+      queued: this.#queuedCount,
       running: this.#runningCount(),
-      succeeded,
-      failed,
-      cancelled,
+      succeeded:
+        this.#succeededCount,
+      failed:
+        this.#failedCount,
+      cancelled:
+        this.#cancelledCount,
       maxObservedRunning:
         this.#maxObservedRunning,
       totalAdmissions:
@@ -1128,6 +1167,10 @@ export class CentralRequestScheduler {
           .extraSpacingMs,
       timingPolicy: this.#timingPolicy,
       disposed: this.#disposed,
+      retainedJobs:
+        this.#jobs.size,
+      eventHistoryDropped:
+        this.#eventHistoryDropped,
       events: Object.freeze([...this.#events]),
     });
   }
@@ -1170,6 +1213,7 @@ export class CentralRequestScheduler {
       this.#removeQueuedRequest(job.requestId);
       job.state = "CANCELLED";
       this.#record(job, "CANCELLED");
+      this.#markTerminal(job);
       this.#rejectOnce(job, error);
     }
 
