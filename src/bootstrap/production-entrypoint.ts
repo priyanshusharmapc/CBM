@@ -66,7 +66,9 @@ import {
 import {
   localProcessingPoolOptionsFromSettings,
   requestTimingPolicyFromSettings,
+  resumeCompatibilitySettings,
   retryPolicyFromSettings,
+  type ResumeCompatibilitySettings,
   type RuntimeSettings,
 } from "../settings/settings-runtime.js";
 import {
@@ -883,6 +885,76 @@ function preservedResumeSelection(
       "filesystem-recovery" as const,
     archiveRelpath: null,
   });
+}
+
+const RESUME_SETTINGS_FINGERPRINT_PREFIX =
+  "production-entrypoint-resume-settings-v1:" as const;
+const LEGACY_SETTINGS_FINGERPRINT_PREFIX =
+  "production-entrypoint-settings-v2:" as const;
+
+function fingerprintResumeCompatibilitySettings(
+  settings: ResumeCompatibilitySettings | unknown,
+): string {
+  const serialized =
+    JSON.stringify(settings);
+  if (serialized === undefined) {
+    throw new Error(
+      "Resume compatibility settings are not serializable",
+    );
+  }
+  return sha256Text(
+    RESUME_SETTINGS_FINGERPRINT_PREFIX +
+      serialized,
+  );
+}
+
+function legacyRuntimeSettingsFingerprint(
+  settings: RuntimeSettings,
+): string {
+  return sha256Text(
+    LEGACY_SETTINGS_FINGERPRINT_PREFIX +
+      JSON.stringify(settings),
+  );
+}
+
+function resumeSettingsEvidenceFromScope(
+  scopeJson: string,
+): Readonly<Record<string, unknown>> {
+  try {
+    const parsed =
+      JSON.parse(scopeJson);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return Object.freeze({});
+    }
+    const record =
+      parsed as Readonly<
+        Record<string, unknown>
+      >;
+    const evidence:
+      Record<string, unknown> = {};
+    for (
+      const key of [
+        "runtimeSettingsSnapshot",
+        "resumeCompatibilitySettings",
+      ] as const
+    ) {
+      if (
+        Object.prototype.hasOwnProperty.call(
+          record,
+          key,
+        )
+      ) {
+        evidence[key] = record[key];
+      }
+    }
+    return Object.freeze(evidence);
+  } catch {
+    return Object.freeze({});
+  }
 }
 
 function backupCompletePreconditionFromScope(
@@ -2926,27 +2998,68 @@ export function installProductionEntrypoint(
     const activeSettings =
       runtimeSettings ??
       settingsPanel.runtimeSettings();
+    const activeResumeCompatibilitySettings =
+      resumeCompatibilitySettings(
+        activeSettings,
+      );
     const activeSettingsFingerprint =
-      sha256Text(
-        "production-entrypoint-settings-v2:" +
-          JSON.stringify(
-            activeSettings,
-          ),
+      fingerprintResumeCompatibilitySettings(
+        activeResumeCompatibilitySettings,
       );
-    if (
-      resumeContext !== null &&
-      activeSettingsFingerprint !==
-        resumeContext.run
-          .settingsFingerprint
-    ) {
-      workflowStatus(
-        manager,
-      ).textContent =
-        "Resume is blocked because the current runtime settings do not match the interrupted run. Restore the prior settings or use Recovery.";
-      manager.activateTab(
-        "settings",
-      );
-      return;
+    const resumeSettingsEvidence =
+      resumeContext === null
+        ? Object.freeze({
+            runtimeSettingsSnapshot:
+              activeSettings,
+            resumeCompatibilitySettings:
+              activeResumeCompatibilitySettings,
+          })
+        : resumeSettingsEvidenceFromScope(
+            resumeContext.run.scopeJson,
+          );
+    if (resumeContext !== null) {
+      const durableCompatibilitySettings =
+        resumeSettingsEvidence[
+          "resumeCompatibilitySettings"
+        ];
+      const durableRuntimeSettingsSnapshot =
+        resumeSettingsEvidence[
+          "runtimeSettingsSnapshot"
+        ];
+      const hasNewResumeEvidence =
+        durableCompatibilitySettings !==
+          undefined ||
+        durableRuntimeSettingsSnapshot !==
+          undefined;
+      const compatible =
+        hasNewResumeEvidence
+          ? durableCompatibilitySettings !==
+              undefined &&
+            durableRuntimeSettingsSnapshot !==
+              undefined &&
+            fingerprintResumeCompatibilitySettings(
+              durableCompatibilitySettings,
+            ) ===
+              resumeContext.run
+                .settingsFingerprint &&
+            activeSettingsFingerprint ===
+              resumeContext.run
+                .settingsFingerprint
+          : legacyRuntimeSettingsFingerprint(
+              activeSettings,
+            ) ===
+              resumeContext.run
+                .settingsFingerprint;
+      if (!compatible) {
+        workflowStatus(
+          manager,
+        ).textContent =
+          "Resume is blocked because the relevant execution settings do not match the interrupted run, or its durable settings evidence is incomplete. Restore the prior run settings or use Recovery.";
+        manager.activateTab(
+          "settings",
+        );
+        return;
+      }
     }
 
     const unfinishedResumeIds =
@@ -3481,6 +3594,10 @@ export function installProductionEntrypoint(
                       mode === "recovery"
                         ? "recovery"
                         : "pending",
+                    runtimeSettingsSnapshot:
+                      activeSettings,
+                    resumeCompatibilitySettings:
+                      activeResumeCompatibilitySettings,
                   }),
                 settingsFingerprint:
                   activeSettingsFingerprint,
@@ -4158,6 +4275,7 @@ export function installProductionEntrypoint(
                       LIVE_ACQUISITION_RELEASE_STATUS,
                     sourceMode:
                       resolvedSource.sourceMode,
+                    ...resumeSettingsEvidence,
                   }),
               }),
         );
