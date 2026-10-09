@@ -16,6 +16,7 @@ import {
   settleProductionRunItemAttempt,
   startProductionArchiveRun,
   startProductionRunItemAttempt,
+  updateProductionArchiveRunScope,
 } from "../../src/index/production-operations.js";
 import {
   openTransientSqliteDatabase,
@@ -543,6 +544,116 @@ describe(
               },
             ),
           ).not.toThrow();
+        } finally {
+          db.close();
+        }
+      },
+    );
+
+    it(
+      "refines an open production run scope without changing its lineage or immutable start fields",
+      async () => {
+        const db = await database();
+        try {
+          startProductionArchiveRun(db, {
+            runId: "run-scope-refine",
+            mode: "full-export",
+            startedAt:
+              "2026-10-09T00:00:00.000Z",
+            scopeJson:
+              JSON.stringify({
+                selectedConversationIds: [],
+                scopeResolution:
+                  "pending-provider-inventory",
+              }),
+            settingsFingerprint:
+              "settings-scope-refine",
+          });
+
+          updateProductionArchiveRunScope(
+            db,
+            {
+              runId: "run-scope-refine",
+              scopeJson:
+                JSON.stringify({
+                  selectedConversationIds: [
+                    "conversation-a",
+                    "conversation-b",
+                  ],
+                  scopeResolution:
+                    "resolved",
+                  sourceMode: "live",
+                }),
+            },
+          );
+
+          expect(
+            queryRows<{
+              run_id: string;
+              mode: string;
+              started_at: string;
+              ended_at: string | null;
+              status: string;
+              scope_json: string;
+              settings_fingerprint: string;
+            }>(
+              db,
+              `SELECT
+                 run_id, mode, started_at, ended_at, status,
+                 scope_json, settings_fingerprint
+               FROM runs
+               WHERE run_id = 'run-scope-refine'`,
+            )[0],
+          ).toEqual({
+            run_id:
+              "run-scope-refine",
+            mode: "full-export",
+            started_at:
+              "2026-10-09T00:00:00.000Z",
+            ended_at: null,
+            status: "RUNNING",
+            scope_json:
+              JSON.stringify({
+                selectedConversationIds: [
+                  "conversation-a",
+                  "conversation-b",
+                ],
+                scopeResolution:
+                  "resolved",
+                sourceMode: "live",
+              }),
+            settings_fingerprint:
+              "settings-scope-refine",
+          });
+
+          finishProductionArchiveRun(
+            db,
+            {
+              runId:
+                "run-scope-refine",
+              endedAt:
+                "2026-10-09T00:01:00.000Z",
+              status: "FAILED",
+            },
+          );
+
+          expect(() =>
+            updateProductionArchiveRunScope(
+              db,
+              {
+                runId:
+                  "run-scope-refine",
+                scopeJson:
+                  JSON.stringify({
+                    selectedConversationIds: [
+                      "late",
+                    ],
+                  }),
+              },
+            ),
+          ).toThrow(
+            /open|running|terminal/i,
+          );
         } finally {
           db.close();
         }

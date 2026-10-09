@@ -37,6 +37,7 @@ import {
   settleProductionRunItemAttempt,
   startProductionArchiveRun,
   startProductionRunItemAttempt,
+  updateProductionArchiveRunScope,
 } from "./production-operations.js";
 import {
   recordProblemOccurrence,
@@ -296,6 +297,17 @@ export function createArchiveIndexWorkerSession(
             type: request.type,
             result:
               startProductionArchiveRun(
+                requireDatabase(),
+                request.input,
+              ),
+          });
+        case "production-update-run-scope":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              updateProductionArchiveRunScope(
                 requireDatabase(),
                 request.input,
               ),

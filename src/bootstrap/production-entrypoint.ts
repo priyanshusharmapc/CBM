@@ -960,6 +960,35 @@ function backupCompletePreconditionFromScope(
   }
 }
 
+function scopeResolutionFromScope(
+  scopeJson: string,
+): string | null {
+  try {
+    const parsed =
+      JSON.parse(scopeJson) as unknown;
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return null;
+    }
+    const value =
+      (
+        parsed as {
+          readonly scopeResolution?:
+            unknown;
+        }
+      ).scopeResolution;
+    return typeof value === "string" &&
+      value.trim().length > 0
+      ? value
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function preservedResumeReport(
   run: ResumableRunSnapshot,
 ): ArchiveWorkflowRunReport {
@@ -2859,6 +2888,18 @@ export function installProductionEntrypoint(
             })()
           : unfinishedResumeIds;
 
+    const resumeScopeResolution =
+      resumeContext === null
+        ? null
+        : scopeResolutionFromScope(
+            resumeContext.run.scopeJson,
+          );
+    const resumePendingProviderScope =
+      resumeContext !== null &&
+      resumeContext.run.items.length ===
+        0 &&
+      resumeScopeResolution ===
+        "pending-provider-inventory";
     const resumeNeedsLocalFinalization =
       resumeContext !== null &&
       resumeContext.run.items.length >
@@ -2870,7 +2911,8 @@ export function installProductionEntrypoint(
       resumeContext !== null &&
       requestedConversationIds.length ===
         0 &&
-      !resumeNeedsLocalFinalization
+      !resumeNeedsLocalFinalization &&
+      !resumePendingProviderScope
     ) {
       workflowStatus(
         manager,
@@ -3252,6 +3294,72 @@ export function installProductionEntrypoint(
         }),
       });
 
+      const backupCompletePrecondition =
+        resumeContext === null
+          ? await verifyBackupCompletePrecondition(
+              activeRuntime,
+              id,
+            )
+          : backupCompletePreconditionFromScope(
+                resumeContext.run
+                  .scopeJson,
+              ) ??
+              await verifyBackupCompletePrecondition(
+                activeRuntime,
+                id,
+              );
+
+      if (resumeContext === null) {
+        recordOperationalActivity({
+          category: "catalog",
+          eventType:
+            "catalog.run-index-start",
+          message:
+            "Persisting provisional production run lineage before provider-facing acquisition.",
+          data: Object.freeze({
+            runId: id,
+            mode,
+            requestedCount:
+              requestedConversationIds.length,
+          }),
+        });
+        await activeRuntime.persistIndexMutation(
+          id + "-start",
+          () =>
+            activeRuntime!.worker.client
+              .startProductionRun({
+                runId: id,
+                mode,
+                startedAt,
+                scopeJson:
+                  JSON.stringify({
+                    mode,
+                    selectedConversationIds:
+                      requestedConversationIds,
+                    scopeResolution:
+                      mode === "recovery"
+                        ? "pending-local-recovery"
+                        : "pending-provider-inventory",
+                    backupCompletePrecondition,
+                    sourceRef: null,
+                    liveAcquisition:
+                      LIVE_ACQUISITION_RELEASE_STATUS,
+                    sourceMode:
+                      mode === "recovery"
+                        ? "recovery"
+                        : "pending",
+                  }),
+                settingsFingerprint:
+                  activeSettingsFingerprint,
+              }),
+        );
+        runStarted = true;
+        await invalidateBackupCompleteMarker(
+          activeRuntime,
+          id,
+        );
+      }
+
       const resolvedSource =
         resumeNeedsLocalFinalization
           ? Object.freeze({
@@ -3457,7 +3565,8 @@ export function installProductionEntrypoint(
               ),
             );
       const workflowSelectedConversationIds =
-        resumeContext === null
+        resumeContext === null ||
+        resumePendingProviderScope
           ? resolvedScopeConversationIds
           : unfinishedResumeIds;
       const workflowEngine:
@@ -3873,50 +3982,40 @@ export function installProductionEntrypoint(
         },
       );
 
-      const backupCompletePrecondition =
-        resumeContext === null
-          ? await verifyBackupCompletePrecondition(
-              activeRuntime,
-              id,
-            )
-          : backupCompletePreconditionFromScope(
-                resumeContext.run
-                  .scopeJson,
-              ) ??
-              await verifyBackupCompletePrecondition(
-                activeRuntime,
-                id,
-              );
-
       if (
-        resumeContext === null
+        resumeContext === null ||
+        resumePendingProviderScope
       ) {
         recordOperationalActivity({
           category: "catalog",
           eventType:
-            "catalog.run-index-start",
+            "catalog.run-index-scope-resolved",
           message:
-            "Persisting production run start into the canonical Archive Index.",
+            "Refining the existing production run scope after source resolution without changing its lineage.",
           data: Object.freeze({
             runId: id,
             mode,
             selectedCount:
               workflowSelectedConversationIds.length,
+            sourceMode:
+              resolvedSource.sourceMode,
+            resumedPendingScope:
+              resumePendingProviderScope,
           }),
         });
         await activeRuntime.persistIndexMutation(
-          id + "-start",
+          id + "-scope",
           () =>
             activeRuntime!.worker.client
-              .startProductionRun({
+              .updateProductionRunScope({
                 runId: id,
-                mode,
-                startedAt,
                 scopeJson:
                   JSON.stringify({
                     mode,
                     selectedConversationIds:
                       workflowSelectedConversationIds,
+                    scopeResolution:
+                      "resolved",
                     backupCompletePrecondition,
                     sourceRef:
                       source?.result.sourceRef ??
@@ -3926,12 +4025,11 @@ export function installProductionEntrypoint(
                     sourceMode:
                       resolvedSource.sourceMode,
                   }),
-                settingsFingerprint:
-                  activeSettingsFingerprint,
               }),
         );
-        runStarted = true;
-      } else {
+      }
+
+      if (resumeContext !== null) {
         recordOperationalActivity({
           category: "catalog",
           eventType:
@@ -3952,14 +4050,15 @@ export function installProductionEntrypoint(
             priorPending:
               resumeContext.run.counts
                 .pending,
+            resumedPendingScope:
+              resumePendingProviderScope,
           }),
         });
+        await invalidateBackupCompleteMarker(
+          activeRuntime,
+          id,
+        );
       }
-
-      await invalidateBackupCompleteMarker(
-        activeRuntime,
-        id,
-      );
 
       renderWorkflowRunState(
         manager,

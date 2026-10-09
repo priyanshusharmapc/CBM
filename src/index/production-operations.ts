@@ -51,6 +51,11 @@ export interface ProductionArchiveRunStart {
   readonly settingsFingerprint: string;
 }
 
+export interface ProductionArchiveRunScopeUpdate {
+  readonly runId: string;
+  readonly scopeJson: string;
+}
+
 export interface ProductionArchiveRunFinish {
   readonly runId: string;
   readonly endedAt: string;
@@ -287,6 +292,58 @@ export function startProductionArchiveRun(
   if (state === undefined) {
     throw new Error(
       "Archive Index state disappeared after run start",
+    );
+  }
+  return state;
+}
+
+export function updateProductionArchiveRunScope(
+  database: SqliteDatabasePort,
+  input: ProductionArchiveRunScopeUpdate,
+): ArchiveIndexState {
+  const runId = nonEmpty(
+    input.runId,
+    "runId",
+  );
+  JSON.parse(input.scopeJson);
+
+  const run = queryRows<{
+    readonly ended_at: string | null;
+    readonly status: string;
+  }>(
+    database,
+    "SELECT ended_at, status FROM runs WHERE run_id = ?1",
+    [runId],
+  )[0];
+  if (run === undefined) {
+    throw new Error(
+      "cannot update scope for an unknown archive run",
+    );
+  }
+  if (
+    run.ended_at !== null ||
+    run.status !== "RUNNING"
+  ) {
+    throw new Error(
+      "cannot update scope for a terminal archive run; run must remain open and RUNNING",
+    );
+  }
+
+  execute(
+    database,
+    `UPDATE runs
+     SET scope_json = ?2
+     WHERE run_id = ?1`,
+    [runId, input.scopeJson],
+  );
+
+  const state =
+    readArchiveIndexState(
+      database,
+    );
+  if (state === undefined) {
+    throw new Error(
+      "Archive Index state disappeared after run scope update",
     );
   }
   return state;

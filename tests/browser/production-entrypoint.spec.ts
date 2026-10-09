@@ -1096,6 +1096,303 @@ async function inspectMockArchiveIndex(
   }
 }
 
+test("fresh Full Export persists its resumable run lineage before provider detail acquisition completes", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({
+    width: 1440,
+    height: 900,
+  });
+
+  let detailRequested = false;
+  let releaseDetail!: () => void;
+  const detailGate =
+    new Promise<void>((resolve) => {
+      releaseDetail = resolve;
+    });
+
+  await page.route(
+    "https://chatgpt.com/**",
+    async (route) => {
+      const requestUrl =
+        new URL(
+          route.request().url(),
+        );
+      const pathValue =
+        requestUrl.pathname;
+
+      if (
+        pathValue ===
+        "/api/auth/session"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body: JSON.stringify({
+            accessToken:
+              "mock-pre-acquisition-session",
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/conversations"
+      ) {
+        const archived =
+          requestUrl.searchParams
+            .get("is_archived") ===
+          "true";
+        const starred =
+          requestUrl.searchParams
+            .get("is_starred") ===
+          "true";
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body: JSON.stringify({
+            total:
+              archived ||
+              starred
+                ? 0
+                : 1,
+            items:
+              archived ||
+              starred
+                ? []
+                : [
+                    {
+                      id:
+                        "pre-acquisition-conv",
+                      title:
+                        "Pre-acquisition lineage",
+                      create_time:
+                        1_700_004_000,
+                      update_time:
+                        1_700_004_010,
+                    },
+                  ],
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/gizmos/snorlax/sidebar"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body: JSON.stringify({
+            items: [],
+            cursor: null,
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/conversation/pre-acquisition-conv"
+      ) {
+        detailRequested = true;
+        await detailGate;
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "application/json",
+          body:
+            collisionExportFixture(
+              "pre-acquisition-conv",
+              "Provider detail released after durable-run inspection.",
+            ).slice(1, -1),
+        });
+        return;
+      }
+      if (
+        route.request()
+          .resourceType() ===
+        "document"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "text/html",
+          body: hostHtml(),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 404,
+        contentType:
+          "application/json",
+        body: JSON.stringify({
+          error:
+            "unexpected pre-acquisition endpoint",
+          path: pathValue,
+        }),
+      });
+    },
+  );
+
+  await page.goto(
+    "https://chatgpt.com/c/pre-acquisition-conv",
+  );
+  await installMockArchiveFileSystem(
+    page,
+  );
+  await page.addScriptTag({
+    path:
+      "dist/chatgpt-backup-manager.user.js",
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .getElementById(
+          "chatgpt-backup-manager-ui",
+        )
+        ?.dataset
+        .cbmProductionComposition ===
+      "production-entrypoint-1",
+  );
+
+  await page
+    .getByRole(
+      "button",
+      {
+        name:
+          "Open ChatGPT Backup Manager",
+      },
+    )
+    .click();
+  const dialog =
+    page.getByRole(
+      "dialog",
+      {
+        name:
+          "ChatGPT Backup Manager",
+      },
+    );
+  await dialog
+    .locator(
+      'button[data-cbm-action="attach-archive"]',
+    )
+    .first()
+    .click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-destination-state]",
+    ),
+  ).toContainText(
+    "Attached",
+  );
+
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Full Export",
+      },
+    )
+    .click();
+
+  await expect
+    .poll(
+      () => detailRequested,
+      {
+        timeout: 30_000,
+      },
+    )
+    .toBe(true);
+
+  const duringAcquisition =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(
+    duringAcquisition.runs,
+  ).toHaveLength(1);
+  expect(
+    duringAcquisition.runs[0],
+  ).toMatchObject({
+    status: "RUNNING",
+    ended_at: null,
+  });
+  const pendingScope =
+    JSON.parse(
+      duringAcquisition.runs[0]!
+        .scope_json,
+    ) as {
+      readonly selectedConversationIds?:
+        readonly string[];
+      readonly scopeResolution?:
+        string;
+      readonly sourceMode?:
+        string;
+    };
+  expect(
+    pendingScope,
+  ).toMatchObject({
+    selectedConversationIds: [],
+    scopeResolution:
+      "pending-provider-inventory",
+    sourceMode: "pending",
+  });
+  expect(
+    duringAcquisition.runItems,
+  ).toHaveLength(0);
+
+  releaseDetail();
+
+  await expect(
+    dialog.locator(
+      "[data-cbm-workflow-status]",
+    ),
+  ).toContainText(
+    "full-export settled: committed 1",
+    {
+      timeout: 60_000,
+    },
+  );
+  const settled =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(
+    settled.runs,
+  ).toHaveLength(1);
+  expect(
+    settled.runs[0],
+  ).toMatchObject({
+    run_id:
+      duringAcquisition.runs[0]!
+        .run_id,
+    status: "COMPLETED",
+  });
+  const settledScope =
+    JSON.parse(
+      settled.runs[0]!
+        .scope_json,
+    ) as {
+      readonly selectedConversationIds?:
+        readonly string[];
+      readonly scopeResolution?:
+        string;
+      readonly sourceMode?:
+        string;
+    };
+  expect(settledScope).toMatchObject({
+    selectedConversationIds: [
+      "pre-acquisition-conv",
+    ],
+    scopeResolution: "resolved",
+    sourceMode: "live",
+  });
+});
+
 test("built userscript executes all four canonical local/manual workflow modes without provider network access", async ({
   page,
 }) => {

@@ -366,6 +366,103 @@ describe("T011 SQLite dedicated-worker session protocol", () => {
     session.close();
   });
 
+  it("updates an open production run scope across the worker protocol without replacing its lineage", async () => {
+    const session =
+      createArchiveIndexWorkerSession(
+        runtime,
+      );
+    await session.handle({
+      id: "scope-init",
+      type: "initialize",
+      archiveUuid:
+        "archive-scope-worker",
+      now:
+        "2026-10-09T00:00:00.000Z",
+    });
+    const started =
+      await session.handle({
+        id: "scope-start",
+        type:
+          "production-start-run",
+        input: {
+          runId:
+            "run-scope-worker",
+          mode: "full-export",
+          startedAt:
+            "2026-10-09T00:01:00.000Z",
+          scopeJson:
+            JSON.stringify({
+              selectedConversationIds: [],
+              scopeResolution:
+                "pending-provider-inventory",
+            }),
+          settingsFingerprint:
+            "settings-scope-worker",
+        },
+      });
+    expect(started.response).toMatchObject({
+      ok: true,
+      type:
+        "production-start-run",
+    });
+
+    const resolvedScope =
+      JSON.stringify({
+        selectedConversationIds: [
+          "conversation-a",
+          "conversation-b",
+        ],
+        scopeResolution:
+          "resolved",
+        sourceMode: "live",
+      });
+    const updated =
+      await session.handle({
+        id: "scope-update",
+        type:
+          "production-update-run-scope",
+        input: {
+          runId:
+            "run-scope-worker",
+          scopeJson:
+            resolvedScope,
+        },
+      });
+    expect(updated.response).toMatchObject({
+      ok: true,
+      type:
+        "production-update-run-scope",
+    });
+
+    const resumable =
+      await session.handle({
+        id: "scope-resumable",
+        type:
+          "production-resumable-runs",
+      });
+    expect(resumable.response).toMatchObject({
+      ok: true,
+      type:
+        "production-resumable-runs",
+      result: [
+        {
+          runId:
+            "run-scope-worker",
+          mode: "full-export",
+          runStatus: "RUNNING",
+          startedAt:
+            "2026-10-09T00:01:00.000Z",
+          scopeJson:
+            resolvedScope,
+          settingsFingerprint:
+            "settings-scope-worker",
+        },
+      ],
+    });
+
+    session.close();
+  });
+
   it("preserves worker message order when initialize is awaiting runtime and close arrives next", async () => {
     let releaseRuntime!: () => void;
     const runtimeGate = new Promise<void>((resolve) => {

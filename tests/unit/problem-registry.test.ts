@@ -18,6 +18,9 @@ import {
   recordProblemRecovery,
 } from "../../src/index/problem-registry.js";
 import {
+  startProductionArchiveRun,
+} from "../../src/index/production-operations.js";
+import {
   exportSqliteDatabase,
   openTransientSqliteDatabase,
   type SqliteRuntimePort,
@@ -91,6 +94,81 @@ function seedCanonicalContext(
 }
 
 describe("T020 durable HTTP-500 problem registry", () => {
+  it("links a pre-acceptance source failure to the durable run while preserving conversation provenance without inventing a conversation row", async () => {
+    const sqlite = await runtime();
+    const db = open(sqlite);
+    try {
+      startProductionArchiveRun(db, {
+        runId: "run-source-before-acceptance",
+        mode: "full-export",
+        startedAt:
+          "2026-10-09T00:00:00.000Z",
+        scopeJson:
+          JSON.stringify({
+            selectedConversationIds: [],
+            scopeResolution:
+              "pending-provider-inventory",
+          }),
+        settingsFingerprint:
+          "settings-source-before-acceptance",
+      });
+
+      const problem =
+        recordHttp5xxProblemOccurrence(
+          db,
+          {
+            severity: "ERROR",
+            retryEligible: true,
+            occurredAt:
+              "2026-10-09T00:00:01.000Z",
+            runId:
+              "run-source-before-acceptance",
+            attemptNumber: 1,
+            httpStatus: 503,
+            errorCode: "HTTP_503",
+            errorMessage:
+              "Synthetic source fetch failure",
+            retryState:
+              "retry-exhausted",
+            context: {
+              conversationId:
+                "conversation-not-yet-accepted",
+              conversationTitle:
+                "conversation-not-yet-accepted",
+              scope: null,
+              projectId: null,
+              projectName: null,
+              archiveRelpath: null,
+            },
+          },
+        );
+
+      expect(problem).toMatchObject({
+        state: "OPEN",
+        linkedRunId:
+          "run-source-before-acceptance",
+        linkedConversationId: null,
+        detail: {
+          context: {
+            conversationId:
+              "conversation-not-yet-accepted",
+          },
+          runsAffected: [
+            "run-source-before-acceptance",
+          ],
+        },
+      });
+      expect(
+        queryRows<{ count: number }>(
+          db,
+          "SELECT COUNT(*) AS count FROM conversations WHERE conversation_id = 'conversation-not-yet-accepted'",
+        )[0]?.count,
+      ).toBe(0);
+    } finally {
+      db.close();
+    }
+  });
+
   it("survives SQLite export/reload across runs with complete occurrence, attempt, Project, and archive context history", async () => {
     const sqlite = await runtime();
     let db = open(sqlite);

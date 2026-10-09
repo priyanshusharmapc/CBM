@@ -16,6 +16,7 @@ import type {
 } from "./revision-ledger.js";
 import type {
   ProductionArchiveRunFinish,
+  ProductionArchiveRunScopeUpdate,
   ProductionArchiveRunStart,
   ProductionAttachmentIndexState,
   ProductionRunHistoryEntry,
@@ -82,6 +83,11 @@ export type ArchiveIndexWorkerRequest =
       readonly id: string;
       readonly type: "production-start-run";
       readonly input: ProductionArchiveRunStart;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-update-run-scope";
+      readonly input: ProductionArchiveRunScopeUpdate;
     }
   | {
       readonly id: string;
@@ -258,6 +264,12 @@ export type ArchiveIndexWorkerSuccess =
       readonly id: string;
       readonly ok: true;
       readonly type: "production-start-run";
+      readonly result: ArchiveIndexState;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-update-run-scope";
       readonly result: ArchiveIndexState;
     }
   | {

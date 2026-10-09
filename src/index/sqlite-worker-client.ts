@@ -20,6 +20,7 @@ import type {
 } from "./revision-ledger.js";
 import type {
   ProductionArchiveRunFinish,
+  ProductionArchiveRunScopeUpdate,
   ProductionArchiveRunStart,
   ProductionRunItemAttemptSettlement,
   ProductionRunItemAttemptStart,
@@ -384,6 +385,21 @@ export class ArchiveIndexWorkerClient {
       await this.#send({
         id: this.#id(),
         type: "production-start-run",
+        input,
+      })
+    ).result;
+  }
+
+  async updateProductionRunScope(
+    input: ProductionArchiveRunScopeUpdate,
+  ): Promise<
+    SuccessOf<"production-update-run-scope">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type:
+          "production-update-run-scope",
         input,
       })
     ).result;

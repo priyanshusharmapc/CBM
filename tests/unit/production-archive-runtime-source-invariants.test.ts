@@ -450,6 +450,58 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("persists a fresh durable run before provider acquisition and refines that same scope after resolution", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const executeStart = source.indexOf(
+      "async function executeMode(",
+    );
+    const executeEnd = source.indexOf(
+      'actionButtons(\n    manager,\n    "resume-run"',
+      executeStart,
+    );
+    expect(executeStart).toBeGreaterThanOrEqual(0);
+    expect(executeEnd).toBeGreaterThan(executeStart);
+    const body = source.slice(
+      executeStart,
+      executeEnd,
+    );
+    const startRun = body.indexOf(
+      ".startProductionRun(",
+    );
+    const resolveSource = body.indexOf(
+      "await resolveLiveFirstSource(",
+    );
+    const updateScope = body.indexOf(
+      ".updateProductionRunScope(",
+    );
+    const sourceProblems = body.indexOf(
+      'id + "-source-problems"',
+    );
+
+    expect(startRun).toBeGreaterThanOrEqual(0);
+    expect(resolveSource).toBeGreaterThanOrEqual(0);
+    expect(updateScope).toBeGreaterThanOrEqual(0);
+    expect(sourceProblems).toBeGreaterThanOrEqual(0);
+    expect(startRun).toBeLessThan(resolveSource);
+    expect(resolveSource).toBeLessThan(updateScope);
+    expect(startRun).toBeLessThan(sourceProblems);
+    expect(body).toContain(
+      '"pending-provider-inventory"',
+    );
+    expect(body).toContain(
+      "resumePendingProviderScope",
+    );
+    expect(body).toContain(
+      "scopeResolutionFromScope(",
+    );
+  });
+
   it("durably opens each non-preserved T021 attempt before engine execution and settles non-success outcomes", () => {
     const source = readFileSync(
       new URL(
