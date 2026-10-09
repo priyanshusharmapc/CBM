@@ -1225,12 +1225,8 @@ export function readProductionProblems(
   return Object.freeze(
     listProblems(database).filter(
       (problem) =>
-        (
-          problem.state !==
-            "RECOVERED" &&
-          problem.state !==
-            "USER_REVIEWED"
-        ) &&
+        problem.state !==
+          "RECOVERED" &&
         (
           problem.linkedRunId ===
             runId ||
