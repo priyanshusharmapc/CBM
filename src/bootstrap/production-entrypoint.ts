@@ -1481,7 +1481,8 @@ export function installProductionEntrypoint(
       archiveReady;
     const ordinaryWorkflowEnabled =
       workflowEnabled &&
-      resumableRun === null;
+      resumableRun === null &&
+      !recoveryActionable;
 
     for (const button of workflowButtons(
       manager,

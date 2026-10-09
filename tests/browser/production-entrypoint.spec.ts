@@ -2306,6 +2306,104 @@ test("built userscript executes all four canonical local/manual workflow modes w
   await expect(recoveryButton)
     .toBeDisabled();
 
+  await page.evaluate(() => {
+    const files =
+      (
+        window as unknown as {
+          __cbmMockFiles:
+            Map<string, Uint8Array>;
+        }
+      ).__cbmMockFiles;
+    const target =
+      files.get(
+        "Index/Archive Index.sqlite",
+      );
+    if (target === undefined) {
+      throw new Error(
+        "expected canonical Archive Index before residue injection",
+      );
+    }
+    files.set(
+      "Index/Archive Index.sqlite.next",
+      target.slice(),
+    );
+  });
+  await dialog
+    .getByRole("tab", {
+      name: "Settings",
+    })
+    .click();
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Refresh health",
+      },
+    )
+    .click();
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await expect(recoveryButton)
+    .toBeEnabled();
+  for (const name of [
+    "Full Export",
+    "Incremental Sync",
+    "Current Thread",
+  ]) {
+    await expect(
+      dialog.getByRole(
+        "button",
+        { name },
+      ),
+    ).toBeDisabled();
+  }
+
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __cbmMockFiles:
+          Map<string, Uint8Array>;
+      }
+    ).__cbmMockFiles.delete(
+      "Index/Archive Index.sqlite.next",
+    );
+  });
+  await dialog
+    .getByRole("tab", {
+      name: "Settings",
+    })
+    .click();
+  await dialog
+    .getByRole(
+      "button",
+      {
+        name: "Refresh health",
+      },
+    )
+    .click();
+  await dialog
+    .getByRole("tab", {
+      name: "Overview",
+    })
+    .click();
+  await expect(recoveryButton)
+    .toBeDisabled();
+  for (const name of [
+    "Full Export",
+    "Incremental Sync",
+    "Current Thread",
+  ]) {
+    await expect(
+      dialog.getByRole(
+        "button",
+        { name },
+      ),
+    ).toBeEnabled();
+  }
+
   const archive =
     dialog.locator(
       '[data-cbm-section="archive-visibility"]',

@@ -182,6 +182,30 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("keeps ordinary workflows disabled while local Recovery is actionable", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const start = source.indexOf(
+      "const ordinaryWorkflowEnabled =",
+    );
+    const end = source.indexOf(
+      "for (const button of workflowButtons(",
+      start,
+    );
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    expect(
+      source.slice(start, end),
+    ).toContain(
+      "!recoveryActionable",
+    );
+  });
+
   it("revalidates writer lease immediately before canonical index publication", () => {
     const source = readFileSync(
       new URL(

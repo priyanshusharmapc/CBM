@@ -294,4 +294,63 @@ describe("operational activity journal", () => {
         0,
     });
   });
+
+  it("retries a failed archive batch without losing its activity sequence", async () => {
+    const journal =
+      new OperationalActivityJournal();
+    let attempts = 0;
+    const persistedSequences: number[] = [];
+    const sink = async (
+      events: readonly {
+        readonly activitySequence: number;
+      }[],
+    ): Promise<void> => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error(
+          "transient archive sink failure",
+        );
+      }
+      persistedSequences.push(
+        ...events.map((event) =>
+          event.activitySequence,
+        ),
+      );
+    };
+
+    await journal.attachArchiveSink(
+      sink,
+    );
+    journal.record({
+      category: "filesystem",
+      eventType: "archive.first",
+      occurredAt:
+        "2026-10-07T00:00:00.000Z",
+    });
+    journal.record({
+      category: "filesystem",
+      eventType: "archive.second",
+      occurredAt:
+        "2026-10-07T00:00:01.000Z",
+    });
+
+    await journal.flushArchive();
+    expect(persistedSequences).toEqual([]);
+    expect(journal.stats()).toMatchObject({
+      archivePersistenceFailures: 1,
+      archiveDurableThroughActivitySequence:
+        0,
+    });
+
+    await journal.flushArchive();
+    expect(persistedSequences).toEqual([
+      1,
+      2,
+    ]);
+    expect(journal.stats()).toMatchObject({
+      archivePersistenceFailures: 1,
+      archiveDurableThroughActivitySequence:
+        2,
+    });
+  });
 });

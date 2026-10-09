@@ -290,6 +290,8 @@ export class OperationalActivityJournal {
   }
 
   async flushArchive(): Promise<void> {
+    const failuresAtStart =
+      this.#archivePersistenceFailures;
     while (
       this.#archiveDrainScheduled ||
       this.#archivePending.length > 0
@@ -303,6 +305,12 @@ export class OperationalActivityJournal {
         );
       }
       await this.#archiveTail;
+      if (
+        this.#archivePersistenceFailures >
+        failuresAtStart
+      ) {
+        break;
+      }
       if (
         this.#archiveSink === null &&
         this.#archivePending.length > 0
@@ -388,19 +396,24 @@ export class OperationalActivityJournal {
     this.#archiveTail =
       this.#archiveTail.then(
         async () => {
+          let persistenceFailed = false;
           try {
             while (
               this.#archiveSink === sink &&
               this.#archivePending.length > 0
             ) {
               const batch = Object.freeze(
-                this.#archivePending.splice(
+                this.#archivePending.slice(
                   0,
                   OPERATIONAL_ACTIVITY_ARCHIVE_BATCH_SIZE,
                 ),
               );
               try {
                 await sink(batch);
+                this.#archivePending.splice(
+                  0,
+                  batch.length,
+                );
                 const lastSequence =
                   batch.at(-1)?.activitySequence ?? 0;
                 this.#archiveDurableThroughActivitySequence =
@@ -410,11 +423,14 @@ export class OperationalActivityJournal {
                   );
               } catch {
                 this.#archivePersistenceFailures += 1;
+                persistenceFailed = true;
+                break;
               }
             }
           } finally {
             this.#archiveDrainScheduled = false;
             if (
+              !persistenceFailed &&
               this.#archiveSink === sink &&
               this.#archivePending.length > 0
             ) {
