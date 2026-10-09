@@ -155,6 +155,63 @@ describe("T013 external harness bootstrap", () => {
     });
   });
 
+  it("rejects an archive schema that points at a non-canonical index path", async () => {
+    const schemaPath = "Archive System/archive-schema.json";
+    const artifacts = new Map(
+      buildArchiveSystemArtifacts().map((artifact) => [
+        artifact.path,
+        artifact.content,
+      ]),
+    );
+    const parsed = JSON.parse(
+      artifacts.get(schemaPath) ?? "{}",
+    ) as { canonicalIndexPath?: unknown };
+    parsed.canonicalIndexPath = "Index/Foreign.sqlite";
+
+    await expect(
+      bootstrapExternalHarness(
+        artifactReader({
+          [schemaPath]: JSON.stringify(parsed),
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: "INVALID_PROTOCOL",
+    });
+  });
+
+  it("rejects missing or blank deterministic/semantic authority owners", async () => {
+    const contractPath = "Archive System/archive-contract.json";
+    const artifacts = new Map(
+      buildArchiveSystemArtifacts().map((artifact) => [
+        artifact.path,
+        artifact.content,
+      ]),
+    );
+    const parsed = JSON.parse(
+      artifacts.get(contractPath) ?? "{}",
+    ) as {
+      authority?: {
+        deterministicOwner?: unknown;
+        semanticOwner?: unknown;
+      };
+    };
+    if (parsed.authority === undefined) {
+      throw new Error("authority contract section missing");
+    }
+    delete parsed.authority.deterministicOwner;
+    parsed.authority.semanticOwner = "   ";
+
+    await expect(
+      bootstrapExternalHarness(
+        artifactReader({
+          [contractPath]: JSON.stringify(parsed),
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: "INVALID_PROTOCOL",
+    });
+  });
+
   it("rejects a mutating operation that omits writer coordination or compare-and-swap", async () => {
     const protocolPath =
       "Archive System/external-harness-protocol.json";

@@ -14,6 +14,7 @@ import {
 } from "../../src/domain/attachment-identity.js";
 import {
   assessPastedConversationsJsonForUi,
+  prepareOfficialExportFileForUi,
   defaultSelectionUiState,
   projectSelectionUi,
   reconcileConversationSelectionForInventory,
@@ -307,6 +308,25 @@ describe("T044 selection/import diagnostics UI model", () => {
           item.code === "UNSUPPORTED_MATERIAL_PRESERVED",
       ),
     ).toBe(true);
+  });
+
+  it("rejects an oversized direct JSON import before whole-file text materialization", async () => {
+    let textCalled = false;
+    const file = {
+      name: "oversized-conversations.json",
+      size: 256 * 1024 * 1024 + 1,
+      text: async () => {
+        textCalled = true;
+        return "[]";
+      },
+    } as unknown as File;
+
+    await expect(
+      prepareOfficialExportFileForUi(file),
+    ).rejects.toMatchObject({
+      code: "IMPORT_FILE_TOO_LARGE",
+    });
+    expect(textCalled).toBe(false);
   });
 
   it("rejects invalid date ranges instead of silently widening the selection", async () => {

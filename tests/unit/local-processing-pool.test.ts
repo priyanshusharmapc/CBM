@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   LocalProcessingBufferLimitError,
@@ -528,6 +528,65 @@ describe("T057 bounded local processing pool", () => {
       operation: "sha256",
     });
     pool.dispose();
+  });
+
+  it("times out a silent running worker, replaces it, and releases capacity for queued work", async () => {
+    vi.useFakeTimers();
+    try {
+      const workers: FakeWorker[] = [];
+      const pool = new LocalProcessingPool(
+        () => {
+          const worker = new FakeWorker();
+          workers.push(worker);
+          return worker;
+        },
+        {
+          concurrency: 1,
+          taskTimeoutMs: 50,
+        },
+      );
+
+      const silent = pool.submit(hashTask(1));
+      const queued = pool.submit(hashTask(2));
+      const silentOutcome = silent.result.catch(
+        (error: unknown) => error,
+      );
+
+      expect(workers[0]?.requests).toHaveLength(1);
+      expect(pool.snapshot()).toMatchObject({
+        running: 1,
+        queued: 1,
+      });
+
+      await vi.advanceTimersByTimeAsync(50);
+
+      await expect(silentOutcome).resolves.toMatchObject({
+        name: "LocalProcessingWorkerFailureError",
+        workerErrorCode: "LOCAL_PROCESSING_TASK_TIMEOUT",
+      });
+      expect(silent.snapshot().state).toBe("FAILED");
+      expect(workers[0]?.terminated).toBe(true);
+      expect(workers).toHaveLength(2);
+      expect(workers[1]?.requests).toHaveLength(1);
+
+      workers[1]!.emitMessage(
+        success(workers[1]!.requests[0]!),
+      );
+      await expect(queued.result).resolves.toMatchObject({
+        operation: "sha256",
+        byteLength: 1,
+      });
+      expect(pool.snapshot()).toMatchObject({
+        running: 0,
+        queued: 0,
+        failed: 1,
+        succeeded: 1,
+      });
+
+      pool.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("supports AbortSignal cancellation with the same canonical CANCELLED state", async () => {

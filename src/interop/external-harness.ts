@@ -12,6 +12,9 @@ import {
   type ExternalHarnessProtocol,
 } from "./archive-system/external-harness-protocol.js";
 
+const CANONICAL_ARCHIVE_INDEX_PATH =
+  "Index/Archive Index.sqlite" as const;
+
 export interface ExternalHarnessArtifactReader {
   readText(path: string): string | Promise<string>;
 }
@@ -387,6 +390,32 @@ export async function bootstrapExternalHarness(
     );
   }
 
+  if (
+    schema.canonicalIndexPath !==
+    CANONICAL_ARCHIVE_INDEX_PATH
+  ) {
+    throw new ExternalHarnessBootstrapError(
+      "INVALID_PROTOCOL",
+      "archive schema catalog does not declare the canonical Archive Index path",
+    );
+  }
+
+  const deterministicOwner =
+    contract.authority?.deterministicOwner;
+  const semanticOwner =
+    contract.authority?.semanticOwner;
+  if (
+    typeof deterministicOwner !== "string" ||
+    deterministicOwner.trim().length === 0 ||
+    typeof semanticOwner !== "string" ||
+    semanticOwner.trim().length === 0
+  ) {
+    throw new ExternalHarnessBootstrapError(
+      "INVALID_PROTOCOL",
+      "archive contract authority owners must be non-empty strings",
+    );
+  }
+
   const operations = assertProtocol(protocol);
 
   for (const path of protocol.bootstrap.requiredArtifacts) {
@@ -399,13 +428,9 @@ export async function bootstrapExternalHarness(
     semanticSchemaVersion: SEMANTIC_SCHEMA_VERSION,
     protocolVersion: EXTERNAL_HARNESS_PROTOCOL_VERSION,
     canonicalIndexPath:
-      typeof schema.canonicalIndexPath === "string"
-        ? schema.canonicalIndexPath
-        : "Index/Archive Index.sqlite",
-    deterministicOwner:
-      String(contract.authority?.deterministicOwner ?? ""),
-    semanticOwner:
-      String(contract.authority?.semanticOwner ?? ""),
+      CANONICAL_ARCHIVE_INDEX_PATH,
+    deterministicOwner,
+    semanticOwner,
     operations,
     requiredBootstrapArtifacts:
       protocol.bootstrap.requiredArtifacts,

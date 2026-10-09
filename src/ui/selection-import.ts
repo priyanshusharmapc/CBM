@@ -5,6 +5,7 @@ import type {
 import {
   createOfficialExportFileMapSource,
   createOfficialExportZipSource,
+  DEFAULT_MAX_CONVERSATION_JSON_BYTES,
   ingestOfficialOpenAiExport,
   type OfficialExportIngestionResult,
 } from "../ingest/official-export.js";
@@ -189,6 +190,7 @@ export class SelectionImportUiError extends Error {
     | "INVALID_DATE_RANGE"
     | "INVALID_GROUP"
     | "IMPORT_FILE_REQUIRED"
+    | "IMPORT_FILE_TOO_LARGE"
     | "UNSUPPORTED_IMPORT_FILE";
 
   constructor(
@@ -818,6 +820,15 @@ export async function prepareOfficialExportFileForUi(
     );
   }
   if (lower.endsWith(".json")) {
+    if (
+      file.size >
+      DEFAULT_MAX_CONVERSATION_JSON_BYTES
+    ) {
+      throw new SelectionImportUiError(
+        "IMPORT_FILE_TOO_LARGE",
+        "conversations JSON exceeds the configured 256 MiB import limit",
+      );
+    }
     const text = await file.text();
     return prepareSource(
       createOfficialExportFileMapSource(

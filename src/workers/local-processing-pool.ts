@@ -79,6 +79,7 @@ export interface LocalProcessingPoolOptions {
   readonly concurrency?: number;
   readonly bufferItems?: number;
   readonly bufferBytes?: number;
+  readonly taskTimeoutMs?: number;
 }
 
 export interface LocalProcessingPoolSnapshot {
@@ -86,6 +87,7 @@ export interface LocalProcessingPoolSnapshot {
   readonly maxConcurrency: typeof LOCAL_PROCESSING_MAX_CONCURRENCY;
   readonly configuredBufferItems: number;
   readonly configuredBufferBytes: number;
+  readonly configuredTaskTimeoutMs: number;
   readonly bufferedItems: number;
   readonly bufferedBytes: number;
   readonly retainedJobs: number;
@@ -159,6 +161,7 @@ interface JobRecord {
   readonly result: Promise<LocalProcessingResult>;
   abortSignal: AbortSignal | null;
   abortListener: (() => void) | null;
+  watchdogTimer: ReturnType<typeof setTimeout> | null;
 }
 
 interface WorkerSlot {
@@ -223,6 +226,8 @@ function wireTask(
 
 const DEFAULT_BUFFER_ITEMS = 16;
 const DEFAULT_BUFFER_BYTES = 64 * 1024 * 1024;
+export const LOCAL_PROCESSING_DEFAULT_TASK_TIMEOUT_MS =
+  120_000 as const;
 
 function positiveBufferLimit(
   value: number,
@@ -287,6 +292,7 @@ export class LocalProcessingPool {
   readonly #concurrency: number;
   readonly #bufferItems: number;
   readonly #bufferBytes: number;
+  readonly #taskTimeoutMs: number;
   readonly #slots: WorkerSlot[] = [];
   readonly #jobs = new Map<string, JobRecord>();
   readonly #queue: string[] = [];
@@ -315,6 +321,11 @@ export class LocalProcessingPool {
       options.bufferBytes ??
         DEFAULT_BUFFER_BYTES,
       "local processing bufferBytes",
+    );
+    this.#taskTimeoutMs = positiveBufferLimit(
+      options.taskTimeoutMs ??
+        LOCAL_PROCESSING_DEFAULT_TASK_TIMEOUT_MS,
+      "local processing taskTimeoutMs",
     );
 
     try {
@@ -604,12 +615,45 @@ export class LocalProcessingPool {
     job.abortListener = null;
   }
 
+  #clearWatchdog(job: JobRecord): void {
+    if (job.watchdogTimer !== null) {
+      clearTimeout(job.watchdogTimer);
+      job.watchdogTimer = null;
+    }
+  }
+
+  #startWatchdog(
+    slot: WorkerSlot,
+    job: JobRecord,
+  ): void {
+    this.#clearWatchdog(job);
+    job.watchdogTimer = setTimeout(() => {
+      if (
+        job.state !== "RUNNING" ||
+        slot.jobId !== job.id
+      ) {
+        return;
+      }
+      job.watchdogTimer = null;
+      this.#handleWorkerFailure(
+        slot,
+        new LocalProcessingWorkerFailureError(
+          "local processing task timed out after " +
+            String(this.#taskTimeoutMs) +
+            " ms",
+          "LOCAL_PROCESSING_TASK_TIMEOUT",
+        ),
+      );
+    }, this.#taskTimeoutMs);
+  }
+
   #retireTerminalJob(
     job: JobRecord,
     state: "SUCCEEDED" | "FAILED" | "CANCELLED",
   ): void {
     job.state = state;
     this.#clearAbort(job);
+    this.#clearWatchdog(job);
     job.task = null;
     this.#jobs.delete(job.id);
     if (state === "SUCCEEDED") {
@@ -891,6 +935,7 @@ export class LocalProcessingPool {
 
       job.state = "RUNNING";
       slot.jobId = job.id;
+      this.#startWatchdog(slot, job);
       recordOperationalActivity({
         category: "processing",
         eventType:
@@ -991,6 +1036,7 @@ export class LocalProcessingPool {
       result,
       abortSignal: options.signal ?? null,
       abortListener: null,
+      watchdogTimer: null,
     };
 
     this.#jobs.set(id, job);
@@ -1070,6 +1116,8 @@ export class LocalProcessingPool {
         LOCAL_PROCESSING_MAX_CONCURRENCY,
       configuredBufferItems: this.#bufferItems,
       configuredBufferBytes: this.#bufferBytes,
+      configuredTaskTimeoutMs:
+        this.#taskTimeoutMs,
       bufferedItems: usage.items,
       bufferedBytes: usage.bytes,
       retainedJobs: this.#jobs.size,
