@@ -269,20 +269,80 @@ async function writeArchiveSystemIfNew(
 async function assertArchiveSystemComplete(
   filesystem: FileSystemAccessArchiveAdapter,
 ): Promise<void> {
+  const expectedArtifacts =
+    new Map(
+      buildArchiveSystemArtifacts().map(
+        (artifact) => [
+          artifact.path,
+          new TextEncoder().encode(
+            artifact.content,
+          ),
+        ] as const,
+      ),
+    );
   const missing: string[] = [];
+  const invalid: string[] = [];
+
   for (
     const path of
       REQUIRED_ARCHIVE_SYSTEM_PATHS
   ) {
     if (!(await filesystem.fileExists(path))) {
       missing.push(path);
+      continue;
+    }
+
+    const expected =
+      expectedArtifacts.get(path);
+    if (expected === undefined) {
+      invalid.push(path);
+      continue;
+    }
+
+    try {
+      const actual =
+        await filesystem.readAllBytes(
+          path,
+          {
+            maxBytes:
+              expected.byteLength + 1,
+          },
+        );
+      if (
+        actual.byteLength !==
+          expected.byteLength ||
+        sha256Bytes(actual) !==
+          sha256Bytes(expected)
+      ) {
+        invalid.push(path);
+      }
+    } catch {
+      invalid.push(path);
     }
   }
-  if (missing.length > 0) {
+
+  if (
+    missing.length > 0 ||
+    invalid.length > 0
+  ) {
+    const details: string[] = [];
+    if (missing.length > 0) {
+      details.push(
+        "missing: " +
+          missing.join(", "),
+      );
+    }
+    if (invalid.length > 0) {
+      details.push(
+        "content-invalid: " +
+          invalid.join(", "),
+      );
+    }
     throw new ProductionArchiveRuntimeError(
       "ARCHIVE_SYSTEM_INCOMPLETE",
-      "existing archive is missing required Archive System artifacts: " +
-        missing.join(", "),
+      "existing archive has missing or content-invalid required Archive System artifacts (" +
+        details.join("; ") +
+        ")",
     );
   }
 }
