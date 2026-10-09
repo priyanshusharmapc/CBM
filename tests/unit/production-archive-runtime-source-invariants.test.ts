@@ -760,6 +760,65 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("never claims a durable terminal run when setup failed before lineage creation", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const executeStart = source.indexOf(
+      "async function executeMode(",
+    );
+    const durableFlag = source.indexOf(
+      "let durableRunLineageExists =",
+      executeStart,
+    );
+    const startRun = source.indexOf(
+      ".startProductionRun({",
+      durableFlag,
+    );
+    const lineageCreated = source.indexOf(
+      "durableRunLineageExists = true;",
+      startRun,
+    );
+    const outerCatch = source.indexOf(
+      "} catch (error) {\n      const message =",
+      lineageCreated,
+    );
+    const problemGuard = source.indexOf(
+      "activeRuntime !== null &&\n        durableRunLineageExists",
+      outerCatch,
+    );
+    const notCreatedForensic = source.indexOf(
+      '"NOT_CREATED"',
+      outerCatch,
+    );
+    const guidance = source.indexOf(
+      "const failureGuidance =",
+      outerCatch,
+    );
+    const notCreatedGuidance = source.indexOf(
+      "!durableRunLineageExists",
+      guidance,
+    );
+    const notStartedHeading = source.indexOf(
+      '"Backup was not started"',
+      guidance,
+    );
+
+    expect(durableFlag).toBeGreaterThanOrEqual(0);
+    expect(startRun).toBeGreaterThan(durableFlag);
+    expect(lineageCreated).toBeGreaterThan(startRun);
+    expect(outerCatch).toBeGreaterThan(lineageCreated);
+    expect(problemGuard).toBeGreaterThan(outerCatch);
+    expect(notCreatedForensic).toBeGreaterThan(outerCatch);
+    expect(guidance).toBeGreaterThan(outerCatch);
+    expect(notCreatedGuidance).toBeGreaterThan(guidance);
+    expect(notStartedHeading).toBeGreaterThan(guidance);
+  });
+
   it("creates the canonical required root directories and wires T030-owned backup completion evidence", () => {
     const runtimeSource = readFileSync(
       new URL(

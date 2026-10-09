@@ -3277,6 +3277,8 @@ export function installProductionEntrypoint(
         mode,
       );
     let runStarted = false;
+    let durableRunLineageExists =
+      resumeContext !== null;
     let activeRuntime:
       ProductionArchiveRuntime | null =
       null;
@@ -3484,6 +3486,7 @@ export function installProductionEntrypoint(
                   activeSettingsFingerprint,
               }),
         );
+        durableRunLineageExists = true;
         runStarted = true;
         await invalidateBackupCompleteMarker(
           activeRuntime,
@@ -5059,7 +5062,7 @@ export function installProductionEntrypoint(
         resumeContext !== null &&
         runStarted;
       let terminalFailurePersisted =
-        !runStarted;
+        false;
       let resumableFailurePreserved =
         false;
       let durableFailureProblemPersisted =
@@ -5125,9 +5128,14 @@ export function installProductionEntrypoint(
               await forensicLogger.finalize({
                 finalizedAt:
                   failureAt,
-                runStatus: "FAILED",
+                runStatus:
+                  durableRunLineageExists
+                    ? "FAILED"
+                    : "NOT_CREATED",
                 importantPoints: [
-                  "Production workflow failed before T030 could classify a successful terminal run.",
+                  durableRunLineageExists
+                    ? "Production workflow failed before T030 could classify a successful terminal run."
+                    : "Production setup failed before a durable run lineage was created.",
                   message,
                 ],
               });
@@ -5140,8 +5148,8 @@ export function installProductionEntrypoint(
           // A failed forensic finalization already persists its own FAILED evidence best-effort.
         }
         if (
-          activeRuntime !==
-          null
+          activeRuntime !== null &&
+          durableRunLineageExists
         ) {
           try {
             await activeRuntime
@@ -5159,7 +5167,10 @@ export function installProductionEntrypoint(
           }
         }
       }
-      if (activeRuntime !== null) {
+      if (
+        activeRuntime !== null &&
+        durableRunLineageExists
+      ) {
         try {
           await activeRuntime
             .persistIndexMutation(
@@ -5244,9 +5255,11 @@ export function installProductionEntrypoint(
         !preserveInterruptedRun
       ) {
         const forensicFailureStatus =
-          terminalFailurePersisted
-            ? "FAILED"
-            : "RECOVERY_REQUIRED";
+          !durableRunLineageExists
+            ? "NOT_CREATED"
+            : terminalFailurePersisted
+              ? "FAILED"
+              : "RECOVERY_REQUIRED";
         try {
           await amendFinalizedForensicRunSummary(
             activeRuntime.filesystem,
@@ -5272,8 +5285,10 @@ export function installProductionEntrypoint(
       }
 
       const failureGuidance =
-        resumableFailurePreserved
-          ? durableFailureProblemPersisted
+        !durableRunLineageExists
+          ? "The backup run was not created because setup failed before a durable run lineage was established. Correct the setup error and start the backup again."
+          : resumableFailurePreserved
+            ? durableFailureProblemPersisted
             ? "The Resume attempt stopped, but the original interrupted run remains open and resumable. A durable problem record was saved; correct the transient cause and retry Resume."
             : "The Resume attempt stopped, but the original interrupted run remains open and resumable. Inspect Activity and the archive logs, then retry Resume after correcting the cause."
           : terminalFailurePersisted
@@ -5312,11 +5327,13 @@ export function installProductionEntrypoint(
         const heading =
           documentValue.createElement("h2");
         heading.textContent =
-          resumableFailurePreserved
-            ? "Resume interrupted"
-            : terminalFailurePersisted
-              ? "Backup failed"
-              : "Backup needs recovery";
+          !durableRunLineageExists
+            ? "Backup was not started"
+            : resumableFailurePreserved
+              ? "Resume interrupted"
+              : terminalFailurePersisted
+                ? "Backup failed"
+                : "Backup needs recovery";
         const detail =
           documentValue.createElement("p");
         detail.className =
