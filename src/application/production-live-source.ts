@@ -277,6 +277,175 @@ export async function buildProductionLiveInventory(
   );
 }
 
+type LiveAssetTransport =
+  | {
+      readonly kind: "file";
+    }
+  | {
+      readonly kind: "sandbox";
+      readonly messageId: string;
+      readonly sandboxPath: string;
+    }
+  | {
+      readonly kind:
+        "sandbox-unavailable";
+      readonly reason: string;
+    };
+
+function jsonRecord(
+  value: unknown,
+): Readonly<Record<string, unknown>> | null {
+  return typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+    ? value as Readonly<
+        Record<string, unknown>
+      >
+    : null;
+}
+
+function containsExactJsonString(
+  value: unknown,
+  expected: string,
+): boolean {
+  if (typeof value === "string") {
+    return value === expected;
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) =>
+      containsExactJsonString(
+        item,
+        expected,
+      ),
+    );
+  }
+  const record = jsonRecord(value);
+  if (record === null) {
+    return false;
+  }
+  return Object.values(record).some(
+    (item) =>
+      containsExactJsonString(
+        item,
+        expected,
+      ),
+  );
+}
+
+function sandboxMessageIds(
+  candidate: CanonicalIngestionCandidate,
+  sandboxPath: string,
+): readonly string[] {
+  const raw = jsonRecord(
+    candidate.rawSource,
+  );
+  const mapping = jsonRecord(
+    raw?.mapping,
+  );
+  if (mapping === null) {
+    return Object.freeze([]);
+  }
+
+  const messageIds =
+    new Set<string>();
+  for (
+    const [nodeId, nodeValue] of
+      Object.entries(mapping)
+  ) {
+    const node =
+      jsonRecord(nodeValue);
+    const message =
+      jsonRecord(node?.message);
+    if (message === null) {
+      continue;
+    }
+    if (
+      !containsExactJsonString(
+        message.content,
+        sandboxPath,
+      )
+    ) {
+      continue;
+    }
+    const rawMessageId =
+      typeof message.id === "string"
+        ? message.id.trim()
+        : "";
+    const messageId =
+      rawMessageId.length > 0
+        ? rawMessageId
+        : nodeId.trim();
+    if (messageId.length > 0) {
+      messageIds.add(messageId);
+    }
+  }
+  return Object.freeze(
+    [...messageIds].sort(),
+  );
+}
+
+function transportForReference(
+  candidate: CanonicalIngestionCandidate,
+  sourcePointer: string,
+): LiveAssetTransport {
+  if (!/^sandbox:/i.test(sourcePointer)) {
+    return Object.freeze({
+      kind: "file" as const,
+    });
+  }
+  const messageIds =
+    sandboxMessageIds(
+      candidate,
+      sourcePointer,
+    );
+  if (messageIds.length !== 1) {
+    return Object.freeze({
+      kind:
+        "sandbox-unavailable" as const,
+      reason:
+        messageIds.length === 0
+          ? "sandbox artifact message provenance is unavailable"
+          : "sandbox artifact message provenance is ambiguous",
+    });
+  }
+  return Object.freeze({
+    kind: "sandbox" as const,
+    messageId:
+      messageIds[0]!,
+    sandboxPath:
+      sourcePointer,
+  });
+}
+
+function sameTransport(
+  left: LiveAssetTransport,
+  right: LiveAssetTransport,
+): boolean {
+  if (left.kind !== right.kind) {
+    return false;
+  }
+  if (
+    left.kind === "sandbox" &&
+    right.kind === "sandbox"
+  ) {
+    return (
+      left.messageId ===
+        right.messageId &&
+      left.sandboxPath ===
+        right.sandboxPath
+    );
+  }
+  if (
+    left.kind ===
+      "sandbox-unavailable" &&
+    right.kind ===
+      "sandbox-unavailable"
+  ) {
+    return left.reason === right.reason;
+  }
+  return true;
+}
+
 function projectContextsByConversation(
   inventory: ChatGptLiveInventory,
 ): ReadonlyMap<string, readonly string[]> {
@@ -398,6 +567,8 @@ export async function prepareProductionLiveSource(
             string;
           readonly projectId:
             string | null;
+          readonly transport:
+            LiveAssetTransport;
         }
       >
     >();
@@ -543,13 +714,38 @@ export async function prepareProductionLiveSource(
           contexts,
         );
       }
+      const transport =
+        transportForReference(
+          candidate,
+          reference.sourcePointer,
+        );
+      const existing =
+        contexts.get(item.id);
       contexts.set(
         item.id,
-        Object.freeze({
-          conversationId:
-            item.id,
-          projectId,
-        }),
+        existing === undefined ||
+          sameTransport(
+            existing.transport,
+            transport,
+          )
+          ? Object.freeze({
+              conversationId:
+                item.id,
+              projectId,
+              transport,
+            })
+          : Object.freeze({
+              conversationId:
+                item.id,
+              projectId,
+              transport:
+                Object.freeze({
+                  kind:
+                    "sandbox-unavailable" as const,
+                  reason:
+                    "multiple incompatible asset transports share the same provider identity",
+                }),
+            }),
       );
     }
   }
@@ -737,6 +933,8 @@ export async function prepareProductionLiveSource(
               string;
             readonly projectId:
               string | null;
+            readonly transport:
+              LiveAssetTransport;
           }
         | undefined;
       if (
@@ -773,16 +971,43 @@ export async function prepareProductionLiveSource(
         );
       }
 
+      if (
+        context.transport.kind ===
+        "sandbox-unavailable"
+      ) {
+        throw new Error(
+          context.transport.reason +
+            " for " +
+            path,
+        );
+      }
+
       const bytes =
-        await input.client
-          .downloadFile({
-            fileId: path,
-            conversationId:
-              context.conversationId,
-            projectId:
-              context.projectId,
-            maxBytes,
-          });
+        context.transport.kind ===
+        "sandbox"
+          ? await input.client
+              .downloadSandboxArtifact({
+                conversationId:
+                  context.conversationId,
+                messageId:
+                  context.transport
+                    .messageId,
+                sandboxPath:
+                  context.transport
+                    .sandboxPath,
+                projectId:
+                  context.projectId,
+                maxBytes,
+              })
+          : await input.client
+              .downloadFile({
+                fileId: path,
+                conversationId:
+                  context.conversationId,
+                projectId:
+                  context.projectId,
+                maxBytes,
+              });
       if (
         bytes.byteLength >
         maxBytes

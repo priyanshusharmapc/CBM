@@ -2138,6 +2138,7 @@ export class ChatGptLiveClient {
       readonly messageId: string;
       readonly sandboxPath: string;
       readonly projectId?: string | null;
+      readonly maxBytes?: number;
     },
   ): Promise<Uint8Array> {
     const cleanPath =
@@ -2181,6 +2182,9 @@ export class ChatGptLiveClient {
               "chatgpt-project-id":
                 input.projectId,
             },
+        true,
+        input.maxBytes ??
+          Number.MAX_SAFE_INTEGER,
       );
     return new Uint8Array(
       await response.arrayBuffer(),
