@@ -191,6 +191,88 @@ describe("durable problem context projection", () => {
     }
   });
 
+  it("categorizes engine failures by their actual failure domain", () => {
+    const selected = selection({
+      scopes: Object.freeze([
+        "general",
+      ]),
+    });
+    const cases = [
+      {
+        errorName:
+          "CollisionResolutionError",
+        errorMessage:
+          "true collision requires operator choice",
+        category:
+          "filesystem-issue",
+      },
+      {
+        errorName:
+          "ArchiveFileSystemError",
+        errorMessage:
+          "canonical file write failed",
+        category:
+          "filesystem-issue",
+      },
+      {
+        errorName:
+          "ChatGptLiveClientError",
+        errorMessage:
+          "provider source acquisition failed",
+        category:
+          "conversation-source-failure",
+      },
+      {
+        errorName:
+          "ConversationTransactionError",
+        errorMessage:
+          "transaction promotion failed",
+        category:
+          "filesystem-issue",
+      },
+      {
+        errorName:
+          "VerificationError",
+        errorMessage:
+          "independent verification failed",
+        category:
+          "archive-verification-failure",
+      },
+      {
+        errorName:
+          "AttachmentStoreError",
+        errorMessage:
+          "attachment bytes are unavailable",
+        category:
+          "attachment-failure",
+      },
+    ] as const;
+
+    for (const item of cases) {
+      const execution:
+        WorkflowEngineFailure =
+        Object.freeze({
+          kind:
+            "engine-failure",
+          selection: selected,
+          errorName:
+            item.errorName,
+          errorMessage:
+            item.errorMessage,
+        });
+      const problem =
+        problemInputForExecution(
+          execution,
+          "run-domain-problem",
+          "2026-10-10T00:00:00.000Z",
+          inventory(),
+        );
+      expect(
+        problem?.category,
+      ).toBe(item.category);
+    }
+  });
+
   it("projects an engine failure into registry-valid project context", () => {
     const selected = selection({
       scopes: Object.freeze([
