@@ -111,8 +111,10 @@ import {
 import {
   MIN_RETAINED_FORENSIC_RUNS,
   amendFinalizedForensicRunSummary,
+  iterateForensicEvents,
   openForensicLogger,
   verifyForensicRun,
+  type ForensicEvent,
   type ForensicLogger,
 } from "../logging/forensic-logger.js";
 import {
@@ -125,8 +127,12 @@ import {
   type OperationalManagerController,
 } from "../ui/operational-manager.js";
 import {
+  projectOperationalState,
   renderNoActiveOperationalState,
+  renderOperationalProjection,
   renderWorkflowRunState,
+  type OperationalCountSet,
+  type OperationalRuntimeState,
 } from "../ui/operational-state.js";
 import {
   createProductionCollisionDecisionUi,
@@ -5390,6 +5396,314 @@ export function installProductionEntrypoint(
             item.workState !==
             "CURRENT",
         ).length;
+
+      const terminalCountSet = (
+        selected: number,
+        state: string,
+      ): OperationalCountSet => {
+        const base = {
+          selected,
+          complete: 0,
+          pending: 0,
+          retryWait: 0,
+          partial: 0,
+          unavailable: 0,
+          failed: 0,
+        };
+        if (selected === 0) {
+          return Object.freeze(base);
+        }
+        switch (state) {
+          case "complete":
+            return Object.freeze({
+              ...base,
+              complete: selected,
+            });
+          case "pending":
+            return Object.freeze({
+              ...base,
+              pending: selected,
+            });
+          case "retry-wait":
+            return Object.freeze({
+              ...base,
+              retryWait: selected,
+            });
+          case "unavailable":
+            return Object.freeze({
+              ...base,
+              unavailable: selected,
+            });
+          case "missing":
+          case "failed":
+            return Object.freeze({
+              ...base,
+              failed: selected,
+            });
+          default:
+            return Object.freeze({
+              ...base,
+              partial: selected,
+            });
+        }
+      };
+
+      const providerState =
+        providerTelemetry();
+      const processingState =
+        processingTelemetry();
+      const semanticCounts =
+        completion.semanticStatuses.reduce(
+          (
+            counts,
+            item,
+          ) => {
+            switch (item.workState) {
+              case "CURRENT":
+                counts.completed += 1;
+                break;
+              case "CLAIMED":
+                counts.active += 1;
+                break;
+              case "FAILED":
+              case "BLOCKED":
+                counts.failed += 1;
+                break;
+              case "LAGGING":
+                counts.lagging += 1;
+                counts.queued += 1;
+                break;
+              case "PENDING":
+              case "MISSING":
+                counts.queued += 1;
+                break;
+            }
+            return counts;
+          },
+          {
+            queued: 0,
+            active: 0,
+            completed: 0,
+            failed: 0,
+            lagging: 0,
+          },
+        );
+
+      const comparisonPhase:
+        OperationalRuntimeState["pipeline"]["comparison"] =
+        report.objectExecutions.some(
+          (execution) =>
+            execution.kind ===
+            "engine-failure" ||
+            (
+              execution.kind ===
+                "engine-result" &&
+              (
+                execution.result
+                  .terminalDisposition ===
+                  "FAILED" ||
+                execution.result
+                  .verificationState ===
+                  "FAIL"
+              )
+            ),
+        )
+          ? "failed"
+          : report.objectExecutions.some(
+                (execution) =>
+                  execution.kind ===
+                    "engine-result" &&
+                  (
+                    execution.result
+                      .comparisonDisposition ===
+                      "REJECT_PRESERVE_ACCEPTED" ||
+                    execution.result
+                      .comparisonDisposition ===
+                      "HOLD_UNCERTAIN"
+                  ),
+              )
+            ? "rejected"
+            : report.objectExecutions.some(
+                  (execution) =>
+                    execution.kind ===
+                      "engine-result" &&
+                    (
+                      execution.result
+                        .comparisonDisposition ===
+                        "PROCEED_INCREMENT" ||
+                      execution.result
+                        .comparisonDisposition ===
+                        "PROCEED_REPAIR"
+                    ),
+                )
+              ? "accepted-changed"
+              : report.objectExecutions.some(
+                    (execution) =>
+                      execution.kind ===
+                        "engine-result" &&
+                      execution.result
+                        .comparisonDisposition ===
+                        "NEW_OBJECT",
+                  )
+                ? "accepted-new"
+                : report.objectExecutions.some(
+                      (execution) =>
+                        execution.kind ===
+                          "engine-result" &&
+                        execution.result
+                          .comparisonDisposition ===
+                          "SKIP_IDENTICAL",
+                    )
+                  ? "unchanged"
+                  : "not-started";
+
+      const semanticPhase:
+        OperationalRuntimeState["pipeline"]["semantic"] =
+        semanticCounts.failed > 0
+          ? "failed"
+          : semanticCounts.active > 0
+            ? "running"
+            : semanticCounts.queued > 0
+              ? "queued"
+              : "caught-up";
+
+      const operationalRuntime:
+        OperationalRuntimeState =
+        Object.freeze({
+          runId: id,
+          acquisition: Object.freeze({
+            phase: "complete",
+            admittedRequests:
+              providerState.totalAdmissions,
+            completedRequests:
+              providerState.succeeded +
+              providerState.failed +
+              providerState.cancelled,
+            activeRequests:
+              providerState.running,
+          }),
+          processing: Object.freeze({
+            phase:
+              processingState.failed > 0
+                ? "failed"
+                : processingState.running > 0 ||
+                    processingState.queued > 0
+                  ? "draining"
+                  : "complete",
+            queued:
+              processingState.queued,
+            active:
+              processingState.running,
+            completed:
+              processingState.succeeded,
+            failed:
+              processingState.failed,
+          }),
+          buffers: Object.freeze({
+            items:
+              processingState.bufferedItems,
+            capacityItems:
+              processingState.configuredBufferItems,
+            bytes:
+              processingState.bufferedBytes,
+            capacityBytes:
+              processingState.configuredBufferBytes,
+          }),
+          attachments:
+            terminalCountSet(
+              completion.report.scope
+                .attachmentIds.length,
+              completion.report.axes.asset
+                .state,
+            ),
+          sources:
+            terminalCountSet(
+              completion.report.scope
+                .projectSourceIds.length,
+              completion.report.axes.asset
+                .state,
+            ),
+          retry: Object.freeze({
+            phase: "none",
+            attempt:
+              providerState.failed,
+            cooldownUntil: null,
+            reason: null,
+          }),
+          pipeline: Object.freeze({
+            comparison:
+              comparisonPhase,
+            transaction:
+              report.summary.failed > 0
+                ? "MIXED_OR_FAILED"
+                : "SETTLED",
+            rendering:
+              completion.report.axes.output
+                .presence === "present"
+                ? "complete"
+                : completion.report.axes
+                      .output.presence ===
+                    "missing"
+                  ? "failed"
+                  : "not-started",
+            verification:
+              completion.report.headline ===
+              "clean-complete"
+                ? "pass"
+                : completion.report
+                      .headline ===
+                    "failed"
+                  ? "fail"
+                  : "warn",
+            sqlite:
+              completion.report.axes.index
+                .present
+                ? completion.report.axes
+                    .index.valid
+                  ? "valid"
+                  : "invalid"
+                : "not-started",
+            collisions:
+              completion.report.collisions
+                .unresolvedCollisionCount ===
+              0
+                ? "resolved"
+                : "failed",
+            semantic:
+              semanticPhase,
+          }),
+          semantics:
+            Object.freeze(
+              semanticCounts,
+            ),
+        });
+
+      const forensicEvents:
+        ForensicEvent[] = [];
+      for await (
+        const event of iterateForensicEvents(
+          activeRuntime.filesystem,
+          id,
+        )
+      ) {
+        forensicEvents.push(event);
+        if (
+          forensicEvents.length >
+          250
+        ) {
+          forensicEvents.shift();
+        }
+      }
+      renderOperationalProjection(
+        manager,
+        projectOperationalState({
+          runtime:
+            operationalRuntime,
+          completion:
+            completion.report,
+          forensicEvents,
+        }),
+      );
       workflowStatus(manager).textContent =
         `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}; T030 ${completion.report.headline}; semantic non-current ${String(semanticPending)}. ${completion.artifact.path}.${failureDetail}`;
       recordOperationalActivity({
