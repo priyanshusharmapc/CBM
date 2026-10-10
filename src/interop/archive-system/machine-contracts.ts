@@ -977,7 +977,9 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     implementationTask: "T026",
     releaseStatus:
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE.releaseStatus,
-    enabled: true,
+    enabled:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .implementationEnabled,
     permissionMintingAvailable:
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE
         .permissionMintingAvailable,
