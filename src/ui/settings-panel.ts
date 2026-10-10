@@ -9,9 +9,11 @@ import {
   type SettingsControlDescriptor,
   type WebStorageLike,
 } from "../settings/settings-store.js";
-import type {
-  SettingId,
-  SettingValue,
+import {
+  SETTINGS_GROUPS,
+  type SettingId,
+  type SettingValue,
+  type SettingsGroup,
 } from "../settings/settings-schema.js";
 import type {
   OperationalManagerController,
@@ -20,26 +22,33 @@ import type {
 export const SETTINGS_PANEL_UI_VERSION =
   "ps-polish-1" as const;
 
-const ACTIVE_SETTING_IDS = Object.freeze([
-  "acquisition.scanScopes",
-  "acquisition.requestSpacingMs",
-  "acquisition.jitterMaxMs",
-  "acquisition.requestConcurrency",
-  "acquisition.immediateRetryCount",
-  "acquisition.lateRetryRounds",
-  "acquisition.inventoryTimeoutMs",
-  "acquisition.conversationTimeoutMs",
-  "acquisition.fileTimeoutMs",
-  "ui.density",
-  "ui.logPanePercent",
-  "ui.autoScroll",
-  "ui.reducedMotion",
-] as const satisfies readonly SettingId[]);
-
-const GROUP_LABELS = Object.freeze({
+const GROUP_LABELS: Readonly<
+  Record<SettingsGroup, string>
+> = Object.freeze({
   acquisition: "Source, pacing & resilience",
+  processing: "Processing & selection",
+  outputs: "Canonical outputs",
+  archive: "Archive integrity",
+  logging: "Activity & diagnostics",
   ui: "Interface",
-} as const);
+});
+
+const GROUP_NOTES: Readonly<
+  Record<SettingsGroup, string>
+> = Object.freeze({
+  acquisition:
+    "Choose signed-in scan scopes, then tune bounded pacing and retry budgets. Provider concurrency remains fixed at one.",
+  processing:
+    "Control local processing limits plus attachment inheritance and Project Source selection semantics.",
+  outputs:
+    "Required canonical output formats are shown here as fixed archive invariants.",
+  archive:
+    "Control optional archive-level verification while fixed path and integrity policies remain visible.",
+  logging:
+    "Live Activity filters and verbosity affect only the operator projection; the forensic baseline remains mandatory.",
+  ui:
+    "Display preferences affect this manager without changing archive semantics.",
+});
 
 export interface SettingsPanelController {
   readonly version:
@@ -57,48 +66,121 @@ function valuesEqual(
     JSON.stringify(right);
 }
 
+interface SettingsStorageHealth {
+  readonly durable: boolean;
+  readonly detail: string | null;
+}
+
+interface ResilientSettingsStorage {
+  readonly storage: WebStorageLike;
+  health(): SettingsStorageHealth;
+}
+
 function resilientStorage(
   windowValue: Window,
-): WebStorageLike {
+): ResilientSettingsStorage {
   const memory =
     new Map<string, string>();
   let storage: Storage | null = null;
+  let durable = true;
+  let detail: string | null = null;
+
+  const degrade = (
+    reason: string,
+  ): void => {
+    durable = false;
+    detail = reason;
+  };
+
   try {
     storage =
       windowValue.localStorage;
-  } catch {
+  } catch (error) {
     storage = null;
+    degrade(
+      "localStorage is unavailable: " +
+        (error instanceof Error
+          ? error.message
+          : String(error)),
+    );
   }
-  return {
-    getItem(key) {
-      try {
-        const value =
-          storage?.getItem(key) ??
-          null;
-        return value ??
-          memory.get(key) ??
-          null;
-      } catch {
-        return memory.get(key) ?? null;
-      }
+  if (storage === null) {
+    degrade(
+      detail ??
+        "localStorage is unavailable.",
+    );
+  }
+
+  return Object.freeze({
+    storage: {
+      getItem(key: string): string | null {
+        try {
+          const value =
+            storage?.getItem(key) ??
+            null;
+          return value ??
+            memory.get(key) ??
+            null;
+        } catch (error) {
+          degrade(
+            "localStorage read failed: " +
+              (error instanceof Error
+                ? error.message
+                : String(error)),
+          );
+          return memory.get(key) ?? null;
+        }
+      },
+      setItem(key: string, value: string): void {
+        memory.set(key, value);
+        if (storage === null) {
+          degrade(
+            detail ??
+              "localStorage is unavailable.",
+          );
+          return;
+        }
+        try {
+          storage.setItem(key, value);
+        } catch (error) {
+          degrade(
+            "localStorage write failed: " +
+              (error instanceof Error
+                ? error.message
+                : String(error)),
+          );
+        }
+      },
+      removeItem(key: string): void {
+        memory.delete(key);
+        if (storage === null) {
+          degrade(
+            detail ??
+              "localStorage is unavailable.",
+          );
+          return;
+        }
+        try {
+          storage.removeItem(key);
+        } catch (error) {
+          degrade(
+            "localStorage remove failed: " +
+              (error instanceof Error
+                ? error.message
+                : String(error)),
+          );
+        }
+      },
     },
-    setItem(key, value) {
-      memory.set(key, value);
-      try {
-        storage?.setItem(key, value);
-      } catch {
-        // The in-memory copy remains authoritative for this session.
-      }
+    health() {
+      return Object.freeze({
+        durable:
+          storage !== null &&
+          durable,
+        detail,
+      });
     },
-    removeItem(key) {
-      memory.delete(key);
-      try {
-        storage?.removeItem(key);
-      } catch {
-        // The in-memory copy remains authoritative for this session.
-      }
-    },
-  };
+  });
 }
 
 function applyUiRuntime(
@@ -111,6 +193,12 @@ function applyUiRuntime(
     String(runtime.ui.autoScroll);
   manager.host.dataset.cbmReducedMotion =
     runtime.ui.reducedMotion;
+  manager.host.dataset.cbmLogVerbosity =
+    runtime.logging.verbosity;
+  manager.host.dataset.cbmLiveLogFilters =
+    JSON.stringify(
+      runtime.logging.liveFilters,
+    );
   manager.host.style.setProperty(
     "--cbm-log-pane-percent",
     String(runtime.ui.logPanePercent) + "%",
@@ -497,12 +585,14 @@ export function mountSettingsPanel(
     ) => void;
   },
 ): SettingsPanelController {
+  const storageRuntime =
+    resilientStorage(
+      input.windowValue,
+    );
   const store =
     new SettingsStore(
       new WebStorageSettingsPersistence(
-        resilientStorage(
-          input.windowValue,
-        ),
+        storageRuntime.storage,
       ),
     );
   const surface =
@@ -550,15 +640,7 @@ export function mountSettingsPanel(
   ): void {
     if (destroyed) return;
     const controls =
-      surface.model().filter(
-        (descriptor) =>
-          (
-            ACTIVE_SETTING_IDS as
-              readonly string[]
-          ).includes(
-            descriptor.id,
-          ),
-      );
+      surface.model();
 
     const header =
       documentValue.createElement("div");
@@ -594,10 +676,15 @@ export function mountSettingsPanel(
         }
         void (async () => {
           for (
-            const id of
-              ACTIVE_SETTING_IDS
+            const control of
+              controls
           ) {
-            await store.reset(id);
+            if (!control.mutable) {
+              continue;
+            }
+            await store.reset(
+              control.id,
+            );
           }
           commitRuntime();
           render(
@@ -616,10 +703,10 @@ export function mountSettingsPanel(
     groups.className =
       "settings-groups";
 
-    for (const group of [
-      "acquisition",
-      "ui",
-    ] as const) {
+    for (
+      const group of
+        SETTINGS_GROUPS
+    ) {
       const groupSection =
         documentValue.createElement(
           "section",
@@ -643,9 +730,7 @@ export function mountSettingsPanel(
           "span",
         );
       groupNote.textContent =
-        group === "acquisition"
-          ? "Choose which signed-in scopes are scanned, then tune bounded pacing and retry budgets. Provider concurrency remains fixed at one."
-          : "Display preferences affect this manager without changing archive semantics.";
+        GROUP_NOTES[group];
       groupHeader.append(
         groupTitle,
         groupNote,
@@ -723,9 +808,38 @@ export function mountSettingsPanel(
       "aria-live",
       "polite",
     );
-    status.textContent =
+    const storageHealth =
+      storageRuntime.health();
+    const recoveredDefaults =
+      store.loadStatus ===
+        "RECOVERED_DEFAULTS";
+    input.manager.host.dataset
+      .cbmSettingsPersistence =
+      !storageHealth.durable
+        ? "session-only"
+        : recoveredDefaults
+          ? "recovered-defaults"
+          : "durable";
+    const persistenceNotice =
+      !storageHealth.durable
+        ? "Settings are currently session-only because durable browser storage is unavailable" +
+          (storageHealth.detail === null
+            ? "."
+            : ": " +
+              storageHealth.detail)
+        : recoveredDefaults
+          ? "Persisted settings were invalid or unreadable, so safe defaults were recovered without overwriting the original stored evidence."
+          : null;
+    status.textContent = [
       message ??
-      "Preferences are ready.";
+        "Preferences are ready.",
+      persistenceNotice,
+    ]
+      .filter(
+        (value): value is string =>
+          value !== null,
+      )
+      .join(" ");
 
     section.replaceChildren(
       header,

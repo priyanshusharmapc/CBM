@@ -919,8 +919,44 @@ export function installOperationalManager(
       "not attached";
     summary.textContent =
       `${String(stats.eventCount)} event(s) observed · run-log durable through ${String(stats.durableThroughActivitySequence)} · local archive activity durable through ${String(stats.archiveDurableThroughActivitySequence)} · persistence failures ${String(stats.persistenceFailures + stats.archivePersistenceFailures)} · forensic logger ${stats.forensicLoggerAttached ? "attached" : "not attached"} · local activity sink ${stats.archiveSinkAttached ? "attached" : "not attached"} · local path ${localPath}.`;
+    const configuredFilters =
+      (() => {
+        const serialized =
+          host.dataset
+            .cbmLiveLogFilters;
+        if (
+          serialized === undefined
+        ) {
+          return null;
+        }
+        try {
+          const parsed =
+            JSON.parse(serialized) as unknown;
+          return Array.isArray(parsed) &&
+            parsed.every(
+              (value) =>
+                typeof value === "string",
+            )
+            ? new Set(
+                parsed as string[],
+              )
+            : null;
+        } catch {
+          return null;
+        }
+      })();
     const events =
-      operationalActivitySnapshot(500);
+      operationalActivitySnapshot(500)
+        .filter(
+          (event) =>
+            configuredFilters === null ||
+            configuredFilters.has(
+              event.category,
+            ),
+        );
+    const verbose =
+      host.dataset.cbmLogVerbosity ===
+      "verbose";
     if (events.length === 0) {
       const empty =
         doc.createElement("p");
@@ -941,6 +977,7 @@ export function installOperationalManager(
       const item =
         doc.createElement("li");
       const detail =
+        !verbose ||
         event.message === null
           ? ""
           : " · " + event.message;

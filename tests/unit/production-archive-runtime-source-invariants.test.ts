@@ -954,6 +954,116 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("ships every declared Settings group and exposes persistence recovery truth", () => {
+    const panelSource = readFileSync(
+      new URL(
+        "../../src/ui/settings-panel.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+
+    expect(panelSource).toContain(
+      "const group of\n        SETTINGS_GROUPS",
+    );
+    expect(panelSource).toContain(
+      "const controls =\n      surface.model();",
+    );
+    expect(panelSource).not.toContain(
+      "ACTIVE_SETTING_IDS",
+    );
+    expect(panelSource).toContain(
+      ".cbmSettingsPersistence",
+    );
+    expect(panelSource).toContain(
+      '"session-only"',
+    );
+    expect(panelSource).toContain(
+      '"recovered-defaults"',
+    );
+    expect(panelSource).toContain(
+      "without overwriting the original stored evidence",
+    );
+  });
+
+  it("binds live Activity filters and verbosity to the shipped operator projection only", () => {
+    const panelSource = readFileSync(
+      new URL(
+        "../../src/ui/settings-panel.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const managerSource = readFileSync(
+      new URL(
+        "../../src/ui/operational-manager.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+
+    expect(panelSource).toContain(
+      ".cbmLogVerbosity",
+    );
+    expect(panelSource).toContain(
+      ".cbmLiveLogFilters",
+    );
+    expect(managerSource).toContain(
+      ".cbmLiveLogFilters",
+    );
+    expect(managerSource).toContain(
+      "configuredFilters.has(\n              event.category",
+    );
+    expect(managerSource).toContain(
+      '.cbmLogVerbosity ===\n      "verbose"',
+    );
+    expect(managerSource).toContain(
+      "!verbose ||",
+    );
+  });
+
+  it("gates only the optional archive-level post-run audit behind verifyAfterRun", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const mandatoryCompletion =
+      source.indexOf(
+        "await finalizeProductionCompletion({",
+      );
+    const optionalGate =
+      source.indexOf(
+        "activeSettings.archive\n          .verifyAfterRun",
+        mandatoryCompletion,
+      );
+    const optionalValidate =
+      source.indexOf(
+        "const optionalValidation =",
+        optionalGate,
+      );
+    const skipped =
+      source.indexOf(
+        '"verification.optional-archive-audit-skipped"',
+        optionalGate,
+      );
+
+    expect(mandatoryCompletion).toBeGreaterThanOrEqual(0);
+    expect(optionalGate).toBeGreaterThan(mandatoryCompletion);
+    expect(optionalValidate).toBeGreaterThan(optionalGate);
+    expect(skipped).toBeGreaterThan(optionalGate);
+    expect(
+      source.slice(
+        mandatoryCompletion,
+        optionalGate,
+      ),
+    ).toContain(
+      "forensicVerification",
+    );
+  });
+
   it("creates the canonical required root directories and wires T030-owned backup completion evidence", () => {
     const runtimeSource = readFileSync(
       new URL(
