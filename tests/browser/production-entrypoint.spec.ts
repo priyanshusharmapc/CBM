@@ -1127,6 +1127,154 @@ async function inspectMockArchiveIndex(
   }
 }
 
+test("same-document userscript reinjection reuses exactly one production controller", async ({
+  page,
+}) => {
+  await page.route(
+    "https://chatgpt.com/**",
+    async (route) => {
+      if (
+        route.request()
+          .resourceType() ===
+        "document"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType:
+            "text/html",
+          body: hostHtml(),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 404,
+        contentType:
+          "application/json",
+        body: JSON.stringify({
+          error:
+            "provider network is not expected during reinjection qualification",
+        }),
+      });
+    },
+  );
+
+  await page.goto(
+    "https://chatgpt.com/",
+  );
+  await page.addScriptTag({
+    path:
+      "dist/chatgpt-backup-manager.user.js",
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .getElementById(
+          "chatgpt-backup-manager-ui",
+        )
+        ?.dataset
+        .cbmProductionComposition ===
+      "production-entrypoint-1",
+  );
+
+  const first =
+    await page.evaluate(() => {
+      const key = Symbol.for(
+        "chatgpt-backup-manager.production-entrypoint-controller",
+      );
+      const registry =
+        window as unknown as Record<
+          PropertyKey,
+          unknown
+        >;
+      (
+        window as unknown as {
+          __cbmFirstProductionController?:
+            unknown;
+        }
+      ).__cbmFirstProductionController =
+        registry[key];
+      return {
+        controllerPresent:
+          registry[key] !==
+          undefined,
+        hostCount:
+          document.querySelectorAll(
+            "#chatgpt-backup-manager-ui",
+          ).length,
+      };
+    });
+  expect(first).toEqual({
+    controllerPresent: true,
+    hostCount: 1,
+  });
+
+  await page.addScriptTag({
+    path:
+      "dist/chatgpt-backup-manager.user.js",
+  });
+
+  const second =
+    await page.evaluate(() => {
+      const key = Symbol.for(
+        "chatgpt-backup-manager.production-entrypoint-controller",
+      );
+      const registry =
+        window as unknown as Record<
+          PropertyKey,
+          unknown
+        >;
+      const current =
+        registry[key] as
+          | {
+              readonly version?: string;
+            }
+          | undefined;
+      return {
+        sameController:
+          current ===
+          (
+            window as unknown as {
+              __cbmFirstProductionController?:
+                unknown;
+            }
+          ).__cbmFirstProductionController,
+        hostCount:
+          document.querySelectorAll(
+            "#chatgpt-backup-manager-ui",
+          ).length,
+        version:
+          current?.version ??
+          null,
+      };
+    });
+
+  expect(second).toEqual({
+    sameController: true,
+    hostCount: 1,
+    version:
+      "production-entrypoint-1",
+  });
+
+  await page
+    .getByRole(
+      "button",
+      {
+        name:
+          "Open ChatGPT Backup Manager",
+      },
+    )
+    .click();
+  await expect(
+    page.getByRole(
+      "dialog",
+      {
+        name:
+          "ChatGPT Backup Manager",
+      },
+    ),
+  ).toBeVisible();
+});
+
 test("fresh Full Export persists its resumable run lineage before provider detail acquisition completes", async ({
   page,
 }) => {
