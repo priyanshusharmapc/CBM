@@ -715,18 +715,6 @@ function renderRunReview(
 function describeInitialWorkflowAvailability(
   manager: OperationalManagerController,
 ): void {
-  for (const button of actionButtons(
-    manager,
-    "stop-run",
-  )) {
-    button.addEventListener(
-      "click",
-      () => {
-        activeRunStop?.();
-      },
-    );
-  }
-
   for (const button of workflowButtons(manager)) {
     button.disabled = true;
     button.setAttribute(
@@ -6614,6 +6602,18 @@ export function installProductionEntrypoint(
             });
           },
         );
+      },
+    );
+  }
+
+  for (const button of actionButtons(
+    manager,
+    "stop-run",
+  )) {
+    button.addEventListener(
+      "click",
+      () => {
+        activeRunStop?.();
       },
     );
   }
