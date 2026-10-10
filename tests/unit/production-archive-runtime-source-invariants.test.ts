@@ -167,7 +167,7 @@ describe("production archive runtime source invariants", () => {
         'mode === "recovery" &&',
       );
     const runStart = entrypointSource.indexOf(
-      "running = true;",
+      "beginActiveOperation();",
       explicitRecoveryStart,
     );
     expect(explicitRecoveryStart).toBeGreaterThanOrEqual(0);
@@ -1176,7 +1176,7 @@ describe("production archive runtime source invariants", () => {
       ".attemptCount",
     );
     expect(entrypointSource).toContain(
-      "problemInputForExecution(\n              execution,\n              id,\n              now(),\n              inventory,",
+      "problemInputForExecution(\n              execution,\n              id,\n              now(),\n              runInventory,",
     );
     expect(problemSource).not.toContain(
       "attemptNumber: 1",
