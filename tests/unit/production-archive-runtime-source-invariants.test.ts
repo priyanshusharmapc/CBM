@@ -1064,6 +1064,77 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("keeps Resume progress monotonic and distinguishes preserved terminal objects", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const progressStart =
+      source.indexOf(
+        "const runStartedAtMs =",
+      );
+    const progressEnd =
+      source.indexOf(
+        "renderWorkflowRunState(\n        manager,\n        {\n          runId: id,\n          mode,\n          phase: \"starting\"",
+        progressStart,
+      );
+    const body = source.slice(
+      progressStart,
+      progressEnd,
+    );
+
+    expect(body).toContain(
+      "const preservedCompletedCount =",
+    );
+    expect(body).toContain(
+      "processing.object-preserved",
+    );
+    expect(body).toContain(
+      "preservedCompletedCount +",
+    );
+    expect(body).not.toContain(
+      "completedObjects =\n            event.completed;",
+    );
+  });
+
+  it("binds durable Problem occurrences to the run-item attempt count instead of hardcoding attempt one", () => {
+    const entrypointSource =
+      readFileSync(
+        new URL(
+          "../../src/bootstrap/production-entrypoint.ts",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+    const problemSource =
+      readFileSync(
+        new URL(
+          "../../src/application/problem-projection.ts",
+          import.meta.url,
+        ),
+        "utf8",
+      );
+
+    expect(entrypointSource).toContain(
+      "attemptNumberByConversation",
+    );
+    expect(entrypointSource).toContain(
+      ".attemptCount",
+    );
+    expect(entrypointSource).toContain(
+      "problemInputForExecution(\n              execution,\n              id,\n              now(),\n              inventory,",
+    );
+    expect(problemSource).not.toContain(
+      "attemptNumber: 1",
+    );
+    expect(problemSource).toContain(
+      "attemptNumber:",
+    );
+  });
+
   it("creates the canonical required root directories and wires T030-owned backup completion evidence", () => {
     const runtimeSource = readFileSync(
       new URL(

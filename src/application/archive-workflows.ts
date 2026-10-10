@@ -182,6 +182,7 @@ export interface WorkflowEngineFailure {
   readonly kind: "engine-failure";
   readonly selection: WorkflowConversationSelection;
   readonly errorName: string;
+  readonly errorCode?: string | null;
   readonly errorMessage: string;
 }
 
@@ -546,10 +547,24 @@ function failureFrom(
   error: unknown,
 ): WorkflowEngineFailure {
   if (error instanceof Error) {
+    const errorCode =
+      "code" in error &&
+      typeof (
+        error as {
+          readonly code?: unknown;
+        }
+      ).code === "string"
+        ? (
+            error as {
+              readonly code: string;
+            }
+          ).code
+        : null;
     return Object.freeze({
       kind: "engine-failure",
       selection,
       errorName: error.name,
+      errorCode,
       errorMessage: error.message,
     });
   }
@@ -558,6 +573,7 @@ function failureFrom(
     kind: "engine-failure",
     selection,
     errorName: "UnknownError",
+    errorCode: null,
     errorMessage: String(error),
   });
 }
