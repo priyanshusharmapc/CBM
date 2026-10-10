@@ -211,7 +211,6 @@ describe("signed-in ChatGPT live client", () => {
                 {
                   id: "archived-1",
                   title: "Archived",
-                  is_archived: true,
                 },
               ],
             });
@@ -223,7 +222,6 @@ describe("signed-in ChatGPT live client", () => {
                 {
                   id: "starred-1",
                   title: "Starred",
-                  is_starred: true,
                 },
               ],
             });
@@ -334,12 +332,18 @@ describe("signed-in ChatGPT live client", () => {
       "archived-1",
     ]);
     expect(
+      inventory.archived[0]?.isArchived,
+    ).toBe(true);
+    expect(
       inventory.starred.map(
         (item) => item.id,
       ),
     ).toEqual([
       "starred-1",
     ]);
+    expect(
+      inventory.starred[0]?.isStarred,
+    ).toBe(true);
     expect(
       inventory.projects.map(
         (item) => item.id,

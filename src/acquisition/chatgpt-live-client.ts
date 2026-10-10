@@ -185,6 +185,10 @@ function conversationSummary(
   value: unknown,
   projectId: string | null,
   path: string,
+  endpointMembership: {
+    readonly archived?: boolean;
+    readonly starred?: boolean;
+  } = {},
 ): ChatGptLiveConversationSummary {
   if (!isRecord(value)) {
     throw new ChatGptLiveClientError(
@@ -208,8 +212,10 @@ function conversationSummary(
     createTime:
       optionalNumber(value.create_time),
     isArchived:
+      endpointMembership.archived === true ||
       optionalBoolean(value.is_archived),
     isStarred:
+      endpointMembership.starred === true ||
       optionalBoolean(value.is_starred),
     projectId,
     raw: value,
@@ -1312,6 +1318,10 @@ export class ChatGptLiveClient {
             item,
             null,
             path,
+            {
+              archived,
+              starred,
+            },
           ),
         );
       }
