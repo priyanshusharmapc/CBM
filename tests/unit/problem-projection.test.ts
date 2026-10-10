@@ -101,7 +101,6 @@ describe("durable problem context projection", () => {
             displayName: "Project Alpha",
           },
         ]),
-        2,
       );
 
     expect(context).toMatchObject({
@@ -303,15 +302,14 @@ describe("durable problem context projection", () => {
             displayName: "Project Alpha",
           },
         ]),
+        2,
       );
 
     expect(problem).toMatchObject({
       category:
         "archive-verification-failure",
       severity: "ERROR",
-      occurrence: {
-        attemptNumber: 2,
-      },
+      attemptNumber: 2,
       context: {
         conversationId:
           "problem-projection-conversation",
