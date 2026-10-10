@@ -101,6 +101,7 @@ describe("durable problem context projection", () => {
             displayName: "Project Alpha",
           },
         ]),
+        2,
       );
 
     expect(context).toMatchObject({
@@ -266,6 +267,7 @@ describe("durable problem context projection", () => {
           "run-domain-problem",
           "2026-10-10T00:00:00.000Z",
           inventory(),
+          4,
         );
       expect(
         problem?.category,
@@ -307,6 +309,9 @@ describe("durable problem context projection", () => {
       category:
         "archive-verification-failure",
       severity: "ERROR",
+      occurrence: {
+        attemptNumber: 2,
+      },
       context: {
         conversationId:
           "problem-projection-conversation",
