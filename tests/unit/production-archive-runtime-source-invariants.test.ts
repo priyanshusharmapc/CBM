@@ -958,6 +958,50 @@ describe("production archive runtime source invariants", () => {
     expect(notStartedHeading).toBeGreaterThan(guidance);
   });
 
+  it("wires the qualified T045 Archive Visibility projection into production refresh", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const refreshStart =
+      source.indexOf(
+        "async function refreshArchiveVisibility()",
+      );
+    const refreshEnd =
+      source.indexOf(
+        "async function attachArchiveDestination(",
+        refreshStart,
+      );
+    expect(refreshStart).toBeGreaterThanOrEqual(0);
+    expect(refreshEnd).toBeGreaterThan(refreshStart);
+    const refresh = source.slice(
+      refreshStart,
+      refreshEnd,
+    );
+
+    expect(refresh).toContain(
+      ".productionConversationState(",
+    );
+    expect(refresh).toContain(
+      ".productionSemanticStatuses(",
+    );
+    expect(refresh).toContain(
+      "readExecutionReport(",
+    );
+    expect(refresh).toContain(
+      "projectArchiveVisibilityFromProductionState({",
+    );
+    expect(refresh).toContain(
+      "renderArchiveVisibility(",
+    );
+    expect(refresh).not.toContain(
+      "renderSelectedArchiveRuntime(",
+    );
+  });
+
   it("catches Refresh Archive failures and blocks stale ordinary actionability with explicit evidence", () => {
     const source = readFileSync(
       new URL(

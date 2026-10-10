@@ -13,6 +13,9 @@ import {
   readSemanticWorkStatus,
   type SemanticWorkStatus,
 } from "../index/semantic-work.js";
+import type {
+  ProductionConversationIndexState,
+} from "../index/production-operations.js";
 import {
   rebuildOfflineReaderCache,
   withoutOfflineReaderCache,
@@ -90,6 +93,7 @@ export interface DurableReportVisibility {
 
 export interface ArchiveVisibilityProjection {
   readonly schemaVersion: 1;
+  readonly archiveUuid?: string | null;
   readonly version: typeof ARCHIVE_VISIBILITY_UI_VERSION;
   readonly outputMeaning: {
     readonly standard:
@@ -248,6 +252,101 @@ function durableReport(
   });
 }
 
+export function projectArchiveVisibilityFromProductionState(input: {
+  readonly archiveUuid?: string | null;
+  readonly index: {
+    readonly state: ArchiveIndexState | null;
+    readonly validation: ArchiveIndexValidation;
+  };
+  readonly conversations:
+    readonly ProductionConversationIndexState[];
+  readonly semanticStatuses:
+    readonly SemanticWorkStatus[];
+  readonly reader: OfflineReaderResult | null;
+  readonly shareCopies:
+    readonly RedactedShareCopyResult[];
+  readonly executionReports:
+    readonly ExecutionReport[];
+}): ArchiveVisibilityProjection {
+  const revisions =
+    [...input.conversations]
+      .sort((left, right) =>
+        left.displayTitle.localeCompare(
+          right.displayTitle,
+        ) ||
+        left.conversationId.localeCompare(
+          right.conversationId,
+        ),
+      )
+      .map((conversation) =>
+        Object.freeze({
+          conversationId:
+            conversation.conversationId,
+          title:
+            conversation.displayTitle.trim()
+              .length > 0
+              ? conversation.displayTitle
+              : conversation.conversationId,
+          currentRevision:
+            conversation.currentRevision,
+          syncChecks:
+            conversation.metrics
+              .syncCheckCount,
+          increments:
+            conversation.metrics
+              .incrementCount,
+          repairs:
+            conversation.metrics
+              .repairCount,
+          rejectedCandidates:
+            conversation.metrics
+              .rejectedCandidateCount,
+          completenessState:
+            conversation
+              .completenessState,
+          status:
+            conversation.status,
+        }),
+      );
+
+  return Object.freeze({
+    schemaVersion: 1 as const,
+    archiveUuid: input.archiveUuid ?? null,
+    version: ARCHIVE_VISIBILITY_UI_VERSION,
+    outputMeaning: Object.freeze({
+      standard:
+        "human-readable selected-path transcript" as const,
+      fullFidelity:
+        "human-readable selected-path transcript plus supported auxiliary/full-fidelity evidence" as const,
+      rawAuthority:
+        "Raw remains source authority; rendered outputs are derivatives" as const,
+    }),
+    reader: readerVisibility(input.reader),
+    shareCopy:
+      shareVisibility(input.shareCopies),
+    index: Object.freeze({
+      state: input.index.state,
+      validation:
+        input.index.validation,
+    }),
+    revisions:
+      Object.freeze(revisions),
+    semantics:
+      semanticSummary(
+        input.semanticStatuses,
+      ),
+    durableReports: Object.freeze(
+      [...input.executionReports]
+        .sort((left, right) =>
+          right.endedAt.localeCompare(
+            left.endedAt,
+          ),
+        )
+        .map(durableReport),
+    ),
+  });
+}
+
 export function projectArchiveVisibility(input: {
   readonly database: SqliteDatabasePort;
   readonly reader: OfflineReaderResult | null;
@@ -256,11 +355,6 @@ export function projectArchiveVisibility(input: {
   readonly executionReports:
     readonly ExecutionReport[];
 }): ArchiveVisibilityProjection {
-  const indexValidation =
-    validateArchiveIndex(input.database);
-  const indexState =
-    readArchiveIndexState(input.database) ?? null;
-
   const rows = queryRows<RevisionRow>(
     input.database,
     `SELECT
@@ -277,28 +371,67 @@ export function projectArchiveVisibility(input: {
      ORDER BY display_title, conversation_id`,
   );
 
-  const revisions = rows.map((row) =>
-    Object.freeze({
-      conversationId: row.conversation_id,
-      title:
-        row.display_title?.trim().length
-          ? row.display_title
-          : row.conversation_id,
-      currentRevision:
-        numberValue(row.current_revision),
-      syncChecks: numberValue(row.sync_check_count),
-      increments: numberValue(row.increment_count),
-      repairs: numberValue(row.repair_count),
-      rejectedCandidates: numberValue(
-        row.rejected_candidate_count,
-      ),
-      completenessState: row.completeness_state,
-      status: row.status,
-    }),
-  );
+  const conversations:
+    ProductionConversationIndexState[] =
+    rows.map((row) =>
+      Object.freeze({
+        conversationId:
+          row.conversation_id,
+        projectId: null,
+        displayTitle:
+          row.display_title?.trim().length
+            ? row.display_title
+            : row.conversation_id,
+        canonicalRelpath: "",
+        sourceScope: "",
+        currentRevision:
+          numberValue(
+            row.current_revision,
+          ),
+        currentRawSha256: null,
+        currentNormalizedSha256: null,
+        completenessState:
+          row.completeness_state,
+        status: row.status,
+        sourceFingerprint: null,
+        sourceClass: null,
+        sourceObservedAt: null,
+        rawRelpath: null,
+        messageCount: 0,
+        exchangeCount: 0,
+        assetCount: 0,
+        metrics: Object.freeze({
+          syncCheckCount:
+            numberValue(
+              row.sync_check_count,
+            ),
+          acceptedRevisionNumber:
+            numberValue(
+              row.current_revision,
+            ),
+          incrementCount:
+            numberValue(
+              row.increment_count,
+            ),
+          repairCount:
+            numberValue(
+              row.repair_count,
+            ),
+          rejectedCandidateCount:
+            numberValue(
+              row.rejected_candidate_count,
+            ),
+        }),
+      }),
+    );
 
-  const statuses = rows
-    .filter((row) => numberValue(row.current_revision) > 0)
+  const semanticStatuses = rows
+    .filter(
+      (row) =>
+        numberValue(
+          row.current_revision,
+        ) > 0,
+    )
     .map((row) =>
       readSemanticWorkStatus(
         input.database,
@@ -306,32 +439,24 @@ export function projectArchiveVisibility(input: {
       ),
     );
 
-  return Object.freeze({
-    schemaVersion: 1 as const,
-    version: ARCHIVE_VISIBILITY_UI_VERSION,
-    outputMeaning: Object.freeze({
-      standard:
-        "human-readable selected-path transcript" as const,
-      fullFidelity:
-        "human-readable selected-path transcript plus supported auxiliary/full-fidelity evidence" as const,
-      rawAuthority:
-        "Raw remains source authority; rendered outputs are derivatives" as const,
-    }),
-    reader: readerVisibility(input.reader),
-    shareCopy: shareVisibility(input.shareCopies),
+  return projectArchiveVisibilityFromProductionState({
     index: Object.freeze({
-      state: indexState,
-      validation: indexValidation,
+      state:
+        readArchiveIndexState(
+          input.database,
+        ) ?? null,
+      validation:
+        validateArchiveIndex(
+          input.database,
+        ),
     }),
-    revisions: Object.freeze(revisions),
-    semantics: semanticSummary(statuses),
-    durableReports: Object.freeze(
-      [...input.executionReports]
-        .sort((left, right) =>
-          right.endedAt.localeCompare(left.endedAt),
-        )
-        .map(durableReport),
-    ),
+    conversations,
+    semanticStatuses,
+    reader: input.reader,
+    shareCopies:
+      input.shareCopies,
+    executionReports:
+      input.executionReports,
   });
 }
 
@@ -577,10 +702,15 @@ export function renderArchiveVisibility(
   const health =
     documentValue.createElement("p");
   health.className = "projection-note";
+  const archiveIdentity =
+    projection.archiveUuid === undefined ||
+    projection.archiveUuid === null
+      ? ""
+      : ` · ${projection.archiveUuid}`;
   health.textContent =
     projection.index.validation.valid
-      ? `Archive healthy · generation ${String(projection.index.state?.currentIndexGeneration ?? 0)} · ${String(projection.revisions.length)} indexed conversation(s)`
-      : `Archive attention required · quick_check ${projection.index.validation.quickCheck} · foreign-key issues ${String(projection.index.validation.foreignKeyIssueCount)}`;
+      ? `Archive healthy${archiveIdentity} · generation ${String(projection.index.state?.currentIndexGeneration ?? 0)} · ${String(projection.revisions.length)} indexed conversation(s)`
+      : `Archive attention required${archiveIdentity} · quick_check ${projection.index.validation.quickCheck} · foreign-key issues ${String(projection.index.validation.foreignKeyIssueCount)}`;
 
   const kpis =
     documentValue.createElement("div");

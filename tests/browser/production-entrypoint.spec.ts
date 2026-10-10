@@ -2963,14 +2963,32 @@ test("built userscript executes all four canonical local/manual workflow modes w
   await expect(archive)
     .toHaveAttribute(
       "data-cbm-archive-status",
-      "selected-valid",
+      "projected",
     );
   await expect(archive)
     .toContainText(
-      "Indexed conversations",
+      "Conversations",
     );
   await expect(archive)
-    .toContainText("1");
+    .toContainText(
+      "Revision / increment state",
+    );
+  await expect(archive)
+    .toContainText(
+      "Semantic work",
+    );
+  await expect(archive)
+    .toContainText(
+      "Offline Reader",
+    );
+  await expect(archive)
+    .toContainText(
+      "Derived Redacted Share Copy",
+    );
+  await expect(archive)
+    .toContainText(
+      "Durable run reports",
+    );
 
   const archivePaths =
     await page.evaluate(
