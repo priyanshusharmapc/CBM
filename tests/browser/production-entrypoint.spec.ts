@@ -2471,7 +2471,27 @@ test("built userscript executes all four canonical local/manual workflow modes w
     operational,
   ).toHaveAttribute(
     "data-cbm-runtime-status",
-    "complete",
+    "projected",
+  );
+  await expect(
+    operational,
+  ).toContainText(
+    "Retry / cooldown",
+  );
+  await expect(
+    operational,
+  ).toContainText(
+    "SQLite / Archive Index",
+  );
+  await expect(
+    operational,
+  ).toContainText(
+    "Semantic work",
+  );
+  await expect(
+    operational,
+  ).toContainText(
+    "Completion",
   );
   const fullExportScope =
     JSON.parse(
