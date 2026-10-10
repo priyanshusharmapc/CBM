@@ -3901,6 +3901,8 @@ export function installProductionEntrypoint(
               item,
             ]),
         );
+      const attemptNumberByConversation =
+        new Map<string, number>();
       const resolvedScopeConversationIds =
         selected.length > 0
           ? Object.freeze([
@@ -3947,17 +3949,22 @@ export function installProductionEntrypoint(
               );
             }
 
-            await activeRuntime!.persistIndexMutation(
-              id +
-                "-attempt-" +
-                String(request.ordinal) +
-                "-start",
-              () =>
-                activeRuntime!.worker.client
-                  .startProductionRunItemAttempt({
-                    runId: id,
-                    conversationId,
-                  }),
+            const attemptState =
+              await activeRuntime!.persistIndexMutation(
+                id +
+                  "-attempt-" +
+                  String(request.ordinal) +
+                  "-start",
+                () =>
+                  activeRuntime!.worker.client
+                    .startProductionRunItemAttempt({
+                      runId: id,
+                      conversationId,
+                    }),
+              );
+            attemptNumberByConversation.set(
+              conversationId,
+              attemptState.attemptCount,
             );
 
             try {
@@ -4092,9 +4099,17 @@ export function installProductionEntrypoint(
       };
 
       const runStartedAtMs = Date.now();
+      const preservedCompletedCount =
+        resumeContext?.run.counts.completed ??
+        0;
+      const totalObjectsForProgress =
+        resumeContext?.run.counts.total ??
+        workflowSelectedConversationIds.length;
       let objectStartedAtMs =
         runStartedAtMs;
-      let completedObjects = 0;
+      let newlyCompletedObjects = 0;
+      let completedObjects =
+        preservedCompletedCount;
       let committedObjects = 0;
       let unchangedObjects = 0;
       let rejectedObjects = 0;
@@ -4106,39 +4121,73 @@ export function installProductionEntrypoint(
         event: ArchiveWorkflowProgressEvent,
       ): void => {
         const nowMs = Date.now();
+        const conversationId =
+          String(
+            event.selection
+              .conversationId,
+          );
+        const preserved =
+          preservedResumeItems.has(
+            conversationId,
+          );
         if (
           event.phase ===
           "object-start"
         ) {
-          objectStartedAtMs = nowMs;
-          recordOperationalActivity({
-            category: "processing",
-            eventType:
-              "processing.object-started",
-            message:
-              "Canonical object processing started.",
-            data: Object.freeze({
-              runId: id,
-              conversationId:
-                String(
-                  event.selection
-                    .conversationId,
-                ),
-              ordinal:
-                event.ordinal,
-              total:
-                event.total,
-            }),
-          });
+          if (preserved) {
+            recordOperationalActivity({
+              category: "processing",
+              eventType:
+                "processing.object-preserved",
+              message:
+                "Previously terminal Resume object was preserved without new processing.",
+              data: Object.freeze({
+                runId: id,
+                conversationId,
+                priorAttemptCount:
+                  preservedResumeItems.get(
+                    conversationId,
+                  )?.attemptCount ??
+                  null,
+              }),
+            });
+          } else {
+            objectStartedAtMs = nowMs;
+            recordOperationalActivity({
+              category: "processing",
+              eventType:
+                "processing.object-started",
+              message:
+                "Canonical object processing started.",
+              data: Object.freeze({
+                runId: id,
+                conversationId,
+                ordinal:
+                  event.ordinal,
+                total:
+                  totalObjectsForProgress,
+              }),
+            });
+          }
         } else {
-          settledDurationTotalMs +=
-            Math.max(
-              0,
-              nowMs -
-                objectStartedAtMs,
-            );
-          completedObjects =
-            event.completed;
+          if (!preserved) {
+            settledDurationTotalMs +=
+              Math.max(
+                0,
+                nowMs -
+                  objectStartedAtMs,
+              );
+            newlyCompletedObjects += 1;
+            completedObjects =
+              preservedCompletedCount +
+              newlyCompletedObjects;
+          } else {
+            completedObjects =
+              Math.max(
+                completedObjects,
+                preservedCompletedCount,
+              );
+          }
           const execution =
             event.execution;
           if (
@@ -4247,9 +4296,9 @@ export function installProductionEntrypoint(
               runStartedAtMs,
           );
         const averageMs =
-          completedObjects > 0
+          newlyCompletedObjects > 0
             ? settledDurationTotalMs /
-              completedObjects
+              newlyCompletedObjects
             : null;
         const etaMs =
           averageMs === null
@@ -4257,7 +4306,7 @@ export function installProductionEntrypoint(
             : Math.max(
                 0,
                 averageMs *
-                  (event.total -
+                  (totalObjectsForProgress -
                     completedObjects),
               );
         renderWorkflowRunState(
@@ -4269,7 +4318,7 @@ export function installProductionEntrypoint(
             detail:
               "Canonical object execution is flowing through comparison, transaction, outputs, index, and independent verification.",
             selected:
-              event.total,
+              totalObjectsForProgress,
             completed:
               completedObjects,
             currentObject:
@@ -4281,8 +4330,10 @@ export function installProductionEntrypoint(
               ),
             currentOrdinal:
               Math.min(
-                event.total,
-                event.ordinal + 1,
+                totalObjectsForProgress,
+                preservedCompletedCount +
+                  event.ordinal +
+                  1,
               ),
             elapsedMs,
             etaMs,
@@ -4624,14 +4675,33 @@ export function installProductionEntrypoint(
                 ),
               ),
           )
-          .map((execution) =>
-            problemInputForExecution(
+          .map((execution) => {
+            const conversationId =
+              String(
+                execution.selection
+                  .conversationId,
+              );
+            const attemptNumber =
+              attemptNumberByConversation.get(
+                conversationId,
+              );
+            if (
+              attemptNumber ===
+              undefined
+            ) {
+              throw new Error(
+                "durable run-item attempt number is missing for Problem projection: " +
+                  conversationId,
+              );
+            }
+            return problemInputForExecution(
               execution,
               id,
               now(),
               inventory,
-            ),
-          )
+              attemptNumber,
+            );
+          })
           .filter(
             (
               problem,
