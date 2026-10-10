@@ -458,6 +458,118 @@ export function defaultSelectionUiState():
   });
 }
 
+export interface SelectionRefreshReconciliation {
+  readonly state: SelectionUiState;
+  readonly groups:
+    readonly ConversationSelectionGroup[];
+}
+
+export function reconcileSelectionRefresh(input: {
+  readonly inventory: ReconciledArchiveInventory;
+  readonly state: SelectionUiState;
+  readonly groups?:
+    readonly ConversationSelectionGroup[];
+}): SelectionRefreshReconciliation {
+  const conversationIds = new Set(
+    input.inventory.conversations.map(
+      (record) =>
+        String(record.identity.id),
+    ),
+  );
+  const projectIds = new Set(
+    input.inventory.projects.map(
+      (record) =>
+        String(record.identity.id),
+    ),
+  );
+  const sourceIds = new Set(
+    input.inventory.projectSources.map(
+      (record) =>
+        String(record.identity.id),
+    ),
+  );
+  const attachmentIds = new Set(
+    input.inventory.conversationAttachments.map(
+      (record) =>
+        record.identity.assetId,
+    ),
+  );
+
+  const groups = Object.freeze(
+    (input.groups ?? [])
+      .map((group) =>
+        Object.freeze({
+          groupId: group.groupId,
+          label: group.label,
+          conversationIds:
+            stableStrings(
+              group.conversationIds.filter(
+                (id) =>
+                  conversationIds.has(id),
+              ),
+            ),
+        }),
+      )
+      .filter(
+        (group) =>
+          group.conversationIds.length >
+          0,
+      ),
+  );
+  const groupIds = new Set(
+    groups.map(
+      (group) => group.groupId,
+    ),
+  );
+
+  const state = Object.freeze({
+    ...input.state,
+    projectIds: stableStrings(
+      input.state.projectIds.filter(
+        (id) => projectIds.has(id),
+      ),
+    ),
+    selectedConversationIds:
+      stableStrings(
+        input.state.selectedConversationIds.filter(
+          (id) =>
+            conversationIds.has(id),
+        ),
+      ),
+    selectedProjectSourceIds:
+      stableStrings(
+        input.state.selectedProjectSourceIds.filter(
+          (id) => sourceIds.has(id),
+        ),
+      ),
+    selectedAttachmentIds:
+      stableStrings(
+        input.state.selectedAttachmentIds.filter(
+          (id) =>
+            attachmentIds.has(id),
+        ),
+      ),
+    selectedGroupIds: stableStrings(
+      input.state.selectedGroupIds.filter(
+        (id) => groupIds.has(id),
+      ),
+    ),
+  });
+
+  projectSelectionUi({
+    inventory: input.inventory,
+    ...(groups.length === 0
+      ? {}
+      : { groups }),
+    state,
+  });
+
+  return Object.freeze({
+    state,
+    groups,
+  });
+}
+
 export function projectSelectionUi(input: {
   readonly inventory: ReconciledArchiveInventory;
   readonly metadata?:
@@ -1022,9 +1134,25 @@ export function mountSelectionImportUi(input: {
     readonly ConversationSelectionMetadata[] =
     input.metadata ??
     Object.freeze([]);
+  const configuredGroups =
+    Object.freeze([
+      ...(input.groups ??
+        Object.freeze(
+          [] as ConversationSelectionGroup[],
+        )),
+    ]);
+  const initialReconciliation =
+    reconcileSelectionRefresh({
+      inventory,
+      state:
+        input.initialState ??
+        defaultSelectionUiState(),
+      groups: configuredGroups,
+    });
+  let activeGroups =
+    initialReconciliation.groups;
   let state =
-    input.initialState ??
-    defaultSelectionUiState();
+    initialReconciliation.state;
   let lastImport:
     ImportAssessmentProjection | null = null;
   let preparedImport:
@@ -1043,9 +1171,9 @@ export function mountSelectionImportUi(input: {
       ...(metadata.length === 0
         ? {}
         : { metadata }),
-      ...(input.groups === undefined
+      ...(activeGroups.length === 0
         ? {}
-        : { groups: input.groups }),
+        : { groups: activeGroups }),
       state,
     });
   }
@@ -1121,9 +1249,9 @@ export function mountSelectionImportUi(input: {
         ...(metadata.length === 0
           ? {}
           : { metadata }),
-        ...(input.groups === undefined
+        ...(activeGroups.length === 0
           ? {}
-          : { groups: input.groups }),
+          : { groups: activeGroups }),
         state: candidate,
       });
     } catch (error) {
@@ -1748,8 +1876,15 @@ export function mountSelectionImportUi(input: {
           Object.freeze([
             ...nextMetadata,
           ]);
-        state =
-          defaultSelectionUiState();
+        const reconciled =
+          reconcileSelectionRefresh({
+            inventory,
+            state,
+            groups: configuredGroups,
+          });
+        state = reconciled.state;
+        activeGroups =
+          reconciled.groups;
         selectionError = null;
         render();
       },
@@ -1759,9 +1894,9 @@ export function mountSelectionImportUi(input: {
           ...(metadata.length === 0
             ? {}
             : { metadata }),
-          ...(input.groups === undefined
+          ...(activeGroups.length === 0
             ? {}
-            : { groups: input.groups }),
+            : { groups: activeGroups }),
           state: next,
         });
         state = next;

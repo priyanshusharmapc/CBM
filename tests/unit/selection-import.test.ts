@@ -19,6 +19,7 @@ import {
   defaultSelectionUiState,
   projectSelectionUi,
   reconcileConversationSelectionForInventory,
+  reconcileSelectionRefresh,
   type SelectionUiState,
 } from "../../src/ui/selection-import.js";
 
@@ -262,6 +263,160 @@ describe("T044 selection/import diagnostics UI model", () => {
         ],
       ),
     ).toThrow(/unknown canonical identity/);
+  });
+
+  it("preserves every still-valid selection and filter across inventory refresh while pruning only disappeared IDs", async () => {
+    const fixture =
+      await inventoryFixture();
+    const group = Object.freeze({
+      groupId: "recent",
+      label: "Recent work",
+      conversationIds:
+        Object.freeze([
+          String(
+            fixture.projectConversation.id,
+          ),
+          String(fixture.general.id),
+        ]),
+    });
+    const state: SelectionUiState =
+      Object.freeze({
+        ...defaultSelectionUiState(),
+        locationScopes:
+          Object.freeze([
+            "general" as const,
+          ]),
+        statuses:
+          Object.freeze([
+            "active" as const,
+          ]),
+        projectIds:
+          Object.freeze([
+            String(fixture.project.id),
+          ]),
+        selectedConversationIds:
+          Object.freeze([
+            String(fixture.general.id),
+            String(
+              fixture.projectConversation.id,
+            ),
+          ]),
+        selectedProjectSourceIds:
+          Object.freeze([
+            String(fixture.source.id),
+          ]),
+        selectedAttachmentIds:
+          Object.freeze([
+            fixture.attachment.assetId,
+          ]),
+        selectedGroupIds:
+          Object.freeze(["recent"]),
+        search: "general",
+        dateFrom: "2026-10-01",
+        dateTo: "2026-10-31",
+        showProjectSources: false,
+        showAttachments: false,
+      });
+
+    const reduced =
+      reconcileArchiveInventory([
+        {
+          kind: "project",
+          identity: fixture.project,
+          displayName:
+            "Alpha Project",
+          metadata: {},
+        },
+        {
+          kind: "conversation",
+          identity: fixture.general,
+          displayTitle:
+            "General notes",
+          scope: "general",
+        },
+        {
+          kind: "conversation",
+          identity: fixture.general,
+          displayTitle:
+            "General notes",
+          scope: "starred",
+        },
+        {
+          kind: "project-source",
+          identity: fixture.source,
+          projectIdentity:
+            fixture.project,
+          displayName:
+            "Requirements.pdf",
+          mimeType:
+            "application/pdf",
+        },
+        {
+          kind:
+            "conversation-attachment",
+          identity:
+            fixture.attachment,
+          conversationIdentity:
+            fixture.general,
+          displayName: "plot.png",
+          mimeType: "image/png",
+        },
+      ]);
+
+    const reconciled =
+      reconcileSelectionRefresh({
+        inventory: reduced,
+        state,
+        groups: [group],
+      });
+
+    expect(
+      reconciled.state
+        .selectedConversationIds,
+    ).toEqual([
+      String(fixture.general.id),
+    ]);
+    expect(
+      reconciled.state.projectIds,
+    ).toEqual([
+      String(fixture.project.id),
+    ]);
+    expect(
+      reconciled.state
+        .selectedProjectSourceIds,
+    ).toEqual([
+      String(fixture.source.id),
+    ]);
+    expect(
+      reconciled.state
+        .selectedAttachmentIds,
+    ).toEqual([
+      fixture.attachment.assetId,
+    ]);
+    expect(
+      reconciled.state.selectedGroupIds,
+    ).toEqual(["recent"]);
+    expect(
+      reconciled.groups,
+    ).toEqual([
+      {
+        groupId: "recent",
+        label: "Recent work",
+        conversationIds: [
+          String(fixture.general.id),
+        ],
+      },
+    ]);
+
+    expect(reconciled.state).toMatchObject({
+      locationScopes: ["general"],
+      statuses: ["active"],
+      search: "general",
+      dateFrom: "2026-10-01",
+      dateTo: "2026-10-31",
+      showProjectSources: false,
+      showAttachments: false,
+    });
   });
 
   it("feeds pasted official-export JSON into T016/T017 and exposes trust/completeness without acceptance inflation", async () => {
