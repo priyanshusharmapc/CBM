@@ -167,7 +167,7 @@ describe("production archive runtime source invariants", () => {
         'mode === "recovery" &&',
       );
     const runStart = entrypointSource.indexOf(
-      "running = true;",
+      "beginActiveOperation();",
       explicitRecoveryStart,
     );
     expect(explicitRecoveryStart).toBeGreaterThanOrEqual(0);
@@ -299,6 +299,57 @@ describe("production archive runtime source invariants", () => {
     );
     expect(detachAt).toBeGreaterThanOrEqual(0);
     expect(closeAt).toBeGreaterThan(detachAt);
+  });
+
+  it("pins prepared fallback state for an active run and waits for active work before controller teardown", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+
+    expect(source).toContain(
+      "const runPreparedSource =\n      preparedSource;",
+    );
+    expect(source).toContain(
+      "runPreparedSource?.retain()",
+    );
+    expect(source).toContain(
+      "fallbackSource:\n      PreparedImportSource | null",
+    );
+    expect(source).toContain(
+      "const runInventory =\n        resolvedSource.inventory;",
+    );
+    expect(source).toContain(
+      "problemInputForExecution(\n              execution,\n              id,\n              now(),\n              runInventory,",
+    );
+
+    const destroyStart =
+      source.lastIndexOf(
+        "async destroy(): Promise<void>",
+      );
+    const destroyEnd =
+      source.indexOf(
+        "CONTROLLERS.set(",
+        destroyStart,
+      );
+    const destroyBody =
+      source.slice(
+        destroyStart,
+        destroyEnd,
+      );
+    const settleAt =
+      destroyBody.indexOf(
+        "await waitForActiveOperationSettlement();",
+      );
+    const closeAt =
+      destroyBody.indexOf(
+        "runtime?.close();",
+      );
+    expect(settleAt).toBeGreaterThanOrEqual(0);
+    expect(closeAt).toBeGreaterThan(settleAt);
   });
 
   it("revalidates writer lease immediately before canonical index publication", () => {
@@ -1125,7 +1176,7 @@ describe("production archive runtime source invariants", () => {
       ".attemptCount",
     );
     expect(entrypointSource).toContain(
-      "problemInputForExecution(\n              execution,\n              id,\n              now(),\n              inventory,",
+      "problemInputForExecution(\n              execution,\n              id,\n              now(),\n              runInventory,",
     );
     expect(problemSource).not.toContain(
       "attemptNumber: 1",

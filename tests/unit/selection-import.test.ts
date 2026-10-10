@@ -15,6 +15,7 @@ import {
 import {
   assessPastedConversationsJsonForUi,
   prepareOfficialExportFileForUi,
+  preparePastedConversationsJsonForUi,
   defaultSelectionUiState,
   projectSelectionUi,
   reconcileConversationSelectionForInventory,
@@ -308,6 +309,41 @@ describe("T044 selection/import diagnostics UI model", () => {
           item.code === "UNSUPPORTED_MATERIAL_PRESERVED",
       ),
     ).toBe(true);
+  });
+
+  it("keeps a retired prepared source readable until every active lease releases", async () => {
+    const prepared =
+      await preparePastedConversationsJsonForUi(
+        JSON.stringify([
+          exportConversation(),
+        ]),
+        "leased-conversations.json",
+      );
+
+    const release =
+      prepared.retain();
+    await prepared.close();
+
+    await expect(
+      prepared.readEntryBytes(
+        "conversations.json",
+        1024 * 1024,
+      ),
+    ).resolves.toBeInstanceOf(
+      Uint8Array,
+    );
+
+    await release();
+    await release();
+
+    await expect(
+      prepared.readEntryBytes(
+        "conversations.json",
+        1024 * 1024,
+      ),
+    ).rejects.toThrow(
+      /prepared import source is closed/i,
+    );
   });
 
   it("rejects an oversized direct JSON import before whole-file text materialization", async () => {
