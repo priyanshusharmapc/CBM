@@ -93,7 +93,7 @@ export interface DurableReportVisibility {
 
 export interface ArchiveVisibilityProjection {
   readonly schemaVersion: 1;
-  readonly archiveUuid: string | null;
+  readonly archiveUuid?: string | null;
   readonly version: typeof ARCHIVE_VISIBILITY_UI_VERSION;
   readonly outputMeaning: {
     readonly standard:
@@ -703,6 +703,7 @@ export function renderArchiveVisibility(
     documentValue.createElement("p");
   health.className = "projection-note";
   const archiveIdentity =
+    projection.archiveUuid === undefined ||
     projection.archiveUuid === null
       ? ""
       : ` · ${projection.archiveUuid}`;
