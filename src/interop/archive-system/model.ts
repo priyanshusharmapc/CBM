@@ -325,7 +325,7 @@ export interface ArchiveContractMachineView {
     readonly manualResumeAuthorizationOwner: "T022";
     readonly spacingAndJitterOwner: "T024";
     readonly cooldownAnd429Owner: "T025";
-    readonly liveAcquisitionEnabled: false;
+    readonly liveAcquisitionEnabled: true;
   };
   readonly requestTiming: {
     readonly implementationTask: "T024";
@@ -354,7 +354,7 @@ export interface ArchiveContractMachineView {
     readonly retryAndCooldownOwners: readonly [
       "T025",
     ];
-    readonly liveAcquisitionEnabled: false;
+    readonly liveAcquisitionEnabled: true;
   };
   readonly settings: {
     readonly implementationTask: "T027";
@@ -381,6 +381,20 @@ export interface ArchiveContractMachineView {
     readonly localWorkerConcurrencyBoundToT057: true;
     readonly renderedManagerOwner: "T042";
     readonly settingIds: readonly string[];
+    readonly settingDefinitions: readonly {
+      readonly id: string;
+      readonly group: string;
+      readonly label: string;
+      readonly description: string;
+      readonly control: string;
+      readonly mutable: boolean;
+      readonly defaultValue: unknown;
+      readonly constraints: unknown;
+      readonly runtimeConsumer: string;
+      readonly persistence: "userscript-settings";
+      readonly restoreOnReload: true;
+      readonly resetBehavior: "restore-default";
+    }[];
   };
   readonly pathPlanning: {
     readonly generalConversationRootTemplate: string;
