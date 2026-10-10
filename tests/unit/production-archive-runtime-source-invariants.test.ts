@@ -1002,7 +1002,7 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
-  it("catches Refresh Archive failures and blocks stale ordinary actionability with explicit evidence", () => {  it("catches Refresh Archive failures and blocks stale ordinary actionability with explicit evidence", () => {
+  it("catches Refresh Archive failures and blocks stale ordinary actionability with explicit evidence", () => {
     const source = readFileSync(
       new URL(
         "../../src/bootstrap/production-entrypoint.ts",
