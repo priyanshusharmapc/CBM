@@ -64,6 +64,9 @@ import {
   createLiveChatGptRemoteRequestPermission,
 } from "../scheduler/request-scheduler.js";
 import {
+  createBrowserProviderAdmissionCoordinationPort,
+} from "../scheduler/browser-provider-coordination.js";
+import {
   localProcessingPoolOptionsFromSettings,
   requestTimingPolicyFromSettings,
   resumeCompatibilitySettings,
@@ -1467,8 +1470,15 @@ export function installProductionEntrypoint(
     reconcileArchiveInventory([]);
   let runtime:
     ProductionArchiveRuntime | null = null;
+  const providerCoordination =
+    createBrowserProviderAdmissionCoordinationPort({
+      navigatorValue: windowValue.navigator,
+      storage: windowValue.localStorage,
+    });
   let requestScheduler =
-    new CentralRequestScheduler();
+    new CentralRequestScheduler({
+      providerCoordination,
+    });
   let runtimeSettings:
     RuntimeSettings | null = null;
   let destroyed = false;
@@ -1653,6 +1663,7 @@ export function installProductionEntrypoint(
           requestTimingPolicyFromSettings(
             next,
           ),
+        providerCoordination,
       });
   }
 

@@ -1186,6 +1186,128 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("wires browser-wide provider coordination into every production scheduler instance", () => {
+    const entrypointSource = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const schedulerSource = readFileSync(
+      new URL(
+        "../../src/scheduler/request-scheduler.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const coordinationSource = readFileSync(
+      new URL(
+        "../../src/scheduler/browser-provider-coordination.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+
+    expect(entrypointSource).toContain(
+      "createBrowserProviderAdmissionCoordinationPort({",
+    );
+    expect(entrypointSource).toContain(
+      "navigatorValue: windowValue.navigator",
+    );
+    expect(entrypointSource).toContain(
+      "storage: windowValue.localStorage",
+    );
+    expect(
+      entrypointSource.match(
+        /providerCoordination,/g,
+      )?.length ?? 0,
+    ).toBeGreaterThanOrEqual(2);
+
+    expect(schedulerSource).toContain(
+      "ProviderAdmissionCoordinationPort",
+    );
+    expect(schedulerSource).toContain(
+      "CROSS_TAB_COORDINATION_FAILED",
+    );
+    expect(schedulerSource).toContain(
+      "this.#providerCoordination",
+    );
+    expect(coordinationSource).toContain(
+      "navigatorValue.locks",
+    );
+    expect(coordinationSource).toContain(
+      "chatgpt-backup-manager:provider-admission-state:v1",
+    );
+  });
+
+  it("fences ordinary run creation through the archive-wide cross-tab index CAS", () => {
+    const entrypointSource = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const startRun = entrypointSource.indexOf(
+      ".startProductionRun(",
+    );
+    expect(startRun).toBeGreaterThanOrEqual(0);
+    const mutationStart =
+      entrypointSource.lastIndexOf(
+        ".persistIndexMutation(",
+        startRun,
+      );
+    expect(mutationStart).toBeGreaterThanOrEqual(0);
+    expect(
+      entrypointSource.slice(
+        mutationStart,
+        startRun,
+      ),
+    ).toContain('id + "-start"');
+
+    const runtimeSource = readFileSync(
+      new URL(
+        "../../src/application/production-archive-runtime.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const persistStart = runtimeSource.indexOf(
+      "async persistIndexMutation<T>(",
+    );
+    const persistEnd = runtimeSource.indexOf(
+      "async reloadWorkerFromCanonicalIndex()",
+      persistStart,
+    );
+    expect(persistStart).toBeGreaterThanOrEqual(0);
+    expect(persistEnd).toBeGreaterThan(persistStart);
+    const persistBody = runtimeSource.slice(
+      persistStart,
+      persistEnd,
+    );
+    expect(persistBody).toContain(
+      "const expectedIndexSha256",
+    );
+    expect(persistBody).toContain(
+      ".currentIndexSha256();",
+    );
+    expect(persistBody).toContain(
+      ".runExclusive(",
+    );
+    expect(persistBody).toContain(
+      "baseIndexSha256:",
+    );
+    expect(persistBody).toContain(
+      "await mutate()",
+    );
+    expect(
+      persistBody.indexOf(".runExclusive("),
+    ).toBeLessThan(
+      persistBody.indexOf("await mutate()"),
+    );
+  });
+
   it("creates the canonical required root directories and wires T030-owned backup completion evidence", () => {
     const runtimeSource = readFileSync(
       new URL(

@@ -131,6 +131,7 @@
     "src/render/redacted-share-copy.ts",
     "src/render/structural-docx.ts",
     "src/scheduler/index.ts",
+    "src/scheduler/browser-provider-coordination.ts",
     "src/scheduler/request-scheduler.ts",
     "src/scheduler/request-timing.ts",
     "src/scheduler/retry-policy.ts",

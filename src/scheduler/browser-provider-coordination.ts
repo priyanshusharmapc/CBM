@@ -1,0 +1,321 @@
+import type {
+  ProviderAdmissionCoordinationLease,
+  ProviderAdmissionCoordinationOutcome,
+  ProviderAdmissionCoordinationPort,
+  RemoteRequestKind,
+} from "./request-scheduler.js";
+import {
+  AdaptiveRequestSlowdown,
+  planRequestStart,
+  validateRequestTimingPolicy,
+  type RequestTimingPolicy,
+} from "./request-timing.js";
+
+export const BROWSER_PROVIDER_COORDINATION_VERSION =
+  "browser-provider-coordination-1" as const;
+
+export const BROWSER_PROVIDER_COORDINATION_LOCK =
+  "chatgpt-backup-manager:provider-admission:v1";
+
+export const BROWSER_PROVIDER_COORDINATION_STORAGE_KEY =
+  "chatgpt-backup-manager:provider-admission-state:v1";
+
+interface ProviderCoordinationState {
+  readonly schemaVersion: 1;
+  readonly lastStartMs: number | null;
+  readonly adaptiveSlowdownLevel: number;
+}
+
+interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export interface BrowserProviderAdmissionCoordinationOptions {
+  readonly navigatorValue: Navigator;
+  readonly storage: StorageLike;
+  readonly nowMs?: () => number;
+  readonly wait?: (
+    delayMs: number,
+    signal: AbortSignal,
+  ) => Promise<void>;
+}
+
+function defaultState(): ProviderCoordinationState {
+  return Object.freeze({
+    schemaVersion: 1 as const,
+    lastStartMs: null,
+    adaptiveSlowdownLevel: 0,
+  });
+}
+
+function parseState(
+  raw: string | null,
+  policy: RequestTimingPolicy,
+): ProviderCoordinationState {
+  if (raw === null) {
+    return defaultState();
+  }
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    const lastStartMs = value.lastStartMs;
+    const level = value.adaptiveSlowdownLevel;
+    if (
+      value.schemaVersion !== 1 ||
+      !(
+        lastStartMs === null ||
+        (typeof lastStartMs === "number" &&
+          Number.isFinite(lastStartMs) &&
+          lastStartMs >= 0)
+      ) ||
+      typeof level !== "number" ||
+      !Number.isSafeInteger(level) ||
+      level < 0 ||
+      level > policy.adaptiveSlowdownMaxLevel
+    ) {
+      throw new Error("invalid provider coordination state");
+    }
+    return Object.freeze({
+      schemaVersion: 1 as const,
+      lastStartMs,
+      adaptiveSlowdownLevel: level,
+    });
+  } catch {
+    throw new Error(
+      "cross-tab provider coordination state is invalid",
+    );
+  }
+}
+
+function persistState(
+  storage: StorageLike,
+  state: ProviderCoordinationState,
+): void {
+  storage.setItem(
+    BROWSER_PROVIDER_COORDINATION_STORAGE_KEY,
+    JSON.stringify(state),
+  );
+}
+
+function defaultWait(
+  delayMs: number,
+  signal: AbortSignal,
+): Promise<void> {
+  if (delayMs <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : new Error("provider admission aborted"),
+      );
+      return;
+    }
+    const handle = globalThis.setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, delayMs);
+    const abort = (): void => {
+      globalThis.clearTimeout(handle);
+      signal.removeEventListener("abort", abort);
+      reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : new Error("provider admission aborted"),
+      );
+    };
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+function timingSnapshot(
+  policy: RequestTimingPolicy,
+  level: number,
+) {
+  return Object.freeze({
+    level,
+    maximumLevel: policy.adaptiveSlowdownMaxLevel,
+    extraSpacingMs:
+      policy.minimumStartSpacingMs * level,
+  });
+}
+
+function updatedLevel(
+  policy: RequestTimingPolicy,
+  initialLevel: number,
+  outcome: ProviderAdmissionCoordinationOutcome,
+): number {
+  const slowdown =
+    new AdaptiveRequestSlowdown(
+      policy,
+      initialLevel,
+    );
+  return slowdown.record(outcome).level;
+}
+
+export function createBrowserProviderAdmissionCoordinationPort(
+  options: BrowserProviderAdmissionCoordinationOptions,
+): ProviderAdmissionCoordinationPort {
+  const manager = options.navigatorValue.locks;
+  if (manager === undefined) {
+    throw new Error(
+      "Web Locks API is required for cross-tab provider coordination",
+    );
+  }
+  const nowMs = options.nowMs ?? Date.now;
+  const wait = options.wait ?? defaultWait;
+
+  return Object.freeze({
+    async acquire(
+      input: Parameters<
+        ProviderAdmissionCoordinationPort["acquire"]
+      >[0],
+    ): Promise<ProviderAdmissionCoordinationLease> {
+      validateRequestTimingPolicy(input.timingPolicy);
+
+      let resolveGrant!:
+        (lease: ProviderAdmissionCoordinationLease) => void;
+      let rejectGrant!: (error: unknown) => void;
+      const grant =
+        new Promise<ProviderAdmissionCoordinationLease>(
+          (resolve, reject) => {
+            resolveGrant = resolve;
+            rejectGrant = reject;
+          },
+        );
+
+      const lockRun = manager.request(
+        BROWSER_PROVIDER_COORDINATION_LOCK,
+        {
+          mode: "exclusive",
+          signal: input.signal,
+        },
+        async () => {
+          const state = parseState(
+            options.storage.getItem(
+              BROWSER_PROVIDER_COORDINATION_STORAGE_KEY,
+            ),
+            input.timingPolicy,
+          );
+          const planningNow = nowMs();
+          if (
+            state.lastStartMs !== null &&
+            state.lastStartMs > planningNow
+          ) {
+            throw new Error(
+              "cross-tab provider coordination clock moved behind the last admission",
+            );
+          }
+
+          const timing = planRequestStart({
+            kind: input.kind as RemoteRequestKind,
+            policy: input.timingPolicy,
+            nowMs: planningNow,
+            lastStartMs: state.lastStartMs,
+            adaptiveSlowdown: timingSnapshot(
+              input.timingPolicy,
+              state.adaptiveSlowdownLevel,
+            ),
+            random: input.random,
+          });
+
+          await wait(
+            timing.delayBeforeStartMs,
+            input.signal,
+          );
+          if (input.signal.aborted) {
+            throw (
+              input.signal.reason instanceof Error
+                ? input.signal.reason
+                : new Error("provider admission aborted")
+            );
+          }
+
+          const admittedAtMs = nowMs();
+          const admittedState =
+            Object.freeze({
+              schemaVersion: 1 as const,
+              lastStartMs: admittedAtMs,
+              adaptiveSlowdownLevel:
+                state.adaptiveSlowdownLevel,
+            });
+          persistState(
+            options.storage,
+            admittedState,
+          );
+
+          let resolveRelease!:
+            (
+              outcome: ProviderAdmissionCoordinationOutcome,
+            ) => void;
+          const releaseOutcome =
+            new Promise<ProviderAdmissionCoordinationOutcome>(
+              (resolve) => {
+                resolveRelease = resolve;
+              },
+            );
+          let released = false;
+          let releaseCompletionResolve!: () => void;
+          let releaseCompletionReject!:
+            (error: unknown) => void;
+          const releaseCompletion =
+            new Promise<void>((resolve, reject) => {
+              releaseCompletionResolve = resolve;
+              releaseCompletionReject = reject;
+            });
+
+          resolveGrant(
+            Object.freeze({
+              timing: Object.freeze({
+                ...timing,
+                scheduledStartAtMs: admittedAtMs,
+              }),
+              adaptiveSlowdownLevel:
+                state.adaptiveSlowdownLevel,
+              async release(
+                outcome: ProviderAdmissionCoordinationOutcome,
+              ): Promise<void> {
+                if (!released) {
+                  released = true;
+                  resolveRelease(outcome);
+                }
+                return releaseCompletion;
+              },
+            }),
+          );
+
+          try {
+            const outcome = await releaseOutcome;
+            const nextState =
+              Object.freeze({
+                schemaVersion: 1 as const,
+                lastStartMs: admittedAtMs,
+                adaptiveSlowdownLevel:
+                  updatedLevel(
+                    input.timingPolicy,
+                    state.adaptiveSlowdownLevel,
+                    outcome,
+                  ),
+              });
+            persistState(
+              options.storage,
+              nextState,
+            );
+            releaseCompletionResolve();
+          } catch (error) {
+            releaseCompletionReject(error);
+            throw error;
+          }
+        },
+      );
+
+      void lockRun.catch((error) => {
+        rejectGrant(error);
+      });
+
+      return grant;
+    },
+  });
+}

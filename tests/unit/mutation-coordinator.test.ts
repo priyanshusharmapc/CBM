@@ -945,6 +945,117 @@ describe("T052 archive mutation coordination", () => {
     });
   });
 
+  it("serializes same-archive contenders and rejects a stale second run before its mutation action starts", async () => {
+    const memory =
+      new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(
+        memory.root,
+      );
+    const sharedBrowserLock =
+      new SerialLockPort();
+    let acceptedBase =
+      OLD_BASE;
+
+    const first =
+      createArchiveMutationCoordinator({
+        filesystem,
+        archiveUuid:
+          "archive-cross-tab",
+        ownerKind: "browser",
+        ownerId: "tab-a",
+        runOrCommitId: "run-a",
+        lockPort:
+          sharedBrowserLock,
+        observeAcceptedBase:
+          async () =>
+            acceptedBase,
+        now: () =>
+          "2026-10-10T01:00:00.000Z",
+        leaseDurationMs: 60_000,
+        leaseIdFactory:
+          () => "lease-tab-a",
+        nonceFactory:
+          () => "nonce-tab-a",
+      });
+    const second =
+      createArchiveMutationCoordinator({
+        filesystem,
+        archiveUuid:
+          "archive-cross-tab",
+        ownerKind: "browser",
+        ownerId: "tab-b",
+        runOrCommitId: "run-b",
+        lockPort:
+          sharedBrowserLock,
+        observeAcceptedBase:
+          async () =>
+            acceptedBase,
+        now: () =>
+          "2026-10-10T01:00:00.000Z",
+        leaseDurationMs: 60_000,
+        leaseIdFactory:
+          () => "lease-tab-b",
+        nonceFactory:
+          () => "nonce-tab-b",
+      });
+
+    let firstEntered!: () => void;
+    const firstStarted =
+      new Promise<void>(
+        (resolve) => {
+          firstEntered = resolve;
+        },
+      );
+    let releaseFirst!: () => void;
+    const firstGate =
+      new Promise<void>(
+        (resolve) => {
+          releaseFirst = resolve;
+        },
+      );
+
+    const firstRun =
+      first.runExclusive(
+        OLD_BASE,
+        async () => {
+          firstEntered();
+          await firstGate;
+          acceptedBase =
+            NEW_BASE;
+          return "first-created";
+        },
+      );
+    await firstStarted;
+
+    let secondActionCalled =
+      false;
+    const secondRun =
+      second.runExclusive(
+        OLD_BASE,
+        async () => {
+          secondActionCalled =
+            true;
+          return "second-created";
+        },
+      );
+
+    releaseFirst();
+    await expect(
+      firstRun,
+    ).resolves.toBe(
+      "first-created",
+    );
+    await expect(
+      secondRun,
+    ).rejects.toMatchObject({
+      code: "STALE_BASE",
+    });
+    expect(
+      secondActionCalled,
+    ).toBe(false);
+  });
+
   it("cannot let an in-flight heartbeat resurrect an ACTIVE lease after runExclusive releases", async () => {
     const memory = new MemoryFileSystemAccess();
     const baseFilesystem =
