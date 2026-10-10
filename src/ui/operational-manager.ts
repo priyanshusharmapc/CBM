@@ -767,7 +767,7 @@ function managerMarkup(): string {
     '<section class="card" data-cbm-section="selection-import" aria-label="Selection and import"><h2>Selection</h2><p>No canonical inventory projection is attached.</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="run" hidden>',
-    '<div class="section-heading"><div><h2>Live operation</h2><p>Acquisition, processing, retries, verification, and commit state.</p></div><button class="control primary" type="button" data-cbm-action="resume-run" aria-disabled="true" disabled>Resume interrupted run</button></div>',
+    '<div class="section-heading"><div><h2>Live operation</h2><p>Acquisition, processing, retries, verification, and commit state.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="resume-run" aria-disabled="true" disabled>Resume interrupted run</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div></div>',
     '<label class="resume-run-picker"><span>Interrupted lineage</span><select data-cbm-resume-run-select aria-label="Interrupted run" disabled hidden></select></label>',
     '<p class="projection-note" data-cbm-resume-state>No resumable interrupted run is currently detected.</p>',
     '<section class="card" data-cbm-section="operational-state" aria-label="Operational state" aria-live="polite" aria-atomic="false"><h2>Operational state</h2><p>No canonical runtime projection is attached.</p></section>',

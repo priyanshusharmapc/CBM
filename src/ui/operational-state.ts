@@ -651,6 +651,7 @@ export function renderWorkflowRunState(
       | "running"
       | "complete"
       | "partial"
+      | "cancelled"
       | "failed";
     readonly detail: string;
     readonly selected?: number;
@@ -733,7 +734,9 @@ export function renderWorkflowRunState(
           ? "Run complete"
           : input.phase === "partial"
             ? "Run completed with attention required"
-            : "Run failed";
+            : input.phase === "cancelled"
+              ? "Run cancelled"
+              : "Run failed";
 
   const status =
     documentValue.createElement("p");
@@ -761,6 +764,7 @@ export function renderWorkflowRunState(
         )
       : input.phase === "complete" ||
           input.phase === "partial" ||
+          input.phase === "cancelled" ||
           input.phase === "failed"
         ? 100
         : 0;
@@ -877,6 +881,7 @@ export function renderWorkflowRunState(
       "ETA",
       input.phase === "complete" ||
       input.phase === "partial" ||
+      input.phase === "cancelled" ||
       input.phase === "failed"
         ? "Done"
         : input.etaMs === null

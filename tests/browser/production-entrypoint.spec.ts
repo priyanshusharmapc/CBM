@@ -1572,6 +1572,270 @@ test("fresh Full Export persists its resumable run lineage before provider detai
   });
 });
 
+
+test("operator Stop cancels an active run and terminalizes the same lineage as CANCELLED", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({
+    width: 1440,
+    height: 900,
+  });
+
+  let detailRequested = false;
+  let releaseDetail!: () => void;
+  const detailGate =
+    new Promise<void>((resolve) => {
+      releaseDetail = resolve;
+    });
+
+  await page.route(
+    "https://chatgpt.com/**",
+    async (route) => {
+      const requestUrl =
+        new URL(route.request().url());
+      const pathValue =
+        requestUrl.pathname;
+
+      if (pathValue === "/api/auth/session") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            accessToken:
+              "mock-operator-stop-session",
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/conversations"
+      ) {
+        const archived =
+          requestUrl.searchParams
+            .get("is_archived") ===
+          "true";
+        const starred =
+          requestUrl.searchParams
+            .get("is_starred") ===
+          "true";
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            total:
+              archived || starred
+                ? 0
+                : 1,
+            items:
+              archived || starred
+                ? []
+                : [
+                    {
+                      id:
+                        "operator-stop-conv",
+                      title:
+                        "Operator stop fixture",
+                      create_time:
+                        1_700_004_100,
+                      update_time:
+                        1_700_004_110,
+                    },
+                  ],
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/gizmos/snorlax/sidebar"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            items: [],
+            cursor: null,
+          }),
+        });
+        return;
+      }
+      if (
+        pathValue ===
+        "/backend-api/conversation/operator-stop-conv"
+      ) {
+        detailRequested = true;
+        await detailGate;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body:
+            collisionExportFixture(
+              "operator-stop-conv",
+              "Provider detail released after operator stop.",
+            ).slice(1, -1),
+        });
+        return;
+      }
+      if (
+        route.request()
+          .resourceType() ===
+        "document"
+      ) {
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: hostHtml(),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error:
+            "unexpected operator-stop endpoint",
+          path: pathValue,
+        }),
+      });
+    },
+  );
+
+  await page.goto(
+    "https://chatgpt.com/c/operator-stop-conv",
+  );
+  await installMockArchiveFileSystem(
+    page,
+  );
+  await page.addScriptTag({
+    path:
+      "dist/chatgpt-backup-manager.user.js",
+  });
+  await page.waitForFunction(
+    () =>
+      document
+        .getElementById(
+          "chatgpt-backup-manager-ui",
+        )
+        ?.dataset
+        .cbmProductionComposition ===
+      "production-entrypoint-1",
+  );
+
+  await page
+    .getByRole("button", {
+      name:
+        "Open ChatGPT Backup Manager",
+    })
+    .click();
+  const dialog =
+    page.getByRole("dialog", {
+      name:
+        "ChatGPT Backup Manager",
+    });
+  await dialog
+    .locator(
+      'button[data-cbm-action="attach-archive"]',
+    )
+    .first()
+    .click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-destination-state]",
+    ),
+  ).toContainText("Attached");
+
+  await dialog
+    .getByRole("button", {
+      name: "Full Export",
+    })
+    .click();
+
+  await expect
+    .poll(
+      () => detailRequested,
+      {
+        timeout: 30_000,
+      },
+    )
+    .toBe(true);
+
+  const beforeStop =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(beforeStop.runs).toHaveLength(
+    1,
+  );
+  expect(beforeStop.runs[0]).toMatchObject({
+    status: "RUNNING",
+    ended_at: null,
+  });
+
+  const stopButton =
+    dialog.locator(
+      'button[data-cbm-action="stop-run"]',
+    );
+  await expect(stopButton).toBeEnabled();
+  await stopButton.click();
+  await expect(
+    dialog.locator(
+      "[data-cbm-workflow-status]",
+    ),
+  ).toContainText(
+    "Stopping the active backup safely",
+  );
+
+  releaseDetail();
+
+  await expect(
+    dialog.locator(
+      "[data-cbm-operational-phase]",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-operational-phase",
+    "cancelled",
+    {
+      timeout: 60_000,
+    },
+  ).catch(async () => {
+    await expect(
+      dialog.locator(
+        "[data-cbm-workflow-status]",
+      ),
+    ).toContainText(
+      "durably terminalized as CANCELLED",
+      {
+        timeout: 60_000,
+      },
+    );
+  });
+
+  const afterStop =
+    await inspectMockArchiveIndex(
+      page,
+    );
+  expect(afterStop.runs).toHaveLength(1);
+  expect(afterStop.runs[0]).toMatchObject({
+    run_id:
+      beforeStop.runs[0]!.run_id,
+    status: "CANCELLED",
+  });
+  expect(
+    afterStop.runs[0]!.ended_at,
+  ).not.toBeNull();
+  expect(
+    afterStop.runItems,
+  ).toHaveLength(0);
+  await expect(
+    dialog.locator(
+      'button[data-cbm-action="stop-run"]',
+    ),
+  ).toBeDisabled();
+  await expect(dialog).toBeVisible();
+});
+
 test("archive attachment is single-flight and explicit reattach switches destinations cleanly", async ({
   page,
 }) => {

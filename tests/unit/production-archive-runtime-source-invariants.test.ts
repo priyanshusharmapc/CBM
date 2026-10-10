@@ -1416,4 +1416,55 @@ describe("production archive runtime source invariants", () => {
       "persistBackupCompleteMarker(",
     );
   });
+
+  it("exposes a supported operator Stop control and terminalizes the same run lineage as CANCELLED", () => {
+    const entrypointSource = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const managerSource = readFileSync(
+      new URL(
+        "../../src/ui/operational-manager.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+
+    expect(managerSource).toContain(
+      'data-cbm-action="stop-run"',
+    );
+    expect(managerSource).toContain(
+      "Stop active run",
+    );
+    expect(entrypointSource).toContain(
+      'actionButtons(\n    manager,\n    "stop-run"',
+    );
+    expect(entrypointSource).toContain(
+      "activeRunStop?.();",
+    );
+    expect(entrypointSource).toContain(
+      "requestScheduler.dispose();",
+    );
+    expect(entrypointSource).toContain(
+      "localProcessing?.dispose();",
+    );
+    expect(entrypointSource).toContain(
+      '"OPERATOR_STOP_REQUESTED"',
+    );
+    expect(entrypointSource).toContain(
+      'status:\n                        "CANCELLED"',
+    );
+    expect(entrypointSource).toContain(
+      'phase:\n              cancellationPersisted\n                ? "cancelled"',
+    );
+    expect(entrypointSource).toContain(
+      '"run.stop-requested"',
+    );
+    expect(entrypointSource).toContain(
+      '"run.stop-settled"',
+    );
+  });
 });

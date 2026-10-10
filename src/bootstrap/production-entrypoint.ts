@@ -730,6 +730,7 @@ function describeInitialWorkflowAvailability(
     "run-selected-sync",
     "run-recovery",
     "resume-run",
+    "stop-run",
   ]) {
     for (const button of actionButtons(
       manager,
@@ -785,6 +786,16 @@ function setWorkflowBusy(
     resumeRunSelect.disabled =
       busy ||
       resumeRunSelect.options.length === 0;
+  }
+  for (const button of actionButtons(
+    manager,
+    "stop-run",
+  )) {
+    button.disabled = !busy;
+    button.setAttribute(
+      "aria-disabled",
+      String(!busy),
+    );
   }
   manager.host.dataset.cbmWorkflowBusy =
     String(busy);
@@ -1487,6 +1498,8 @@ export function installProductionEntrypoint(
     RuntimeSettings | null = null;
   let destroyed = false;
   let running = false;
+  let activeRunStop:
+    (() => void) | null = null;
   let activeOperationSettlement:
     Promise<void> | null = null;
   let resolveActiveOperationSettlement:
@@ -3738,6 +3751,31 @@ export function installProductionEntrypoint(
     let localProcessing:
       BundledLocalProcessingPool | null =
       null;
+    let stopRequested = false;
+    activeRunStop = () => {
+      if (stopRequested) {
+        return;
+      }
+      stopRequested = true;
+      recordOperationalActivity({
+        category: "ui",
+        eventType:
+          "run.stop-requested",
+        severity: "warn",
+        message:
+          "The operator requested that the active backup stop.",
+        data: Object.freeze({
+          runId: id,
+          mode,
+        }),
+      });
+      requestScheduler.dispose();
+      localProcessing?.dispose();
+      workflowStatus(manager).textContent =
+        "Stopping the active backup safely. In-flight work is being settled before the run is terminalized.";
+      manager.host.dataset.cbmRunStop =
+        "requested";
+    };
 
     renderWorkflowRunState(
       manager,
@@ -3969,6 +4007,17 @@ export function installProductionEntrypoint(
                 ?.authorization ??
                 null,
             );
+      if (stopRequested) {
+        const stopError =
+          new Error(
+            "operator requested stop",
+          ) as Error & {
+            code: string;
+          };
+        stopError.code =
+          "OPERATOR_STOP_REQUESTED";
+        throw stopError;
+      }
       const runInventory =
         resolvedSource.inventory;
       inventory = runInventory;
@@ -5874,6 +5923,146 @@ export function installProductionEntrypoint(
             ? error.name
             : "UNKNOWN_WORKFLOW_FAILURE";
       if (
+        stopRequested &&
+        durableTerminalStatus === null
+      ) {
+        recordOperationalActivity({
+          category: "ui",
+          eventType:
+            "run.stop-settled",
+          severity: "warn",
+          message:
+            "The operator stop request settled the active backup.",
+          data: Object.freeze({
+            runId: id,
+            mode,
+            durableRunLineageExists,
+          }),
+        });
+        if (
+          forensicLogger !== null &&
+          !forensicFinalized
+        ) {
+          try {
+            await flushOperationalActivity();
+            await detachOperationalActivityLogger(
+              forensicLogger,
+            );
+            if (
+              forensicLogger.snapshot()
+                .acceptingEvents
+            ) {
+              await forensicLogger.finalize({
+                finalizedAt:
+                  failureAt,
+                runStatus:
+                  durableRunLineageExists
+                    ? "CANCELLED"
+                    : "NOT_CREATED",
+                importantPoints: [
+                  durableRunLineageExists
+                    ? "The operator explicitly stopped the active backup before normal completion."
+                    : "The operator stopped setup before a durable run lineage was created.",
+                ],
+              });
+            }
+            forensicFinalized =
+              !forensicLogger.snapshot()
+                .acceptingEvents;
+          } catch {
+            // Durable run cancellation still proceeds if forensic closure needs Recovery.
+          }
+        }
+        if (
+          activeRuntime !== null &&
+          durableRunLineageExists &&
+          runStarted
+        ) {
+          try {
+            await activeRuntime
+              .persistIndexMutation(
+                id + "-cancelled",
+                () =>
+                  activeRuntime!.worker.client
+                    .finishProductionRun({
+                      runId: id,
+                      endedAt:
+                        failureAt,
+                      status:
+                        "CANCELLED",
+                    }),
+              );
+            durableTerminalStatus =
+              "CANCELLED";
+            durableTerminalPublishedAt =
+              failureAt;
+            runStarted = false;
+            await invalidateBackupCompleteMarker(
+              activeRuntime,
+              id,
+            );
+          } catch {
+            // Recovery remains authoritative if terminal cancellation cannot be persisted.
+          }
+        }
+        if (
+          forensicFinalized &&
+          forensicLogger !== null &&
+          activeRuntime !== null &&
+          durableRunLineageExists
+        ) {
+          try {
+            await activeRuntime
+              .persistIndexMutation(
+                id +
+                  "-forensic-bind-cancelled",
+                () =>
+                  activeRuntime!.worker.client
+                    .bindProductionRunForensicLog(
+                      id,
+                    ),
+              );
+          } catch {
+            // Keep cancellation truth visible even if log binding needs Recovery.
+          }
+        }
+        const cancellationPersisted =
+          durableTerminalStatus ===
+          "CANCELLED";
+        const detail =
+          cancellationPersisted
+            ? "Backup stopped by the operator and durably terminalized as CANCELLED."
+            : durableRunLineageExists
+              ? "Backup stop was requested, but durable terminal publication needs Recovery before another ordinary run starts."
+              : "Backup setup was stopped before a durable run was created.";
+        renderWorkflowRunState(
+          manager,
+          {
+            runId: id,
+            mode,
+            phase:
+              cancellationPersisted
+                ? "cancelled"
+                : "failed",
+            detail,
+          },
+        );
+        workflowStatus(manager).textContent =
+          detail;
+        manager.host.dataset.cbmRunStop =
+          cancellationPersisted
+            ? "cancelled"
+            : "recovery-required";
+        manager.setWorkflowStage(
+          "review",
+        );
+        manager.activateTab(
+          "review",
+        );
+        return;
+      }
+
+      if (
         durableTerminalStatus !== null
       ) {
         const terminalTruthDetail =
@@ -6314,6 +6503,20 @@ export function installProductionEntrypoint(
       }
       localProcessing?.dispose();
       localProcessing = null;
+      activeRunStop = null;
+      if (
+        stopRequested &&
+        !destroyed
+      ) {
+        requestScheduler =
+          new CentralRequestScheduler({
+            timingPolicy:
+              requestTimingPolicyFromSettings(
+                activeSettings,
+              ),
+            providerCoordination,
+          });
+      }
       endActiveOperation();
       if (!destroyed) {
         setWorkflowBusy(
@@ -6490,6 +6693,18 @@ export function installProductionEntrypoint(
             });
           },
         );
+      },
+    );
+  }
+
+  for (const button of actionButtons(
+    manager,
+    "stop-run",
+  )) {
+    button.addEventListener(
+      "click",
+      () => {
+        activeRunStop?.();
       },
     );
   }
