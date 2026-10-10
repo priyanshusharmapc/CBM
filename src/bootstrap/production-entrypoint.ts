@@ -1924,6 +1924,8 @@ export function installProductionEntrypoint(
               row.canonical_id,
           ),
       );
+    const conversationCount =
+      conversationIds.length;
     try {
       const recoveryState =
         await inspectLocalRecoveryState(
