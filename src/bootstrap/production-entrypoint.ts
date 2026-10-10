@@ -160,6 +160,70 @@ const CONTROLLERS = new WeakMap<
   ProductionEntrypointController
 >();
 
+const GLOBAL_PRODUCTION_CONTROLLER_KEY =
+  Symbol.for(
+    "chatgpt-backup-manager.production-entrypoint-controller",
+  );
+
+function globalProductionController(
+  windowValue: Window,
+): ProductionEntrypointController | null {
+  const registry =
+    windowValue as unknown as Record<
+      PropertyKey,
+      unknown
+    >;
+  const candidate =
+    registry[
+      GLOBAL_PRODUCTION_CONTROLLER_KEY
+    ];
+  if (
+    typeof candidate !== "object" ||
+    candidate === null
+  ) {
+    return null;
+  }
+  const controller =
+    candidate as Partial<
+      ProductionEntrypointController
+    >;
+  if (
+    controller.version !==
+      PRODUCTION_ENTRYPOINT_VERSION ||
+    typeof controller.destroy !==
+      "function" ||
+    controller.manager === undefined ||
+    controller.manager.host ===
+      undefined
+  ) {
+    return null;
+  }
+  return controller as
+    ProductionEntrypointController;
+}
+
+function registerGlobalProductionController(
+  windowValue: Window,
+  controller:
+    ProductionEntrypointController | null,
+): void {
+  const registry =
+    windowValue as unknown as Record<
+      PropertyKey,
+      unknown
+    >;
+  if (controller === null) {
+    Reflect.deleteProperty(
+      registry,
+      GLOBAL_PRODUCTION_CONTROLLER_KEY,
+    );
+    return;
+  }
+  registry[
+    GLOBAL_PRODUCTION_CONTROLLER_KEY
+  ] = controller;
+}
+
 function workflowButtons(
   manager: OperationalManagerController,
 ): readonly HTMLButtonElement[] {
@@ -1344,6 +1408,27 @@ export function installProductionEntrypoint(
   documentValue: Document,
   windowValue: Window,
 ): ProductionEntrypointController {
+  const globalController =
+    globalProductionController(
+      windowValue,
+    );
+  if (
+    globalController !== null &&
+    globalController.manager.host
+      .isConnected
+  ) {
+    return globalController;
+  }
+  if (globalController !== null) {
+    registerGlobalProductionController(
+      windowValue,
+      null,
+    );
+    void globalController
+      .destroy()
+      .catch(() => undefined);
+  }
+
   const manager = installOperationalManager(
     documentValue,
     windowValue,
@@ -6059,6 +6144,16 @@ export function installProductionEntrypoint(
             CONTROLLERS.delete(
               manager.host,
             );
+            if (
+              globalProductionController(
+                windowValue,
+              ) === controller
+            ) {
+              registerGlobalProductionController(
+                windowValue,
+                null,
+              );
+            }
           })();
         destroyPromise = operation;
         return operation;
@@ -6066,6 +6161,10 @@ export function installProductionEntrypoint(
     });
   CONTROLLERS.set(
     manager.host,
+    controller,
+  );
+  registerGlobalProductionController(
+    windowValue,
     controller,
   );
   return controller;
