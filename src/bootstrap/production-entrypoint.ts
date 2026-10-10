@@ -32,6 +32,9 @@ import {
   type ProductionCompletionResult,
 } from "../application/production-completion.js";
 import {
+  readExecutionReport,
+} from "../application/completion-evaluator.js";
+import {
   authorizeManualResume,
   type ManualResumeAuthorization,
   type ManualResumeLocalRecoveryHealth,
@@ -118,9 +121,10 @@ import {
   type ForensicLogger,
 } from "../logging/forensic-logger.js";
 import {
+  projectArchiveVisibilityFromProductionState,
   renderArchiveRefreshFailure,
+  renderArchiveVisibility,
   renderNoArchiveSelected,
-  renderSelectedArchiveRuntime,
 } from "../ui/archive-visibility.js";
 import {
   installOperationalManager,
@@ -1920,8 +1924,6 @@ export function installProductionEntrypoint(
               row.canonical_id,
           ),
       );
-    const conversationCount =
-      conversationIds.length;
     try {
       const recoveryState =
         await inspectLocalRecoveryState(
@@ -1944,17 +1946,102 @@ export function installProductionEntrypoint(
         });
       recoveryActionable = true;
     }
-    renderSelectedArchiveRuntime(
+    const activeArchiveRuntime =
+      runtime;
+    const conversationStates =
+      (
+        await Promise.all(
+          conversationIds.map(
+            (conversationId) =>
+              activeArchiveRuntime.worker.client
+                .productionConversationState(
+                  conversationId,
+                ),
+          ),
+        )
+      ).filter(
+        (
+          state,
+        ): state is NonNullable<
+          typeof state
+        > => state !== null,
+      );
+    const semanticStatuses =
+      await activeArchiveRuntime.worker.client
+        .productionSemanticStatuses(
+          conversationIds,
+        );
+
+    const executionReports = (
+      await Promise.all(
+        recentRuns
+          .filter(
+            (run) =>
+              run.endedAt !== null,
+          )
+          .map(async (run) => {
+            try {
+              return await readExecutionReport(
+                activeArchiveRuntime.filesystem,
+                run.runId,
+              );
+            } catch (error) {
+              recordOperationalActivity({
+                category:
+                  "verification",
+                eventType:
+                  "archive.visibility-report-unavailable",
+                severity: "warn",
+                message:
+                  "A terminal run could not be attached to Archive Visibility because its durable T030 report was unavailable.",
+                data: Object.freeze({
+                  runId: run.runId,
+                  errorName:
+                    error instanceof Error
+                      ? error.name
+                      : "UnknownError",
+                  errorMessage:
+                    error instanceof Error
+                      ? error.message
+                      : String(error),
+                }),
+              });
+              return null;
+            }
+          }),
+      )
+    ).filter(
+      (
+        report,
+      ): report is NonNullable<
+        typeof report
+      > => report !== null,
+    );
+
+    renderArchiveVisibility(
       manager,
-      {
-        archiveUuid:
-          runtime.archiveUuid,
-        validation,
-        generation:
-          inspected.state
-            ?.currentIndexGeneration ?? 0,
-        conversationCount,
-      },
+      projectArchiveVisibilityFromProductionState({
+        index: Object.freeze({
+          state:
+            inspected.state,
+          validation,
+        }),
+        conversations:
+          Object.freeze(
+            conversationStates,
+          ),
+        semanticStatuses:
+          Object.freeze(
+            semanticStatuses,
+          ),
+        reader: null,
+        shareCopies:
+          Object.freeze([]),
+        executionReports:
+          Object.freeze(
+            executionReports,
+          ),
+      }),
     );
     const previouslySelectedRunId =
       resumableRun?.runId ?? null;
