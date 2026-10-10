@@ -93,6 +93,7 @@ export interface DurableReportVisibility {
 
 export interface ArchiveVisibilityProjection {
   readonly schemaVersion: 1;
+  readonly archiveUuid: string | null;
   readonly version: typeof ARCHIVE_VISIBILITY_UI_VERSION;
   readonly outputMeaning: {
     readonly standard:
@@ -252,6 +253,7 @@ function durableReport(
 }
 
 export function projectArchiveVisibilityFromProductionState(input: {
+  readonly archiveUuid?: string | null;
   readonly index: {
     readonly state: ArchiveIndexState | null;
     readonly validation: ArchiveIndexValidation;
@@ -309,6 +311,7 @@ export function projectArchiveVisibilityFromProductionState(input: {
 
   return Object.freeze({
     schemaVersion: 1 as const,
+    archiveUuid: input.archiveUuid ?? null,
     version: ARCHIVE_VISIBILITY_UI_VERSION,
     outputMeaning: Object.freeze({
       standard:
@@ -699,10 +702,14 @@ export function renderArchiveVisibility(
   const health =
     documentValue.createElement("p");
   health.className = "projection-note";
+  const archiveIdentity =
+    projection.archiveUuid === null
+      ? ""
+      : ` · ${projection.archiveUuid}`;
   health.textContent =
     projection.index.validation.valid
-      ? `Archive healthy · generation ${String(projection.index.state?.currentIndexGeneration ?? 0)} · ${String(projection.revisions.length)} indexed conversation(s)`
-      : `Archive attention required · quick_check ${projection.index.validation.quickCheck} · foreign-key issues ${String(projection.index.validation.foreignKeyIssueCount)}`;
+      ? `Archive healthy${archiveIdentity} · generation ${String(projection.index.state?.currentIndexGeneration ?? 0)} · ${String(projection.revisions.length)} indexed conversation(s)`
+      : `Archive attention required${archiveIdentity} · quick_check ${projection.index.validation.quickCheck} · foreign-key issues ${String(projection.index.validation.foreignKeyIssueCount)}`;
 
   const kpis =
     documentValue.createElement("div");
