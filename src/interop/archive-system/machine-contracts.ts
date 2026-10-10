@@ -30,6 +30,7 @@ import {
 import {
   SETTINGS_GROUPS,
   SETTINGS_SCHEMA_VERSION,
+  SETTING_DEFINITIONS,
   SETTING_IDS,
 } from "../../settings/settings-schema.js";
 import {
@@ -343,7 +344,9 @@ export const ARCHIVE_CONTRACT = {
     manualResumeAuthorizationOwner: "T022",
     spacingAndJitterOwner: "T024",
     cooldownAnd429Owner: "T025",
-    liveAcquisitionEnabled: false,
+    liveAcquisitionEnabled:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .implementationEnabled,
   },
   requestTiming: {
     implementationTask: "T024",
@@ -368,7 +371,9 @@ export const ARCHIVE_CONTRACT = {
     schedulerOwner: "T023",
     retryAndCooldownDeferred: false,
     retryAndCooldownOwners: ["T025"],
-    liveAcquisitionEnabled: false,
+    liveAcquisitionEnabled:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .implementationEnabled,
   },
   settings: {
     implementationTask: "T027",
@@ -388,6 +393,8 @@ export const ARCHIVE_CONTRACT = {
     localWorkerConcurrencyBoundToT057: true,
     renderedManagerOwner: "T042",
     settingIds: SETTING_IDS,
+    settingDefinitions:
+      SETTING_DEFINITIONS,
   },
   pathPlanning: {
     generalConversationRootTemplate:
@@ -902,7 +909,9 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     localProcessingCountsAgainstRemoteConcurrency: false,
     spacingAndJitterOwner: "T024",
     cooldownAnd429Owner: "T025",
-    liveAcquisitionEnabled: false,
+    liveAcquisitionEnabled:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .implementationEnabled,
   },
   requestTiming: {
     implementationTask: "T024",
@@ -968,7 +977,9 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     implementationTask: "T026",
     releaseStatus:
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE.releaseStatus,
-    enabled: true,
+    enabled:
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .implementationEnabled,
     permissionMintingAvailable:
       CURRENT_LIVE_ACQUISITION_RELEASE_GATE
         .permissionMintingAvailable,
@@ -1001,6 +1012,8 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     deadOrUiOnlySettingsAllowed: false,
     renderedManagerOwner: "T042",
     settingIds: SETTING_IDS,
+    settingDefinitions:
+      SETTING_DEFINITIONS,
   },
   machineSchemas: {
     archiveContract: "Archive System/schemas/archive-contract.schema.json",
@@ -1672,7 +1685,11 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         manualResumeAuthorizationOwner: { const: "T022" },
         spacingAndJitterOwner: { const: "T024" },
         cooldownAnd429Owner: { const: "T025" },
-        liveAcquisitionEnabled: { const: false },
+        liveAcquisitionEnabled: {
+          const:
+            CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+              .implementationEnabled,
+        },
       },
       additionalProperties: false,
     },
@@ -1732,7 +1749,11 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         retryAndCooldownOwners: {
           const: ["T025"],
         },
-        liveAcquisitionEnabled: { const: false },
+        liveAcquisitionEnabled: {
+          const:
+            CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+              .implementationEnabled,
+        },
       },
       additionalProperties: false,
     },
@@ -1756,6 +1777,7 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         "localWorkerConcurrencyBoundToT057",
         "renderedManagerOwner",
         "settingIds",
+        "settingDefinitions",
       ],
       properties: {
         implementationTask: { const: "T027" },
@@ -1775,6 +1797,9 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         localWorkerConcurrencyBoundToT057: { const: true },
         renderedManagerOwner: { const: "T042" },
         settingIds: { const: SETTING_IDS },
+        settingDefinitions: {
+          const: SETTING_DEFINITIONS,
+        },
       },
       additionalProperties: false,
     },

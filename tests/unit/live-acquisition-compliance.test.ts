@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -9,6 +11,17 @@ import {
   validateLiveAcquisitionComplianceBasis,
   type LiveAcquisitionComplianceBasis,
 } from "../../src/compliance/live-acquisition.js";
+import {
+  ARCHIVE_CONTRACT,
+  ARCHIVE_CONTRACT_JSON_SCHEMA,
+  ARCHIVE_SCHEMA_CATALOG,
+} from "../../src/interop/archive-system/machine-contracts.js";
+import {
+  HUMAN_DOCUMENTS,
+} from "../../src/interop/archive-system/human-documents.js";
+import {
+  SETTING_DEFINITIONS,
+} from "../../src/settings/settings-schema.js";
 import {
   assertRemoteRequestPermission,
   createLiveChatGptRemoteRequestPermission,
@@ -99,6 +112,95 @@ describe("T026 owner-corrected live-acquisition boundary", () => {
         } as never,
       });
       expect(() => validateLiveAcquisitionComplianceBasis(invalid)).toThrowError(LiveAcquisitionComplianceError);
+    }
+  });
+
+  it("keeps generated machine, human, README, and settings contracts aligned with shipped runtime truth", () => {
+    const implementationEnabled =
+      CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+        .implementationEnabled;
+
+    expect(
+      ARCHIVE_CONTRACT.requestScheduler
+        .liveAcquisitionEnabled,
+    ).toBe(implementationEnabled);
+    expect(
+      ARCHIVE_CONTRACT.requestTiming
+        .liveAcquisitionEnabled,
+    ).toBe(implementationEnabled);
+    expect(
+      ARCHIVE_SCHEMA_CATALOG
+        .requestScheduler
+        .liveAcquisitionEnabled,
+    ).toBe(implementationEnabled);
+    expect(
+      ARCHIVE_SCHEMA_CATALOG
+        .liveAcquisition.enabled,
+    ).toBe(implementationEnabled);
+    expect(
+      ARCHIVE_CONTRACT_JSON_SCHEMA
+        .properties.requestScheduler
+        .properties.liveAcquisitionEnabled
+        .const,
+    ).toBe(implementationEnabled);
+    expect(
+      ARCHIVE_CONTRACT_JSON_SCHEMA
+        .properties.requestTiming
+        .properties.liveAcquisitionEnabled
+        .const,
+    ).toBe(implementationEnabled);
+
+    expect(
+      ARCHIVE_CONTRACT.settings
+        .settingDefinitions,
+    ).toEqual(SETTING_DEFINITIONS);
+    expect(
+      ARCHIVE_SCHEMA_CATALOG.settings
+        .settingDefinitions,
+    ).toEqual(SETTING_DEFINITIONS);
+    expect(
+      ARCHIVE_CONTRACT_JSON_SCHEMA
+        .properties.settings.properties
+        .settingDefinitions.const,
+    ).toEqual(SETTING_DEFINITIONS);
+    expect(
+      SETTING_DEFINITIONS.every(
+        (definition) =>
+          definition.runtimeConsumer
+            .trim().length > 0,
+      ),
+    ).toBe(true);
+
+    const humanDocuments =
+      Object.values(HUMAN_DOCUMENTS)
+        .join("\n");
+    const readme = readFileSync(
+      new URL(
+        "../../src/README.md",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    for (const text of [
+      humanDocuments,
+      readme,
+    ]) {
+      expect(text).not.toContain(
+        "live adapter is not yet present",
+      );
+      expect(text).not.toContain(
+        "permission minting remains false",
+      );
+      expect(text).not.toContain(
+        "Live acquisition stays disabled",
+      );
+      expect(text).not.toContain(
+        "IMPLEMENTATION_BLOCKED",
+      );
+      expect(text).toContain(
+        CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+          .releaseStatus,
+      );
     }
   });
 

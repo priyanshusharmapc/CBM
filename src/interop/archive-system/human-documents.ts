@@ -1,3 +1,21 @@
+import {
+  CURRENT_LIVE_ACQUISITION_RELEASE_GATE,
+} from "../../compliance/live-acquisition.js";
+
+const LIVE_ACQUISITION_IMPLEMENTATION_STATEMENT =
+  CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+    .implementationEnabled &&
+  CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+    .permissionMintingAvailable
+    ? "The signed-in live adapter is implemented and live-provider permission minting is available only for explicit foreground user Run or Resume intent."
+    : "The signed-in live adapter is not currently available for provider acquisition.";
+
+const LIVE_ACQUISITION_RELEASE_STATEMENT =
+  "The active lifecycle status is " +
+  CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+    .releaseStatus +
+  ".";
+
 export const HUMAN_DOCUMENTS = {
   "Archive System/START HERE.md": `# ChatGPT Backup Manager Archive System
 
@@ -36,7 +54,7 @@ Deterministic archive facts are owned by the Backup Manager or another contract-
 - Treat an older semantic projection as historical, not as permission to mutate current deterministic state.
 - Reject mutation when the archive contract, schema catalog, semantic schema, or external-harness protocol version is unsupported.
 - Harness-produced accepted state uses the ordinary paths and SQLite schema; no foreign-record namespace or special import branch exists.
-- Live automated/programmatic ChatGPT acquisition is disabled unless its separate compliance gate is satisfied.
+- ${LIVE_ACQUISITION_IMPLEMENTATION_STATEMENT} Default CI and unattended qualification remain fixture/mock based under the separate T026 compliance boundary.
 `,
 
   "Archive System/Archive Contract.md": `# Archive Contract
@@ -119,7 +137,7 @@ T057 local deterministic processing is a physically/logically separate lane. Loc
 
 T022 manual Resume authorization remains an independent user-intent prerequisite where a resumable run is involved; possessing scheduler access cannot manufacture that authorization. T024 owns minimum spacing, jitter, and phase-aware timeout/cancellation policy. T025 owns Retry-After interpretation, 429/global cooldown, bounded retry budgets, and deferred retryable-5xx timing. T026 owns only the separate live-acquisition compliance boundary.
 
-The active lifecycle status is LIVE_BACKUP_RESTORATION_IN_PROGRESS. T023 remains fixture-qualified until the live adapter lands; this is a temporary implementation state, not a rule forbidding a live client.
+${LIVE_ACQUISITION_RELEASE_STATEMENT} T023 automated qualification remains fixture-based, while the shipped signed-in live adapter is available only behind explicit foreground user action.
 
 ## Request pacing, jitter, adaptive slowdown, and phase timeouts
 
@@ -137,7 +155,7 @@ Timeout is terminal to the caller immediately: the request result rejects with e
 
 Scheduler snapshots and events expose pacing waits, selected jitter, adaptive slowdown, phase timeout, timeout requests, caller terminal state, and physical running occupancy. This permits deterministic proof that configured bounds are respected and every caller-facing request has a finite lifecycle.
 
-The active lifecycle status is LIVE_BACKUP_RESTORATION_IN_PROGRESS. T024 automated qualification uses synthetic scheduler permissions and fake clocks; owner-authorized manual live qualification is separately allowed.
+${LIVE_ACQUISITION_RELEASE_STATEMENT} T024 automated qualification uses synthetic scheduler permissions and fake clocks; owner-authorized manual live qualification is separately allowed.
 
 ## Live-acquisition compliance boundary
 
@@ -147,7 +165,7 @@ Provider reads require explicit foreground user Run or Resume intent. Default CI
 
 Authentication bypass, CAPTCHA bypass, rate-limit bypass, anti-abuse bypass, and other protective-measure bypass remain forbidden. T023/T024/T025 pacing, timeout, Retry-After, cooldown, cancellation, and conservative single-provider-slot behavior remain mandatory for the live adapter.
 
-At this checkpoint the live adapter is not yet present, so the machine contract records LIVE_BACKUP_RESTORATION_IN_PROGRESS and permission minting remains false as an implementation fact. Official export/manual/recovery remains a fallback and cannot substitute for the signed-in path in a future READY decision.
+${LIVE_ACQUISITION_IMPLEMENTATION_STATEMENT} ${LIVE_ACQUISITION_RELEASE_STATEMENT} Official export/manual/recovery remains a fallback and cannot substitute for signed-in-path qualification in a future READY decision.
 
 ## Forensic logging and logger health
 
@@ -181,7 +199,7 @@ Share-copy redaction is derived output only. A redacted share copy records sourc
 
 T029 does not create a second privacy authority in SQLite, does not rewrite canonical Raw or derived archive artifacts, and does not enable live provider acquisition.
 
-T036 generates the optional Redacted Share Copy from accepted Markdown artifacts through the T029 redactor. The copy is derived and non-canonical. Its report states that redaction is heuristic and incomplete and may miss private information. It does not replace Raw, Normalized, Markdown, or DOCX and does not upgrade canonical completeness. The optional Offline Archive Reader is a separate read-only static view over accepted artifacts and canonical conversation and project identities. It bundles DOMPurify and KaTeX locally, does not require a CDN, and cannot back up, sync, resolve collisions, or edit SQLite. Its search cache is disposable. Deleting that cache does not delete canonical archive objects. Reader HTML is not a canonical transcript and does not change the rule that no canonical HTML artifact is emitted. No PDF file is emitted. Live acquisition stays disabled.
+T036 generates the optional Redacted Share Copy from accepted Markdown artifacts through the T029 redactor. The copy is derived and non-canonical. Its report states that redaction is heuristic and incomplete and may miss private information. It does not replace Raw, Normalized, Markdown, or DOCX and does not upgrade canonical completeness. The optional Offline Archive Reader is a separate read-only static view over accepted artifacts and canonical conversation and project identities. It bundles DOMPurify and KaTeX locally, does not require a CDN, and cannot back up, sync, resolve collisions, or edit SQLite. Its search cache is disposable. Deleting that cache does not delete canonical archive objects. Reader HTML is not a canonical transcript and does not change the rule that no canonical HTML artifact is emitted. No PDF file is emitted. The offline Reader itself performs no live acquisition.
 
 
 ## Settings integrity and runtime binding
