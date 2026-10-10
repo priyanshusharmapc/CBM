@@ -41,8 +41,9 @@ import {
 import {
   sha256Bytes,
 } from "../shared/sha256.js";
-import type {
-  ArchivePathBudget,
+import {
+  validateArchivePathBudget,
+  type ArchivePathBudget,
 } from "../archive/path-planner.js";
 
 export const PRODUCTION_ARCHIVE_RUNTIME_VERSION =
@@ -55,6 +56,160 @@ export const PORTABLE_PRODUCTION_PATH_BUDGET:
     maxSegmentLength: 96,
     collisionSuffixReserve: 20,
   });
+
+export interface SelectedRootPathBudgetQualification {
+  readonly qualified: boolean;
+  readonly reason: string;
+  readonly probeRelativePath: string;
+  readonly probeRelativePathLength: number;
+  readonly cleanupSucceeded: boolean;
+}
+
+function pathBudgetProbeRelativePath(
+  budget: ArchivePathBudget,
+  probeId: string,
+): string {
+  validateArchivePathBudget(budget);
+  const rootPrefix =
+    budget.archiveRootAbsoluteLength > 0
+      ? 1
+      : 0;
+  const targetRelativeLength =
+    budget.maxAbsolutePathLength -
+    budget.archiveRootAbsoluteLength -
+    rootPrefix;
+  const normalizedId = probeId
+    .replaceAll(/[^A-Za-z0-9._-]/g, "-")
+    .slice(0, 24);
+  const first =
+    (".cbm-path-probe-" +
+      (normalizedId || "runtime"))
+      .slice(
+        0,
+        Math.min(
+          budget.maxSegmentLength,
+          Math.max(
+            1,
+            targetRelativeLength - 2,
+          ),
+        ),
+      );
+  if (
+    targetRelativeLength <
+    first.length + 2
+  ) {
+    throw new ProductionArchiveRuntimeError(
+      "DIRECTORY_NOT_QUALIFIED",
+      "configured path budget leaves no room for a reversible selected-root qualification probe",
+    );
+  }
+
+  const segments = [first];
+  let remaining =
+    targetRelativeLength -
+    first.length;
+  while (
+    remaining >
+    budget.maxSegmentLength + 1
+  ) {
+    const length =
+      Math.min(
+        budget.maxSegmentLength,
+        remaining - 2,
+      );
+    segments.push(
+      "p".repeat(length),
+    );
+    remaining -=
+      length + 1;
+  }
+  const leafLength =
+    remaining - 1;
+  if (
+    leafLength <= 0 ||
+    leafLength >
+      budget.maxSegmentLength
+  ) {
+    throw new ProductionArchiveRuntimeError(
+      "DIRECTORY_NOT_QUALIFIED",
+      "configured path budget cannot produce a safe selected-root qualification leaf",
+    );
+  }
+  segments.push(
+    "x".repeat(leafLength),
+  );
+  return segments.join("/");
+}
+
+export async function qualifySelectedRootPathBudget(
+  rootHandle: ArchiveDirectoryHandleLike,
+  filesystem: FileSystemAccessArchiveAdapter,
+  budget: ArchivePathBudget,
+  probeId: string,
+): Promise<SelectedRootPathBudgetQualification> {
+  const relativePath =
+    pathBudgetProbeRelativePath(
+      budget,
+      probeId,
+    );
+  const segments =
+    relativePath.split("/");
+  const probeRoot =
+    segments[0]!;
+  const parent =
+    segments.slice(0, -1).join("/");
+  let qualified = false;
+  let cleanupSucceeded = false;
+  let failure: unknown = null;
+  try {
+    if (parent.length > 0) {
+      await filesystem.ensureDirectory(
+        parent,
+      );
+    }
+    await filesystem.writeChunks(
+      relativePath,
+      [new Uint8Array([0x43, 0x42, 0x4d])],
+    );
+    qualified =
+      await filesystem.fileExists(
+        relativePath,
+      );
+  } catch (error) {
+    failure = error;
+  } finally {
+    try {
+      await rootHandle.removeEntry(
+        probeRoot,
+        { recursive: true },
+      );
+      cleanupSucceeded = true;
+    } catch {
+      cleanupSucceeded = false;
+    }
+  }
+
+  const reason =
+    qualified && cleanupSucceeded
+      ? "selected archive root sustained the configured maximum portable relative-path budget and probe cleanup"
+      : qualified
+        ? "selected archive root sustained the path budget, but qualification cleanup failed"
+        : "selected archive root could not sustain the configured maximum portable relative-path budget" +
+          (failure instanceof Error
+            ? ": " + failure.message
+            : "");
+
+  return Object.freeze({
+    qualified:
+      qualified && cleanupSucceeded,
+    reason,
+    probeRelativePath:
+      relativePath,
+    probeRelativePathLength:
+      relativePath.length,
+    cleanupSucceeded,
+  });
+}
 
 export class ProductionArchiveRuntimeError
   extends Error {
@@ -361,6 +516,12 @@ export async function openProductionArchiveRuntime(
     new FileSystemAccessArchiveAdapter(
       input.rootHandle,
     );
+  const pathBudget =
+    input.pathBudget ??
+    PORTABLE_PRODUCTION_PATH_BUDGET;
+  validateArchivePathBudget(
+    pathBudget,
+  );
   if (input.qualifyWritable !== false) {
     const qualification =
       await qualifyWritableDirectory(
@@ -391,6 +552,49 @@ export async function openProductionArchiveRuntime(
       throw new ProductionArchiveRuntimeError(
         "DIRECTORY_NOT_QUALIFIED",
         qualification.reason,
+      );
+    }
+
+    const pathQualification =
+      await qualifySelectedRootPathBudget(
+        input.rootHandle,
+        filesystem,
+        pathBudget,
+        randomId(
+          "path",
+          input.idFactory,
+        ),
+      );
+    recordOperationalActivity({
+      category: "filesystem",
+      eventType:
+        "archive.path-budget-qualified",
+      severity:
+        pathQualification.qualified
+          ? "info"
+          : "error",
+      message:
+        pathQualification.reason,
+      data: Object.freeze({
+        qualified:
+          pathQualification.qualified,
+        cleanupSucceeded:
+          pathQualification.cleanupSucceeded,
+        probeRelativePathLength:
+          pathQualification
+            .probeRelativePathLength,
+        maxAbsolutePathLength:
+          pathBudget.maxAbsolutePathLength,
+        archiveRootAbsoluteLengthDeclared:
+          pathBudget.archiveRootAbsoluteLength,
+        selectedRootCapabilityProven:
+          pathQualification.qualified,
+      }),
+    });
+    if (!pathQualification.qualified) {
+      throw new ProductionArchiveRuntimeError(
+        "DIRECTORY_NOT_QUALIFIED",
+        pathQualification.reason,
       );
     }
   }
@@ -564,9 +768,7 @@ export async function openProductionArchiveRuntime(
       worker,
       archiveUuid,
       ownerId,
-      pathBudget:
-        input.pathBudget ??
-        PORTABLE_PRODUCTION_PATH_BUDGET,
+      pathBudget,
 
       async currentIndexBytes():
         Promise<Uint8Array> {
