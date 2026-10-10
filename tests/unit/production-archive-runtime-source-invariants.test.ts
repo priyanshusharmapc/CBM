@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   ensureProductionRequiredRootDirectories,
+  PORTABLE_PRODUCTION_PATH_BUDGET,
+  qualifySelectedRootPathBudget,
 } from "../../src/application/production-archive-runtime.js";
 import {
   FileSystemAccessArchiveAdapter,
@@ -16,6 +18,34 @@ import {
 } from "../helpers/memory-file-system-access.js";
 
 describe("production archive runtime source invariants", () => {
+  it("qualifies the configured portable path budget against the actual selected root and removes the probe", async () => {
+    const memory =
+      new MemoryFileSystemAccess();
+    const filesystem =
+      new FileSystemAccessArchiveAdapter(
+        memory.root,
+      );
+
+    const result =
+      await qualifySelectedRootPathBudget(
+        memory.root,
+        filesystem,
+        PORTABLE_PRODUCTION_PATH_BUDGET,
+        "kbug-092",
+      );
+
+    expect(result.qualified).toBe(true);
+    expect(
+      result.probeRelativePathLength,
+    ).toBe(
+      PORTABLE_PRODUCTION_PATH_BUDGET
+        .maxAbsolutePathLength,
+    );
+    expect(
+      await filesystem.listDirectory(""),
+    ).toEqual([]);
+  });
+
   it("materializes every directory-form canonical requiredRootPath", async () => {
     const memory =
       new MemoryFileSystemAccess();
