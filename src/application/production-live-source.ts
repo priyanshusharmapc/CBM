@@ -1018,6 +1018,15 @@ export async function prepareProductionLiveSource(
       }
       return bytes;
     },
+    retain(): () => Promise<void> {
+      let released = false;
+      return async (): Promise<void> => {
+        if (released) {
+          return;
+        }
+        released = true;
+      };
+    },
     async close():
       Promise<void> {},
   });

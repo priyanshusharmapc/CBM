@@ -1382,6 +1382,10 @@ export function installProductionEntrypoint(
     RuntimeSettings | null = null;
   let destroyed = false;
   let running = false;
+  let activeOperationSettlement:
+    Promise<void> | null = null;
+  let resolveActiveOperationSettlement:
+    (() => void) | null = null;
   let reviewedRunId: string | null = null;
   let resumableRun:
     ResumableRunSnapshot | null = null;
@@ -1420,6 +1424,34 @@ export function installProductionEntrypoint(
     SelectionImportUiController;
   let settingsPanel:
     SettingsPanelController;
+
+  function beginActiveOperation(): void {
+    running = true;
+    activeOperationSettlement =
+      new Promise<void>((resolve) => {
+        resolveActiveOperationSettlement =
+          resolve;
+      });
+  }
+
+  function endActiveOperation(): void {
+    running = false;
+    const resolve =
+      resolveActiveOperationSettlement;
+    resolveActiveOperationSettlement =
+      null;
+    activeOperationSettlement = null;
+    resolve?.();
+  }
+
+  async function waitForActiveOperationSettlement():
+    Promise<void> {
+    const pending =
+      activeOperationSettlement;
+    if (pending !== null) {
+      await pending;
+    }
+  }
 
   const now = (): string =>
     new Date().toISOString();
@@ -2525,7 +2557,7 @@ export function installProductionEntrypoint(
     if (destroyed || running) {
       return;
     }
-    running = true;
+    beginActiveOperation();
     setWorkflowBusy(manager, true);
     recordOperationalActivity({
       category: "ui",
@@ -2670,7 +2702,7 @@ export function installProductionEntrypoint(
       workflowStatus(manager).textContent =
         `Signed-in scan failed: ${message}`;
     } finally {
-      running = false;
+      endActiveOperation();
       if (!destroyed) {
         setWorkflowBusy(manager, false);
         refreshWorkflowActionability();
@@ -2795,6 +2827,8 @@ export function installProductionEntrypoint(
       RuntimeSettings,
     localProcessingPool:
       LocalProcessingPool,
+    fallbackSource:
+      PreparedImportSource | null,
     resumeAuthorization:
       ManualResumeAuthorization | null = null,
   ): Promise<{
@@ -3001,13 +3035,13 @@ export function installProductionEntrypoint(
       });
     } catch (error) {
       if (
-        preparedSource === null
+        fallbackSource === null
       ) {
         throw error;
       }
       const fallbackInventory =
         await buildProductionImportInventory(
-          preparedSource.result,
+          fallbackSource.result,
         );
       const fallbackRequestedIds =
         mode === "current-thread"
@@ -3036,7 +3070,7 @@ export function installProductionEntrypoint(
           fallbackInventory,
           fallbackRequestedIds,
           preparedSourceSelectionMetadata(
-            preparedSource,
+            fallbackSource,
           ),
         );
       workflowStatus(
@@ -3059,7 +3093,7 @@ export function installProductionEntrypoint(
       }
       return Object.freeze({
         source:
-          preparedSource,
+          fallbackSource,
         inventory:
           fallbackInventory,
         sourceMode:
@@ -3461,7 +3495,10 @@ export function installProductionEntrypoint(
       }
     }
 
-    running = true;
+    const runPreparedSource =
+      preparedSource;
+    let releaseRunPreparedSource:
+      (() => Promise<void>) | null = null;
     setWorkflowBusy(
       manager,
       true,
@@ -3547,6 +3584,9 @@ export function installProductionEntrypoint(
     );
 
     try {
+      releaseRunPreparedSource =
+        runPreparedSource?.retain() ?? null;
+      beginActiveOperation();
       localProcessing =
         createBundledLocalProcessingPool(
           windowValue,
@@ -3731,12 +3771,14 @@ export function installProductionEntrypoint(
               requestedConversationIds,
               activeSettings,
               localProcessing.pool,
+              runPreparedSource,
               resumeContext
                 ?.authorization ??
                 null,
             );
-      inventory =
+      const runInventory =
         resolvedSource.inventory;
+      inventory = runInventory;
       const source =
         resolvedSource.source;
       const selected =
@@ -3909,7 +3951,7 @@ export function installProductionEntrypoint(
               ...selected,
             ])
           : Object.freeze(
-              inventory.conversations.map(
+              runInventory.conversations.map(
                 (record) =>
                   String(
                     record.identity.id,
@@ -4520,7 +4562,8 @@ export function installProductionEntrypoint(
             await runFullExport(
               {
                 runId: id,
-                inventory,
+                inventory:
+                  runInventory,
                 ...(workflowSelectedConversationIds.length === 0
                   ? {}
                   : {
@@ -4537,7 +4580,8 @@ export function installProductionEntrypoint(
             await runIncrementalSync(
               {
                 runId: id,
-                inventory,
+                inventory:
+                  runInventory,
                 ...(workflowSelectedConversationIds.length === 0
                   ? {}
                   : {
@@ -4569,7 +4613,8 @@ export function installProductionEntrypoint(
             await runCurrentThread(
               {
                 runId: id,
-                inventory,
+                inventory:
+                  runInventory,
                 conversationId,
               },
               workflowEngine,
@@ -4698,7 +4743,7 @@ export function installProductionEntrypoint(
               execution,
               id,
               now(),
-              inventory,
+              runInventory,
               attemptNumber,
             );
           })
@@ -5740,9 +5785,35 @@ export function installProductionEntrypoint(
           // The primary workflow state remains authoritative.
         }
       }
+      if (
+        releaseRunPreparedSource !== null
+      ) {
+        try {
+          await releaseRunPreparedSource();
+        } catch (error) {
+          recordOperationalActivity({
+            category: "error",
+            eventType:
+              "prepared-source.release-failed",
+            severity: "warn",
+            message:
+              "A retired prepared source could not be closed after the active run released it.",
+            data: Object.freeze({
+              errorName:
+                error instanceof Error
+                  ? error.name
+                  : "UnknownError",
+              errorMessage:
+                error instanceof Error
+                  ? error.message
+                  : String(error),
+            }),
+          });
+        }
+      }
       localProcessing?.dispose();
       localProcessing = null;
-      running = false;
+      endActiveOperation();
       if (!destroyed) {
         setWorkflowBusy(
           manager,
@@ -5958,6 +6029,7 @@ export function installProductionEntrypoint(
 
         const operation =
           (async (): Promise<void> => {
+            await waitForActiveOperationSettlement();
             if (
               archiveAttachmentPromise !== null
             ) {

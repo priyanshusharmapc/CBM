@@ -163,6 +163,7 @@ export interface PreparedImportSource {
       readonly conversationId: string;
     },
   ): Promise<Uint8Array>;
+  retain(): () => Promise<void>;
   close(): Promise<void>;
 }
 
@@ -767,6 +768,31 @@ async function prepareSource(
       assessOfficialExportIngestion(result);
     const projection =
       importProjection(result, assessment);
+    let ownerClosed = false;
+    let leaseCount = 0;
+    let physicallyClosed = false;
+    let physicalClosePromise:
+      Promise<void> | null = null;
+
+    const closePhysicalIfUnused =
+      (): Promise<void> => {
+        if (
+          !ownerClosed ||
+          leaseCount > 0
+        ) {
+          return Promise.resolve();
+        }
+        if (
+          physicalClosePromise !== null
+        ) {
+          return physicalClosePromise;
+        }
+        physicallyClosed = true;
+        physicalClosePromise =
+          source.close();
+        return physicalClosePromise;
+      };
+
     return Object.freeze({
       result,
       assessment,
@@ -792,13 +818,38 @@ async function prepareSource(
         path: string,
         maxBytes: number,
       ): Promise<Uint8Array> {
+        if (physicallyClosed) {
+          return Promise.reject(
+            new Error(
+              "prepared import source is closed",
+            ),
+          );
+        }
         return source.readEntryBytes(
           path,
           maxBytes,
         );
       },
+      retain(): () => Promise<void> {
+        if (ownerClosed) {
+          throw new Error(
+            "prepared import source is retired",
+          );
+        }
+        leaseCount += 1;
+        let released = false;
+        return async (): Promise<void> => {
+          if (released) {
+            return;
+          }
+          released = true;
+          leaseCount -= 1;
+          await closePhysicalIfUnused();
+        };
+      },
       close(): Promise<void> {
-        return source.close();
+        ownerClosed = true;
+        return closePhysicalIfUnused();
       },
     });
   } catch (error) {
