@@ -1056,7 +1056,7 @@ describe("T052 archive mutation coordination", () => {
     ).toBe(false);
   });
 
-  it("cannot let an in-flight heartbeat resurrect an ACTIVE lease after runExclusive releases", async () => {  it("cannot let an in-flight heartbeat resurrect an ACTIVE lease after runExclusive releases", async () => {
+  it("cannot let an in-flight heartbeat resurrect an ACTIVE lease after runExclusive releases", async () => {
     const memory = new MemoryFileSystemAccess();
     const baseFilesystem =
       new FileSystemAccessArchiveAdapter(memory.root);
