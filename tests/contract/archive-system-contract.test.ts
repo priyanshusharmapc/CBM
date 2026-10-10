@@ -9,8 +9,12 @@ import {
 import {
   SETTINGS_GROUPS,
   SETTINGS_SCHEMA_VERSION,
+  SETTING_DEFINITIONS,
   SETTING_IDS,
 } from "../../src/settings/settings-schema.js";
+import {
+  CURRENT_LIVE_ACQUISITION_RELEASE_GATE,
+} from "../../src/compliance/live-acquisition.js";
 import {
   SETTINGS_STORAGE_KEY,
 } from "../../src/settings/settings-store.js";
@@ -1294,7 +1298,9 @@ describe("T002 self-describing Archive System", () => {
       manualResumeAuthorizationOwner: "T022",
       spacingAndJitterOwner: "T024",
       cooldownAnd429Owner: "T025",
-      liveAcquisitionEnabled: false,
+      liveAcquisitionEnabled:
+        CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+          .implementationEnabled,
     });
 
     const artifacts = buildArchiveSystemArtifacts();
@@ -1359,7 +1365,9 @@ describe("T002 self-describing Archive System", () => {
       localProcessingCountsAgainstRemoteConcurrency: false,
       spacingAndJitterOwner: "T024",
       cooldownAnd429Owner: "T025",
-      liveAcquisitionEnabled: false,
+      liveAcquisitionEnabled:
+        CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+          .implementationEnabled,
     });
   });
 
@@ -1387,7 +1395,9 @@ describe("T002 self-describing Archive System", () => {
       schedulerOwner: "T023",
       retryAndCooldownDeferred: false,
       retryAndCooldownOwners: ["T025"],
-      liveAcquisitionEnabled: false,
+      liveAcquisitionEnabled:
+        CURRENT_LIVE_ACQUISITION_RELEASE_GATE
+          .implementationEnabled,
     });
 
     const artifacts = buildArchiveSystemArtifacts();
@@ -1792,6 +1802,8 @@ describe("T002 self-describing Archive System", () => {
       localWorkerConcurrencyBoundToT057: true,
       renderedManagerOwner: "T042",
       settingIds: SETTING_IDS,
+      settingDefinitions:
+        SETTING_DEFINITIONS,
     });
 
     const artifacts = buildArchiveSystemArtifacts();
