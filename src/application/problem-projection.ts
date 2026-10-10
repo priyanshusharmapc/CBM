@@ -6,6 +6,7 @@ import type {
   ReconciledArchiveInventory,
 } from "../domain/archive-inventory.js";
 import type {
+  ProblemCategory,
   ProblemConversationContext,
   ProblemOccurrenceInput,
 } from "../index/problem-registry.js";
@@ -75,12 +76,69 @@ export function problemContextForSelection(
   });
 }
 
+function engineFailureCategory(
+  execution: Extract<
+    WorkflowObjectExecution,
+    { readonly kind: "engine-failure" }
+  >,
+): ProblemCategory {
+  const signal = [
+    execution.errorCode ?? "",
+    execution.errorName,
+    execution.errorMessage,
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  if (/attachment|asset/.test(signal)) {
+    return "attachment-failure";
+  }
+  if (/project[-_ ]?source/.test(signal)) {
+    return "project-source-failure";
+  }
+  if (/http[^0-9]*5[0-9]{2}|http[_ -]?5xx|5xx/.test(signal)) {
+    return "conversation-http-5xx";
+  }
+  if (/source|required|conversation_missing|acquisition|provider|auth|fetch|network|request timeout|live client/.test(signal)) {
+    return "conversation-source-failure";
+  }
+  if (/render|conversion|docx|markdown|output/.test(signal)) {
+    return "conversion-verification-failure";
+  }
+  if (/integrity|hash|digest|checksum|sha[-_ ]?256|corrupt/.test(signal)) {
+    return "integrity-failure";
+  }
+  if (/verify|verification|validator/.test(signal)) {
+    return "archive-verification-failure";
+  }
+  if (/collision|filesystem|file system|file_system|path|transaction|promotion|lease|safe.?replace|destination|revision/.test(signal)) {
+    return "filesystem-issue";
+  }
+  return "archive-verification-failure";
+}
+
+function canonicalAttemptNumber(
+  value: number,
+): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new TypeError(
+      "attemptNumber must be a positive safe integer",
+    );
+  }
+  return value;
+}
+
 export function problemInputForExecution(
   execution: WorkflowObjectExecution,
   runId: string,
   occurredAt: string,
   inventory: ReconciledArchiveInventory,
+  attemptNumber: number,
 ): ProblemOccurrenceInput | null {
+  const durableAttemptNumber =
+    canonicalAttemptNumber(
+      attemptNumber,
+    );
   const context =
     problemContextForSelection(
       execution.selection,
@@ -93,15 +151,19 @@ export function problemInputForExecution(
   ) {
     return Object.freeze({
       category:
-        "archive-verification-failure" as const,
+        engineFailureCategory(
+          execution,
+        ),
       severity: "ERROR" as const,
       state: "OPEN" as const,
       retryEligible: true,
       occurredAt,
       runId,
-      attemptNumber: 1,
+      attemptNumber:
+        durableAttemptNumber,
       httpStatus: null,
       errorCode:
+        execution.errorCode ??
         execution.errorName,
       errorMessage:
         execution.errorMessage,
@@ -135,7 +197,8 @@ export function problemInputForExecution(
       retryEligible: false,
       occurredAt,
       runId,
-      attemptNumber: 1,
+      attemptNumber:
+        durableAttemptNumber,
       httpStatus: null,
       errorCode:
         "REJECTED",
@@ -160,7 +223,8 @@ export function problemInputForExecution(
       retryEligible: true,
       occurredAt,
       runId,
-      attemptNumber: 1,
+      attemptNumber:
+        durableAttemptNumber,
       httpStatus: null,
       errorCode:
         "UNAVAILABLE",
@@ -187,7 +251,8 @@ export function problemInputForExecution(
     retryEligible: true,
     occurredAt,
     runId,
-    attemptNumber: 1,
+    attemptNumber:
+        durableAttemptNumber,
     httpStatus: null,
     errorCode:
       result.terminalDisposition,
