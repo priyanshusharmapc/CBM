@@ -2023,6 +2023,8 @@ export function installProductionEntrypoint(
     renderArchiveVisibility(
       manager,
       projectArchiveVisibilityFromProductionState({
+        archiveUuid:
+          activeArchiveRuntime.archiveUuid,
         index: Object.freeze({
           state:
             inspected.state,
