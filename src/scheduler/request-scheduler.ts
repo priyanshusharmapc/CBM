@@ -13,6 +13,7 @@ import {
   validateRequestTimingPolicy,
   type RemoteRequestPhase,
   type RequestStartTiming,
+  type RequestTimingOutcome,
   type RequestTimingPolicy,
   type RequestTimingPort,
 } from "./request-timing.js";
@@ -100,6 +101,29 @@ export interface RemoteRequestTask<T> {
   ) => Promise<T>;
 }
 
+export interface ProviderAdmissionCoordinationOutcome {
+  readonly outcome: RequestTimingOutcome;
+  readonly elapsedMs: number;
+  readonly timeoutMs: number;
+}
+
+export interface ProviderAdmissionCoordinationLease {
+  readonly timing: RequestStartTiming;
+  readonly adaptiveSlowdownLevel: number;
+  release(
+    outcome: ProviderAdmissionCoordinationOutcome,
+  ): Promise<void>;
+}
+
+export interface ProviderAdmissionCoordinationPort {
+  acquire(input: {
+    readonly kind: RemoteRequestKind;
+    readonly timingPolicy: RequestTimingPolicy;
+    readonly random: () => number;
+    readonly signal: AbortSignal;
+  }): Promise<ProviderAdmissionCoordinationLease>;
+}
+
 export interface RemoteRequestTaskSnapshot {
   readonly requestId: string;
   readonly kind: RemoteRequestKind;
@@ -183,6 +207,7 @@ export class RemoteRequestSchedulerError extends Error {
     | "INVALID_FIXTURE_ID"
     | "SCHEDULER_DISPOSED"
     | "INVALID_ADMISSION_CONTEXT"
+    | "CROSS_TAB_COORDINATION_FAILED"
     | "REMOTE_REQUEST_CANCELLED"
     | "REMOTE_REQUEST_TIMEOUT";
 
@@ -227,6 +252,10 @@ interface InternalJob {
   timedOut: boolean;
   resultSettled: boolean;
   terminalCounted: boolean;
+  coordinationLease:
+    ProviderAdmissionCoordinationLease | null;
+  coordinationOutcome:
+    ProviderAdmissionCoordinationOutcome | null;
 }
 
 function nonEmpty(value: string, label: string): string {
@@ -398,6 +427,8 @@ export interface CentralRequestSchedulerOptions {
   readonly timingPolicy?: RequestTimingPolicy;
   readonly timing?: RequestTimingPort;
   readonly random?: () => number;
+  readonly providerCoordination?:
+    ProviderAdmissionCoordinationPort;
 }
 
 export class CentralRequestScheduler {
@@ -409,6 +440,11 @@ export class CentralRequestScheduler {
   readonly #timing: RequestTimingPort;
   readonly #random: () => number;
   readonly #adaptiveSlowdown: AdaptiveRequestSlowdown;
+  readonly #providerCoordination:
+    ProviderAdmissionCoordinationPort | null;
+  #coordinationPendingRequestId: string | null = null;
+  #coordinationReleasePending = 0;
+  #coordinationFailure: Error | null = null;
   #activeRequestId: string | null = null;
   #eventSequence = 0;
   #admissionSequence = 0;
@@ -442,6 +478,8 @@ export class CentralRequestScheduler {
       new AdaptiveRequestSlowdown(
         this.#timingPolicy,
       );
+    this.#providerCoordination =
+      options.providerCoordination ?? null;
   }
 
   get concurrency(): typeof PROVIDER_REQUEST_CONCURRENCY {
@@ -620,6 +658,60 @@ export class CentralRequestScheduler {
     this.#pacingRequestId = null;
   }
 
+  #coordinationFailureError(
+    error: unknown,
+  ): RemoteRequestSchedulerError {
+    const cause =
+      error instanceof Error
+        ? error.message
+        : String(error);
+    return new RemoteRequestSchedulerError(
+      "CROSS_TAB_COORDINATION_FAILED",
+      "cross-tab provider coordination failed: " +
+        cause,
+    );
+  }
+
+  #releaseCoordination(
+    job: InternalJob,
+    outcome: ProviderAdmissionCoordinationOutcome,
+  ): void {
+    const lease = job.coordinationLease;
+    job.coordinationLease = null;
+    job.coordinationOutcome = outcome;
+    if (lease === null) {
+      queueMicrotask(() => this.#drain());
+      return;
+    }
+
+    this.#coordinationReleasePending += 1;
+    void lease.release(outcome).then(
+      () => {
+        this.#coordinationReleasePending -= 1;
+        queueMicrotask(() => this.#drain());
+      },
+      (error: unknown) => {
+        this.#coordinationReleasePending -= 1;
+        this.#coordinationFailure =
+          this.#coordinationFailureError(error);
+        recordOperationalActivity({
+          category: "error",
+          eventType:
+            "scheduler.cross-tab-release-failed",
+          severity: "error",
+          message:
+            "Cross-tab provider coordination release failed; later provider admissions are blocked.",
+          data: Object.freeze({
+            requestId: job.requestId,
+            errorMessage:
+              this.#coordinationFailure.message,
+          }),
+        });
+        queueMicrotask(() => this.#drain());
+      },
+    );
+  }
+
   #cancel(
     job: InternalJob,
     reason: string,
@@ -699,11 +791,17 @@ export class CentralRequestScheduler {
       0,
       this.#timing.nowMs() - job.startedAtMs,
     );
-    this.#adaptiveSlowdown.record({
-      outcome: "TIMED_OUT",
-      elapsedMs,
-      timeoutMs: job.timeoutMs,
-    });
+    const coordinationOutcome =
+      Object.freeze({
+        outcome: "TIMED_OUT" as const,
+        elapsedMs,
+        timeoutMs: job.timeoutMs,
+      });
+    job.coordinationOutcome =
+      coordinationOutcome;
+    this.#adaptiveSlowdown.record(
+      coordinationOutcome,
+    );
 
     // Finite caller lifecycle: timeout is terminal to the caller now.
     // Physical provider occupancy remains until the executor settles.
@@ -714,6 +812,9 @@ export class CentralRequestScheduler {
   }
 
   #validateBeforeAdmission(job: InternalJob): void {
+    if (this.#coordinationFailure !== null) {
+      throw this.#coordinationFailure;
+    }
     assertRemoteRequestPermission(job.permission);
     if (
       job.permission.kind === "live-chatgpt-web" &&
@@ -769,8 +870,17 @@ export class CentralRequestScheduler {
 
     if (job.timedOut) {
       // Timeout already terminalized the caller and updated slowdown.
-      // This settlement only releases the physically occupied slot.
-      queueMicrotask(() => this.#drain());
+      // Keep cross-tab occupancy until the underlying executor physically
+      // settles, then release the shared provider admission.
+      this.#releaseCoordination(
+        job,
+        job.coordinationOutcome ??
+          Object.freeze({
+            outcome: "TIMED_OUT" as const,
+            elapsedMs,
+            timeoutMs: job.timeoutMs ?? 1,
+          }),
+      );
       return;
     }
 
@@ -781,26 +891,41 @@ export class CentralRequestScheduler {
           "REMOTE_REQUEST_CANCELLED",
           "remote request cancelled",
         );
+      const coordinationOutcome =
+        Object.freeze({
+          outcome: "CANCELLED" as const,
+          elapsedMs,
+          timeoutMs: job.timeoutMs ?? 1,
+        });
       job.state = "CANCELLED";
-      this.#adaptiveSlowdown.record({
-        outcome: "CANCELLED",
-        elapsedMs,
-        timeoutMs: job.timeoutMs ?? 1,
-      });
+      job.coordinationOutcome =
+        coordinationOutcome;
+      this.#adaptiveSlowdown.record(
+        coordinationOutcome,
+      );
       this.#record(job, "CANCELLED");
       this.#markTerminal(job);
       this.#rejectOnce(job, cancellation);
-      this.#drain();
+      this.#releaseCoordination(
+        job,
+        coordinationOutcome,
+      );
       return;
     }
 
+    let coordinationOutcome:
+      ProviderAdmissionCoordinationOutcome;
     if (outcome.kind === "fulfilled") {
       job.state = "SUCCEEDED";
-      this.#adaptiveSlowdown.record({
-        outcome: "SUCCESS",
-        elapsedMs,
-        timeoutMs: job.timeoutMs ?? 1,
-      });
+      coordinationOutcome =
+        Object.freeze({
+          outcome: "SUCCESS" as const,
+          elapsedMs,
+          timeoutMs: job.timeoutMs ?? 1,
+        });
+      this.#adaptiveSlowdown.record(
+        coordinationOutcome,
+      );
       this.#record(job, "SUCCEEDED");
       this.#markTerminal(job);
       this.#resolveOnce(job, outcome.value);
@@ -812,17 +937,26 @@ export class CentralRequestScheduler {
       job.state = "FAILED";
       job.errorName = failure.name;
       job.errorMessage = failure.message;
-      this.#adaptiveSlowdown.record({
-        outcome: "FAILED",
-        elapsedMs,
-        timeoutMs: job.timeoutMs ?? 1,
-      });
+      coordinationOutcome =
+        Object.freeze({
+          outcome: "FAILED" as const,
+          elapsedMs,
+          timeoutMs: job.timeoutMs ?? 1,
+        });
+      this.#adaptiveSlowdown.record(
+        coordinationOutcome,
+      );
       this.#record(job, "FAILED");
       this.#markTerminal(job);
       this.#rejectOnce(job, failure);
     }
 
-    this.#drain();
+    job.coordinationOutcome =
+      coordinationOutcome;
+    this.#releaseCoordination(
+      job,
+      coordinationOutcome,
+    );
   }
 
   #admit(
@@ -918,7 +1052,9 @@ export class CentralRequestScheduler {
     if (
       this.#disposed ||
       this.#activeRequestId !== null ||
-      this.#pacingTimer !== null
+      this.#pacingTimer !== null ||
+      this.#coordinationPendingRequestId !== null ||
+      this.#coordinationReleasePending > 0
     ) {
       return;
     }
@@ -955,6 +1091,130 @@ export class CentralRequestScheduler {
       this.#markTerminal(job);
       this.#rejectOnce(job, failure);
       queueMicrotask(() => this.#drain());
+      return;
+    }
+
+    if (this.#providerCoordination !== null) {
+      const coordinatedJob = job;
+      this.#coordinationPendingRequestId =
+        coordinatedJob.requestId;
+      void this.#providerCoordination
+        .acquire({
+          kind: coordinatedJob.kind,
+          timingPolicy: this.#timingPolicy,
+          random: this.#random,
+          signal: coordinatedJob.controller.signal,
+        })
+        .then(
+          (lease) => {
+            if (
+              this.#coordinationPendingRequestId ===
+              coordinatedJob.requestId
+            ) {
+              this.#coordinationPendingRequestId =
+                null;
+            }
+
+            coordinatedJob.coordinationLease =
+              lease;
+            if (
+              this.#disposed ||
+              coordinatedJob.state !== "QUEUED"
+            ) {
+              this.#releaseCoordination(
+                coordinatedJob,
+                Object.freeze({
+                  outcome: "CANCELLED" as const,
+                  elapsedMs: 0,
+                  timeoutMs:
+                    lease.timing.timeoutMs,
+                }),
+              );
+              return;
+            }
+
+            this.#adaptiveSlowdown.synchronize(
+              lease.adaptiveSlowdownLevel,
+            );
+            const timing = lease.timing;
+            coordinatedJob.phase =
+              timing.phase;
+            coordinatedJob.timeoutMs =
+              timing.timeoutMs;
+            coordinatedJob.pacingDelayMs =
+              timing.delayBeforeStartMs;
+            coordinatedJob.jitterMs =
+              timing.jitterMs;
+            coordinatedJob.adaptiveSlowdownMs =
+              timing.adaptiveSlowdownMs;
+            if (
+              timing.delayBeforeStartMs > 0
+            ) {
+              this.#record(
+                coordinatedJob,
+                "PACING_WAIT",
+              );
+            }
+            this.#removeQueuedRequest(
+              coordinatedJob.requestId,
+            );
+            this.#admit(
+              coordinatedJob,
+              timing,
+            );
+          },
+          (error: unknown) => {
+            if (
+              this.#coordinationPendingRequestId ===
+              coordinatedJob.requestId
+            ) {
+              this.#coordinationPendingRequestId =
+                null;
+            }
+            if (
+              coordinatedJob.state ===
+              "CANCELLED"
+            ) {
+              queueMicrotask(
+                () => this.#drain(),
+              );
+              return;
+            }
+
+            const failure =
+              this.#coordinationFailureError(
+                error,
+              );
+            this.#coordinationFailure =
+              failure;
+            this.#removeQueuedRequest(
+              coordinatedJob.requestId,
+            );
+            coordinatedJob.state =
+              "FAILED";
+            coordinatedJob.errorName =
+              failure.name;
+            coordinatedJob.errorMessage =
+              failure.message;
+            this.#clearExternalAbort(
+              coordinatedJob,
+            );
+            this.#record(
+              coordinatedJob,
+              "FAILED",
+            );
+            this.#markTerminal(
+              coordinatedJob,
+            );
+            this.#rejectOnce(
+              coordinatedJob,
+              failure,
+            );
+            queueMicrotask(
+              () => this.#drain(),
+            );
+          },
+        );
       return;
     }
 
@@ -1089,6 +1349,8 @@ export class CentralRequestScheduler {
       timedOut: false,
       resultSettled: false,
       terminalCounted: false,
+      coordinationLease: null,
+      coordinationOutcome: null,
     };
 
     this.#jobs.set(requestId, job);

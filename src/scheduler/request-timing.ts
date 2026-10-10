@@ -263,9 +263,40 @@ export class AdaptiveRequestSlowdown {
   readonly #policy: RequestTimingPolicy;
   #level = 0;
 
-  constructor(policy: RequestTimingPolicy) {
+  constructor(
+    policy: RequestTimingPolicy,
+    initialLevel = 0,
+  ) {
     validateRequestTimingPolicy(policy);
+    if (
+      !Number.isSafeInteger(initialLevel) ||
+      initialLevel < 0 ||
+      initialLevel >
+        policy.adaptiveSlowdownMaxLevel
+    ) {
+      throw new RequestTimingPolicyError(
+        "INVALID_POLICY",
+        "adaptive slowdown initial level must be an integer within policy bounds",
+      );
+    }
     this.#policy = policy;
+    this.#level = initialLevel;
+  }
+
+  synchronize(level: number): AdaptiveSlowdownSnapshot {
+    if (
+      !Number.isSafeInteger(level) ||
+      level < 0 ||
+      level >
+        this.#policy.adaptiveSlowdownMaxLevel
+    ) {
+      throw new RequestTimingPolicyError(
+        "INVALID_POLICY",
+        "adaptive slowdown level must be an integer within policy bounds",
+      );
+    }
+    this.#level = level;
+    return this.snapshot();
   }
 
   snapshot(): AdaptiveSlowdownSnapshot {
