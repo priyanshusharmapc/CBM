@@ -1,4 +1,7 @@
 import {
+  OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+  OPERATIONAL_ACTIVITY_RETENTION_CONTRACT,
+  OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT,
   operationalActivityNdjson,
   operationalActivitySanitizedSnapshot,
   operationalActivitySnapshot,
@@ -918,7 +921,7 @@ export function installOperationalManager(
         .cbmActivityLogPath ??
       "not attached";
     summary.textContent =
-      `${String(stats.eventCount)} event(s) observed · run-log durable through ${String(stats.durableThroughActivitySequence)} · local archive activity durable through ${String(stats.archiveDurableThroughActivitySequence)} · persistence failures ${String(stats.persistenceFailures + stats.archivePersistenceFailures)} · forensic logger ${stats.forensicLoggerAttached ? "attached" : "not attached"} · local activity sink ${stats.archiveSinkAttached ? "attached" : "not attached"} · local path ${localPath}.`;
+      `${String(stats.eventCount)} retained event(s) · view newest ${String(OPERATIONAL_ACTIVITY_RETENTION_CONTRACT.uiEventLimit)} · Copy/Export newest ${String(OPERATIONAL_ACTIVITY_RETENTION_CONTRACT.exportEventLimit)} retained · memory cap ${String(OPERATIONAL_ACTIVITY_RETENTION_CONTRACT.memoryEventLimit)} · archive policy ${OPERATIONAL_ACTIVITY_RETENTION_CONTRACT.archivePolicy} · run-log durable through ${String(stats.durableThroughActivitySequence)} · local archive activity durable through ${String(stats.archiveDurableThroughActivitySequence)} · persistence failures ${String(stats.persistenceFailures + stats.archivePersistenceFailures)} · forensic logger ${stats.forensicLoggerAttached ? "attached" : "not attached"} · local activity sink ${stats.archiveSinkAttached ? "attached" : "not attached"} · local path ${localPath}.`;
     const configuredFilters =
       (() => {
         const serialized =
@@ -946,8 +949,9 @@ export function installOperationalManager(
         }
       })();
     const events =
-      operationalActivitySnapshot(500)
-        .filter(
+      operationalActivitySnapshot(
+        OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT,
+      ).filter(
           (event) =>
             configuredFilters === null ||
             configuredFilters.has(
@@ -1445,7 +1449,9 @@ export function installOperationalManager(
       snapshot: () =>
         operationalActivitySanitizedSnapshot(),
       ndjson: () =>
-        operationalActivityNdjson(),
+        operationalActivityNdjson(
+          OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+        ),
       stats: () =>
         operationalActivityStats(),
     });
@@ -1454,7 +1460,9 @@ export function installOperationalManager(
 
   const copyActivity = (): void => {
     const payload =
-      operationalActivityNdjson();
+      operationalActivityNdjson(
+        OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+      );
     recordOperationalActivity({
       category: "ui",
       eventType:
@@ -1519,7 +1527,9 @@ export function installOperationalManager(
 
   const exportActivity = (): void => {
     const payload =
-      operationalActivityNdjson();
+      operationalActivityNdjson(
+        OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+      );
     recordOperationalActivity({
       category: "ui",
       eventType:
