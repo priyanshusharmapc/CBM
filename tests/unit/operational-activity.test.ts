@@ -5,6 +5,10 @@ import {
 } from "vitest";
 
 import {
+  MAX_OPERATIONAL_ACTIVITY_EVENTS,
+  OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+  OPERATIONAL_ACTIVITY_RETENTION_CONTRACT,
+  OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT,
   OperationalActivityJournal,
 } from "../../src/logging/operational-activity.js";
 import type {
@@ -67,6 +71,112 @@ describe("operational activity journal", () => {
       persistenceFailures: 0,
       archivePersistenceFailures: 0,
     });
+  });
+
+  it("keeps one explicit retention contract across memory, UI, export, and the durable archive stream", async () => {
+    expect(
+      OPERATIONAL_ACTIVITY_RETENTION_CONTRACT,
+    ).toEqual({
+      memoryEventLimit:
+        MAX_OPERATIONAL_ACTIVITY_EVENTS,
+      uiEventLimit:
+        OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT,
+      exportEventLimit:
+        OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+      archivePolicy:
+        "retained-backfill-plus-full-attached-stream",
+    });
+    expect(
+      OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+    ).toBe(
+      MAX_OPERATIONAL_ACTIVITY_EVENTS,
+    );
+    expect(
+      OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT,
+    ).toBeLessThan(
+      OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+    );
+
+    const journal =
+      new OperationalActivityJournal();
+    const persistedSequences: number[] = [];
+    await journal.attachArchiveSink(
+      async (events) => {
+        persistedSequences.push(
+          ...events.map(
+            (event) =>
+              event.activitySequence,
+          ),
+        );
+      },
+    );
+
+    const total =
+      MAX_OPERATIONAL_ACTIVITY_EVENTS +
+      5;
+    for (
+      let index = 0;
+      index < total;
+      index += 1
+    ) {
+      journal.record({
+        category: "filesystem",
+        eventType:
+          "retention.synthetic-" +
+          String(index),
+        occurredAt:
+          "2026-10-10T00:00:00.000Z",
+      });
+    }
+    await journal.flush();
+
+    const retained =
+      journal.snapshot();
+    expect(retained).toHaveLength(
+      MAX_OPERATIONAL_ACTIVITY_EVENTS,
+    );
+    expect(
+      retained[0]?.activitySequence,
+    ).toBe(6);
+    expect(
+      retained.at(-1)
+        ?.activitySequence,
+    ).toBe(total);
+
+    const visible =
+      journal.snapshot(
+        OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT,
+      );
+    expect(visible).toHaveLength(
+      OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT,
+    );
+    expect(
+      visible.at(-1)
+        ?.activitySequence,
+    ).toBe(total);
+
+    const exportedLines =
+      journal
+        .ndjson(
+          OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+        )
+        .trim()
+        .split("\n");
+    expect(exportedLines).toHaveLength(
+      OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+    );
+
+    expect(
+      persistedSequences,
+    ).toHaveLength(total);
+    expect(persistedSequences[0]).toBe(1);
+    expect(
+      persistedSequences.at(-1),
+    ).toBe(total);
+    expect(
+      journal.stats()
+        .archiveDurableThroughActivitySequence,
+    ).toBe(total);
   });
 
   it("replays buffered events to a secret-scrubbed local archive sink while preserving diagnostic identifiers", async () => {

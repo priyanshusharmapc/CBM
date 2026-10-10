@@ -12,6 +12,21 @@ export const OPERATIONAL_ACTIVITY_VERSION =
   "operational-activity-1" as const;
 
 export const MAX_OPERATIONAL_ACTIVITY_EVENTS = 20_000;
+export const OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT = 500;
+export const OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT =
+  MAX_OPERATIONAL_ACTIVITY_EVENTS;
+
+export const OPERATIONAL_ACTIVITY_RETENTION_CONTRACT =
+  Object.freeze({
+    memoryEventLimit:
+      MAX_OPERATIONAL_ACTIVITY_EVENTS,
+    uiEventLimit:
+      OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT,
+    exportEventLimit:
+      OPERATIONAL_ACTIVITY_EXPORT_EVENT_LIMIT,
+    archivePolicy:
+      "retained-backfill-plus-full-attached-stream" as const,
+  });
 
 export interface OperationalActivityInput {
   readonly category: ForensicEventCategory;
