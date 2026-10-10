@@ -182,7 +182,7 @@ export interface WorkflowEngineFailure {
   readonly kind: "engine-failure";
   readonly selection: WorkflowConversationSelection;
   readonly errorName: string;
-  readonly errorCode: string | null;
+  readonly errorCode?: string | null;
   readonly errorMessage: string;
 }
 
