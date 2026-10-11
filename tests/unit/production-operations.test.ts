@@ -668,6 +668,31 @@ describe(
           });
 
           expect(
+            settleProductionRunItemAttempt(
+              db,
+              {
+                runId:
+                  "run-attempt-truth",
+                conversationId:
+                  "conversation-before-acceptance",
+                status: "CANCELLED",
+                candidateClass:
+                  "OPERATOR_CANCELLED",
+                errorCode:
+                  "OPERATOR_STOP_REQUESTED",
+              },
+            ),
+          ).toMatchObject({
+            status: "CANCELLED",
+            attemptCount: 2,
+            candidateClass:
+              "OPERATOR_CANCELLED",
+            errorCode:
+              "OPERATOR_STOP_REQUESTED",
+            commitId: null,
+          });
+
+          expect(
             queryRows<{
               count: number;
             }>(

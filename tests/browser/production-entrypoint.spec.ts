@@ -1500,7 +1500,7 @@ test("fresh Full Export persists its resumable run lineage before provider detai
     status: "RUNNING",
     ended_at: null,
   });
-  const pendingScope =
+  const acquisitionScope =
     JSON.parse(
       duringAcquisition.runs[0]!
         .scope_json,
@@ -1513,16 +1513,26 @@ test("fresh Full Export persists its resumable run lineage before provider detai
         string;
     };
   expect(
-    pendingScope,
+    acquisitionScope,
   ).toMatchObject({
-    selectedConversationIds: [],
+    selectedConversationIds: [
+      "pre-acquisition-conv",
+    ],
     scopeResolution:
-      "pending-provider-inventory",
-    sourceMode: "pending",
+      "resolved",
+    sourceMode: "live",
   });
   expect(
     duringAcquisition.runItems,
-  ).toHaveLength(0);
+  ).toHaveLength(1);
+  expect(
+    duringAcquisition.runItems[0],
+  ).toMatchObject({
+    conversation_id:
+      "pre-acquisition-conv",
+    status: "RUNNING",
+    attempt_count: 1,
+  });
 
   releaseDetail();
 
@@ -1827,7 +1837,16 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
   ).not.toBeNull();
   expect(
     afterStop.runItems,
-  ).toHaveLength(0);
+  ).toHaveLength(1);
+  expect(
+    afterStop.runItems[0],
+  ).toMatchObject({
+    conversation_id:
+      "operator-stop-conv",
+    status: "CANCELLED",
+    attempt_count: 1,
+    commit_id: null,
+  });
   await expect(
     dialog.locator(
       'button[data-cbm-action="stop-run"]',

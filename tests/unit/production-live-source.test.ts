@@ -6,8 +6,12 @@ import type {
 } from "../../src/acquisition/chatgpt-live-client.js";
 import {
   buildProductionLiveInventory,
+  createProgressiveProductionLiveSource,
   prepareProductionLiveSource,
 } from "../../src/application/production-live-source.js";
+import type {
+  PreparedImportSource,
+} from "../../src/ui/selection-import.js";
 import {
   normalizeProviderExposedConversation,
 } from "../../src/domain/normalized-content.js";
@@ -205,6 +209,191 @@ function multiProjectInventory(): ChatGptLiveInventory {
     paginationProofs: Object.freeze([]),
   });
 }
+
+function boundedPreparedSource(
+  id: string,
+): PreparedImportSource {
+  const candidate =
+    liveCandidate(id);
+  return {
+    result: {
+      sourceKind:
+        "conversations-json",
+      sourceRef:
+        "chatgpt-web:signed-in-session",
+      sourceSha256:
+        candidate.rawSha256,
+      conversationShardPaths:
+        Object.freeze([
+          "live-provider",
+        ]),
+      candidates:
+        Object.freeze([
+          candidate,
+        ]),
+      assetCatalog:
+        Object.freeze([]),
+      diagnostics:
+        Object.freeze([]),
+    },
+    assessment: {
+      trustClass:
+        "structured-complete",
+      completenessState:
+        "COMPLETE",
+    },
+    async close() {},
+  } as unknown as PreparedImportSource;
+}
+
+describe("progressive production live-source working set", () => {
+  for (const size of [
+    1_000,
+    5_000,
+    10_000,
+  ] as const) {
+    it(
+      "keeps at most one retained canonical candidate across " +
+        String(size) +
+        " selected conversations",
+      async () => {
+        const ids =
+          Array.from(
+            { length: size },
+            (_, index) =>
+              "conversation-" +
+              String(index)
+                .padStart(
+                  5,
+                  "0",
+                ),
+          );
+        const controller =
+          createProgressiveProductionLiveSource({
+            client:
+              {} as ChatGptLiveClient,
+            inventory:
+              Object.freeze({
+                general:
+                  Object.freeze([]),
+                archived:
+                  Object.freeze([]),
+                starred:
+                  Object.freeze([]),
+                projects:
+                  Object.freeze([]),
+                projectConversations:
+                  new Map(),
+                paginationProofs:
+                  Object.freeze([]),
+              }),
+            conversationIds:
+              ids,
+            prepareConversationSource:
+              async (
+                conversationId,
+              ) =>
+                boundedPreparedSource(
+                  conversationId,
+                ),
+          });
+
+        for (const id of ids) {
+          const lease =
+            await controller
+              .acquireConversation(
+                id,
+              );
+          expect(
+            controller
+              .snapshot()
+              .retainedCandidateCount,
+          ).toBeLessThanOrEqual(
+            1,
+          );
+          await lease.release();
+        }
+
+        expect(
+          controller.snapshot(),
+        ).toEqual({
+          totalConversationCount:
+            size,
+          startedConversationCount:
+            size,
+          settledConversationCount:
+            size,
+          failedAcquisitionCount:
+            0,
+          activeLeaseCount: 0,
+          retainedCandidateCount:
+            0,
+          peakRetainedCandidateCount:
+            1,
+        });
+        expect(
+          controller
+            .completionAssessment(),
+        ).toEqual({
+          trustClass:
+            "structured-complete",
+          completenessState:
+            "COMPLETE",
+        });
+      },
+    );
+  }
+
+  it("fails closed instead of admitting a second active conversation", async () => {
+    const controller =
+      createProgressiveProductionLiveSource({
+        client:
+          {} as ChatGptLiveClient,
+        inventory:
+          Object.freeze({
+            general:
+              Object.freeze([]),
+            archived:
+              Object.freeze([]),
+            starred:
+              Object.freeze([]),
+            projects:
+              Object.freeze([]),
+            projectConversations:
+              new Map(),
+            paginationProofs:
+              Object.freeze([]),
+          }),
+        conversationIds:
+          Object.freeze([
+            "conversation-a",
+            "conversation-b",
+          ]),
+        prepareConversationSource:
+          async (
+            conversationId,
+          ) =>
+            boundedPreparedSource(
+              conversationId,
+            ),
+      });
+
+    const first =
+      await controller
+        .acquireConversation(
+          "conversation-a",
+        );
+    await expect(
+      controller
+        .acquireConversation(
+          "conversation-b",
+        ),
+    ).rejects.toThrow(
+      /working-set limit is one/,
+    );
+    await first.release();
+  });
+});
 
 describe("production live-source failure provenance", () => {
   it("projects discovered Project Source files into the canonical live inventory", async () => {

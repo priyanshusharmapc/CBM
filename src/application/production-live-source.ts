@@ -1094,6 +1094,277 @@ export async function prepareProductionLiveSource(
   });
 }
 
+export interface ProgressiveProductionLiveSourceSnapshot {
+  readonly totalConversationCount: number;
+  readonly startedConversationCount: number;
+  readonly settledConversationCount: number;
+  readonly failedAcquisitionCount: number;
+  readonly activeLeaseCount: number;
+  readonly retainedCandidateCount: number;
+  readonly peakRetainedCandidateCount: number;
+}
+
+export interface ProgressiveProductionLiveSourceLease {
+  readonly conversationId: string;
+  readonly source: PreparedImportSource;
+  release(): Promise<void>;
+}
+
+export interface ProgressiveProductionLiveSource {
+  readonly sourceRef: "chatgpt-web:signed-in-session";
+  readonly conversationIds: readonly string[];
+  acquireConversation(
+    conversationId: string,
+  ): Promise<ProgressiveProductionLiveSourceLease>;
+  snapshot(): ProgressiveProductionLiveSourceSnapshot;
+  completionAssessment(): {
+    readonly trustClass:
+      | "structured-complete"
+      | "structured-partial";
+    readonly completenessState:
+      | "COMPLETE"
+      | "PARTIAL";
+  };
+}
+
+type ProgressiveConversationSourcePreparer = (
+  conversationId: string,
+) => Promise<PreparedImportSource>;
+
+export function createProgressiveProductionLiveSource(
+  input: {
+    readonly client:
+      ChatGptLiveClient;
+    readonly inventory:
+      ChatGptLiveInventory;
+    readonly conversationIds:
+      readonly string[];
+    readonly selectedAttachmentIds?:
+      readonly string[];
+    readonly retryPolicy?:
+      RetryPolicy;
+    readonly prepareConversationSource?:
+      ProgressiveConversationSourcePreparer;
+  },
+): ProgressiveProductionLiveSource {
+  const conversationIds =
+    Object.freeze(
+      Array.from(
+        new Set(
+          input.conversationIds
+            .map((value) =>
+              value.trim(),
+            )
+            .filter(
+              (value) =>
+                value.length > 0,
+            ),
+        ),
+      ).sort(
+        (left, right) =>
+          left.localeCompare(right),
+      ),
+    );
+  if (conversationIds.length === 0) {
+    throw new TypeError(
+      "progressive live source requires at least one conversation",
+    );
+  }
+
+  const allowed =
+    new Set(conversationIds);
+  const settled =
+    new Set<string>();
+  let active:
+    | {
+        readonly conversationId: string;
+        readonly candidateCount: number;
+      }
+    | null = null;
+  let startedConversationCount = 0;
+  let failedAcquisitionCount = 0;
+  let peakRetainedCandidateCount = 0;
+  let degraded = false;
+
+  const prepareConversation =
+    input.prepareConversationSource ??
+    (async (
+      conversationId: string,
+    ): Promise<PreparedImportSource> =>
+      prepareProductionLiveSource({
+        client: input.client,
+        inventory: input.inventory,
+        conversationIds:
+          Object.freeze([
+            conversationId,
+          ]),
+        ...(input.selectedAttachmentIds ===
+        undefined
+          ? {}
+          : {
+              selectedAttachmentIds:
+                input.selectedAttachmentIds,
+            }),
+        ...(input.retryPolicy ===
+        undefined
+          ? {}
+          : {
+              retryPolicy:
+                input.retryPolicy,
+            }),
+      }));
+
+  return Object.freeze({
+    sourceRef:
+      "chatgpt-web:signed-in-session" as const,
+    conversationIds,
+    async acquireConversation(
+      rawConversationId: string,
+    ): Promise<ProgressiveProductionLiveSourceLease> {
+      const conversationId =
+        rawConversationId.trim();
+      if (
+        !allowed.has(
+          conversationId,
+        )
+      ) {
+        throw new Error(
+          "progressive live source received an out-of-scope conversation: " +
+            conversationId,
+        );
+      }
+      if (settled.has(conversationId)) {
+        throw new Error(
+          "progressive live source cannot reacquire an already settled conversation: " +
+            conversationId,
+        );
+      }
+      if (active !== null) {
+        throw new Error(
+          "progressive live source working-set limit is one active conversation",
+        );
+      }
+
+      startedConversationCount += 1;
+      let source:
+        PreparedImportSource;
+      try {
+        source =
+          await prepareConversation(
+            conversationId,
+          );
+      } catch (error) {
+        failedAcquisitionCount += 1;
+        degraded = true;
+        throw error;
+      }
+
+      const candidateCount =
+        source.result.candidates.length;
+      const candidate =
+        source.result.candidates[0];
+      if (
+        candidateCount > 1 ||
+        (
+          candidate !== undefined &&
+          String(
+            candidate.identity.id,
+          ) !== conversationId
+        )
+      ) {
+        failedAcquisitionCount += 1;
+        degraded = true;
+        await source.close();
+        throw new Error(
+          "progressive live source preparer violated the one-conversation working-set contract",
+        );
+      }
+
+      active = Object.freeze({
+        conversationId,
+        candidateCount,
+      });
+      peakRetainedCandidateCount =
+        Math.max(
+          peakRetainedCandidateCount,
+          candidateCount,
+        );
+      let released = false;
+
+      return Object.freeze({
+        conversationId,
+        source,
+        async release():
+          Promise<void> {
+          if (released) {
+            return;
+          }
+          released = true;
+          try {
+            await source.close();
+          } finally {
+            if (
+              source.assessment
+                .trustClass !==
+                "structured-complete" ||
+              source.assessment
+                .completenessState !==
+                "COMPLETE"
+            ) {
+              degraded = true;
+            }
+            settled.add(
+              conversationId,
+            );
+            active = null;
+          }
+        },
+      });
+    },
+    snapshot():
+      ProgressiveProductionLiveSourceSnapshot {
+      return Object.freeze({
+        totalConversationCount:
+          conversationIds.length,
+        startedConversationCount,
+        settledConversationCount:
+          settled.size,
+        failedAcquisitionCount,
+        activeLeaseCount:
+          active === null
+            ? 0
+            : 1,
+        retainedCandidateCount:
+          active?.candidateCount ??
+          0,
+        peakRetainedCandidateCount,
+      });
+    },
+    completionAssessment() {
+      const complete =
+        !degraded &&
+        failedAcquisitionCount === 0 &&
+        settled.size ===
+          conversationIds.length;
+      return Object.freeze(
+        complete
+          ? {
+              trustClass:
+                "structured-complete" as const,
+              completenessState:
+                "COMPLETE" as const,
+            }
+          : {
+              trustClass:
+                "structured-partial" as const,
+              completenessState:
+                "PARTIAL" as const,
+            },
+      );
+    },
+  });
+}
+
 export async function buildLiveInventoryFromPreparedSource(
   source: PreparedImportSource,
 ): Promise<ReconciledArchiveInventory> {
