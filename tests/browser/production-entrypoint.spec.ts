@@ -2211,7 +2211,7 @@ test("archive attachment is single-flight and explicit reattach switches destina
 test("built userscript executes all four canonical local/manual workflow modes without provider network access", async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   await page.setViewportSize({
     width: 1440,
     height: 900,
@@ -2953,6 +2953,206 @@ test("built userscript executes all four canonical local/manual workflow modes w
     priorCompletedRunId: null,
     issueCodes: [],
   });
+
+  const canonicalHashesBeforeDerived =
+    await page.evaluate(
+      async () => {
+        const files =
+          (
+            window as unknown as {
+              __cbmMockFiles:
+                Map<
+                  string,
+                  Uint8Array
+                >;
+            }
+          ).__cbmMockFiles;
+        const digest = async (
+          relativePath: string,
+        ) => {
+          const bytes =
+            files.get(relativePath);
+          if (bytes === undefined) {
+            throw new Error(
+              "missing canonical file before derived generation: " +
+                relativePath,
+            );
+          }
+          const hash =
+            await crypto.subtle.digest(
+              "SHA-256",
+              bytes.slice().buffer as ArrayBuffer,
+            );
+          return Array.from(
+            new Uint8Array(hash),
+          )
+            .map((byte) =>
+              byte
+                .toString(16)
+                .padStart(2, "0"),
+            )
+            .join("");
+        };
+        return {
+          index:
+            await digest(
+              "Index/Archive Index.sqlite",
+            ),
+          markdown:
+            await digest(
+              "General/Production entrypoint import/Conversation.md",
+            ),
+        };
+      },
+    );
+
+  await dialog
+    .getByRole("tab", {
+      name: "Archive",
+    })
+    .click();
+  const generateDerived =
+    dialog.locator(
+      'button[data-cbm-action="generate-derived"]',
+    );
+  await expect(generateDerived)
+    .toBeEnabled();
+  await generateDerived.click();
+  await expect(status)
+    .toContainText(
+      "Optional derived outputs generated and independently verified",
+      { timeout: 60_000 },
+    );
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-derived-outputs",
+    "verified",
+  );
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).not.toHaveAttribute(
+    "data-cbm-derived-verification",
+    "fail",
+  );
+
+  const archiveVisibility =
+    dialog.locator(
+      '[data-cbm-section="archive-visibility"]',
+    );
+  await expect(
+    archiveVisibility,
+  ).toContainText(
+    "Offline Reader",
+  );
+  await archiveVisibility
+    .getByText(
+      "Offline Reader",
+      { exact: true },
+    )
+    .click();
+  await expect(
+    archiveVisibility,
+  ).toContainText(
+    "enabled · read-only · derived",
+  );
+  await archiveVisibility
+    .getByText(
+      "Derived Redacted Share Copy",
+      { exact: true },
+    )
+    .click();
+  await expect(
+    archiveVisibility,
+  ).toContainText(
+    "1 derived copy set(s) · review required · never canonical",
+  );
+
+  const derivedEvidence =
+    await page.evaluate(
+      async () => {
+        const files =
+          (
+            window as unknown as {
+              __cbmMockFiles:
+                Map<
+                  string,
+                  Uint8Array
+                >;
+            }
+          ).__cbmMockFiles;
+        const required = [
+          "Derived/Offline Reader/index.html",
+          "Derived/Offline Reader/reader-data.json",
+          "Derived/Offline Reader/reader-manifest.json",
+          "Derived/Redacted Share Copy/entrypoint-conv/Redacted Share Copy.md",
+          "Derived/Redacted Share Copy/entrypoint-conv/redacted-share-copy-manifest.json",
+          "Derived/OPTIONAL_DERIVED_VERIFICATION.json",
+        ];
+        const digest = async (
+          relativePath: string,
+        ) => {
+          const bytes =
+            files.get(relativePath);
+          if (bytes === undefined) {
+            throw new Error(
+              "missing file after derived generation: " +
+                relativePath,
+            );
+          }
+          const hash =
+            await crypto.subtle.digest(
+              "SHA-256",
+              bytes.slice().buffer as ArrayBuffer,
+            );
+          return Array.from(
+            new Uint8Array(hash),
+          )
+            .map((byte) =>
+              byte
+                .toString(16)
+                .padStart(2, "0"),
+            )
+            .join("");
+        };
+        return {
+          missing:
+            required.filter(
+              (relativePath) =>
+                !files.has(
+                  relativePath,
+                ),
+            ),
+          index:
+            await digest(
+              "Index/Archive Index.sqlite",
+            ),
+          markdown:
+            await digest(
+              "General/Production entrypoint import/Conversation.md",
+            ),
+        };
+      },
+    );
+  expect(
+    derivedEvidence.missing,
+  ).toEqual([]);
+  expect(
+    derivedEvidence.index,
+  ).toBe(
+    canonicalHashesBeforeDerived
+      .index,
+  );
+  expect(
+    derivedEvidence.markdown,
+  ).toBe(
+    canonicalHashesBeforeDerived
+      .markdown,
+  );
 
   await dialog
     .getByRole("tab", {
