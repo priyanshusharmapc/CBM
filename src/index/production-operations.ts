@@ -106,6 +106,34 @@ export interface ProductionRunHistoryEntry {
 export type ProductionAttachmentIndexState =
   AcceptedAttachmentRecord;
 
+export interface ProductionProjectSourceIndexInput {
+  readonly sourceId: string;
+  readonly projectId: string;
+  readonly providerId: string | null;
+  readonly projectDisplayName: string;
+  readonly projectCanonicalRelpath: string;
+  readonly displayName: string;
+  readonly mimeType: string | null;
+  readonly byteSize: number;
+  readonly sha256: string;
+  readonly relpath: string;
+  readonly observedAt: string;
+  readonly integrityState: "VERIFIED";
+}
+
+export interface ProductionProjectSourceIndexState {
+  readonly sourceId: string;
+  readonly projectId: string;
+  readonly providerId: string | null;
+  readonly displayName: string;
+  readonly mimeType: string | null;
+  readonly byteSize: number | null;
+  readonly sha256: string | null;
+  readonly relpath: string;
+  readonly firstSeenAt: string | null;
+  readonly integrityState: string;
+}
+
 export interface ProductionConversationAttachmentEvidence
   extends AcceptedAttachmentRecord {
   readonly sourceMessageId: string | null;
@@ -1289,6 +1317,216 @@ export function readProductionSemanticStatuses(
       },
     ),
   );
+}
+
+export function readProductionProjectSourceIndexState(
+  database: SqliteDatabasePort,
+  sourceId: string,
+): ProductionProjectSourceIndexState | null {
+  const row = queryRows<{
+    source_id: string;
+    project_id: string;
+    provider_id: string | null;
+    display_name: string | null;
+    mime_type: string | null;
+    byte_size: number | bigint | null;
+    sha256: string | null;
+    relpath: string;
+    first_seen_at: string | null;
+    integrity_state: string;
+  }>(
+    database,
+    `SELECT
+       source_id,
+       project_id,
+       provider_id,
+       display_name,
+       mime_type,
+       byte_size,
+       sha256,
+       relpath,
+       first_seen_at,
+       integrity_state
+     FROM project_sources
+     WHERE source_id = ?1`,
+    [
+      nonEmpty(
+        sourceId,
+        "sourceId",
+      ),
+    ],
+  )[0];
+  if (row === undefined) {
+    return null;
+  }
+  return Object.freeze({
+    sourceId: row.source_id,
+    projectId: row.project_id,
+    providerId: row.provider_id,
+    displayName:
+      row.display_name ??
+      row.source_id,
+    mimeType: row.mime_type,
+    byteSize:
+      row.byte_size === null
+        ? null
+        : countValue(
+            row.byte_size,
+          ),
+    sha256: row.sha256,
+    relpath: row.relpath,
+    firstSeenAt:
+      row.first_seen_at,
+    integrityState:
+      row.integrity_state,
+  });
+}
+
+export function upsertProductionProjectSource(
+  database: SqliteDatabasePort,
+  input: ProductionProjectSourceIndexInput,
+): ProductionProjectSourceIndexState {
+  const sourceId =
+    nonEmpty(
+      input.sourceId,
+      "sourceId",
+    );
+  const projectId =
+    nonEmpty(
+      input.projectId,
+      "projectId",
+    );
+  const observedAt =
+    nonEmpty(
+      input.observedAt,
+      "observedAt",
+    );
+  const sha256 =
+    nonEmpty(
+      input.sha256,
+      "sha256",
+    ).toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(sha256)) {
+    throw new TypeError(
+      "sha256 must be lowercase SHA-256 hex",
+    );
+  }
+  if (
+    !Number.isSafeInteger(
+      input.byteSize,
+    ) ||
+    input.byteSize < 0
+  ) {
+    throw new TypeError(
+      "byteSize must be a non-negative safe integer",
+    );
+  }
+  if (
+    !Number.isFinite(
+      Date.parse(observedAt),
+    )
+  ) {
+    throw new TypeError(
+      "observedAt must be a valid timestamp",
+    );
+  }
+
+  execute(
+    database,
+    `INSERT INTO projects(
+       project_id,
+       display_name,
+       canonical_relpath,
+       source_scope,
+       source_fingerprint,
+       first_seen_at,
+       last_seen_at,
+       status
+     ) VALUES(
+       ?1, ?2, ?3, 'projects',
+       NULL, ?4, ?4, 'ACTIVE'
+     )
+     ON CONFLICT(project_id)
+     DO UPDATE SET
+       display_name = excluded.display_name,
+       canonical_relpath = excluded.canonical_relpath,
+       last_seen_at = excluded.last_seen_at,
+       status = 'ACTIVE'`,
+    [
+      projectId,
+      nonEmpty(
+        input.projectDisplayName,
+        "projectDisplayName",
+      ),
+      nonEmpty(
+        input.projectCanonicalRelpath,
+        "projectCanonicalRelpath",
+      ),
+      observedAt,
+    ],
+  );
+
+  execute(
+    database,
+    `INSERT INTO project_sources(
+       source_id,
+       project_id,
+       provider_id,
+       display_name,
+       mime_type,
+       byte_size,
+       sha256,
+       relpath,
+       first_seen_at,
+       integrity_state
+     ) VALUES(
+       ?1, ?2, ?3, ?4, ?5,
+       ?6, ?7, ?8, ?9, ?10
+     )
+     ON CONFLICT(source_id)
+     DO UPDATE SET
+       project_id = excluded.project_id,
+       provider_id = excluded.provider_id,
+       display_name = excluded.display_name,
+       mime_type = excluded.mime_type,
+       byte_size = excluded.byte_size,
+       sha256 = excluded.sha256,
+       relpath = excluded.relpath,
+       integrity_state = excluded.integrity_state`,
+    [
+      sourceId,
+      projectId,
+      input.providerId,
+      nonEmpty(
+        input.displayName,
+        "displayName",
+      ),
+      input.mimeType,
+      input.byteSize,
+      sha256,
+      nonEmpty(
+        input.relpath,
+        "relpath",
+      ),
+      observedAt,
+      input.integrityState,
+    ],
+  );
+  incrementArchiveGeneration(
+    database,
+    observedAt,
+  );
+  const state =
+    readProductionProjectSourceIndexState(
+      database,
+      sourceId,
+    );
+  if (state === null) {
+    throw new Error(
+      "project source index row disappeared after upsert",
+    );
+  }
+  return state;
 }
 
 export function readProductionAttachmentIndexState(

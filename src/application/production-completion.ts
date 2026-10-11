@@ -138,6 +138,11 @@ export interface ProductionCompletionInput {
     ForensicRunManifest;
   readonly forensicVerification:
     ForensicVerificationResult;
+  readonly projectSources?:
+    readonly {
+      readonly sourceId: string;
+      readonly verified: boolean;
+    }[];
   /**
    * T087/KBUG-144: captured before the current run mutates the canonical
    * Archive Index. Resume reuses the durable scope copy rather than
@@ -2360,6 +2365,8 @@ export async function finalizeProductionCompletion(
     string[] = [];
   const attachmentIds =
     new Set<string>();
+  const projectSourceIds =
+    new Set<string>();
   const completionEvidenceIssues =
     new Set<string>();
   let filesystemIssueCount = 0;
@@ -2605,6 +2612,37 @@ export async function finalizeProductionCompletion(
     });
   }
 
+  for (
+    const projectSource of
+      input.projectSources ??
+      Object.freeze([])
+  ) {
+    const sourceId =
+      projectSource.sourceId.trim();
+    if (sourceId.length === 0) {
+      throw new TypeError(
+        "project source completion identity must be non-empty",
+      );
+    }
+    projectSourceIds.add(
+      sourceId,
+    );
+    selectedObjects.push({
+      objectId: sourceId,
+      kind: "project-source",
+      observedState:
+        projectSource.verified
+          ? "complete"
+          : "unavailable",
+    });
+    if (!projectSource.verified) {
+      completionEvidenceIssues.add(
+        "project-source-unverified:" +
+          sourceId,
+      );
+    }
+  }
+
   const indexValidation =
     await input.runtime.worker.client
       .validate();
@@ -2694,7 +2732,9 @@ export async function finalizeProductionCompletion(
             [...attachmentIds],
           ),
         projectSourceIds:
-          Object.freeze([]),
+          Object.freeze(
+            [...projectSourceIds],
+          ),
       },
       startedAt:
         input.startedAt,

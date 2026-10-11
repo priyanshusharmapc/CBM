@@ -19,6 +19,8 @@ import type {
   ProductionArchiveRunScopeUpdate,
   ProductionArchiveRunStart,
   ProductionAttachmentIndexState,
+  ProductionProjectSourceIndexInput,
+  ProductionProjectSourceIndexState,
   ProductionRunHistoryEntry,
   ProductionRunItemAttemptSettlement,
   ProductionRunItemAttemptStart,
@@ -133,6 +135,17 @@ export type ArchiveIndexWorkerRequest =
       readonly id: string;
       readonly type: "production-attachment-state";
       readonly assetId: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-upsert-project-source";
+      readonly input:
+        ProductionProjectSourceIndexInput;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-project-source-state";
+      readonly sourceId: string;
     }
   | {
       readonly id: string;
@@ -331,6 +344,20 @@ export type ArchiveIndexWorkerSuccess =
       readonly type: "production-attachment-state";
       readonly result:
         ProductionAttachmentIndexState | null;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-upsert-project-source";
+      readonly result:
+        ProductionProjectSourceIndexState;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-project-source-state";
+      readonly result:
+        ProductionProjectSourceIndexState | null;
     }
   | {
       readonly id: string;

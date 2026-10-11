@@ -207,6 +207,160 @@ function multiProjectInventory(): ChatGptLiveInventory {
 }
 
 describe("production live-source failure provenance", () => {
+  it("projects discovered Project Source files into the canonical live inventory", async () => {
+    const inventory =
+      await buildProductionLiveInventory({
+        general: Object.freeze([]),
+        archived: Object.freeze([]),
+        starred: Object.freeze([]),
+        projects: Object.freeze([
+          Object.freeze({
+            id: "g-p-project-source",
+            name: "Source Project",
+            files: Object.freeze([
+              Object.freeze({
+                id: "file-source-1",
+                name: "requirements.pdf",
+                mimeType:
+                  "application/pdf",
+                byteSize: 1234,
+              }),
+            ]),
+            raw: {},
+          }),
+        ]),
+        projectConversations:
+          new Map(),
+        paginationProofs:
+          Object.freeze([]),
+      });
+
+    expect(
+      inventory.projectSources,
+    ).toEqual([
+      expect.objectContaining({
+        identity:
+          expect.objectContaining({
+            id: "file-source-1",
+          }),
+        projectIds: [
+          "g-p-project-source",
+        ],
+        displayNames: [
+          "requirements.pdf",
+        ],
+        mimeTypes: [
+          "application/pdf",
+        ],
+      }),
+    ]);
+  });
+
+
+  it("filters live candidate assets and catalog to the effective attachment selection", async () => {
+    const base =
+      liveCandidate(
+        "conversation-filter",
+        {
+          sharedProviderFileId:
+            "file-keep",
+        },
+      );
+    const candidate =
+      Object.freeze({
+        ...base,
+        assetReferences:
+          Object.freeze([
+            ...base.assetReferences,
+            Object.freeze({
+              sourcePointer:
+                "asset://file-drop",
+              providerId:
+                "file-drop",
+              sourceEntryPath:
+                "file-drop",
+              displayName:
+                "drop.bin",
+              mimeType:
+                "application/octet-stream",
+            }),
+          ]),
+      });
+    const downloads:
+      string[] = [];
+    const client = {
+      async fetchCandidate() {
+        return candidate;
+      },
+      async downloadFile(input: {
+        readonly fileId: string;
+      }) {
+        downloads.push(
+          input.fileId,
+        );
+        return new Uint8Array([
+          1, 2, 3,
+        ]);
+      },
+    } as unknown as ChatGptLiveClient;
+
+    const source =
+      await prepareProductionLiveSource({
+        client,
+        inventory: null,
+        conversationIds: [
+          "conversation-filter",
+        ],
+        selectedAttachmentIds: [
+          "provider:file-keep",
+        ],
+      });
+
+    expect(
+      source.result.candidates[0]
+        ?.assetReferences.map(
+          (reference) =>
+            reference.providerId,
+        ),
+    ).toEqual([
+      "file-keep",
+    ]);
+    expect(
+      source.result.assetCatalog.map(
+        (entry) => entry.path,
+      ),
+    ).toEqual([
+      "file-keep",
+    ]);
+    await expect(
+      source.readEntryBytes(
+        "file-keep",
+        1024,
+        {
+          conversationId:
+            "conversation-filter",
+        },
+      ),
+    ).resolves.toEqual(
+      new Uint8Array([
+        1, 2, 3,
+      ]),
+    );
+    expect(downloads).toEqual([
+      "file-keep",
+    ]);
+    await expect(
+      source.readEntryBytes(
+        "file-drop",
+        1024,
+        {
+          conversationId:
+            "conversation-filter",
+        },
+      ),
+    ).rejects.toThrow();
+  });
+
   it("downgrades mixed live success/failure instead of claiming structured-complete", async () => {
     const failure =
       Object.assign(

@@ -60,9 +60,18 @@ export interface ChatGptLiveConversationSummary {
   readonly raw: JsonRecord;
 }
 
+export interface ChatGptLiveProjectFileSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string | null;
+  readonly byteSize: number | null;
+}
+
 export interface ChatGptLiveProjectSummary {
   readonly id: string;
   readonly name: string;
+  readonly files?:
+    readonly ChatGptLiveProjectFileSummary[];
   readonly raw: JsonRecord;
 }
 
@@ -222,6 +231,33 @@ function conversationSummary(
   });
 }
 
+function projectFileSummary(
+  value: unknown,
+): ChatGptLiveProjectFileSummary | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const id =
+    optionalString(value.file_id) ??
+    optionalString(value.id);
+  if (id === null) {
+    return null;
+  }
+  return Object.freeze({
+    id,
+    name:
+      optionalString(value.name) ??
+      optionalString(value.filename) ??
+      id,
+    mimeType:
+      optionalString(value.mime_type) ??
+      optionalString(value.type),
+    byteSize:
+      optionalNumber(value.size) ??
+      optionalNumber(value.byte_size),
+  });
+}
+
 function projectSummary(
   value: unknown,
   path: string,
@@ -229,12 +265,16 @@ function projectSummary(
   if (!isRecord(value)) {
     return null;
   }
-  const gizmo = isRecord(value.gizmo)
+  const wrapper = isRecord(value.gizmo)
     ? value.gizmo
     : value;
+  const gizmo = isRecord(wrapper.gizmo)
+    ? wrapper.gizmo
+    : wrapper;
   const id =
     optionalString(gizmo.id) ??
     optionalString(gizmo.gizmo_id) ??
+    optionalString(wrapper.id) ??
     optionalString(value.id);
   if (id === null) {
     return null;
@@ -246,11 +286,29 @@ function projectSummary(
     optionalString(gizmo.name) ??
     optionalString(gizmo.title) ??
     optionalString(display.name) ??
+    optionalString(wrapper.name) ??
     optionalString(value.name) ??
     id;
+  const rawFiles =
+    Array.isArray(wrapper.files)
+      ? wrapper.files
+      : Array.isArray(gizmo.files)
+        ? gizmo.files
+        : [];
+  const files = Object.freeze(
+    rawFiles
+      .map(projectFileSummary)
+      .filter(
+        (
+          file,
+        ): file is ChatGptLiveProjectFileSummary =>
+          file !== null,
+      ),
+  );
   return Object.freeze({
     id,
     name,
+    files,
     raw: value,
   });
 }

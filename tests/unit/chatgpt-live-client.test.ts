@@ -438,6 +438,91 @@ describe("signed-in ChatGPT live client", () => {
     requestScheduler.dispose();
   });
 
+  it("discovers nested Project identity and attached Project Source files from the sidebar payload", async () => {
+    const fetchImpl: typeof fetch =
+      async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({
+            accessToken: "project-source-token",
+          });
+        }
+        if (
+          url.startsWith(
+            "/backend-api/gizmos/snorlax/sidebar?",
+          )
+        ) {
+          return jsonResponse({
+            items: [
+              {
+                gizmo: {
+                  gizmo: {
+                    id: "g-p-project-1",
+                    display: {
+                      name: "Project One",
+                    },
+                  },
+                  files: [
+                    {
+                      file_id: "file-source-1",
+                      name: "requirements.pdf",
+                      type: "application/pdf",
+                      size: 1234,
+                    },
+                  ],
+                },
+              },
+            ],
+            cursor: null,
+          });
+        }
+        if (
+          url.startsWith(
+            "/backend-api/gizmos/g-p-project-1/conversations?",
+          )
+        ) {
+          return jsonResponse({
+            items: [],
+            cursor: null,
+          });
+        }
+        throw new Error(
+          "unexpected URL " + url,
+        );
+      };
+
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission:
+        createLiveChatGptRemoteRequestPermission({
+          runId: "run-project-source",
+          origin: "foreground-user",
+        }),
+      fetchImpl,
+    });
+
+    const inventory =
+      await client.inventory([
+        "projects",
+      ]);
+    expect(inventory.projects).toEqual([
+      expect.objectContaining({
+        id: "g-p-project-1",
+        name: "Project One",
+        files: [
+          {
+            id: "file-source-1",
+            name: "requirements.pdf",
+            mimeType: "application/pdf",
+            byteSize: 1234,
+          },
+        ],
+      }),
+    ]);
+    requestScheduler.dispose();
+  });
+
   it("fails closed when offset pagination returns a non-terminal page with no new logical items", async () => {
     const fetchImpl: typeof fetch =
       async (input) => {

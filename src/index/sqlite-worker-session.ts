@@ -26,6 +26,7 @@ import {
   applyUnchangedProductionCheck,
   finishProductionArchiveRun,
   readProductionAttachmentIndexState,
+  readProductionProjectSourceIndexState,
   readProductionCompletionIndexEvidence,
   readProductionConversationAttachments,
   readProductionConversationIndexState,
@@ -38,6 +39,7 @@ import {
   startProductionArchiveRun,
   startProductionRunItemAttempt,
   updateProductionArchiveRunScope,
+  upsertProductionProjectSource,
 } from "./production-operations.js";
 import {
   recordProblemOccurrence,
@@ -409,6 +411,28 @@ export function createArchiveIndexWorkerSession(
               readProductionAttachmentIndexState(
                 requireDatabase(),
                 request.assetId,
+              ),
+          });
+        case "production-upsert-project-source":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              upsertProductionProjectSource(
+                requireDatabase(),
+                request.input,
+              ),
+          });
+        case "production-project-source-state":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionProjectSourceIndexState(
+                requireDatabase(),
+                request.sourceId,
               ),
           });
         case "production-conversation-attachments":
