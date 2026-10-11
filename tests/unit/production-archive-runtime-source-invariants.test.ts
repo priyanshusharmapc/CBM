@@ -681,7 +681,7 @@ describe("production archive runtime source invariants", () => {
       ".updateProductionRunScope(",
     );
     const sourceProblems = body.indexOf(
-      'id + "-source-problems"',
+      '"-source-problems-"',
     );
 
     expect(startRun).toBeGreaterThanOrEqual(0);
@@ -717,7 +717,9 @@ describe("production archive runtime source invariants", () => {
       ".settleProductionRunItemAttempt(",
     );
     expect(source.indexOf(".startProductionRunItemAttempt(")).toBeLessThan(
-      source.indexOf("engine.processConversation("),
+      source.indexOf(
+        "activeEngine\n                  .processConversation(",
+      ),
     );
   });
 

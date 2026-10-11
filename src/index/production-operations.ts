@@ -77,7 +77,8 @@ export interface ProductionRunItemAttemptSettlement {
   readonly status:
     | "REJECTED"
     | "UNAVAILABLE"
-    | "FAILED";
+    | "FAILED"
+    | "CANCELLED";
   readonly candidateClass: string | null;
   readonly errorCode: string | null;
 }

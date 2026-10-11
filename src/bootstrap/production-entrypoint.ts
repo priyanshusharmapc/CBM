@@ -66,7 +66,10 @@ import {
 import {
   buildLiveInventoryFromPreparedSource,
   buildProductionLiveInventory,
+  createProgressiveProductionLiveSource,
   prepareProductionLiveSource,
+  type ProgressiveProductionLiveSource,
+  type ProgressiveProductionLiveSourceLease,
 } from "../application/production-live-source.js";
 import {
   ChatGptLiveClient,
@@ -3104,6 +3107,9 @@ export function installProductionEntrypoint(
   ): Promise<{
     readonly source:
       PreparedImportSource | null;
+    readonly progressiveLiveSource:
+      ProgressiveProductionLiveSource | null;
+    readonly sourceRef: string | null;
     readonly inventory:
       ReconciledArchiveInventory;
     readonly sourceMode:
@@ -3165,6 +3171,8 @@ export function installProductionEntrypoint(
       }
       return Object.freeze({
         source: null,
+        progressiveLiveSource: null,
+        sourceRef: null,
         inventory,
         sourceMode: "recovery" as const,
         selectedConversationIds,
@@ -3284,6 +3292,9 @@ export function installProductionEntrypoint(
           });
         return Object.freeze({
           source: liveSource,
+          progressiveLiveSource: null,
+          sourceRef:
+            liveSource.result.sourceRef,
           inventory:
             liveInventory,
           sourceMode: "live" as const,
@@ -3346,8 +3357,8 @@ export function installProductionEntrypoint(
           explicitlySelectedProjectSourceIds:
             requestedProjectSourceIds,
         });
-      const liveSource =
-        await prepareProductionLiveSource({
+      const progressiveLiveSource =
+        createProgressiveProductionLiveSource({
           client,
           inventory:
             remoteInventory,
@@ -3390,7 +3401,11 @@ export function installProductionEntrypoint(
           });
       }
       return Object.freeze({
-        source: liveSource,
+        source: null,
+        progressiveLiveSource,
+        sourceRef:
+          progressiveLiveSource
+            .sourceRef,
         inventory:
           liveInventory,
         sourceMode: "live" as const,
@@ -3506,6 +3521,10 @@ export function installProductionEntrypoint(
       return Object.freeze({
         source:
           filteredFallbackSource,
+        progressiveLiveSource: null,
+        sourceRef:
+          filteredFallbackSource
+            .result.sourceRef,
         inventory:
           fallbackInventory,
         sourceMode:
@@ -4234,6 +4253,8 @@ export function installProductionEntrypoint(
         resumeNeedsLocalFinalization
           ? Object.freeze({
               source: null,
+              progressiveLiveSource: null,
+              sourceRef: null,
               inventory:
                 reconcileArchiveInventory(
                   Object.freeze([]),
@@ -4287,6 +4308,8 @@ export function installProductionEntrypoint(
       inventory = runInventory;
       const source =
         resolvedSource.source;
+      const progressiveLiveSource =
+        resolvedSource.progressiveLiveSource;
       const selected =
         resolvedSource
           .selectedConversationIds;
@@ -4308,8 +4331,7 @@ export function installProductionEntrypoint(
               .selectedConversationIds
               .length,
           sourceRef:
-            source?.result.sourceRef ??
-            null,
+            resolvedSource.sourceRef,
         }),
       });
       await forensicLogger.record({
@@ -4331,29 +4353,35 @@ export function installProductionEntrypoint(
           sourceMode:
             resolvedSource.sourceMode,
           sourceRef:
-            source?.result.sourceRef ??
-            null,
+            resolvedSource.sourceRef,
         }),
       });
 
-      if (
-        source !== null
-      ) {
-        const sourceProblems =
-          source.result.diagnostics.filter(
-            (diagnostic) =>
-              diagnostic.code ===
-                "LIVE_CONVERSATION_FETCH_FAILED" ||
-              diagnostic.code ===
-                "LIVE_CONVERSATION_DEFERRED",
-          );
-        if (sourceProblems.length > 0) {
-          await activeRuntime.persistIndexMutation(
-            id + "-source-problems",
+      const persistSourceProblems =
+        async (
+          prepared:
+            PreparedImportSource,
+          mutationSuffix: string,
+        ): Promise<void> => {
+          const sourceProblems =
+            prepared.result.diagnostics.filter(
+              (diagnostic) =>
+                diagnostic.code ===
+                  "LIVE_CONVERSATION_FETCH_FAILED" ||
+                diagnostic.code ===
+                  "LIVE_CONVERSATION_DEFERRED",
+            );
+          if (sourceProblems.length === 0) {
+            return;
+          }
+          await activeRuntime!.persistIndexMutation(
+            id +
+              "-source-problems-" +
+              mutationSuffix,
             async () => {
               for (
                 const diagnostic of
-                sourceProblems
+                  sourceProblems
               ) {
                 const conversationId =
                   diagnostic.sourcePath ??
@@ -4420,19 +4448,33 @@ export function installProductionEntrypoint(
               }
             },
           );
-        }
+        };
+
+      if (source !== null) {
+        await persistSourceProblems(
+          source,
+          "initial",
+        );
       }
 
-      const engine =
+      const engineForSource = (
+        engineSource:
+          PreparedImportSource | null,
+      ): CanonicalArchiveObjectEnginePort =>
         createProductionCanonicalEngine({
-          runtime: activeRuntime,
-          source,
+          runtime: activeRuntime!,
+          source: engineSource,
           now,
           collisionDecision:
             collisionDecision.port,
           localProcessingPool:
-            localProcessing.pool,
+            localProcessing!.pool,
         });
+      const engine:
+        CanonicalArchiveObjectEnginePort | null =
+        progressiveLiveSource === null
+          ? engineForSource(source)
+          : null;
       const preservedResumeItems =
         new Map(
           (
@@ -4515,11 +4557,46 @@ export function installProductionEntrypoint(
               attemptState.attemptCount,
             );
 
+            let progressiveLease:
+              ProgressiveProductionLiveSourceLease | null =
+              null;
             try {
-              const result =
-                await engine.processConversation(
-                  request,
+              let activeEngine =
+                engine;
+              if (
+                progressiveLiveSource !==
+                null
+              ) {
+                const lease =
+                  await progressiveLiveSource
+                    .acquireConversation(
+                      conversationId,
+                    );
+                progressiveLease =
+                  lease;
+                await persistSourceProblems(
+                  lease.source,
+                  "conversation-" +
+                    String(
+                      request.ordinal,
+                    ),
                 );
+                activeEngine =
+                  engineForSource(
+                    lease.source,
+                  );
+              }
+              if (activeEngine === null) {
+                throw new Error(
+                  "production canonical engine is unavailable for the resolved source mode",
+                );
+              }
+
+              const result =
+                await activeEngine
+                  .processConversation(
+                    request,
+                  );
               const terminalDisposition =
                 result.terminalDisposition;
               if (
@@ -4579,21 +4656,39 @@ export function installProductionEntrypoint(
                   : error instanceof Error
                     ? error.name
                     : "UNKNOWN_ENGINE_FAILURE";
+              const cancelled =
+                stopRequested ||
+                errorCode ===
+                  "REMOTE_REQUEST_CANCELLED" ||
+                errorCode ===
+                  "LOCAL_PROCESSING_CANCELLED";
               try {
                 await activeRuntime!.persistIndexMutation(
                   id +
                     "-attempt-" +
                     String(request.ordinal) +
-                    "-failed",
+                    (
+                      cancelled
+                        ? "-cancelled"
+                        : "-failed"
+                    ),
                   () =>
                     activeRuntime!.worker.client
                       .settleProductionRunItemAttempt({
                         runId: id,
                         conversationId,
-                        status: "FAILED",
+                        status:
+                          cancelled
+                            ? "CANCELLED"
+                            : "FAILED",
                         candidateClass:
-                          "ENGINE_FAILURE",
-                        errorCode,
+                          cancelled
+                            ? "OPERATOR_CANCELLED"
+                            : "ENGINE_FAILURE",
+                        errorCode:
+                          cancelled
+                            ? "OPERATOR_STOP_REQUESTED"
+                            : errorCode,
                       }),
                 );
               } catch {
@@ -4602,6 +4697,49 @@ export function installProductionEntrypoint(
                 // itself be published.
               }
               throw error;
+            } finally {
+              if (
+                progressiveLease !==
+                null
+              ) {
+                await progressiveLease
+                  .release();
+                const workingSet =
+                  progressiveLiveSource!
+                    .snapshot();
+                recordOperationalActivity({
+                  category:
+                    "acquisition",
+                  eventType:
+                    "acquisition.live-working-set-settled",
+                  message:
+                    "Progressive signed-in source released the settled conversation working set.",
+                  data:
+                    Object.freeze({
+                      totalConversationCount:
+                        workingSet
+                          .totalConversationCount,
+                      startedConversationCount:
+                        workingSet
+                          .startedConversationCount,
+                      settledConversationCount:
+                        workingSet
+                          .settledConversationCount,
+                      failedAcquisitionCount:
+                        workingSet
+                          .failedAcquisitionCount,
+                      activeLeaseCount:
+                        workingSet
+                          .activeLeaseCount,
+                      retainedCandidateCount:
+                        workingSet
+                          .retainedCandidateCount,
+                      peakRetainedCandidateCount:
+                        workingSet
+                          .peakRetainedCandidateCount,
+                    }),
+                });
+              }
             }
           },
         });
@@ -4975,8 +5113,7 @@ export function installProductionEntrypoint(
                       "resolved",
                     backupCompletePrecondition,
                     sourceRef:
-                      source?.result.sourceRef ??
-                      null,
+                      resolvedSource.sourceRef,
                     liveAcquisition:
                       LIVE_ACQUISITION_RELEASE_STATUS,
                     sourceMode:
@@ -5179,6 +5316,18 @@ export function installProductionEntrypoint(
           break;
         }
       }
+      }
+
+      if (stopRequested) {
+        const stopError =
+          new Error(
+            "operator requested stop",
+          ) as Error & {
+            code: string;
+          };
+        stopError.code =
+          "OPERATOR_STOP_REQUESTED";
+        throw stopError;
       }
 
       if (
@@ -5438,9 +5587,7 @@ export function installProductionEntrypoint(
                       resolvedSource
                         .sourceMode,
                     sourceRef:
-                      source?.result
-                        .sourceRef ??
-                      null,
+                      resolvedSource.sourceRef,
                     evidenceIds:
                       Object.freeze([
                         "workflow.t021-settled",
@@ -5584,16 +5731,20 @@ export function installProductionEntrypoint(
           endedAt:
             completionEvaluatedAt,
           sourceFallback:
-            source === null
-              ? null
-              : {
-                  trustClass:
-                    source.assessment
-                      .trustClass,
-                  completenessState:
-                    source.assessment
-                      .completenessState,
-                },
+            progressiveLiveSource !==
+            null
+              ? progressiveLiveSource
+                  .completionAssessment()
+              : source === null
+                ? null
+                : {
+                    trustClass:
+                      source.assessment
+                        .trustClass,
+                    completenessState:
+                      source.assessment
+                        .completenessState,
+                  },
           forensicManifest,
           forensicVerification,
           projectSources:
