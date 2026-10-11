@@ -22,6 +22,7 @@ import type {
   ProductionArchiveRunFinish,
   ProductionArchiveRunScopeUpdate,
   ProductionArchiveRunStart,
+  ProductionProjectSourceIndexInput,
   ProductionRunItemAttemptSettlement,
   ProductionRunItemAttemptStart,
 } from "./production-operations.js";
@@ -582,6 +583,34 @@ export class ArchiveIndexWorkerClient {
         id: this.#id(),
         type: "production-attachment-state",
         assetId,
+      })
+    ).result;
+  }
+
+  async upsertProductionProjectSource(
+    input: ProductionProjectSourceIndexInput,
+  ): Promise<
+    SuccessOf<"production-upsert-project-source">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-upsert-project-source",
+        input,
+      })
+    ).result;
+  }
+
+  async productionProjectSourceState(
+    sourceId: string,
+  ): Promise<
+    SuccessOf<"production-project-source-state">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-project-source-state",
+        sourceId,
       })
     ).result;
   }

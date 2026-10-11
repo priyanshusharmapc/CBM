@@ -12,12 +12,14 @@ import {
   readProductionCompletionIndexEvidence,
   readProductionConversationAttachments,
   readProductionProblems,
+  readProductionProjectSourceIndexState,
   readProductionSemanticStatuses,
   readRecentProductionRuns,
   settleProductionRunItemAttempt,
   startProductionArchiveRun,
   startProductionRunItemAttempt,
   updateProductionArchiveRunScope,
+  upsertProductionProjectSource,
 } from "../../src/index/production-operations.js";
 import {
   openTransientSqliteDatabase,
@@ -135,6 +137,122 @@ function seedAcceptedConversation(
     ],
   );
 }
+
+describe(
+  "production Project Source index state",
+  () => {
+    it(
+      "persists a verified Project Source with canonical project ownership and increments generation",
+      async () => {
+        const db =
+          await database();
+        try {
+          const before =
+            queryRows<{
+              current_index_generation:
+                number | bigint;
+            }>(
+              db,
+              "SELECT current_index_generation FROM archive_state WHERE id = 1",
+            )[0]!;
+          const state =
+            upsertProductionProjectSource(
+              db,
+              {
+                sourceId:
+                  "project-source-1",
+                projectId:
+                  "project-1",
+                providerId:
+                  "provider-file-1",
+                projectDisplayName:
+                  "Project One",
+                projectCanonicalRelpath:
+                  "Projects/Project One/",
+                displayName:
+                  "requirements.pdf",
+                mimeType:
+                  "application/pdf",
+                byteSize: 1234,
+                sha256:
+                  "a".repeat(64),
+                relpath:
+                  "Projects/Project One/Project Sources/requirements.pdf",
+                observedAt:
+                  "2026-10-10T05:00:00.000Z",
+                integrityState:
+                  "VERIFIED",
+              },
+            );
+
+          expect(state).toMatchObject({
+            sourceId:
+              "project-source-1",
+            projectId:
+              "project-1",
+            providerId:
+              "provider-file-1",
+            displayName:
+              "requirements.pdf",
+            mimeType:
+              "application/pdf",
+            byteSize: 1234,
+            sha256:
+              "a".repeat(64),
+            relpath:
+              "Projects/Project One/Project Sources/requirements.pdf",
+            integrityState:
+              "VERIFIED",
+          });
+          expect(
+            readProductionProjectSourceIndexState(
+              db,
+              "project-source-1",
+            ),
+          ).toEqual(state);
+
+          const project =
+            queryRows<{
+              project_id: string;
+              display_name: string;
+              canonical_relpath: string;
+            }>(
+              db,
+              "SELECT project_id, display_name, canonical_relpath FROM projects WHERE project_id = 'project-1'",
+            )[0];
+          expect(project).toEqual({
+            project_id:
+              "project-1",
+            display_name:
+              "Project One",
+            canonical_relpath:
+              "Projects/Project One/",
+          });
+
+          const after =
+            queryRows<{
+              current_index_generation:
+                number | bigint;
+            }>(
+              db,
+              "SELECT current_index_generation FROM archive_state WHERE id = 1",
+            )[0]!;
+          expect(
+            Number(
+              after.current_index_generation,
+            ),
+          ).toBe(
+            Number(
+              before.current_index_generation,
+            ) + 1,
+          );
+        } finally {
+          db.close();
+        }
+      },
+    );
+  },
+);
 
 describe(
   "production problem projection",

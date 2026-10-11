@@ -42,12 +42,23 @@ import {
   type ResumableRunSnapshot,
 } from "../application/manual-resume.js";
 import {
+  filterPreparedImportSourceAttachments,
+} from "../application/prepared-source-selection.js";
+import {
   problemInputForExecution,
 } from "../application/problem-projection.js";
 import {
   selectAndOpenProductionArchiveRuntime,
   type ProductionArchiveRuntime,
 } from "../application/production-archive-runtime.js";
+import {
+  MAX_PRODUCTION_PROJECT_SOURCE_BYTES,
+  persistSelectedProductionProjectSources,
+  type PersistedProductionProjectSource,
+} from "../application/production-project-source.js";
+import {
+  resolveProductionSelection,
+} from "../application/production-selection.js";
 import {
   buildProductionImportInventory,
   currentChatConversationId,
@@ -1120,6 +1131,53 @@ function backupCompletePreconditionFromScope(
     });
   } catch {
     return null;
+  }
+}
+
+function stringArrayFromScope(
+  scopeJson: string,
+  key: string,
+): readonly string[] {
+  try {
+    const parsed =
+      JSON.parse(scopeJson) as unknown;
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return Object.freeze([]);
+    }
+    const value =
+      (
+        parsed as Readonly<
+          Record<string, unknown>
+        >
+      )[key];
+    if (!Array.isArray(value)) {
+      return Object.freeze([]);
+    }
+    return Object.freeze(
+      Array.from(
+        new Set(
+          value
+            .filter(
+              (
+                item,
+              ): item is string =>
+                typeof item ===
+                  "string" &&
+                item.trim().length >
+                  0,
+            )
+            .map((item) =>
+              item.trim(),
+            ),
+        ),
+      ),
+    );
+  } catch {
+    return Object.freeze([]);
   }
 }
 
@@ -3029,6 +3087,12 @@ export function installProductionEntrypoint(
     id: string,
     requestedConversationIds:
       readonly string[],
+    requestedProjectIds:
+      readonly string[],
+    requestedAttachmentIds:
+      readonly string[],
+    requestedProjectSourceIds:
+      readonly string[],
     activeSettings:
       RuntimeSettings,
     localProcessingPool:
@@ -3046,6 +3110,12 @@ export function installProductionEntrypoint(
       "live" | "prepared-fallback" | "recovery";
     readonly selectedConversationIds:
       readonly string[];
+    readonly selectedAttachmentIds:
+      readonly string[];
+    readonly selectedProjectSourceIds:
+      readonly string[];
+    readonly persistedProjectSources:
+      readonly PersistedProductionProjectSource[];
   }> {
     if (mode === "recovery") {
       if (runtime === null) {
@@ -3098,6 +3168,14 @@ export function installProductionEntrypoint(
         inventory,
         sourceMode: "recovery" as const,
         selectedConversationIds,
+        selectedAttachmentIds:
+          Object.freeze([] as string[]),
+        selectedProjectSourceIds:
+          Object.freeze([] as string[]),
+        persistedProjectSources:
+          Object.freeze(
+            [] as PersistedProductionProjectSource[],
+          ),
       });
     }
 
@@ -3164,6 +3242,13 @@ export function installProductionEntrypoint(
             conversationIds: [
               conversationId,
             ],
+            ...(activeSettings.processing
+              .attachmentsInheritParent
+              ? {}
+              : {
+                  selectedAttachmentIds:
+                    requestedAttachmentIds,
+                }),
             retryPolicy:
               retryPolicyFromSettings(
                 activeSettings,
@@ -3181,6 +3266,22 @@ export function installProductionEntrypoint(
               liveSource,
             ),
           );
+        const effectiveSelection =
+          resolveProductionSelection({
+            inventory:
+              liveInventory,
+            runtime:
+              activeSettings,
+            selectedConversationIds: [
+              conversationId,
+            ],
+            selectedProjectIds:
+              requestedProjectIds,
+            explicitlySelectedAttachmentIds:
+              requestedAttachmentIds,
+            explicitlySelectedProjectSourceIds:
+              requestedProjectSourceIds,
+          });
         return Object.freeze({
           source: liveSource,
           inventory:
@@ -3188,6 +3289,17 @@ export function installProductionEntrypoint(
           sourceMode: "live" as const,
           selectedConversationIds:
             selectedIds,
+          selectedAttachmentIds:
+            effectiveSelection
+              .attachmentIds,
+          selectedProjectSourceIds:
+            Object.freeze(
+              [] as string[],
+            ),
+          persistedProjectSources:
+            Object.freeze(
+              [] as PersistedProductionProjectSource[],
+            ),
         });
       }
 
@@ -3219,6 +3331,21 @@ export function installProductionEntrypoint(
         selectedIds.length === 0
           ? allIds
           : selectedIds;
+      const effectiveSelection =
+        resolveProductionSelection({
+          inventory:
+            liveInventory,
+          runtime:
+            activeSettings,
+          selectedConversationIds:
+            requestedIds,
+          selectedProjectIds:
+            requestedProjectIds,
+          explicitlySelectedAttachmentIds:
+            requestedAttachmentIds,
+          explicitlySelectedProjectSourceIds:
+            requestedProjectSourceIds,
+        });
       const liveSource =
         await prepareProductionLiveSource({
           client,
@@ -3226,11 +3353,42 @@ export function installProductionEntrypoint(
             remoteInventory,
           conversationIds:
             requestedIds,
+          selectedAttachmentIds:
+            effectiveSelection
+              .attachmentIds,
           retryPolicy:
             retryPolicyFromSettings(
               activeSettings,
             ),
         });
+      let persistedProjectSources:
+        readonly PersistedProductionProjectSource[] =
+        Object.freeze([]);
+      if (
+        effectiveSelection
+          .projectSourceIds.length >
+        0
+      ) {
+        if (runtime === null) {
+          throw new Error(
+            "Project Source acquisition requires an attached canonical local archive.",
+          );
+        }
+        persistedProjectSources =
+          await persistSelectedProductionProjectSources({
+            client,
+            inventory:
+              remoteInventory,
+            runtime,
+            selectedProjectSourceIds:
+              effectiveSelection
+                .projectSourceIds,
+            runId: id,
+            observedAt: now(),
+            maxBytes:
+              MAX_PRODUCTION_PROJECT_SOURCE_BYTES,
+          });
+      }
       return Object.freeze({
         source: liveSource,
         inventory:
@@ -3238,6 +3396,13 @@ export function installProductionEntrypoint(
         sourceMode: "live" as const,
         selectedConversationIds:
           selectedIds,
+        selectedAttachmentIds:
+          effectiveSelection
+            .attachmentIds,
+        selectedProjectSourceIds:
+          effectiveSelection
+            .projectSourceIds,
+        persistedProjectSources,
       });
     } catch (error) {
       if (
@@ -3279,6 +3444,47 @@ export function installProductionEntrypoint(
             fallbackSource,
           ),
         );
+      const fallbackAllIds =
+        fallbackInventory.conversations.map(
+          (record) =>
+            String(
+              record.identity.id,
+            ),
+        );
+      const fallbackEffectiveConversationIds =
+        selectedIds.length === 0
+          ? fallbackAllIds
+          : selectedIds;
+      const fallbackEffectiveSelection =
+        resolveProductionSelection({
+          inventory:
+            fallbackInventory,
+          runtime:
+            activeSettings,
+          selectedConversationIds:
+            fallbackEffectiveConversationIds,
+          selectedProjectIds:
+            requestedProjectIds,
+          explicitlySelectedAttachmentIds:
+            requestedAttachmentIds,
+          explicitlySelectedProjectSourceIds:
+            requestedProjectSourceIds,
+        });
+      if (
+        fallbackEffectiveSelection
+          .projectSourceIds.length >
+        0
+      ) {
+        throw new Error(
+          "The prepared import fallback cannot satisfy the selected Project Source scope. Retry signed-in acquisition or clear the Project Source selection.",
+        );
+      }
+      const filteredFallbackSource =
+        filterPreparedImportSourceAttachments(
+          fallbackSource,
+          fallbackEffectiveSelection
+            .attachmentIds,
+        );
       workflowStatus(
         manager,
       ).textContent =
@@ -3299,13 +3505,24 @@ export function installProductionEntrypoint(
       }
       return Object.freeze({
         source:
-          fallbackSource,
+          filteredFallbackSource,
         inventory:
           fallbackInventory,
         sourceMode:
           "prepared-fallback" as const,
         selectedConversationIds:
           selectedIds,
+        selectedAttachmentIds:
+          fallbackEffectiveSelection
+            .attachmentIds,
+        selectedProjectSourceIds:
+          Object.freeze(
+            [] as string[],
+          ),
+        persistedProjectSources:
+          Object.freeze(
+            [] as PersistedProductionProjectSource[],
+          ),
       });
     }
   }
@@ -3457,6 +3674,32 @@ export function installProductionEntrypoint(
               }
             })()
           : unfinishedResumeIds;
+    const requestedSelectionState =
+      selection.getState();
+    const requestedProjectIds =
+      resumeContext === null
+        ? requestedSelectionState
+            .projectIds
+        : stringArrayFromScope(
+            resumeContext.run.scopeJson,
+            "selectedProjectIds",
+          );
+    const requestedAttachmentIds =
+      resumeContext === null
+        ? requestedSelectionState
+            .selectedAttachmentIds
+        : stringArrayFromScope(
+            resumeContext.run.scopeJson,
+            "selectedAttachmentIds",
+          );
+    const requestedProjectSourceIds =
+      resumeContext === null
+        ? requestedSelectionState
+            .selectedProjectSourceIds
+        : stringArrayFromScope(
+            resumeContext.run.scopeJson,
+            "selectedProjectSourceIds",
+          );
 
     const resumeScopeResolution =
       resumeContext === null
@@ -3952,6 +4195,12 @@ export function installProductionEntrypoint(
                     mode,
                     selectedConversationIds:
                       requestedConversationIds,
+                    selectedProjectIds:
+                      requestedProjectIds,
+                    selectedAttachmentIds:
+                      requestedAttachmentIds,
+                    selectedProjectSourceIds:
+                      requestedProjectSourceIds,
                     scopeResolution:
                       mode === "recovery"
                         ? "pending-local-recovery"
@@ -3995,11 +4244,26 @@ export function installProductionEntrypoint(
                 Object.freeze(
                   [] as string[],
                 ),
+              selectedAttachmentIds:
+                Object.freeze(
+                  [] as string[],
+                ),
+              selectedProjectSourceIds:
+                Object.freeze(
+                  [] as string[],
+                ),
+              persistedProjectSources:
+                Object.freeze(
+                  [] as PersistedProductionProjectSource[],
+                ),
             })
           : await resolveLiveFirstSource(
               mode,
               id,
               requestedConversationIds,
+              requestedProjectIds,
+              requestedAttachmentIds,
+              requestedProjectSourceIds,
               activeSettings,
               localProcessing.pool,
               runPreparedSource,
@@ -4699,6 +4963,14 @@ export function installProductionEntrypoint(
                     mode,
                     selectedConversationIds:
                       workflowSelectedConversationIds,
+                    selectedProjectIds:
+                      requestedProjectIds,
+                    selectedAttachmentIds:
+                      resolvedSource
+                        .selectedAttachmentIds,
+                    selectedProjectSourceIds:
+                      resolvedSource
+                        .selectedProjectSourceIds,
                     scopeResolution:
                       "resolved",
                     backupCompletePrecondition,
@@ -5324,6 +5596,19 @@ export function installProductionEntrypoint(
                 },
           forensicManifest,
           forensicVerification,
+          projectSources:
+            resolvedSource
+              .persistedProjectSources
+              .map((projectSource) =>
+                Object.freeze({
+                  sourceId:
+                    projectSource
+                      .sourceId,
+                  verified:
+                    projectSource
+                      .verified,
+                }),
+              ),
           backupCompletePrecondition,
         });
       if (

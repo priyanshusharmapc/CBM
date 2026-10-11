@@ -14,6 +14,7 @@ import {
 import {
   conversationIdentity,
   projectIdentity,
+  projectSourceIdentity,
 } from "../domain/identity.js";
 import {
   assessOfficialExportIngestion,
@@ -179,12 +180,11 @@ export async function buildProductionLiveInventory(
     ArchiveInventoryObservation[] = [];
 
   for (const project of input.projects) {
+    const identity =
+      projectIdentity(project.id);
     observations.push({
       kind: "project",
-      identity:
-        projectIdentity(
-          project.id,
-        ),
+      identity,
       displayName:
         project.name,
       metadata: {
@@ -192,6 +192,28 @@ export async function buildProductionLiveInventory(
           "chatgpt-live-web",
       },
     });
+    for (
+      const file of
+        project.files ?? Object.freeze([])
+    ) {
+      observations.push({
+        kind: "project-source",
+        identity:
+          projectSourceIdentity(
+            file.id,
+          ),
+        projectIdentity:
+          identity,
+        displayName:
+          file.name,
+        ...(file.mimeType === null
+          ? {}
+          : {
+              mimeType:
+                file.mimeType,
+            }),
+      });
+    }
   }
 
   for (const conversation of input.general) {
@@ -526,10 +548,26 @@ export async function prepareProductionLiveSource(
       ChatGptLiveInventory | null;
     readonly conversationIds:
       readonly string[];
+    readonly selectedAttachmentIds?:
+      readonly string[];
     readonly retryPolicy?:
       RetryPolicy;
   },
 ): Promise<PreparedImportSource> {
+  const selectedAttachmentIds =
+    input.selectedAttachmentIds ===
+    undefined
+      ? null
+      : new Set(
+          input.selectedAttachmentIds
+            .map((value) =>
+              value.trim(),
+            )
+            .filter(
+              (value) =>
+                value.length > 0,
+            ),
+        );
   const projectContexts =
     input.inventory === null
       ? new Map<
@@ -683,8 +721,32 @@ export async function prepareProductionLiveSource(
 
     const candidate =
       item.value;
+    const selectedCandidate =
+      selectedAttachmentIds ===
+      null
+        ? candidate
+        : Object.freeze({
+            ...candidate,
+            assetReferences:
+              Object.freeze(
+                candidate
+                  .assetReferences
+                  .filter(
+                    (reference) =>
+                      reference
+                        .providerId !==
+                        null &&
+                      selectedAttachmentIds
+                        .has(
+                          "provider:" +
+                            reference
+                              .providerId,
+                        ),
+                  ),
+              ),
+          });
     candidates.push(
-      candidate,
+      selectedCandidate,
     );
     const projectId =
       (
@@ -695,7 +757,7 @@ export async function prepareProductionLiveSource(
       )[0] ?? null;
     for (
       const reference of
-        candidate.assetReferences
+        selectedCandidate.assetReferences
     ) {
       if (
         reference.providerId ===
