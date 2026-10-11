@@ -3364,9 +3364,13 @@ export function installProductionEntrypoint(
             remoteInventory,
           conversationIds:
             requestedIds,
-          selectedAttachmentIds:
-            effectiveSelection
-              .attachmentIds,
+          ...(activeSettings.processing
+            .attachmentsInheritParent
+            ? {}
+            : {
+                selectedAttachmentIds:
+                  requestedAttachmentIds,
+              }),
           retryPolicy:
             retryPolicyFromSettings(
               activeSettings,
