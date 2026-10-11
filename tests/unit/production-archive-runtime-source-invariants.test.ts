@@ -931,6 +931,33 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
+  it("does not pre-filter inherited live attachments before conversation detail discovery", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const progressiveStart = source.indexOf(
+      "createProgressiveProductionLiveSource({",
+    );
+    expect(progressiveStart).toBeGreaterThanOrEqual(0);
+    const progressiveBlock = source.slice(
+      progressiveStart,
+      source.indexOf("});", progressiveStart) + 3,
+    );
+    expect(progressiveBlock).toContain(
+      "activeSettings.processing\n            .attachmentsInheritParent",
+    );
+    expect(progressiveBlock).toContain(
+      "? {}\n            : {\n                selectedAttachmentIds:\n                  requestedAttachmentIds",
+    );
+    expect(progressiveBlock).not.toContain(
+      "effectiveSelection\n              .attachmentIds",
+    );
+  });
+
   it("never claims a durable terminal run when setup failed before lineage creation", () => {
     const source = readFileSync(
       new URL(
