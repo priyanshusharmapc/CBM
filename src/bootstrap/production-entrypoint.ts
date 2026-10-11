@@ -48,6 +48,10 @@ import {
   problemInputForExecution,
 } from "../application/problem-projection.js";
 import {
+  generateAndPersistOptionalDerivedOutputs,
+  type OptionalDerivedProductionResult,
+} from "../application/optional-derived-production.js";
+import {
   selectAndOpenProductionArchiveRuntime,
   type ProductionArchiveRuntime,
 } from "../application/production-archive-runtime.js";
@@ -745,6 +749,7 @@ function describeInitialWorkflowAvailability(
     "run-recovery",
     "resume-run",
     "stop-run",
+    "generate-derived",
   ]) {
     for (const button of actionButtons(
       manager,
@@ -776,6 +781,7 @@ function setWorkflowBusy(
     "run-selected-sync",
     "run-recovery",
     "resume-run",
+    "generate-derived",
   ]) {
     for (const button of actionButtons(
       manager,
@@ -1546,6 +1552,9 @@ export function installProductionEntrypoint(
     reconcileArchiveInventory([]);
   let runtime:
     ProductionArchiveRuntime | null = null;
+  let optionalDerivedResult:
+    OptionalDerivedProductionResult | null =
+    null;
   const providerCoordination =
     createBrowserProviderAdmissionCoordinationPort({
       navigatorValue: windowValue.navigator,
@@ -1826,6 +1835,22 @@ export function installProductionEntrypoint(
         "aria-disabled",
         String(
           !recoveryReady,
+        ),
+      );
+    }
+
+    const derivedReady =
+      ordinaryWorkflowEnabled;
+    for (const button of actionButtons(
+      manager,
+      "generate-derived",
+    )) {
+      button.disabled =
+        !derivedReady;
+      button.setAttribute(
+        "aria-disabled",
+        String(
+          !derivedReady,
         ),
       );
     }
@@ -2123,8 +2148,12 @@ export function installProductionEntrypoint(
           Object.freeze(
             semanticStatuses,
           ),
-        reader: null,
+        reader:
+          optionalDerivedResult?.reader ??
+          null,
         shareCopies:
+          optionalDerivedResult
+            ?.shareCopies ??
           Object.freeze([]),
         executionReports:
           Object.freeze(
@@ -2515,6 +2544,174 @@ export function installProductionEntrypoint(
     });
   }
 
+  async function generateOptionalDerivedOutputs():
+    Promise<void> {
+    if (
+      destroyed ||
+      running ||
+      runtime === null ||
+      recoveryActionable ||
+      resumableRun !== null
+    ) {
+      workflowStatus(
+        manager,
+      ).textContent =
+        runtime === null
+          ? "Attach a canonical local archive before generating derived outputs."
+          : "Derived outputs require an idle, recovery-stable archive with no interrupted run pending.";
+      refreshWorkflowActionability();
+      return;
+    }
+
+    const activeRuntime =
+      runtime;
+    const operationId =
+      "derived-" +
+      Date.now().toString(36) +
+      "-" +
+      (
+        typeof windowValue.crypto
+          ?.randomUUID ===
+          "function"
+          ? windowValue.crypto
+              .randomUUID()
+              .replaceAll("-", "")
+              .slice(0, 12)
+          : Math.random()
+              .toString(36)
+              .slice(2, 14)
+      );
+
+    beginActiveOperation();
+    refreshWorkflowActionability();
+    manager.host.dataset
+      .cbmDerivedOutputs =
+      "generating";
+    workflowStatus(
+      manager,
+    ).textContent =
+      "Generating optional Reader and Redacted Share outputs from accepted canonical archive state, then independently verifying them before publication.";
+    recordOperationalActivity({
+      category: "verification",
+      eventType:
+        "derived.generation-started",
+      message:
+        "Governed optional derived-output generation started from accepted canonical archive state.",
+      data: Object.freeze({
+        archiveUuid:
+          activeRuntime.archiveUuid,
+        operationId,
+      }),
+    });
+
+    try {
+      const result =
+        await generateAndPersistOptionalDerivedOutputs({
+          runtime:
+            activeRuntime,
+          operationId,
+        });
+      if (
+        destroyed ||
+        runtime !== activeRuntime
+      ) {
+        return;
+      }
+      optionalDerivedResult =
+        result;
+      manager.host.dataset
+        .cbmDerivedOutputs =
+        "verified";
+      manager.host.dataset
+        .cbmDerivedVerification =
+        result.verification
+          .disposition;
+      recordOperationalActivity({
+        category: "verification",
+        eventType:
+          "derived.generation-verified",
+        message:
+          "Optional derived outputs were independently verified after filesystem publication.",
+        data: Object.freeze({
+          archiveUuid:
+            activeRuntime.archiveUuid,
+          operationId,
+          conversationCount:
+            result
+              .canonicalConversationCount,
+          artifactCount:
+            result.artifacts.length,
+          disposition:
+            result.verification
+              .disposition,
+          passCount:
+            result.verification
+              .passCount,
+          warnCount:
+            result.verification
+              .warnCount,
+          failCount:
+            result.verification
+              .failCount,
+          canonicalMutationAllowed:
+            result
+              .canonicalMutationAllowed,
+          indexMutationAllowed:
+            result
+              .indexMutationAllowed,
+          upgradesCanonicalCompleteness:
+            result
+              .upgradesCanonicalCompleteness,
+        }),
+      });
+      workflowStatus(
+        manager,
+      ).textContent =
+        "Optional derived outputs generated and independently verified. They remain non-authoritative and do not change canonical completeness.";
+      await refreshArchiveVisibility();
+      manager.activateTab(
+        "archive",
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : String(error);
+      manager.host.dataset
+        .cbmDerivedOutputs =
+        "failed";
+      recordOperationalActivity({
+        category: "verification",
+        eventType:
+          "derived.generation-failed",
+        severity: "error",
+        message:
+          "Optional derived-output generation or independent verification failed without changing canonical archive authority.",
+        data: Object.freeze({
+          archiveUuid:
+            activeRuntime.archiveUuid,
+          operationId,
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            message,
+        }),
+      });
+      workflowStatus(
+        manager,
+      ).textContent =
+        "Derived output generation failed without changing canonical archive authority: " +
+        message;
+    } finally {
+      endActiveOperation();
+      if (!destroyed) {
+        refreshWorkflowActionability();
+      }
+    }
+  }
+
   async function attachArchiveDestination(
     replaceExisting: boolean,
   ): Promise<ProductionArchiveRuntime> {
@@ -2671,6 +2868,7 @@ export function installProductionEntrypoint(
 
         previousRuntime?.close();
         runtime = opened;
+        optionalDerivedResult = null;
         activityArchiveSink =
           nextActivityArchiveSink;
         reviewedRunId = null;
@@ -3016,6 +3214,18 @@ export function installProductionEntrypoint(
           ),
       );
     });
+  }
+
+  for (const button of actionButtons(
+    manager,
+    "generate-derived",
+  )) {
+    button.addEventListener(
+      "click",
+      () => {
+        void generateOptionalDerivedOutputs();
+      },
+    );
   }
 
   for (const button of actionButtons(
@@ -3971,6 +4181,7 @@ export function installProductionEntrypoint(
       preparedSource;
     let releaseRunPreparedSource:
       (() => Promise<void>) | null = null;
+    optionalDerivedResult = null;
     setWorkflowBusy(
       manager,
       true,

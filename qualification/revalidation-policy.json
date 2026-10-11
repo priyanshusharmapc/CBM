@@ -63,6 +63,7 @@
     "src/application/durable-run-review.ts",
     "src/application/index.ts",
     "src/application/manual-resume.ts",
+    "src/application/optional-derived-production.ts",
     "src/application/prepared-source-selection.ts",
     "src/application/production-archive-runtime.ts",
     "src/application/production-project-source.ts",

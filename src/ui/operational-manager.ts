@@ -777,7 +777,7 @@ function managerMarkup(): string {
     '<section class="card" data-cbm-section="review" aria-label="Backup review" aria-live="polite"><p>No completed run is available for review.</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="archive" hidden>',
-    '<div class="section-heading"><div><h2>Archive</h2><p>Canonical index, revisions, reader, semantics, reports, and verification.</p></div></div>',
+    '<div class="section-heading"><div><h2>Archive</h2><p>Canonical index, revisions, reader, semantics, reports, and verification.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="generate-derived" aria-disabled="true" disabled>Generate & verify derived outputs</button></div></div>',
     '<section class="card" data-cbm-section="archive-visibility" aria-label="Archive visibility"><h2>Archive visibility</h2><p>No canonical Archive Index projection is attached.</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="problems" hidden>',

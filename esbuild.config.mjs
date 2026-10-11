@@ -1,6 +1,7 @@
 import {
   copyFile,
   readFile,
+  readdir,
 } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -107,6 +108,65 @@ const localProcessingWorkerBase64 =
     "utf8",
   ).toString("base64");
 
+const dompurifyJavaScript =
+  await readFile(
+    new URL(
+      "./node_modules/dompurify/dist/purify.min.js",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+const katexJavaScript =
+  await readFile(
+    new URL(
+      "./node_modules/katex/dist/katex.min.js",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+const katexStylesheet =
+  await readFile(
+    new URL(
+      "./node_modules/katex/dist/katex.min.css",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+const katexFontDirectory =
+  new URL(
+    "./node_modules/katex/dist/fonts/",
+    import.meta.url,
+  );
+const katexFontNames =
+  (
+    await readdir(
+      katexFontDirectory,
+    )
+  )
+    .filter((name) =>
+      name.endsWith(".woff2"),
+    )
+    .sort();
+const katexFontsBase64 =
+  JSON.stringify(
+    await Promise.all(
+      katexFontNames.map(
+        async (filename) => ({
+          filename,
+          base64:
+            Buffer.from(
+              await readFile(
+                new URL(
+                  filename,
+                  katexFontDirectory,
+                ),
+              ),
+            ).toString("base64"),
+        }),
+      ),
+    ),
+  );
+
 const userscriptBanner = `// ==UserScript==
 // @name         ChatGPT Backup Manager
 // @namespace    https://github.com/priyanshusharmapc/ChatGPT-Backup-Manager-Script
@@ -137,6 +197,22 @@ await build({
       JSON.stringify(sqliteWorkerBase64),
     __CBM_LOCAL_PROCESSING_WORKER_BASE64__:
       JSON.stringify(localProcessingWorkerBase64),
+    __CBM_DOMPURIFY_JS__:
+      JSON.stringify(
+        dompurifyJavaScript,
+      ),
+    __CBM_KATEX_JS__:
+      JSON.stringify(
+        katexJavaScript,
+      ),
+    __CBM_KATEX_CSS__:
+      JSON.stringify(
+        katexStylesheet,
+      ),
+    __CBM_KATEX_FONTS_BASE64__:
+      JSON.stringify(
+        katexFontsBase64,
+      ),
   },
   logLevel: "info",
 });
