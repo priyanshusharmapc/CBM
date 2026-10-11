@@ -1526,4 +1526,59 @@ describe("production archive runtime source invariants", () => {
       '"run.stop-settled"',
     );
   });
+
+  it("wires governed optional Reader and Share generation through the shipped Archive surface", () => {
+    const entrypointSource = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const managerSource = readFileSync(
+      new URL(
+        "../../src/ui/operational-manager.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const serviceSource = readFileSync(
+      new URL(
+        "../../src/application/optional-derived-production.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+
+    expect(managerSource).toContain(
+      'data-cbm-action="generate-derived"',
+    );
+    expect(managerSource).toContain(
+      "Generate & verify derived outputs",
+    );
+    expect(entrypointSource).toContain(
+      "generateAndPersistOptionalDerivedOutputs({",
+    );
+    expect(entrypointSource).toContain(
+      '"derived.generation-verified"',
+    );
+    expect(entrypointSource).toContain(
+      "optionalDerivedResult?.reader",
+    );
+    expect(serviceSource).toContain(
+      "verifyOptionalDerivedOutputs({",
+    );
+    expect(serviceSource).toContain(
+      "input.runtime.createCoordinator(",
+    );
+    expect(serviceSource).not.toContain(
+      ".persistIndexMutation(",
+    );
+    expect(serviceSource).toContain(
+      "canonicalMutationAllowed:\n      false as const",
+    );
+    expect(serviceSource).toContain(
+      "indexMutationAllowed:\n      false as const",
+    );
+  });
 });
