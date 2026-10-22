@@ -188,6 +188,9 @@ If the handshake fails:
 - persist the blocker ID;
 - exit so routing can escalate.
 
+### Current MCP blocker override
+For `MCP-BROWSER-CAPABILITY-001`, read both `analysis/MCP-BROWSER-CAPABILITY-001-sol-high.md` and `analysis/MCP-BROWSER-CAPABILITY-001-sol-high-2.md`, then obey the current prescription in `CONTROL/MODEL_ROUTING.md`. The standalone CLI preflight has already been falsified by a contemporaneous `playwright-real-chrome` `server unavailable` status before inference. Do not repeat that standalone launch. The next changed surface is the already-open canonical VS Code/Kilo extension-managed server and exposure-only smoke `VSCODE-PRIMARY-NATIVE-MCP-EXPOSURE-002` using `openai/gpt-5.6-sol` High only if that same server reports the Playwright MCP connected.
+
 ## Worker model policy
 
 ### Luna

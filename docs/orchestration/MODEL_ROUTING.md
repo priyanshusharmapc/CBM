@@ -189,23 +189,27 @@ If the gate fails:
 
 ## Current MCP capability prescription
 
-For `MCP-BROWSER-CAPABILITY-001`, use the diagnosis in:
+For `MCP-BROWSER-CAPABILITY-001`, read both historical diagnostics:
 
-`analysis/MCP-BROWSER-CAPABILITY-001-sol-high.md`
+- `analysis/MCP-BROWSER-CAPABILITY-001-sol-high.md`
+- `analysis/MCP-BROWSER-CAPABILITY-001-sol-high-2.md`
 
-The changed condition is a fresh standalone top-level Kilo CLI primary-agent session, not a `task` child or manual bridge.
+The first standalone top-level CLI preflight was instantiated and failed. Its Kilo log recorded `playwright-real-chrome` with `status=failed`, message `server unavailable`, before model inference. Therefore **do not repeat the standalone CLI launch** and do not return to the manual stdio bridge.
 
-Run the bounded capability gate:
+The next materially different surface is the **already-open canonical VS Code Kilo window using its existing extension-managed Kilo server**.
 
-`NATIVE-PROFILE1-CHATGPT-ATTACH-001`
+Run the bounded exposure-only smoke:
 
-For the metadata-only preflight, use process-scoped:
+`VSCODE-PRIMARY-NATIVE-MCP-EXPOSURE-002`
 
-`PLAYWRIGHT_MCP_SNAPSHOT_MODE=none`
+Sequence:
+1. In the existing canonical VS Code window, inspect Kilo -> Agent Behaviour -> MCP Servers for the native `playwright-real-chrome` status on that same extension-managed server.
+2. If status is failed, stop at `SERVER_INITIALIZATION_FAILED`; capture only a bounded secret-free error classification and diagnose server startup/transport. Do not launch a browser worker.
+3. Only if status is connected, create one new top-level primary `code` task in that same VS Code/Kilo window using `openai/gpt-5.6-sol` High.
+4. That task performs exposure-only inventory for native Playwright tab and metadata-evaluation tools. It must not call browser tools, claim ownership, click ChatGPT, start CLI workers, or edit product/configuration.
+5. Persist sanitized PASS/FAIL to `evidence/sprint-records/VSCODE-PRIMARY-NATIVE-MCP-EXPOSURE-002.md` and exit.
 
-Do not persist that environment change globally.
-
-The first current-generation capability diagnostic should be `openai/gpt-5.6-sol` High. If it passes, the next `openai/gpt-5.6-luna-fast` High browser worker must repeat the same capability gate in its own top-level session before E2E resumes.
+An exposure-only PASS does not itself authorize E2E. A subsequent exact `openai/gpt-5.6-luna-fast` High browser worker must still pass the native profile/ownership/attachment gate in its own approved primary session before browser work begins.
 
 ## Provider/quota failure
 

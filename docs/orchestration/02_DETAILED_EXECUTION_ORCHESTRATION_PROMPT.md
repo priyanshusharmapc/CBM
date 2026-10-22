@@ -219,6 +219,11 @@ If the capability gate fails, record `ORCHESTRATION_CAPABILITY_FAILURE`, release
 
 `runtime\e2e-001\mcp-stdio.js` and similar manual stdio/JSON-RPC bridges are diagnostic artifacts only. Do not extend them into another retry unless a fresh higher-level diagnostic explicitly approves that changed condition and defines a smoke test.
 
+### Current `MCP-BROWSER-CAPABILITY-001` route
+Read `analysis/MCP-BROWSER-CAPABILITY-001-sol-high.md` and `analysis/MCP-BROWSER-CAPABILITY-001-sol-high-2.md` before another capability experiment. The standalone top-level CLI preflight already failed and the contemporaneous Kilo log recorded `playwright-real-chrome` as `status=failed`, `server unavailable` before inference. Do not repeat that standalone launch.
+
+The next materially different test is `VSCODE-PRIMARY-NATIVE-MCP-EXPOSURE-002` in the already-open canonical VS Code/Kilo window. First inspect that extension-managed server's native MCP status. If Playwright is failed, stop at `SERVER_INITIALIZATION_FAILED` and diagnose startup/transport. Only if connected, create one new top-level primary `code` task in that same window using `openai/gpt-5.6-sol` High and perform exposure-only native-tool inventory. No browser calls, ownership claim, account/product interaction, CLI worker, bridge, or configuration mutation is allowed in that smoke.
+
 ## Blocker retry and escalation
 
 A persistent observable blocker keeps the same blocker ID across new theories and fresh contexts.
