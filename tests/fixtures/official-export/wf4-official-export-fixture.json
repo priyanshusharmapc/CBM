@@ -1,0 +1,247 @@
+[
+ {
+  "id": "fixture-conv-0001",
+  "conversation_id": "fixture-conv-0001",
+  "title": "Fixture A",
+  "create_time": 1700000000,
+  "update_time": 1700000060,
+  "mapping": {
+   "r1": {
+    "id": "r1",
+    "parent": null,
+    "children": [
+     "u1"
+    ],
+    "message": null
+   },
+   "u1": {
+    "id": "u1",
+    "parent": "r1",
+    "children": [
+     "a1"
+    ],
+    "message": {
+     "id": "u1",
+     "author": {
+      "role": "user"
+     },
+     "create_time": 1700000000,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "synthetic question one"
+      ]
+     },
+     "status": "finished_successfully",
+     "metadata": {}
+    }
+   },
+   "a1": {
+    "id": "a1",
+    "parent": "u1",
+    "children": [],
+    "message": {
+     "id": "a1",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1700000010,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "synthetic answer one with `code` and | a | table |"
+      ]
+     },
+     "status": "finished_successfully",
+     "metadata": {}
+    }
+   }
+  },
+  "current_node": "a1"
+ },
+ {
+  "id": "fixture-conv-0002",
+  "conversation_id": "fixture-conv-0002",
+  "title": "Fixture B (branching)",
+  "create_time": 1700001000,
+  "update_time": 1700001060,
+  "mapping": {
+   "r2": {
+    "id": "r2",
+    "parent": null,
+    "children": [
+     "u2"
+    ],
+    "message": null
+   },
+   "u2": {
+    "id": "u2",
+    "parent": "r2",
+    "children": [
+     "a2a",
+     "a2b"
+    ],
+    "message": {
+     "id": "u2",
+     "author": {
+      "role": "user"
+     },
+     "create_time": 1700001000,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "synthetic branching prompt"
+      ]
+     },
+     "status": "finished_successfully",
+     "metadata": {}
+    }
+   },
+   "a2a": {
+    "id": "a2a",
+    "parent": "u2",
+    "children": [],
+    "message": {
+     "id": "a2a",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1700001010,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "branch A answer (abandoned)"
+      ]
+     },
+     "status": "finished_successfully",
+     "metadata": {}
+    }
+   },
+   "a2b": {
+    "id": "a2b",
+    "parent": "u2",
+    "children": [
+     "u2c"
+    ],
+    "message": {
+     "id": "a2b",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1700001020,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "branch B answer"
+      ]
+     },
+     "status": "finished_successfully",
+     "metadata": {}
+    }
+   },
+   "u2c": {
+    "id": "u2c",
+    "parent": "a2b",
+    "children": [
+     "a2c"
+    ],
+    "message": {
+     "id": "u2c",
+     "author": {
+      "role": "user"
+     },
+     "create_time": 1700001030,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "follow-up on branch B"
+      ]
+     },
+     "status": "finished_successfully",
+     "metadata": {}
+    }
+   },
+   "a2c": {
+    "id": "a2c",
+    "parent": "u2c",
+    "children": [],
+    "message": {
+     "id": "a2c",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1700001040,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "final answer on branch B: E = mc^2 and unicode é中😀"
+      ]
+     },
+     "status": "finished_successfully",
+     "metadata": {}
+    }
+   }
+  },
+  "current_node": "a2c"
+ },
+ {
+  "id": "fixture-conv-0003",
+  "conversation_id": "fixture-conv-0003",
+  "title": "Fixture C",
+  "create_time": 1700002000,
+  "update_time": 1700002060,
+  "mapping": {
+   "r3": {
+    "id": "r3",
+    "parent": null,
+    "children": [
+     "u3"
+    ],
+    "message": null
+   },
+   "u3": {
+    "id": "u3",
+    "parent": "r3",
+    "children": [
+     "a3"
+    ],
+    "message": {
+     "id": "u3",
+     "author": {
+      "role": "user"
+     },
+     "create_time": 1700002000,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "synthetic question three"
+      ]
+     },
+     "status": "finished_successfully",
+     "metadata": {}
+    }
+   },
+   "a3": {
+    "id": "a3",
+    "parent": "u3",
+    "children": [],
+    "message": {
+     "id": "a3",
+     "author": {
+      "role": "assistant"
+     },
+     "create_time": 1700002010,
+     "content": {
+      "content_type": "text",
+      "parts": [
+       "```python\nprint('hi')\n```"
+      ]
+     },
+     "status": "finished_successfully",
+     "metadata": {}
+    }
+   }
+  },
+  "current_node": "a3"
+ }
+]

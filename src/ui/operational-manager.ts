@@ -10,6 +10,42 @@ import {
   subscribeOperationalActivity,
 } from "../logging/operational-activity.js";
 
+/** Round 7b: Settings live-log filter options (logging.liveFilters). */
+export const LIVE_LOG_FILTER_VOCABULARY: readonly string[] = Object.freeze([
+  "acquisition", "processing", "waiting", "retry", "cooldown", "filesystem",
+  "transaction", "verification", "index", "collision", "semantic", "problem",
+  "completion",
+]);
+
+const CATEGORY_TO_LIVE_FILTER: Readonly<Record<string, string>> = Object.freeze({
+  api: "acquisition",
+  catalog: "index",
+  error: "problem",
+  run: "completion",
+});
+
+/**
+ * Round 7b: keys an Activity event matches in the live-log filter
+ * vocabulary: its own category, the mapped category, and every segment of
+ * its event type (e.g. retry.late-round-connectivity-check -> "retry").
+ * ui/logger events have no filter option and always stay visible.
+ */
+export function liveLogFilterKeys(event: {
+  readonly category: string;
+  readonly eventType: string;
+}): string[] {
+  if (event.category === "ui" || event.category === "logger") {
+    return [...LIVE_LOG_FILTER_VOCABULARY];
+  }
+  const keys = [event.category];
+  const mapped = CATEGORY_TO_LIVE_FILTER[event.category];
+  if (mapped !== undefined) keys.push(mapped);
+  for (const part of event.eventType.toLowerCase().split(/[.\-_]/)) {
+    if (part.length > 0) keys.push(part);
+  }
+  return keys;
+}
+
 export const OPERATIONAL_MANAGER_UI_VERSION = "ps-polish-3" as const;
 
 export const CHATGPT_LAUNCHER_CONTROL_SELECTORS = Object.freeze([
@@ -26,6 +62,18 @@ export const CHATGPT_SIDEBAR_SELECTORS = Object.freeze([
   'aside nav',
   'aside',
   'nav',
+] as const);
+
+/**
+ * Account/profile footer row selectors used only to keep the launcher clear
+ * of the account row (UI-3). They do not change launcher placement, so the
+ * renderable launcher-anchor repair (KBUG-145) is preserved.
+ */
+export const CHATGPT_ACCOUNT_ROW_SELECTORS = Object.freeze([
+  ...CHATGPT_LAUNCHER_CONTROL_SELECTORS,
+  '[data-testid="accounts-profile-button"]',
+  '[data-testid*="profile-button"]',
+  '[data-testid*="account"][role="button"]',
 ] as const);
 
 export type OperationalManagerTab =
@@ -76,6 +124,9 @@ const STAGE_TAB: Readonly<
 
 export interface SemanticDomQueryPort {
   querySelector(selector: string): Element | null;
+  querySelectorAll?(
+    selector: string,
+  ): ArrayLike<Element> | Iterable<Element>;
 }
 
 export interface LauncherPlacement {
@@ -127,6 +178,11 @@ export interface OperationalManagerController {
   destroy(): void;
 }
 
+export interface OperationalManagerOptions {
+  /** Test/harness-only opt-in; normal production uses the URL query gate. */
+  readonly exposeDiagnostics?: boolean;
+}
+
 const HOST_ID = "chatgpt-backup-manager-ui";
 const MIN_VISIBLE_SIDEBAR_WIDTH = 36;
 const MAX_SIDEBAR_FRACTION = 0.6;
@@ -139,29 +195,138 @@ function finiteNonNegative(value: number): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+function launcherCandidates(
+  query: SemanticDomQueryPort,
+  selector: string,
+): readonly Element[] {
+  if (typeof query.querySelectorAll === "function") {
+    return Array.from(query.querySelectorAll(selector));
+  }
+  const target = query.querySelector(selector);
+  return target === null ? [] : [target];
+}
+
+function computedBoxStyle(
+  element: Element,
+): CSSStyleDeclaration | null {
+  const view = element.ownerDocument?.defaultView ?? null;
+  if (
+    view === null ||
+    typeof view.getComputedStyle !== "function"
+  ) {
+    return null;
+  }
+  return view.getComputedStyle(element);
+}
+
+function isHidingBoxStyle(
+  style: CSSStyleDeclaration,
+): boolean {
+  const display = style.display.toLowerCase();
+  const visibility = style.visibility.toLowerCase();
+  return (
+    display === "none" ||
+    visibility === "hidden" ||
+    visibility === "collapse"
+  );
+}
+
+function hasUnusableBoxStyle(
+  element: Element,
+): boolean {
+  const seen = new Set<Element>();
+  let current: Element | null = element;
+  while (current != null) {
+    if (seen.has(current)) {
+      return true;
+    }
+    seen.add(current);
+    const style = computedBoxStyle(current);
+    if (style !== null && isHidingBoxStyle(style)) {
+      return true;
+    }
+    const parent: Element | null =
+      current.parentElement ?? null;
+    current = parent;
+  }
+  return false;
+}
+
+function hasUsableClientLayout(
+  element: Element,
+): boolean {
+  if (typeof element.getBoundingClientRect !== "function") {
+    return true;
+  }
+  const rect = element.getBoundingClientRect();
+  if (
+    rect == null ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height) ||
+    rect.width <= 0 ||
+    rect.height <= 0
+  ) {
+    return false;
+  }
+  if (typeof element.getClientRects !== "function") {
+    return true;
+  }
+  const rects = element.getClientRects();
+  return rects != null && rects.length > 0;
+}
+
+function isCurrentlyRenderableAnchor(
+  element: Element,
+): boolean {
+  return (
+    element.isConnected !== false &&
+    !hasUnusableBoxStyle(element) &&
+    hasUsableClientLayout(element)
+  );
+}
+
+function firstRenderableCandidate(
+  query: SemanticDomQueryPort,
+  selectors: readonly string[],
+): { selector: string; target: Element } | null {
+  for (const selector of selectors) {
+    for (const target of launcherCandidates(query, selector)) {
+      if (
+        target != null &&
+        isCurrentlyRenderableAnchor(target)
+      ) {
+        return { selector, target };
+      }
+    }
+  }
+  return null;
+}
+
 export function resolveLauncherPlacement(
   query: SemanticDomQueryPort,
 ): LauncherPlacement {
-  for (const selector of CHATGPT_LAUNCHER_CONTROL_SELECTORS) {
-    const target = query.querySelector(selector);
-    if (target !== null) {
-      return Object.freeze({
-        kind: "before-control" as const,
-        selector,
-        target,
-      });
-    }
+  const control = firstRenderableCandidate(
+    query,
+    CHATGPT_LAUNCHER_CONTROL_SELECTORS,
+  );
+  if (control !== null) {
+    return Object.freeze({
+      kind: "before-control" as const,
+      selector: control.selector,
+      target: control.target,
+    });
   }
 
-  for (const selector of CHATGPT_SIDEBAR_SELECTORS) {
-    const target = query.querySelector(selector);
-    if (target !== null) {
-      return Object.freeze({
-        kind: "append-sidebar" as const,
-        selector,
-        target,
-      });
-    }
+  const sidebar = firstRenderableCandidate(
+    query,
+    CHATGPT_SIDEBAR_SELECTORS,
+  );
+  if (sidebar !== null) {
+    return Object.freeze({
+      kind: "append-sidebar" as const,
+      selector: sidebar.selector,
+      target: sidebar.target,
+    });
   }
 
   return Object.freeze({
@@ -221,6 +386,219 @@ export function computeOperationalViewport(
   });
 }
 
+const LAUNCHER_CLUSTER_HEIGHT = 36;
+const LAUNCHER_CLUSTER_GAP = 8;
+const LAUNCHER_CLUSTER_INSET = 8;
+const LAUNCHER_CLUSTER_MAX_WIDTH = 220;
+
+export interface LauncherClusterBox {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly avoidsAccount: boolean;
+}
+
+function rectanglesIntersect(
+  first: RectLike,
+  second: RectLike,
+): boolean {
+  return (
+    first.left < second.right &&
+    first.right > second.left &&
+    first.top < second.bottom &&
+    first.bottom > second.top
+  );
+}
+
+function anchoredSidebar(
+  sidebar: RectLike,
+  viewportWidth: number,
+): boolean {
+  const sidebarRight = Math.min(
+    viewportWidth,
+    Math.max(0, sidebar.right),
+  );
+  return (
+    sidebar.left <= 1 &&
+    sidebarRight > MIN_VISIBLE_SIDEBAR_WIDTH &&
+    sidebar.width >= MIN_VISIBLE_SIDEBAR_WIDTH &&
+    sidebar.width <= viewportWidth * MAX_SIDEBAR_FRACTION
+  );
+}
+
+/** Height of the bottom band of the sidebar treated as the account footer. */
+export const SIDEBAR_FOOTER_BAND_PX = 96;
+
+/**
+ * UI-3 (round 2): the account footer row is always reserved, independent of
+ * whether its markup is recognised. Live ChatGPT renders avatar, name/plan
+ * and Upgrade in roughly the bottom 48-56 CSS px of the sidebar.
+ */
+export const SIDEBAR_FOOTER_RESERVE_PX = 72;
+
+/**
+ * Union of the interactive element rectangles that sit in the bottom band of
+ * an anchored sidebar (account avatar, name/plan text, footer Upgrade). Used
+ * when no account control matches a known selector, so the launcher is never
+ * stacked on top of the account row.
+ */
+export function computeSidebarFooterRect(
+  sidebar: RectLike,
+  candidates: readonly RectLike[],
+): RectLike | null {
+  const bandTop = sidebar.bottom - SIDEBAR_FOOTER_BAND_PX;
+  let union: { left: number; top: number; right: number; bottom: number } | null = null;
+  for (const rect of candidates) {
+    if (
+      !Number.isFinite(rect.width) ||
+      !Number.isFinite(rect.height) ||
+      rect.width <= 0 ||
+      rect.height <= 0 ||
+      rect.top < bandTop ||
+      rect.bottom > sidebar.bottom + 1 ||
+      rect.right <= sidebar.left ||
+      rect.left >= sidebar.right
+    ) {
+      continue;
+    }
+    union =
+      union === null
+        ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+        : {
+            left: Math.min(union.left, rect.left),
+            top: Math.min(union.top, rect.top),
+            right: Math.max(union.right, rect.right),
+            bottom: Math.max(union.bottom, rect.bottom),
+          };
+  }
+  if (union === null) {
+    return null;
+  }
+  return Object.freeze({
+    ...union,
+    width: union.right - union.left,
+    height: union.bottom - union.top,
+  });
+}
+
+export function computeLauncherClusterBox(
+  viewport: ViewportSize,
+  sidebar: RectLike | null,
+  account: RectLike | null,
+): LauncherClusterBox {
+  const width = finiteNonNegative(viewport.width);
+  const height = finiteNonNegative(viewport.height);
+  const boxHeight = LAUNCHER_CLUSTER_HEIGHT;
+  const fallbackWidth = Math.min(
+    LAUNCHER_CLUSTER_MAX_WIDTH,
+    Math.max(0, width - 32),
+  );
+  const fallback = (): LauncherClusterBox => {
+    // Unknown layout: keep clear of a possible bottom-left account row.
+    let fallbackTop = Math.max(
+      0,
+      height - SIDEBAR_FOOTER_RESERVE_PX - LAUNCHER_CLUSTER_GAP - boxHeight,
+    );
+    if (
+      account !== null &&
+      account.width > 0 &&
+      account.height > 0 &&
+      rectanglesIntersect(account, {
+        left: 16,
+        top: fallbackTop,
+        right: 16 + fallbackWidth,
+        bottom: fallbackTop + boxHeight,
+        width: fallbackWidth,
+        height: boxHeight,
+      })
+    ) {
+      fallbackTop = Math.max(
+        0,
+        account.top - LAUNCHER_CLUSTER_GAP - boxHeight,
+      );
+    }
+    const box = {
+      left: 16,
+      top: fallbackTop,
+      width: fallbackWidth,
+      height: boxHeight,
+    };
+    return Object.freeze({
+      ...box,
+      avoidsAccount:
+        account === null ||
+        !rectanglesIntersect(account, {
+          ...box,
+          right: box.left + box.width,
+          bottom: box.top + box.height,
+        }),
+    });
+  };
+
+  if (
+    sidebar === null ||
+    width === 0 ||
+    height === 0 ||
+    !anchoredSidebar(sidebar, width)
+  ) {
+    return fallback();
+  }
+
+  const boxWidth = Math.max(
+    96,
+    Math.min(
+      LAUNCHER_CLUSTER_MAX_WIDTH,
+      sidebar.width - LAUNCHER_CLUSTER_INSET * 2,
+    ),
+  );
+  const left = Math.min(
+    Math.max(0, width - boxWidth),
+    Math.max(0, sidebar.left + LAUNCHER_CLUSTER_INSET),
+  );
+  let top =
+    sidebar.bottom - LAUNCHER_CLUSTER_INSET - boxHeight;
+  if (
+    account !== null &&
+    account.width > 0 &&
+    account.height > 0
+  ) {
+    top =
+      account.top - LAUNCHER_CLUSTER_GAP - boxHeight;
+  }
+  top = Math.min(
+    top,
+    sidebar.bottom -
+      SIDEBAR_FOOTER_RESERVE_PX -
+      LAUNCHER_CLUSTER_GAP -
+      boxHeight,
+  );
+  const minimumTop = Math.max(
+    0,
+    sidebar.top + LAUNCHER_CLUSTER_INSET,
+  );
+  top = Math.min(
+    Math.max(minimumTop, top),
+    Math.max(0, height - boxHeight),
+  );
+  const box = {
+    left,
+    top,
+    right: left + boxWidth,
+    bottom: top + boxHeight,
+    width: boxWidth,
+    height: boxHeight,
+  };
+  return Object.freeze({
+    left: box.left,
+    top: box.top,
+    width: box.width,
+    height: box.height,
+    avoidsAccount:
+      account === null || !rectanglesIntersect(account, box),
+  });
+}
+
 function isVisibleSidebarRect(
   rect: DOMRect,
   viewportWidth: number,
@@ -251,10 +629,145 @@ function resolveVisibleSidebar(
   return null;
 }
 
+/**
+ * Warnings and errors always carry their explanation in the Activity list;
+ * informational events only show it in verbose mode (DS-3: a WARN with no
+ * visible reason).
+ */
+export function activityEventDetail(
+  severity: string,
+  message: string | null,
+  verbose: boolean,
+): string {
+  if (message === null || message.length === 0) {
+    return "";
+  }
+  const important = severity === "warn" || severity === "error";
+  return verbose || important ? " · " + message : "";
+}
+
+export interface RunSelectedAvailabilityInput {
+  readonly destroyed: boolean;
+  readonly running: boolean;
+  readonly attaching: boolean;
+  readonly archiveReady: boolean;
+  readonly resumablePending: boolean;
+  readonly recoveryPending: boolean;
+  readonly selectedCount: number;
+}
+
+/**
+ * Explains why "Run selected" is unavailable (DS-5). Returns null when the
+ * action is allowed. Order mirrors refreshWorkflowActionability gating.
+ */
+export function runSelectedBlockedReason(
+  input: RunSelectedAvailabilityInput,
+): string | null {
+  if (input.destroyed) {
+    return "The backup manager is shutting down.";
+  }
+  if (input.running) {
+    return "A backup run is in progress. Wait for it to finish or stop it.";
+  }
+  if (input.attaching) {
+    return "Connecting to the local archive…";
+  }
+  if (!input.archiveReady) {
+    return "Attach or create a local archive before running a backup.";
+  }
+  if (input.resumablePending) {
+    return "An interrupted run is waiting. Resume it or close it before starting a new run.";
+  }
+  if (input.recoveryPending) {
+    return "Local Recovery is required before starting a new run.";
+  }
+  if (input.selectedCount <= 0) {
+    return "Select at least one conversation to run a backup.";
+  }
+  return null;
+}
+
+/**
+ * Round 7 (WF-4): an official-export / manual import is a fallback source
+ * (ADR-0037, T055 boundary "official export/manual input remains
+ * fallback-only"). A run scans the signed-in account first and uses the
+ * import only when that scan fails, so a conversation present only in the
+ * import cannot be archived while the signed-in inventory is available.
+ * Returns the blocking explanation, or null.
+ */
+export function importOnlySelectionBlockedReason(input: {
+  readonly preparedImportActive: boolean;
+  readonly liveInventoryConversationIds: ReadonlySet<string> | null;
+  readonly selectedConversationIds: readonly string[];
+}): string | null {
+  if (!input.preparedImportActive || input.liveInventoryConversationIds === null) {
+    return null;
+  }
+  const live = input.liveInventoryConversationIds;
+  const importOnly = input.selectedConversationIds.filter((id) => !live.has(id));
+  if (importOnly.length === 0) {
+    return null;
+  }
+  return (
+    String(importOnly.length) +
+    " selected conversation(s) exist only in the prepared import, not in your signed-in ChatGPT inventory. " +
+    "An official export is a fallback source: runs use the signed-in account first and use the import only when signed-in acquisition is unavailable, " +
+    "so these cannot be archived from the import while you are signed in. Deselect them, or run while signed out of ChatGPT to use the import."
+  );
+}
+
+/** Roving index for the launcher quick-action menu (APG menu pattern). */
+export function nextMenuItemIndex(
+  current: number,
+  count: number,
+  key: string,
+): number | null {
+  if (count <= 0) {
+    return null;
+  }
+  switch (key) {
+    case "ArrowDown":
+      return current < 0 ? 0 : (current + 1) % count;
+    case "ArrowUp":
+      return current < 0 ? count - 1 : (current - 1 + count) % count;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
+export interface ScanScopeCounts {
+  readonly conversations: number;
+  readonly general: number;
+  readonly projects: number;
+  readonly projectConversations: number;
+  readonly starred: number;
+  readonly archived: number;
+  readonly dateUnavailable: number;
+}
+
+/** Human-readable per-scope summary shown after a signed-in scan (DS-3). */
+export function formatScanScopeSummary(counts: ScanScopeCounts): string {
+  const base =
+    `Signed-in scan found ${String(counts.conversations)} conversation(s): ` +
+    `General ${String(counts.general)} · ` +
+    `Projects ${String(counts.projects)} (${String(counts.projectConversations)} conversation(s)) · ` +
+    `Starred ${String(counts.starred)} · ` +
+    `Archived ${String(counts.archived)}.`;
+  const dates =
+    counts.dateUnavailable > 0
+      ? ` ${String(counts.dateUnavailable)} conversation(s) have no usable provider date.`
+      : "";
+  return base + dates + " Review selection criteria before running a backup.";
+}
+
 function managerMarkup(): string {
   return [
     '<style>',
-    ':host { all: initial; }',
+    ':host { all: initial; display: block; position: fixed; inset: 0; z-index: 2147483000; pointer-events: none; margin: 0; border: 0; padding: 0; background: transparent; width: 100%; height: 100%; overflow: visible; }',
     '* { box-sizing: border-box; }',
     '.launcher {',
     '  align-items: center;',
@@ -268,9 +781,11 @@ function managerMarkup(): string {
     '  gap: 7px;',
     '  min-height: 36px;',
     '  justify-content: center;',
-    '  margin: 4px 8px;',
-    '  padding: 0 10px;',
-    '  width: auto;',
+    '  align-self: flex-start;',
+    '  height: 36px;',
+    '  margin: 0;',
+    '  padding: 0;',
+    '  width: 36px;',
     '}',
     '.launcher:hover, .launcher:focus-visible {',
     '  background: color-mix(in srgb, currentColor 10%, transparent);',
@@ -283,21 +798,17 @@ function managerMarkup(): string {
     '  outline: 2px solid CanvasText;',
     '  outline-offset: 2px;',
     '}',
+    '.run-selected-reason { display: block; font-size: 11.5px; line-height: 1.35; margin-top: 4px; max-width: 280px; opacity: 0.85; }',
     '.launcher svg { width: 18px; height: 18px; flex: 0 0 auto; }',
-    '.launcher-label { font: 700 12px/1 ui-sans-serif, system-ui, sans-serif; white-space: nowrap; }',
-    '.launcher-quick-row { display: grid; gap: 5px; grid-template-columns: minmax(0,1fr) minmax(0,1fr); margin: -1px 8px 4px; }',
-    '.launcher-quick { appearance: none; background: color-mix(in srgb, CanvasText 8%, Canvas); border: 1px solid color-mix(in srgb, CanvasText 15%, transparent); border-radius: 8px; color: inherit; cursor: pointer; font: 650 11px/1.25 ui-sans-serif,system-ui,sans-serif; min-height: 33px; overflow: hidden; padding: 6px 8px; text-overflow: ellipsis; white-space: nowrap; }',
+    '.launcher-label { border: 0; clip: rect(0 0 0 0); clip-path: inset(50%); height: 1px; margin: -1px; overflow: hidden; padding: 0; position: absolute; white-space: nowrap; width: 1px; }',
+    '.launcher-cluster { align-items: flex-start; display: flex; flex-direction: column; gap: 5px; overflow: auto; pointer-events: none; position: fixed; z-index: 2; }',
+    '.launcher-menu { display: flex; flex-direction: column; gap: 4px; min-width: 180px; pointer-events: auto; }',
+    '.launcher-menu[hidden] { display: none; }',
+    '.launcher-cluster--fallback { max-width: 220px; }',
+    '.launcher-quick-row { display: grid; gap: 5px; grid-template-columns: minmax(0,1fr) minmax(0,1fr); margin: 0; }',
+    '.launcher, .launcher-menu { pointer-events: auto; }',
+    '.launcher-quick { appearance: none; background: color-mix(in srgb, CanvasText 8%, Canvas); border: 1px solid color-mix(in srgb, CanvasText 15%, transparent); border-radius: 8px; color: inherit; cursor: pointer; font: 650 11px/1.25 ui-sans-serif,system-ui,sans-serif; min-height: 33px; overflow: hidden; padding: 6px 8px; text-align: left; text-overflow: ellipsis; white-space: nowrap; width: 100%; }',
     '.launcher-quick:hover, .launcher-quick:focus-visible { background: color-mix(in srgb, #10a37f 18%, Canvas); border-color: color-mix(in srgb, #39d0aa 42%, transparent); outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, #39d0aa 30%, transparent); }',
-    '.launcher--fallback {',
-    '  background: Canvas;',
-    '  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);',
-    '  bottom: 16px;',
-    '  color: CanvasText;',
-    '  left: 16px;',
-    '  margin: 0;',
-    '  position: fixed;',
-    '  z-index: 2147483001;',
-    '}',
     '.manager {',
     '  --cbm-accent: #10a37f;',
     '  --cbm-accent-2: #39d0aa;',
@@ -314,11 +825,20 @@ function managerMarkup(): string {
     '  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;',
     '  grid-template-rows: auto auto minmax(0, 1fr);',
     '  overflow: hidden;',
+    '  pointer-events: auto;',
     '  position: fixed;',
-    '  z-index: 2147483000;',
+    '  z-index: 1;',
     '  box-shadow: var(--cbm-shadow);',
     '}',
     '.manager[hidden] { display: none; }',
+    '.preflight { background: color-mix(in srgb, Canvas 94%, CanvasText 6%); border: 1px solid var(--cbm-border); border-radius: 12px; display: grid; gap: 12px; inset: 12px; overflow: auto; padding: 16px; position: absolute; z-index: 5; }',
+    '.preflight[hidden] { display: none; }',
+    // Round 5: the modal is an absolutely positioned grid filling the panel;
+    // without start alignment its rows (and the action buttons) stretched to
+    // fill the remaining height.
+    '.preflight { align-content: start; align-items: start; grid-auto-rows: max-content; }',
+    '.preflight > .hero-actions { align-items: center; justify-content: flex-start; }',
+    '.preflight > .hero-actions > .control { flex: 0 0 auto; width: auto; height: auto; min-height: 34px; max-width: 100%; }',
     '.brand { align-items: center; display: flex; flex: 1 1 320px; gap: 11px; min-width: 0; }',
     '.brand-mark { align-items: center; background: linear-gradient(145deg,#10a37f,#08745e 70%); border: 1px solid color-mix(in srgb,#39d0aa 58%,transparent); border-radius: 12px; box-shadow: 0 8px 22px color-mix(in srgb,#10a37f 24%,transparent); color: #fff; display: inline-flex; flex: 0 0 auto; height: 38px; justify-content: center; width: 38px; }',
     '.brand-mark svg { height: 20px; width: 20px; }',
@@ -690,15 +1210,24 @@ function managerMarkup(): string {
     '.run-lane small { font-size: 10.5px; line-height: 1.45; }',
     '@media (max-width: 520px) { .controls .control:not(.close) { font-size: 0; } }',
     '</style>',
-    '<button class="launcher" type="button" aria-label="Open ChatGPT Backup Manager" aria-haspopup="dialog" aria-expanded="false" title="ChatGPT Backup Manager">',
+    '<div class="launcher-cluster">',
+    '<div class="launcher-menu" role="menu" hidden aria-label="Backup actions">',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-menu="open-manager">Open Backup Manager</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="full-export" disabled aria-disabled="true">Full Export</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="incremental-sync" disabled aria-disabled="true">Incremental Sync</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="current-thread" data-cbm-quick="current-thread" disabled aria-disabled="true">Current Thread</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="recovery" data-cbm-show-when="recovery" hidden>Recovery</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-action="resume-run" data-cbm-show-when="resume" hidden>Resume</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-quick="archive">Archive</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-action="verify-archive">Verify Archive</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-menu="problems">Problems</button>',
+    '</div>',
+    '<button class="launcher" type="button" aria-label="Open ChatGPT Backup Manager" aria-haspopup="menu" aria-expanded="false">',
     '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">',
     '<path fill="currentColor" d="M5 3h11a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 4h10V5H6v2Zm0 4h10V9H6v2Zm0 4h7v-2H6v2Zm0 4h10v-2H6v2Z"/>',
     '</svg>',
     '<span class="launcher-label">Backup</span>',
     '</button>',
-    '<div class="launcher-quick-row" aria-label="Backup quick actions">',
-    '<button class="launcher-quick" type="button" data-cbm-mode="current-thread" data-cbm-quick="current-thread">Current Thread</button>',
-    '<button class="launcher-quick" type="button" data-cbm-quick="archive">Archive</button>',
     '</div>',
     '<section class="manager" role="dialog" aria-modal="false" aria-labelledby="cbm-manager-title" aria-describedby="cbm-manager-description" hidden>',
     '<header class="header">',
@@ -749,6 +1278,7 @@ function managerMarkup(): string {
     '<div class="hero-copy"><strong>Back up ChatGPT with a local canonical archive</strong><span>Choose a destination, scan the signed-in account, select scope, run, then review terminal accounting and archive health.</span></div>',
     '<div class="hero-actions"><button class="control primary" type="button" data-cbm-action="attach-archive">Choose archive</button><button class="control" type="button" data-cbm-action="scan-live">Scan ChatGPT</button></div>',
     '</div>',
+    '<section class="card" data-cbm-section="dashboard" aria-label="Dashboard"><h2>Dashboard</h2><p data-cbm-dashboard-body>No archive is attached. Attach a destination to see archive identity, counts, verification, and resumable state.</p></section>',
     '<div class="overview-grid">',
     '<section class="workflow-card"><h2>Destination</h2><p>File System Access archive used as canonical local authority.</p><div class="workflow-card-footer"><span class="state-badge" data-cbm-destination-state>Not attached</span><button class="control" type="button" data-cbm-action="attach-archive">Attach</button></div></section>',
     '<section class="workflow-card"><h2>Signed-in scan</h2><p>Refresh conversations, Projects, sources, and attachment inventory from the current ChatGPT session.</p><div class="workflow-card-footer"><span class="state-badge" data-cbm-scan-state>Not scanned</span><button class="control" type="button" data-cbm-action="scan-live">Scan</button></div></section>',
@@ -763,11 +1293,11 @@ function managerMarkup(): string {
     '<p class="projection-note" data-cbm-workflow-status>Canonical workflow engine is not attached.</p>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="selection" hidden>',
-    '<div class="section-heading"><div><h2>Select backup content</h2><p>Search, filter, group, and inspect exactly what will enter the run.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="run-selected-sync" aria-disabled="true" disabled>Run selected</button></div></div>',
+    '<div class="section-heading"><div><h2>Select backup content</h2><p>Search, filter, group, and inspect exactly what will enter the run.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="run-selected-sync" aria-disabled="true" aria-describedby="cbm-run-selected-reason" disabled>Run selected</button><small class="run-selected-reason" id="cbm-run-selected-reason" data-cbm-run-selected-reason role="status">Attach or create a local archive before running a backup.</small></div></div>',
     '<section class="card" data-cbm-section="selection-import" aria-label="Selection and import"><h2>Selection</h2><p>No canonical inventory projection is attached.</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="run" hidden>',
-    '<div class="section-heading"><div><h2>Live operation</h2><p>Acquisition, processing, retries, verification, and commit state.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="resume-run" aria-disabled="true" disabled>Resume interrupted run</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div></div>',
+    '<div class="section-heading"><div><h2>Live operation</h2><p>Acquisition, processing, retries, verification, and commit state.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="resume-run" aria-disabled="true" disabled>Resume interrupted run</button><button class="control" type="button" data-cbm-action="pause-acquisition" aria-disabled="true" disabled>Pause acquisition</button><button class="control" type="button" data-cbm-action="skip-current" aria-disabled="true" disabled>Skip current item</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div></div>',
     '<label class="resume-run-picker"><span>Interrupted lineage</span><select data-cbm-resume-run-select aria-label="Interrupted run" disabled hidden></select></label>',
     '<p class="projection-note" data-cbm-resume-state>No resumable interrupted run is currently detected.</p>',
     '<section class="card" data-cbm-section="operational-state" aria-label="Operational state" aria-live="polite" aria-atomic="false"><h2>Operational state</h2><p>No canonical runtime projection is attached.</p></section>',
@@ -777,7 +1307,8 @@ function managerMarkup(): string {
     '<section class="card" data-cbm-section="review" aria-label="Backup review" aria-live="polite"><p>No completed run is available for review.</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="archive" hidden>',
-    '<div class="section-heading"><div><h2>Archive</h2><p>Canonical index, revisions, reader, semantics, reports, and verification.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="generate-derived" aria-disabled="true" disabled>Generate & verify derived outputs</button></div></div>',
+    '<div class="section-heading"><div><h2>Archive</h2><p>Canonical index, revisions, reader, semantics, reports, and verification.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="generate-derived" aria-disabled="true" disabled>Generate & verify derived outputs</button><button class="control" type="button" data-cbm-action="verify-archive">Verify archive integrity</button></div></div>',
+    '<section class="card" data-cbm-section="archive-verification" aria-label="Archive integrity verification" aria-live="polite"><h2>Archive integrity verification</h2><div data-cbm-archive-verification-body><p class="projection-note">Not run in this session. Verify archive integrity re-hashes canonical files against the Archive Index without contacting ChatGPT.</p></div></section>',
     '<section class="card" data-cbm-section="archive-visibility" aria-label="Archive visibility"><h2>Archive visibility</h2><p>No canonical Archive Index projection is attached.</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="problems" hidden>',
@@ -791,21 +1322,36 @@ function managerMarkup(): string {
     '<section class="setting"><strong>Source policy</strong><span>Signed-in ChatGPT remains primary. Official export import is intentionally isolated under Advanced source / recovery.</span></section>',
     '<section class="setting"><strong>Canonical integrity</strong><span>Comparison, staged promotion, SHA-256 integrity, SQLite indexing, collision resolution, revisions, and independent verification remain engine-owned invariants.</span></section>',
     '<section class="setting"><strong>Qualified interface</strong><span>Shadow DOM isolation, sidebar preservation, keyboard focus, responsive reflow, contrast, and reduced-motion support remain part of the browser gate.</span></section>',
-    '<section class="setting"><strong>Forensic retention</strong><span>Run logs are retained without automatic pruning. Activity exposes at least the seven most recent indexed runs, and problem-bearing evidence remains local until the owner removes it.</span></section>',
+    '<section class="setting"><strong>Forensic retention</strong><span>Run logs are retained without automatic pruning. Activity exposes at least the seven most recent indexed runs, and problem-bearing evidence remains local until the owner removes it.</span><div class="hero-actions"><button class="control" type="button" data-cbm-action="export-troubleshooting">Export troubleshooting bundle</button></div><span class="projection-note" data-cbm-troubleshooting-status role="status" aria-live="polite"></span></section>',
     '</div>',
     '<section class="card" data-cbm-section="settings-controls" aria-label="Persistent settings"><p>Loading persistent settings…</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="activity" hidden>',
-    '<div class="section-heading"><div><h2>Activity & diagnostics</h2><p>Detailed operational activity is kept in the selected local archive activity store. T028 remains the integrity-oriented run journal for canonical run events plus high-severity operational failures.</p></div><div class="hero-actions"><button class="control" type="button" data-cbm-action="copy-activity-log">Copy log</button><button class="control" type="button" data-cbm-action="export-activity-log">Export NDJSON</button></div></div>',
+    '<div class="section-heading"><div><h2>Activity & diagnostics</h2><p>Detailed operational activity is kept in the selected local archive activity store. T028 remains the integrity-oriented run journal for canonical run events plus high-severity operational failures.</p></div><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-log">Pause log</button><button class="control" type="button" data-cbm-action="copy-activity-log">Copy log</button><button class="control" type="button" data-cbm-action="export-activity-log">Export NDJSON</button></div></div>',
+    '<div class="selection-toolbar"><input data-cbm-log-search aria-label="Search log" placeholder="Search log"><input data-cbm-log-conversation aria-label="Conversation filter" placeholder="Conversation id"><input data-cbm-log-project aria-label="Project filter" placeholder="Project"><input data-cbm-log-lane aria-label="Lane filter" placeholder="Lane or category"></div>',
     '<section class="card" data-cbm-section="session-activity" aria-label="Current operational activity" aria-live="polite" aria-atomic="false"><h2>Current operational activity</h2><p>No operational events have been observed yet.</p></section>',
     '<section class="card" data-cbm-section="live-log" aria-label="Run forensic log" aria-live="polite" aria-atomic="false"><h2>Run forensic log</h2><p>No durable run stream is currently projected.</p></section>',
     '<section class="card" data-cbm-section="recent-runs" aria-label="Recent forensic runs"><h2>Recent run logs</h2><p>Attach an archive to inspect at least the seven most recent indexed run logs.</p></section>',
     '</section>',
     '</section>',
     '</div>',
+    '<section class="preflight" data-cbm-preflight hidden role="dialog" aria-modal="true" aria-labelledby="cbm-preflight-title"><h2 id="cbm-preflight-title" data-cbm-preflight-title>Review</h2><div data-cbm-preflight-body></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-preflight-confirm>Continue</button><button class="control" type="button" data-cbm-preflight-cancel>Cancel</button></div></section>',
     '</main>',
     '</section>',
   ].join("");
+}
+
+function diagnosticsDebugEnabled(
+  windowValue: Window,
+): boolean {
+  try {
+    return new URL(
+      windowValue.location.href,
+    ).searchParams.get("cbm-debug") ===
+      "diagnostics";
+  } catch {
+    return false;
+  }
 }
 
 function rectLike(rect: DOMRect): RectLike {
@@ -822,6 +1368,7 @@ function rectLike(rect: DOMRect): RectLike {
 export function installOperationalManager(
   documentValue: Document,
   windowValue: Window,
+  options: OperationalManagerOptions = {},
 ): OperationalManagerController {
   const existing = documentValue.getElementById(HOST_ID);
   if (existing instanceof HTMLElement) {
@@ -835,13 +1382,17 @@ export function installOperationalManager(
   const host = documentValue.createElement("div");
   host.id = HOST_ID;
   host.dataset.cbmVersion = OPERATIONAL_MANAGER_UI_VERSION;
-  host.style.display = "contents";
+  host.dataset.cbmHostSurface = "viewport-portal";
 
   const shadow = host.attachShadow({ mode: "open" });
   shadow.innerHTML = managerMarkup();
 
   const queriedLauncher =
     shadow.querySelector<HTMLButtonElement>(".launcher");
+  const queriedCluster =
+    shadow.querySelector<HTMLElement>(".launcher-cluster");
+  const queriedMenu =
+    shadow.querySelector<HTMLElement>(".launcher-menu");
   const queriedPanel =
     shadow.querySelector<HTMLElement>(".manager");
   const queriedCloseButton =
@@ -858,6 +1409,8 @@ export function installOperationalManager(
     shadow.querySelector<HTMLElement>("[data-cbm-stage-description]");
   if (
     queriedLauncher === null ||
+    queriedCluster === null ||
+    queriedMenu === null ||
     queriedPanel === null ||
     queriedCloseButton === null ||
     queriedMinimizeButton === null ||
@@ -869,12 +1422,12 @@ export function installOperationalManager(
     throw new Error("T042 operational manager template is incomplete");
   }
   const launcher = queriedLauncher;
+  const cluster = queriedCluster;
+  const menu = queriedMenu;
   const panel = queriedPanel;
   const closeButton = queriedCloseButton;
   const minimizeButton = queriedMinimizeButton;
   const focusButton = queriedFocusButton;
-  const quickCurrentThread = queriedQuickCurrentThread;
-  const archiveLauncher = queriedArchiveLauncher;
   const stageDescription = queriedStageDescription;
   const tabButtons = Array.from(
     shadow.querySelectorAll<HTMLButtonElement>("button[data-cbm-tab]"),
@@ -896,6 +1449,9 @@ export function installOperationalManager(
     ),
   );
 
+  let frozenActivityLog:
+    | ReturnType<typeof operationalActivitySnapshot>
+    | null = null;
   const renderActivity = (): void => {
     const section =
       shadow.querySelector<HTMLElement>(
@@ -935,29 +1491,169 @@ export function installOperationalManager(
         try {
           const parsed =
             JSON.parse(serialized) as unknown;
-          return Array.isArray(parsed) &&
-            parsed.every(
+          // Round 7b: the live-log filter vocabulary (Settings) is not the
+          // event-category vocabulary. When every option is selected (the
+          // default) no category filter is active; otherwise events match
+          // through liveLogFilterKeys().
+          if (
+            !Array.isArray(parsed) ||
+            !parsed.every(
               (value) =>
                 typeof value === "string",
             )
-            ? new Set(
-                parsed as string[],
-              )
-            : null;
+          ) {
+            return null;
+          }
+          const selected = new Set(
+            parsed as string[],
+          );
+          return LIVE_LOG_FILTER_VOCABULARY.every(
+            (option) => selected.has(option),
+          )
+            ? null
+            : selected;
         } catch {
           return null;
         }
       })();
-    const events =
-      operationalActivitySnapshot(
+    const logSearch = (
+      shadow.querySelector<HTMLInputElement>(
+        "[data-cbm-log-search]",
+      )?.value ?? ""
+    )
+      .trim()
+      .toLocaleLowerCase();
+    const conversationFilter = (
+      shadow.querySelector<HTMLInputElement>(
+        "[data-cbm-log-conversation]",
+      )?.value ?? host.dataset.cbmLogConversation ?? ""
+    )
+      .trim()
+      .toLocaleLowerCase();
+    const projectFilter = (
+      shadow.querySelector<HTMLInputElement>(
+        "[data-cbm-log-project]",
+      )?.value ?? ""
+    )
+      .trim()
+      .toLocaleLowerCase();
+    const laneFilter = (
+      shadow.querySelector<HTMLInputElement>(
+        "[data-cbm-log-lane]",
+      )?.value ?? ""
+    )
+      .trim()
+      .toLocaleLowerCase();
+    const logPaused =
+      host.dataset.cbmLogPaused === "true";
+    // Round 7: a search/filter scans the whole retained in-memory journal
+    // (not only the newest view window, which high-volume filesystem debug
+    // events can flush within seconds) and then shows the newest matches.
+    const anyTextFilter =
+      logSearch.length > 0 ||
+      conversationFilter.length > 0 ||
+      projectFilter.length > 0 ||
+      laneFilter.length > 0 ||
+      configuredFilters !== null;
+    const liveEvents = (anyTextFilter
+      ? operationalActivitySnapshot()
+      : operationalActivitySnapshot(
+          OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT,
+        )
+    ).filter((event) => {
+          if (
+            configuredFilters !== null &&
+            !liveLogFilterKeys(event).some(
+              (key) =>
+                configuredFilters.has(key),
+            )
+          ) {
+            return false;
+          }
+          const haystack = [
+            event.category,
+            event.eventType,
+            event.message ?? "",
+            JSON.stringify(event.data ?? {}),
+          ]
+            .join(" ")
+            .toLocaleLowerCase();
+          if (
+            logSearch.length > 0 &&
+            !haystack.includes(logSearch)
+          ) {
+            return false;
+          }
+          if (
+            conversationFilter.length > 0 &&
+            !haystack.includes(conversationFilter)
+          ) {
+            return false;
+          }
+          if (
+            projectFilter.length > 0 &&
+            !haystack.includes(projectFilter)
+          ) {
+            return false;
+          }
+          if (
+            laneFilter.length > 0 &&
+            !haystack.includes(laneFilter) &&
+            !event.category
+              .toLocaleLowerCase()
+              .includes(laneFilter)
+          ) {
+            return false;
+          }
+          return true;
+        }).slice(-OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT);
+    if (logPaused) {
+      frozenActivityLog ??= liveEvents;
+    } else {
+      frozenActivityLog = null;
+    }
+    const events = frozenActivityLog ?? liveEvents;
+    // Round 4: explain why the list can be shorter than the retained count
+    // (newest-N view window, active filters, or a paused/frozen view).
+    const viewWindowCount =
+      Math.min(
+        stats.eventCount,
         OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT,
-      ).filter(
-          (event) =>
-            configuredFilters === null ||
-            configuredFilters.has(
-              event.category,
-            ),
-        );
+      );
+    const activeFilters: string[] = [];
+    if (configuredFilters !== null) {
+      activeFilters.push("category");
+    }
+    if (logSearch.length > 0) {
+      activeFilters.push("search");
+    }
+    if (conversationFilter.length > 0) {
+      activeFilters.push("conversation");
+    }
+    if (projectFilter.length > 0) {
+      activeFilters.push("project");
+    }
+    if (laneFilter.length > 0) {
+      activeFilters.push("lane");
+    }
+    const shown =
+      doc.createElement("p");
+    shown.className =
+      "projection-note";
+    shown.dataset.cbmActivityShown =
+      String(events.length);
+    shown.textContent =
+      (anyTextFilter
+        ? `Showing ${String(events.length)} matching event(s) in the newest-${String(OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT)} matches view, searched across all ${String(stats.eventCount)} retained event(s)`
+        : `Showing ${String(events.length)} of ${String(viewWindowCount)} event(s) in the newest-${String(OPERATIONAL_ACTIVITY_UI_EVENT_LIMIT)} view`) +
+      (activeFilters.length > 0
+        ? ` · filters active: ${activeFilters.join(", ")} (clear them to see all)`
+        : "") +
+      (frozenActivityLog !== null
+        ? " · view paused (resume to refresh)"
+        : "") +
+      ".";
+    summary.after(shown);
     const verbose =
       host.dataset.cbmLogVerbosity ===
       "verbose";
@@ -965,10 +1661,13 @@ export function installOperationalManager(
       const empty =
         doc.createElement("p");
       empty.textContent =
-        "No operational events have been observed yet.";
+        stats.eventCount > 0
+          ? "No retained events match the current filters."
+          : "No operational events have been observed yet.";
       section.replaceChildren(
         heading,
         summary,
+        shown,
         empty,
       );
       return;
@@ -980,11 +1679,11 @@ export function installOperationalManager(
     for (const event of events) {
       const item =
         doc.createElement("li");
-      const detail =
-        !verbose ||
-        event.message === null
-          ? ""
-          : " · " + event.message;
+      const detail = activityEventDetail(
+        event.severity,
+        event.message,
+        verbose,
+      );
       item.textContent =
         `[${event.occurredAt}] ${event.severity.toUpperCase()} · ${event.category} · ${event.eventType}${detail}`;
       list.append(item);
@@ -992,6 +1691,7 @@ export function installOperationalManager(
     section.replaceChildren(
       heading,
       summary,
+      shown,
       list,
     );
     if (
@@ -1010,6 +1710,7 @@ export function installOperationalManager(
   });
   let destroyed = false;
   let open = false;
+  let menuOpen = false;
   let focusMode = false;
   let currentTab: OperationalManagerTab = "overview";
   let currentStage: OperationalWorkflowStage = "destination";
@@ -1051,45 +1752,151 @@ export function installOperationalManager(
     panel.dataset.preservesSidebar = String(layout.preservesSidebar);
   }
 
+  function accountAnchorRect(
+    sidebar: Element | null,
+  ): RectLike | null {
+    if (
+      placement.kind === "before-control" &&
+      placement.target !== null &&
+      typeof placement.target.getBoundingClientRect === "function"
+    ) {
+      return rectLike(placement.target.getBoundingClientRect());
+    }
+    // UI-3: the launcher must clear the account row even when no profile
+    // control matched (append-sidebar / fixed-fallback placements).
+    const account = firstRenderableCandidate(
+      documentValue,
+      CHATGPT_ACCOUNT_ROW_SELECTORS,
+    );
+    if (
+      account !== null &&
+      !host.contains(account.target)
+    ) {
+      return rectLike(account.target.getBoundingClientRect());
+    }
+    const probed = probeAccountRowRect(sidebar);
+    if (sidebar === null) {
+      return probed;
+    }
+    const candidates = Array.from(
+      sidebar.querySelectorAll(
+        'button, a[href], [role="button"], img',
+      ),
+    )
+      .filter((element) => !host.contains(element))
+      .map((element) => rectLike(element.getBoundingClientRect()));
+    if (probed !== null) {
+      candidates.push(probed);
+    }
+    return computeSidebarFooterRect(
+      rectLike(sidebar.getBoundingClientRect()),
+      candidates,
+    );
+  }
+
+  /**
+   * Markup-independent probe: hit-test the bottom-left of the sidebar (or of
+   * the viewport when no sidebar is resolved) and take the nearest clickable
+   * ancestor that is not part of this manager.
+   */
+  function probeAccountRowRect(
+    sidebar: Element | null,
+  ): RectLike | null {
+    if (typeof documentValue.elementsFromPoint !== "function") {
+      return null;
+    }
+    const base =
+      sidebar === null
+        ? { left: 0, bottom: windowValue.innerHeight }
+        : rectLike(sidebar.getBoundingClientRect());
+    const points: Array<[number, number]> = [
+      [base.left + 24, base.bottom - 24],
+      [base.left + 24, base.bottom - 40],
+    ];
+    for (const [x, y] of points) {
+      if (!Number.isFinite(x) || !Number.isFinite(y) || y < 0) {
+        continue;
+      }
+      for (const element of documentValue.elementsFromPoint(x, y)) {
+        if (element === host || host.contains(element)) {
+          continue;
+        }
+        const clickable = element.closest(
+          'button, a[href], [role="button"], [role="menuitem"]',
+        );
+        if (
+          clickable !== null &&
+          (sidebar === null || sidebar.contains(clickable))
+        ) {
+          return rectLike(clickable.getBoundingClientRect());
+        }
+      }
+    }
+    return null;
+  }
+
+  function positionLauncherCluster(): void {
+    const sidebar = resolveVisibleSidebar(
+      documentValue,
+      windowValue.innerWidth,
+    );
+    const box = computeLauncherClusterBox(
+      {
+        width: windowValue.innerWidth,
+        height: windowValue.innerHeight,
+      },
+      sidebar === null
+        ? null
+        : rectLike(sidebar.getBoundingClientRect()),
+      accountAnchorRect(sidebar),
+    );
+    const bottom = box.top + box.height;
+    const room = Math.max(box.height, bottom);
+    cluster.style.maxHeight = `${String(room)}px`;
+    const measured = Math.min(
+      cluster.offsetHeight || box.height,
+      room,
+    );
+    cluster.style.left = `${String(box.left)}px`;
+    cluster.style.top = `${String(Math.max(0, bottom - measured))}px`;
+    cluster.style.maxWidth = `${String(box.width)}px`;
+    cluster.style.width = "max-content";
+    cluster.dataset.avoidsAccount = String(box.avoidsAccount);
+  }
+
+  function mountViewportPortal(): void {
+    host.style.display = "block";
+    host.style.position = "fixed";
+    host.style.inset = "0";
+    host.style.zIndex = "2147483000";
+    host.style.pointerEvents = "none";
+    host.style.margin = "0";
+    host.style.border = "0";
+    host.style.padding = "0";
+    host.style.background = "transparent";
+    host.style.width = "100%";
+    host.style.height = "100%";
+    host.style.overflow = "visible";
+    if (host.parentElement !== documentValue.body) {
+      documentValue.body.append(host);
+    }
+  }
+
   function applyPlacement(): void {
     if (destroyed) {
       return;
     }
     const next = resolveLauncherPlacement(documentValue);
     placement = next;
-
-    launcher.classList.toggle(
-      "launcher--fallback",
+    cluster.classList.toggle(
+      "launcher-cluster--fallback",
       next.kind === "fixed-fallback",
     );
-
-    if (next.kind === "before-control" && next.target !== null) {
-      const parent = next.target.parentElement;
-      if (parent !== null) {
-        if (
-          host.parentElement !== parent ||
-          host.nextSibling !== next.target
-        ) {
-          parent.insertBefore(host, next.target);
-        }
-      } else if (host.parentElement !== documentValue.body) {
-        documentValue.body.append(host);
-      }
-    } else if (
-      next.kind === "append-sidebar" &&
-      next.target !== null
-    ) {
-      if (
-        host.parentElement !== next.target ||
-        next.target.lastElementChild !== host
-      ) {
-        next.target.append(host);
-      }
-    } else if (host.parentElement !== documentValue.body) {
-      documentValue.body.append(host);
-    }
+    mountViewportPortal();
     host.dataset.cbmPlacement = placement.kind;
     host.dataset.cbmAnchorSelector = placement.selector ?? "";
+    host.dataset.cbmHostSurface = "viewport-portal";
+    positionLauncherCluster();
     updatePanelViewport();
   }
 
@@ -1102,9 +1909,24 @@ export function installOperationalManager(
       "aria-label",
       "Open ChatGPT Backup Manager",
     );
-    launcher.title = open
-      ? "Minimize ChatGPT Backup Manager"
-      : "ChatGPT Backup Manager";
+    // UI-3: no native title tooltip; it rendered over the account name/plan
+    // text and the footer Upgrade button. The accessible name is unchanged.
+    launcher.removeAttribute("title");
+    launcher.dataset.cbmLauncherState = open
+      ? "minimize"
+      : menuOpen
+        ? "close-menu"
+        : "open-menu";
+  }
+
+  function setMenuOpen(next: boolean): void {
+    if (destroyed) {
+      return;
+    }
+    menuOpen = next;
+    menu.hidden = !menuOpen;
+    updateLauncherState();
+    positionLauncherCluster();
   }
 
   function updateTabs(): void {
@@ -1230,8 +2052,11 @@ export function installOperationalManager(
       return;
     }
     open = true;
+    menuOpen = false;
+    menu.hidden = true;
     panel.hidden = false;
     updateLauncherState();
+    positionLauncherCluster();
     updatePanelViewport();
     closeButton.focus({ preventScroll: true });
     recordOperationalActivity({
@@ -1252,8 +2077,11 @@ export function installOperationalManager(
       return;
     }
     open = false;
+    menuOpen = false;
+    menu.hidden = true;
     panel.hidden = true;
     updateLauncherState();
+    positionLauncherCluster();
     launcher.focus({ preventScroll: true });
     recordOperationalActivity({
       category: "ui",
@@ -1268,15 +2096,27 @@ export function installOperationalManager(
     });
   }
 
-  function toggleManager(): void {
+  function toggleManager(event: Event): void {
     if (destroyed) {
       return;
     }
     if (open) {
       closeManager();
-    } else {
-      openManager();
+      return;
     }
+    if (
+      event instanceof KeyboardEvent ||
+      ("detail" in event && event.detail === 0)
+    ) {
+      const opening = !menuOpen;
+      setMenuOpen(opening);
+      if (opening) {
+        focusMenuItem(0);
+      }
+      return;
+    }
+    openManager();
+    setMenuOpen(true);
   }
 
   const onTabClick = (event: Event): void => {
@@ -1427,6 +2267,12 @@ export function installOperationalManager(
     subscribeOperationalActivity(
       scheduleActivityRender,
     );
+  // The page-world diagnostics bridge is deliberately opt-in. The query
+  // parameter is documented for local harnesses and never enabled by the
+  // normal ChatGPT userscript URL.
+  const exposeDiagnostics =
+    options.exposeDiagnostics ??
+    diagnosticsDebugEnabled(windowValue);
   const diagnosticsHost =
     windowValue as Window & {
       __CBM_DIAGNOSTICS__?: {
@@ -1455,8 +2301,10 @@ export function installOperationalManager(
       stats: () =>
         operationalActivityStats(),
     });
-  diagnosticsHost.__CBM_DIAGNOSTICS__ =
-    diagnosticsApi;
+  if (exposeDiagnostics) {
+    diagnosticsHost.__CBM_DIAGNOSTICS__ =
+      diagnosticsApi;
+  }
 
   const copyActivity = (): void => {
     const payload =
@@ -1615,19 +2463,94 @@ export function installOperationalManager(
     "change",
     onManagerControlChange,
   );
+  const onMenuClick = (event: Event): void => {
+    const target = event.target;
+    if (!(target instanceof HTMLButtonElement) || target.disabled) {
+      return;
+    }
+    const menuAction = target.dataset.cbmMenu;
+    const quick = target.dataset.cbmQuick;
+    setMenuOpen(false);
+    if (menuAction === "open-manager") {
+      openManager();
+      return;
+    }
+    if (menuAction === "problems") {
+      openManager();
+      activateTab("problems");
+      return;
+    }
+    if (
+      menuAction === "verify-archive" ||
+      target.dataset.cbmAction === "verify-archive" ||
+      quick === "archive"
+    ) {
+      openManager();
+      activateTab("archive");
+      return;
+    }
+    if (
+      target.dataset.cbmMode !== undefined ||
+      target.dataset.cbmAction === "resume-run"
+    ) {
+      openManager();
+      setWorkflowStage("run");
+      activateTab("run");
+    }
+  };
+  function focusableMenuItems(): HTMLButtonElement[] {
+    return Array.from(
+      menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'),
+    ).filter((item) => !item.hidden && !item.disabled);
+  }
+  function focusMenuItem(index: number): void {
+    const items = focusableMenuItems();
+    for (const item of items) {
+      item.tabIndex = -1;
+    }
+    const target = items[index];
+    if (target !== undefined) {
+      target.tabIndex = 0;
+      target.focus();
+    }
+  }
+  const onMenuKeyDown = (event: KeyboardEvent): void => {
+    const items = focusableMenuItems();
+    const active = shadow.activeElement;
+    const current = items.findIndex((item) => item === active);
+    const next = nextMenuItemIndex(current, items.length, event.key);
+    if (next !== null) {
+      event.preventDefault();
+      focusMenuItem(next);
+      return;
+    }
+    if (event.key === "Tab") {
+      setMenuOpen(false);
+    }
+  };
+  const onLauncherKeyDown = (event: KeyboardEvent): void => {
+    if (
+      (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+      !open
+    ) {
+      event.preventDefault();
+      if (!menuOpen) {
+        setMenuOpen(true);
+      }
+      focusMenuItem(
+        event.key === "ArrowUp"
+          ? focusableMenuItems().length - 1
+          : 0,
+      );
+    }
+  };
   launcher.addEventListener("click", toggleManager);
+  launcher.addEventListener("keydown", onLauncherKeyDown);
+  menu.addEventListener("keydown", onMenuKeyDown);
+  menu.addEventListener("click", onMenuClick);
   closeButton.addEventListener("click", closeManager);
   minimizeButton.addEventListener("click", closeManager);
   focusButton.addEventListener("click", () => setFocusMode(!focusMode));
-  archiveLauncher.addEventListener("click", () => {
-    openManager();
-    activateTab("archive");
-  });
-  quickCurrentThread.addEventListener("click", () => {
-    openManager();
-    setWorkflowStage("run");
-    activateTab("run");
-  });
   for (const button of tabButtons) {
     button.addEventListener("click", onTabClick);
     button.addEventListener("keydown", onTabKeyDown);
@@ -1637,17 +2560,83 @@ export function installOperationalManager(
   }
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (open && event.key === "Escape") {
+    if (event.key !== "Escape") {
+      return;
+    }
+    const preflight = shadow.querySelector<HTMLElement>(
+      "[data-cbm-preflight]",
+    );
+    if (
+      preflight !== null &&
+      !preflight.hidden
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      shadow
+        .querySelector<HTMLButtonElement>(
+          "[data-cbm-preflight-cancel]",
+        )
+        ?.click();
+      return;
+    }
+    if (menuOpen && !open) {
+      event.preventDefault();
+      setMenuOpen(false);
+      launcher.focus();
+      return;
+    }
+    if (open) {
       event.preventDefault();
       closeManager();
     }
   };
+  const onPointerDown = (event: Event): void => {
+    if (!menuOpen) {
+      return;
+    }
+    if (event.composedPath().includes(cluster)) {
+      return;
+    }
+    setMenuOpen(false);
+  };
   const onResize = (): void => {
+    positionLauncherCluster();
     updatePanelViewport();
   };
 
   documentValue.addEventListener("keydown", onKeyDown);
+  documentValue.addEventListener("pointerdown", onPointerDown, true);
+  const onScroll = (): void => {
+    positionLauncherCluster();
+  };
+  documentValue.addEventListener("scroll", onScroll, true);
   windowValue.addEventListener("resize", onResize, { passive: true });
+  const pauseLogButton = shadow.querySelector<HTMLButtonElement>(
+    '[data-cbm-action="pause-log"]',
+  );
+  pauseLogButton?.addEventListener("click", () => {
+    host.dataset.cbmLogPaused =
+      host.dataset.cbmLogPaused === "true" ? "false" : "true";
+    if (pauseLogButton !== null) {
+      pauseLogButton.textContent =
+        host.dataset.cbmLogPaused === "true"
+          ? "Resume log"
+          : "Pause log";
+    }
+    renderActivity();
+  });
+  for (const selector of [
+    "[data-cbm-log-search]",
+    "[data-cbm-log-conversation]",
+    "[data-cbm-log-project]",
+    "[data-cbm-log-lane]",
+  ]) {
+    shadow
+      .querySelector<HTMLInputElement>(selector)
+      ?.addEventListener("input", () => {
+        renderActivity();
+      });
+  }
 
   let mutationQueued = false;
   const observer = new MutationObserver(() => {
@@ -1666,6 +2655,25 @@ export function installOperationalManager(
     childList: true,
     subtree: true,
   });
+  // UI-3: sidebar expand/collapse often changes only size/attributes.
+  const ResizeObserverCtor = (
+    windowValue as unknown as { ResizeObserver?: typeof ResizeObserver }
+  ).ResizeObserver;
+  const sidebarResizeObserver =
+    typeof ResizeObserverCtor === "function"
+      ? new ResizeObserverCtor(() => {
+          if (!destroyed) {
+            positionLauncherCluster();
+          }
+        })
+      : null;
+  const observedSidebar = resolveVisibleSidebar(
+    documentValue,
+    windowValue.innerWidth,
+  );
+  if (sidebarResizeObserver !== null && observedSidebar !== null) {
+    sidebarResizeObserver.observe(observedSidebar);
+  }
 
   const controller: OperationalManagerController = Object.freeze({
     version: OPERATIONAL_MANAGER_UI_VERSION,
@@ -1688,9 +2696,15 @@ export function installOperationalManager(
       }
       destroyed = true;
       observer.disconnect();
+      sidebarResizeObserver?.disconnect();
+      launcher.removeEventListener("keydown", onLauncherKeyDown);
+      menu.removeEventListener("keydown", onMenuKeyDown);
       documentValue.removeEventListener("keydown", onKeyDown);
+      documentValue.removeEventListener("pointerdown", onPointerDown, true);
+      documentValue.removeEventListener("scroll", onScroll, true);
       windowValue.removeEventListener("resize", onResize);
       launcher.removeEventListener("click", toggleManager);
+      menu.removeEventListener("click", onMenuClick);
       closeButton.removeEventListener("click", closeManager);
       minimizeButton.removeEventListener("click", closeManager);
       for (const button of tabButtons) {
@@ -1731,6 +2745,7 @@ export function installOperationalManager(
           null;
       }
       if (
+        exposeDiagnostics &&
         diagnosticsHost.__CBM_DIAGNOSTICS__ ===
         diagnosticsApi
       ) {

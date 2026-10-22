@@ -51,8 +51,11 @@ function sha256(bytes) {
 }
 
 function runLibreOffice(args) {
+  const libreOfficeCommand =
+    process.env.CBM_LIBREOFFICE_PATH ??
+    "libreoffice";
   const result = spawnSync(
-    "libreoffice",
+    libreOfficeCommand,
     args,
     {
       cwd: root,

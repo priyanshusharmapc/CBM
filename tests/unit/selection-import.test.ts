@@ -534,3 +534,15 @@ describe("T044 selection/import diagnostics UI model", () => {
     ).toThrow(/dateFrom cannot be after dateTo/);
   });
 });
+
+describe("R8 selection-import project ordering", () => {
+  it("orders projects by label first, projectId only as a tiebreak", () => {
+    const inventory = reconcileArchiveInventory([
+      { kind: "project", identity: projectIdentity("p-a"), displayName: "Zeta", metadata: {} },
+      { kind: "project", identity: projectIdentity("p-c"), displayName: "Alpha", metadata: {} },
+      { kind: "project", identity: projectIdentity("p-b"), displayName: "Alpha", metadata: {} },
+    ]);
+    const projection = projectSelectionUi({ inventory, state: defaultSelectionUiState() });
+    expect(projection.projects.map((p) => [p.label, p.projectId])).toEqual([["Alpha", "p-b"], ["Alpha", "p-c"], ["Zeta", "p-a"]]);
+  });
+});

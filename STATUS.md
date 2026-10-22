@@ -2,6 +2,21 @@
 
 Last reconciled: 2026-10-06
 
+## Release-program reconciliation — 2026-10-18
+
+- Target: Google Chrome desktop with Violentmonkey; other browsers and
+  userscript managers are outside this release scope.
+- Current metadata candidate: version 3.0.0, build id
+  3.0.0+src.3c5705a33f45, userscript SHA-256
+  CB6C8CDBA9631FF72A9A5E6BAB07AA15D43B8EE74F6A21818CAD5F1DFE45EB71.
+- Automated qualification is green through Suite B in the isolated copy.
+  LibreOffice cross-reader qualification is pending because the build host
+  does not currently expose a usable LibreOffice executable.
+- Exact-build live qualification and owner-only checks remain pending. No
+  release acceptance claim is made by this status section.
+- Earlier sections are historical status evidence; the release program under
+  RELEASE_PROGRAM is the current release gate.
+
 ## Lifecycle
 
 | Stage | Status |
@@ -1098,3 +1113,13 @@ Confirmed post-convergence defects repaired include archive-lease overlap/races,
 T054 now fingerprints every runtime `src/**/*.ts` module plus qualification scripts/artifacts, CI workflow, dependency manifests/lockfile, and build/test configuration so maintenance changes cannot silently reuse stale qualification evidence.
 
 The frozen product baseline is unchanged: 197/197 stable requirements, 0 requirement-definition changes, and the historical task ledger reached 57/57 accepted-complete before the later production-entrypoint audit. Current disposition is `LIVE_BACKUP_RESTORATION_IN_PROGRESS`: the owner-directive stack implements the signed-in live client, live-first workflows, PS-grade UI/UX, mocked live acceptance, and an exact-build owner qualification gate. Public release is not authorized and `PRIVATE_INTERNAL_RELEASE_READY` is not a current claim until that owner gate passes. Browser/userscript-manager evidence remains scoped to Chromium + Violentmonkey 2.49.0 only. Google Docs cross-reader compatibility remains NOT EXECUTED / NOT CLAIMED.
+
+## 2026-10-15 Part 3 continuation pointer
+
+The exact cloud 8j userscript is 9,731,484 bytes, SHA-256 39C0FDE2A7404A5054AAAC4B04BA7B94D11C4348ADD7EEC80781F5FCC5983986. Build and typecheck passed; the final unit/contract suite passed 143/143 files and 1,028/1,028 tests with Node v24.21.0, a 30-second test timeout, and two workers. Main’s browser qualification is 34/34 PASS (33 qualification cases plus one R8J case).
+
+The only post-build local change was deterministic fake-timer coverage in tests/unit/round8/activity-coalescing.r8.test.ts; there was no production-source change or rebuild. Native owner Part 3 remains ongoing. Owner qualification and release remain NOT READY; qualification/owner-live-qualification.json was not edited.
+
+Continue from Z:\ChatGPT_Workspace\TempWork\CBM_NATIVE_GROK_HANDOFF_20261012\cloud-qa\PART3_LOCAL_EXECUTION_20261015\START_HERE_PART3_LIVE_STATUS.md and Z:\ChatGPT_Workspace\TempWork\CBM_NATIVE_GROK_HANDOFF_20261012\cloud-qa\PART3_LOCAL_EXECUTION_20261015\FINAL_ARTIFACT_BINDING_20261015.md. Native status is intended for Z:\ChatGPT_Workspace\TempWork\CBM_NATIVE_GROK_HANDOFF_20261012\cloud-qa\PART3_LOCAL_EXECUTION_20261015\native\LIVE_STATUS.md; that file is ongoing and was absent at this checkpoint. Durable command evidence and record IDs are in integration\INTEGRATION_LOG.md and integration\COMMAND_EVIDENCE_RECOVERED_20261015.json.
+
+ODD machine state was not initialized: .development-observer/ is absent and the bundled observation-driven-development/scripts/state_init.py is zero bytes. This entry is a human-readable pointer to the E-side handoff, not initialized machine state.

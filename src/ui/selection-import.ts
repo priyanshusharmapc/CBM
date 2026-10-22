@@ -117,6 +117,7 @@ export interface SelectionUiProjection {
   readonly dateMetadataUnavailableCount: number;
   readonly visibleConversationCount: number;
   readonly totalConversationCount: number;
+  readonly associatedAttachmentCount: number;
 }
 
 export interface ImportAssessmentProjection {
@@ -182,6 +183,9 @@ export interface SelectionImportUiController {
   ): void;
   setState(next: SelectionUiState): void;
   refresh(): void;
+  setFailureConversationIds(
+    conversationIds: readonly string[],
+  ): void;
   destroy(): void;
 }
 
@@ -830,6 +834,8 @@ export function projectSelectionUi(input: {
     visibleConversationCount: conversations.length,
     totalConversationCount:
       input.inventory.conversations.length,
+    associatedAttachmentCount:
+      input.inventory.conversationAttachments.length,
   });
 }
 
@@ -1066,6 +1072,39 @@ function toggle(
   return stableStrings([...next]);
 }
 
+export interface InventoryScopeCounts {
+  readonly general: number;
+  readonly projects: number;
+  readonly active: number;
+  readonly starred: number;
+  readonly archived: number;
+}
+
+/** Per-scope/status counts over the whole discovered inventory (DS-3). */
+export function inventoryScopeCounts(
+  inventory: ReconciledArchiveInventory,
+): InventoryScopeCounts {
+  let general = 0;
+  let projects = 0;
+  let active = 0;
+  let starred = 0;
+  let archived = 0;
+  for (const record of inventory.conversations) {
+    if (record.scopes.includes("general")) general += 1;
+    if (record.scopes.includes("projects")) projects += 1;
+    if (record.observedState.active) active += 1;
+    if (record.observedState.starred) starred += 1;
+    if (record.observedState.archived) archived += 1;
+  }
+  return Object.freeze({ general, projects, active, starred, archived });
+}
+
+export function formatInventoryScopeCounts(
+  counts: InventoryScopeCounts,
+): string {
+  return `Scopes: General ${String(counts.general)} · Projects ${String(counts.projects)} · active ${String(counts.active)} · starred ${String(counts.starred)} · archived ${String(counts.archived)}`;
+}
+
 function inputLabel(
   documentValue: Document,
   labelText: string,
@@ -1089,7 +1128,10 @@ function diagnosticText(
     `authority ${assessment.authorityClass}`,
     `candidates ${String(assessment.candidateCount)}`,
     `assets ${String(assessment.assetCount)}`,
-    `eligible ${String(assessment.eligibleForOrdinaryAcceptance)}`,
+    assessment.eligibleForOrdinaryAcceptance
+      ? "ordinary acceptance eligible"
+      : "acceptance decided per conversation at run time (independent verification pending)",
+    "fallback source: used only when signed-in acquisition is unavailable",
   ];
   return base.join(" · ");
 }
@@ -1164,6 +1206,39 @@ export function mountSelectionImportUi(input: {
     "search" | null = null;
   let advancedImportOpen = false;
   let destroyed = false;
+  let conversationPage = 0;
+  let sourcePage = 0;
+  let attachmentPage = 0;
+  let failureOnly = false;
+  let failureIds = new Set<string>();
+  const SELECTION_PAGE_SIZE = 100;
+
+  function pageConversationIds(
+    conversations: readonly SelectionConversationRow[],
+  ): readonly string[] {
+    const failureFiltered = failureOnly
+      ? conversations.filter((row) =>
+          failureIds.has(row.conversationId),
+        )
+      : conversations;
+    const pageCount = Math.max(
+      1,
+      Math.ceil(
+        failureFiltered.length / SELECTION_PAGE_SIZE,
+      ),
+    );
+    const page = Math.min(
+      Math.max(conversationPage, 0),
+      pageCount - 1,
+    );
+    const pageStart = page * SELECTION_PAGE_SIZE;
+    return failureFiltered
+      .slice(
+        pageStart,
+        pageStart + SELECTION_PAGE_SIZE,
+      )
+      .map((row) => row.conversationId);
+  }
 
   function projection(): SelectionUiProjection {
     return projectSelectionUi({
@@ -1285,8 +1360,17 @@ export function mountSelectionImportUi(input: {
     const summary =
       documentValue.createElement("p");
     summary.className = "projection-note";
+    const excludedCount = Math.max(
+      0,
+      view.totalConversationCount -
+        view.visibleConversationCount,
+    );
+    const scopeCounts =
+      inventoryScopeCounts(inventory);
     summary.textContent =
-      `${String(view.visibleConversationCount)}/${String(view.totalConversationCount)} conversations visible · ${String(view.selectedConversationIds.length)} selected`;
+      formatInventoryScopeCounts(scopeCounts) +
+      " · " +
+      `${String(view.visibleConversationCount)}/${String(view.totalConversationCount)} conversations visible · ${String(view.totalConversationCount)} discovered · ${String(view.visibleConversationCount)} filtered · ${String(view.selectedConversationIds.length)} selected · ${String(excludedCount)} excluded · ${String(view.dateMetadataUnavailableCount)} unavailable · ${String(view.selectedProjectSourceIds.length)} Project Sources selected · ${String(view.associatedAttachmentCount)} attachments associated`;
     selectedSection.append(summary);
 
     const toolbar =
@@ -1307,7 +1391,7 @@ export function mountSelectionImportUi(input: {
       replaceState({
         selectedConversationIds: stableStrings([
           ...state.selectedConversationIds,
-          ...view.conversations.map((row) => row.conversationId),
+          ...pageConversationIds(view.conversations),
         ]),
       });
     });
@@ -1319,7 +1403,7 @@ export function mountSelectionImportUi(input: {
     clearVisible.textContent = "Clear visible";
     clearVisible.addEventListener("click", () => {
       const visibleIds = new Set(
-        view.conversations.map((row) => row.conversationId),
+        pageConversationIds(view.conversations),
       );
       replaceState({
         selectedConversationIds: stableStrings(
@@ -1399,9 +1483,7 @@ export function mountSelectionImportUi(input: {
       filters.append(
         inputLabel(
           documentValue,
-          scope === "general"
-            ? "General"
-            : "Projects",
+          `${scope === "general" ? "General" : "Projects"} (${String(scopeCounts[scope])})`,
           box,
         ),
       );
@@ -1426,7 +1508,11 @@ export function mountSelectionImportUi(input: {
         });
       });
       filters.append(
-        inputLabel(documentValue, status, box),
+        inputLabel(
+          documentValue,
+          `${status} (${String(scopeCounts[status])})`,
+          box,
+        ),
       );
     }
 
@@ -1542,11 +1628,71 @@ export function mountSelectionImportUi(input: {
     conversationHeading.textContent =
       "Conversations";
     selectedSection.append(conversationHeading);
+    const failureToggle =
+      documentValue.createElement("button");
+    failureToggle.type = "button";
+    failureToggle.className = "control";
+    failureToggle.textContent = failureOnly
+      ? "Showing problem and previous-run failures"
+      : "Show problem and previous-run failures";
+    failureToggle.addEventListener("click", () => {
+      failureOnly = !failureOnly;
+      conversationPage = 0;
+      render();
+    });
+    const selectFailures =
+      documentValue.createElement("button");
+    selectFailures.type = "button";
+    selectFailures.className = "control";
+    selectFailures.textContent =
+      "Select those failures";
+    selectFailures.disabled = failureIds.size === 0;
+    selectFailures.addEventListener("click", () => {
+      replaceState({
+        selectedConversationIds: stableStrings([
+          ...state.selectedConversationIds,
+          ...failureIds,
+        ]),
+      });
+    });
+    const failureTools =
+      documentValue.createElement("div");
+    failureTools.className = "selection-toolbar";
+    failureTools.append(failureToggle, selectFailures);
+    selectedSection.append(failureTools);
+
+    const failureFiltered = failureOnly
+      ? view.conversations.filter((row) =>
+          failureIds.has(row.conversationId),
+        )
+      : view.conversations;
+    const pageCount = Math.max(
+      1,
+      Math.ceil(failureFiltered.length / SELECTION_PAGE_SIZE),
+    );
+    if (conversationPage >= pageCount) {
+      conversationPage = pageCount - 1;
+    }
+    const pageStart = conversationPage * SELECTION_PAGE_SIZE;
+    const pageRows = failureFiltered.slice(
+      pageStart,
+      pageStart + SELECTION_PAGE_SIZE,
+    );
+    const pageNote =
+      documentValue.createElement("p");
+    pageNote.className = "projection-note";
+    pageNote.textContent =
+      failureFiltered.length === 0
+        ? "No conversations in this view."
+        : `Showing ${String(pageStart + 1)}–${String(pageStart + pageRows.length)} of ${String(failureFiltered.length)}`;
+    selectedSection.append(pageNote);
     const conversationList =
       documentValue.createElement("div");
     conversationList.className =
       "selection-list";
-    for (const row of view.conversations) {
+    conversationList.style.maxHeight = "480px";
+    conversationList.style.overflow = "auto";
+    for (const row of pageRows) {
       const box =
         documentValue.createElement("input");
       box.type = "checkbox";
@@ -1579,6 +1725,33 @@ export function mountSelectionImportUi(input: {
       );
     }
     selectedSection.append(conversationList);
+    if (pageCount > 1) {
+      const pager =
+        documentValue.createElement("div");
+      pager.className = "selection-toolbar";
+      const previous =
+        documentValue.createElement("button");
+      previous.type = "button";
+      previous.className = "control";
+      previous.textContent = "Previous conversations";
+      previous.disabled = conversationPage === 0;
+      previous.addEventListener("click", () => {
+        conversationPage -= 1;
+        render();
+      });
+      const next =
+        documentValue.createElement("button");
+      next.type = "button";
+      next.className = "control";
+      next.textContent = "Next conversations";
+      next.disabled = conversationPage >= pageCount - 1;
+      next.addEventListener("click", () => {
+        conversationPage += 1;
+        render();
+      });
+      pager.append(previous, next);
+      selectedSection.append(pager);
+    }
 
     const visibility =
       documentValue.createElement("div");
@@ -1621,7 +1794,40 @@ export function mountSelectionImportUi(input: {
       const sourceList =
         documentValue.createElement("div");
       sourceList.className = "selection-list";
-      for (const row of view.projectSources) {
+      const clearSources =
+        documentValue.createElement("button");
+      clearSources.type = "button";
+      clearSources.className = "control";
+      clearSources.textContent = "Clear sources";
+      clearSources.addEventListener("click", () => {
+        replaceState({
+          selectedProjectSourceIds: Object.freeze([]),
+        });
+      });
+      selectedSection.append(clearSources);
+      const sourcePageCount = Math.max(
+        1,
+        Math.ceil(
+          view.projectSources.length / SELECTION_PAGE_SIZE,
+        ),
+      );
+      if (sourcePage >= sourcePageCount) {
+        sourcePage = sourcePageCount - 1;
+      }
+      const sourceStart = sourcePage * SELECTION_PAGE_SIZE;
+      const sourceRows = view.projectSources.slice(
+        sourceStart,
+        sourceStart + SELECTION_PAGE_SIZE,
+      );
+      const sourceNote =
+        documentValue.createElement("p");
+      sourceNote.className = "projection-note";
+      sourceNote.textContent =
+        view.projectSources.length === 0
+          ? "No Project Sources in this view."
+          : `Showing ${String(sourceStart + 1)}–${String(sourceStart + sourceRows.length)} of ${String(view.projectSources.length)}`;
+      selectedSection.append(sourceNote);
+      for (const row of sourceRows) {
         const box =
           documentValue.createElement("input");
         box.type = "checkbox";
@@ -1645,6 +1851,33 @@ export function mountSelectionImportUi(input: {
         );
       }
       selectedSection.append(sourceList);
+      if (sourcePageCount > 1) {
+        const pager =
+          documentValue.createElement("div");
+        pager.className = "selection-toolbar";
+        const previous =
+          documentValue.createElement("button");
+        previous.type = "button";
+        previous.className = "control";
+        previous.textContent = "Previous sources";
+        previous.disabled = sourcePage === 0;
+        previous.addEventListener("click", () => {
+          sourcePage -= 1;
+          render();
+        });
+        const next =
+          documentValue.createElement("button");
+        next.type = "button";
+        next.className = "control";
+        next.textContent = "Next sources";
+        next.disabled = sourcePage >= sourcePageCount - 1;
+        next.addEventListener("click", () => {
+          sourcePage += 1;
+          render();
+        });
+        pager.append(previous, next);
+        selectedSection.append(pager);
+      }
     }
 
     if (state.showAttachments) {
@@ -1657,7 +1890,30 @@ export function mountSelectionImportUi(input: {
         documentValue.createElement("div");
       attachmentList.className =
         "selection-list";
-      for (const row of view.attachments) {
+      const attachmentPageCount = Math.max(
+        1,
+        Math.ceil(
+          view.attachments.length / SELECTION_PAGE_SIZE,
+        ),
+      );
+      if (attachmentPage >= attachmentPageCount) {
+        attachmentPage = attachmentPageCount - 1;
+      }
+      const attachmentStart =
+        attachmentPage * SELECTION_PAGE_SIZE;
+      const attachmentRows = view.attachments.slice(
+        attachmentStart,
+        attachmentStart + SELECTION_PAGE_SIZE,
+      );
+      const attachmentNote =
+        documentValue.createElement("p");
+      attachmentNote.className = "projection-note";
+      attachmentNote.textContent =
+        view.attachments.length === 0
+          ? "No attachments in this view."
+          : `Showing ${String(attachmentStart + 1)}–${String(attachmentStart + attachmentRows.length)} of ${String(view.attachments.length)}`;
+      selectedSection.append(attachmentNote);
+      for (const row of attachmentRows) {
         const box =
           documentValue.createElement("input");
         box.type = "checkbox";
@@ -1682,6 +1938,34 @@ export function mountSelectionImportUi(input: {
         );
       }
       selectedSection.append(attachmentList);
+      if (attachmentPageCount > 1) {
+        const pager =
+          documentValue.createElement("div");
+        pager.className = "selection-toolbar";
+        const previous =
+          documentValue.createElement("button");
+        previous.type = "button";
+        previous.className = "control";
+        previous.textContent = "Previous attachments";
+        previous.disabled = attachmentPage === 0;
+        previous.addEventListener("click", () => {
+          attachmentPage -= 1;
+          render();
+        });
+        const next =
+          documentValue.createElement("button");
+        next.type = "button";
+        next.className = "control";
+        next.textContent = "Next attachments";
+        next.disabled =
+          attachmentPage >= attachmentPageCount - 1;
+        next.addEventListener("click", () => {
+          attachmentPage += 1;
+          render();
+        });
+        pager.append(previous, next);
+        selectedSection.append(pager);
+      }
     }
 
     if (selectionError !== null) {
@@ -1860,6 +2144,12 @@ export function mountSelectionImportUi(input: {
       version: SELECTION_IMPORT_UI_VERSION,
       getState: () => state,
       getProjection: projection,
+      setFailureConversationIds(
+        conversationIds: readonly string[],
+      ): void {
+        failureIds = new Set(conversationIds);
+        render();
+      },
       getLastImportAssessment: () =>
         lastImport,
       getPreparedImportSource: () =>

@@ -70,6 +70,7 @@ export interface FullExportWorkflowRequest {
   readonly runId: string;
   readonly inventory: ReconciledArchiveInventory;
   readonly selectedConversationIds?: readonly string[];
+  readonly userSkip?: UserSkipControl;
 }
 
 export interface IncrementalSyncWorkflowRequest {
@@ -77,6 +78,7 @@ export interface IncrementalSyncWorkflowRequest {
   readonly runId: string;
   readonly inventory: ReconciledArchiveInventory;
   readonly selectedConversationIds?: readonly string[];
+  readonly userSkip?: UserSkipControl;
 }
 
 export interface CurrentThreadWorkflowRequest {
@@ -84,6 +86,7 @@ export interface CurrentThreadWorkflowRequest {
   readonly runId: string;
   readonly inventory: ReconciledArchiveInventory;
   readonly conversationId: string;
+  readonly userSkip?: UserSkipControl;
 }
 
 export interface RecoveryWorkflowRequest {
@@ -91,6 +94,7 @@ export interface RecoveryWorkflowRequest {
   readonly runId: string;
   readonly conversations:
     readonly RecoveryConversationSelectionInput[];
+  readonly userSkip?: UserSkipControl;
 }
 
 export type ArchiveWorkflowRequest =
@@ -127,7 +131,16 @@ export type CanonicalArchiveObjectTerminalDisposition =
   | "UNCHANGED"
   | "REJECTED"
   | "UNAVAILABLE"
+  | "SKIPPED"
   | "FAILED";
+
+export interface UserSkipControl {
+  skipNext: boolean;
+  inFlightId: string | null;
+  orderedIds: string[];
+  readonly skipped: Set<string>;
+  readonly settled: Set<string>;
+}
 
 export type CanonicalArchiveOutputState =
   | "SATISFIED"
@@ -170,6 +183,19 @@ export interface CanonicalArchiveObjectEnginePort {
   processConversation(
     request: CanonicalArchiveObjectRequest,
   ): Promise<CanonicalArchiveObjectResult>;
+  readonly deferredRetryController?: DeferredRetryController;
+}
+
+export interface DeferredRetryController {
+  readonly maxRounds: number;
+  canRetry(): boolean;
+  beforeRound(round: number): Promise<void>;
+  /**
+   * Round 6: after the configured late rounds, grant one more (bounded)
+   * round when deferred work remains because of transport/network failures
+   * (the browser was offline), so it is retried once connectivity returns.
+   */
+  grantNetworkRecoveryRound?(): boolean;
 }
 
 export interface WorkflowEngineResult {
@@ -217,6 +243,7 @@ export interface ArchiveWorkflowRunSummary {
   readonly unchanged: number;
   readonly rejected: number;
   readonly unavailable: number;
+  readonly skipped: number;
   readonly failed: number;
 }
 
@@ -578,6 +605,16 @@ function failureFrom(
   });
 }
 
+function isDeferredLiveFailure(
+  execution: WorkflowObjectExecution,
+): execution is WorkflowEngineFailure {
+  return (
+    execution.kind === "engine-failure" &&
+    execution.errorCode ===
+      "LIVE_CONVERSATION_DEFERRED"
+  );
+}
+
 function summarize(
   executions: readonly WorkflowObjectExecution[],
 ): ArchiveWorkflowRunSummary {
@@ -587,6 +624,7 @@ function summarize(
   let unchanged = 0;
   let rejected = 0;
   let unavailable = 0;
+  let skipped = 0;
   let failed = 0;
 
   for (const execution of executions) {
@@ -612,6 +650,9 @@ function summarize(
       case "UNAVAILABLE":
         unavailable += 1;
         break;
+      case "SKIPPED":
+        skipped += 1;
+        break;
       case "FAILED":
         failed += 1;
         break;
@@ -626,7 +667,25 @@ function summarize(
     unchanged,
     rejected,
     unavailable,
+    skipped,
     failed,
+  });
+}
+
+function userSkippedResult(
+  selection: WorkflowConversationSelection,
+): CanonicalArchiveObjectResult {
+  return Object.freeze({
+    conversationId: selection.conversationId,
+    terminalDisposition: "SKIPPED",
+    comparisonDisposition: "NOT_APPLICABLE",
+    transactionState: null,
+    outputState: "NOT_APPLICABLE",
+    indexState: "PRESERVED",
+    verificationState: "NOT_RUN",
+    archiveAuthority: CANONICAL_ARCHIVE_AUTHORITY,
+    commitId: null,
+    evidenceIds: Object.freeze([]),
   });
 }
 
@@ -649,6 +708,42 @@ export async function executeArchiveWorkflow(
     ordinal += 1
   ) {
     const selection = selections[ordinal]!;
+    const userSkip =
+      "userSkip" in request
+        ? request.userSkip
+        : undefined;
+    const conversationKey = String(
+      selection.conversationId,
+    );
+    if (userSkip !== undefined) {
+      userSkip.inFlightId = conversationKey;
+    }
+    if (userSkip?.skipNext === true) {
+      userSkip.skipNext = false;
+      userSkip.skipped.add(conversationKey);
+    }
+    if (userSkip?.skipped.has(conversationKey)) {
+      if (userSkip !== undefined) {
+        userSkip.inFlightId = null;
+      }
+      const execution = Object.freeze({
+        kind: "engine-result" as const,
+        selection,
+        result: userSkippedResult(selection),
+      });
+      executions.push(execution);
+      onProgress?.(Object.freeze({
+        phase: "object-settled",
+        runId,
+        mode: request.mode,
+        ordinal,
+        total: selections.length,
+        completed: executions.length,
+        selection,
+        execution,
+      }));
+      continue;
+    }
     onProgress?.(Object.freeze({
       phase: "object-start",
       runId,
@@ -704,6 +799,124 @@ export async function executeArchiveWorkflow(
         selection,
         execution,
       }));
+    } finally {
+      if (userSkip !== undefined) {
+        userSkip.inFlightId = null;
+      }
+    }
+  }
+
+  // Progressive live acquisition deliberately completes the initial pass
+  // before late retries. Deferred live-source failures are retried in
+  // run-level rounds, so each eligible conversation receives at most one
+  // late attempt per round and unrelated conversations are never starved.
+  const deferredRetryController =
+    engine.deferredRetryController;
+  const lateRetryRounds =
+    deferredRetryController?.maxRounds ?? 1;
+  for (
+    let round = 1;
+    ;
+    round += 1
+  ) {
+    if (
+      deferredRetryController !== undefined &&
+      !deferredRetryController.canRetry()
+    ) {
+      break;
+    }
+    const deferredIndices = executions
+      .map((execution, index) =>
+        execution !== undefined &&
+        isDeferredLiveFailure(execution)
+          ? index
+          : null,
+      )
+      .filter(
+        (index): index is number =>
+          index !== null,
+      );
+    if (deferredIndices.length === 0) {
+      break;
+    }
+    if (
+      round > lateRetryRounds &&
+      deferredRetryController?.grantNetworkRecoveryRound?.() !== true
+    ) {
+      break;
+    }
+    if (deferredRetryController !== undefined) {
+      await deferredRetryController.beforeRound(
+        round,
+      );
+    }
+    for (const index of deferredIndices) {
+      if (
+        deferredRetryController !== undefined &&
+        !deferredRetryController.canRetry()
+      ) {
+        break;
+      }
+      const prior = executions[index];
+      if (
+        prior === undefined ||
+        !isDeferredLiveFailure(prior)
+      ) {
+        continue;
+      }
+      const selection = prior.selection;
+      onProgress?.(Object.freeze({
+        phase: "object-start",
+        runId,
+        mode: request.mode,
+        ordinal: index,
+        total: selections.length,
+        completed: executions.length,
+        selection,
+        execution: prior,
+      }));
+      try {
+        const result =
+          await engine.processConversation({
+            runId,
+            mode: request.mode,
+            ordinal: index,
+            selection,
+            pipeline:
+              CANONICAL_ARCHIVE_WORKFLOW_PIPELINE,
+            rules: CANONICAL_ARCHIVE_OBJECT_RULES,
+          });
+        validateEngineResult(selection, result);
+        const execution = Object.freeze({
+          kind: "engine-result" as const,
+          selection,
+          result,
+        });
+        executions[index] = execution;
+        onProgress?.(Object.freeze({
+          phase: "object-settled",
+          runId,
+          mode: request.mode,
+          ordinal: index,
+          total: selections.length,
+          completed: executions.length,
+          selection,
+          execution,
+        }));
+      } catch (error) {
+        const execution = failureFrom(selection, error);
+        executions[index] = execution;
+        onProgress?.(Object.freeze({
+          phase: "object-settled",
+          runId,
+          mode: request.mode,
+          ordinal: index,
+          total: selections.length,
+          completed: executions.length,
+          selection,
+          execution,
+        }));
+      }
     }
   }
 

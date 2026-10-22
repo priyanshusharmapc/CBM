@@ -1,0 +1,54 @@
+{
+  "bundleVersion": 1,
+  "privacyRedactionVersion": 1,
+  "generatedAt": "2026-10-14T10:20:30.400Z",
+  "product": {
+    "version": "9.9.9-fake",
+    "archiveContractVersion": "1.0.0",
+    "archiveSchemaVersion": "1.0.0",
+    "semanticSchemaVersion": "1.0.0"
+  },
+  "environment": {
+    "browserFamily": "Other",
+    "browserMajorVersion": null,
+    "platformFamily": "Other",
+    "userscriptManager": "Other",
+    "userscriptManagerMajorVersion": 0
+  },
+  "capabilities": {
+    "fileSystemAccess": false,
+    "workers": true
+  },
+  "endpointShapes": [],
+  "diagnostics": [],
+  "aggregateCounts": {
+    "conversations": 3
+  },
+  "sanitizedDiagnosticPayloads": [],
+  "logger": {
+    "health": "DEGRADED",
+    "loss": {
+      "preInit": 0,
+      "truncated": 0,
+      "persistence": 1,
+      "index": 0,
+      "flush": 0,
+      "total": 1
+    }
+  },
+  "correlations": [],
+  "privacy": {
+    "contentFreeByDefault": true,
+    "rawIdentifiersIncluded": false,
+    "conversationBodiesIncluded": false,
+    "titlesIncluded": false,
+    "filenamesIncluded": false,
+    "profileEmailIncluded": false,
+    "credentialsIncluded": false,
+    "rawPrivateResponseBodiesIncluded": false,
+    "fullPathsIncluded": false,
+    "fullUserAgentIncluded": false,
+    "pseudonymousCorrelation": true
+  },
+  "reviewRequiredBeforeSharing": true
+}

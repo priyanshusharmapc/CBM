@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -18,6 +19,41 @@ import {
   test,
   type Page,
 } from "@playwright/test";
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("cbm-debug", "diagnostics");
+    window.history.replaceState(null, "", url.href);
+  });
+});
+
+async function confirmReview(
+  page: Page,
+): Promise<void> {
+  await page
+    .locator("[data-cbm-preflight-confirm]")
+    .click();
+}
+
+async function openForegroundManager(
+  page: Page,
+): Promise<void> {
+  const launcher = page.getByRole("button", {
+    name: "Open ChatGPT Backup Manager",
+  });
+  if (
+    (await launcher.getAttribute("aria-expanded")) !==
+    "true"
+  ) {
+    await launcher.click();
+    await page
+      .getByRole("menuitem", {
+        name: "Open Backup Manager",
+      })
+      .click();
+  }
+}
 
 async function expectWorkflowStatusWithDiagnostics(
   page: Page,
@@ -1255,15 +1291,7 @@ test("same-document userscript reinjection reuses exactly one production control
       "production-entrypoint-1",
   });
 
-  await page
-    .getByRole(
-      "button",
-      {
-        name:
-          "Open ChatGPT Backup Manager",
-      },
-    )
-    .click();
+  await openForegroundManager(page);
   await expect(
     page.getByRole(
       "dialog",
@@ -1438,15 +1466,7 @@ test("fresh Full Export persists its resumable run lineage before provider detai
       "production-entrypoint-1",
   );
 
-  await page
-    .getByRole(
-      "button",
-      {
-        name:
-          "Open ChatGPT Backup Manager",
-      },
-    )
-    .click();
+  await openForegroundManager(page);
   const dialog =
     page.getByRole(
       "dialog",
@@ -1477,6 +1497,7 @@ test("fresh Full Export persists its resumable run lineage before provider detai
       },
     )
     .click();
+  await confirmReview(page);
 
   await expect
     .poll(
@@ -1534,6 +1555,27 @@ test("fresh Full Export persists its resumable run lineage before provider detai
     attempt_count: 1,
   });
 
+  // Round 4 (REQ-INT-007): the active run holds an archive-wide run lease —
+  // a Web Lock visible to every same-origin tab plus a durable lease file.
+  const runLeaseFile = await page.evaluate(() => {
+    const bytes = (window as unknown as {
+      __cbmMockFiles: Map<string, Uint8Array>;
+    }).__cbmMockFiles.get("Archive System/locks/archive-run.lock.json");
+    return bytes === undefined ? null : JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+  });
+  expect(runLeaseFile).toMatchObject({ state: "ACTIVE", operation: "full-export" });
+  const runLockName = "chatgpt-backup-manager:run:" + String(runLeaseFile?.archiveUuid);
+  const secondTab = await page.context().newPage();
+  await secondTab.route("https://chatgpt.com/**", async (route) => {
+    await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+  });
+  await secondTab.goto("https://chatgpt.com/");
+  const secondTabRefused = await secondTab.evaluate(
+    async (name) => navigator.locks.request(name, { ifAvailable: true }, async (lock) => lock === null),
+    runLockName,
+  );
+  expect(secondTabRefused).toBe(true);
+
   releaseDetail();
 
   await expect(
@@ -1580,6 +1622,34 @@ test("fresh Full Export persists its resumable run lineage before provider detai
     scopeResolution: "resolved",
     sourceMode: "live",
   });
+
+  // The lease is released at settlement ...
+  const releasedLease = await page.evaluate(() => JSON.parse(new TextDecoder().decode(
+    (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles
+      .get("Archive System/locks/archive-run.lock.json")!,
+  )) as Record<string, unknown>);
+  expect(releasedLease).toMatchObject({ state: "RELEASED" });
+  // ... and while another tab holds it, a new run is refused, not interleaved.
+  await secondTab.evaluate((name) => {
+    void navigator.locks.request(name, async () => {
+      await new Promise<void>((resolve) => {
+        (window as unknown as { __releaseRunLock: () => void }).__releaseRunLock = resolve;
+      });
+    });
+  }, runLockName);
+  await expect.poll(() => secondTab.evaluate(async () =>
+    (await navigator.locks.query()).held?.length ?? 0)).toBeGreaterThan(0);
+  await page.bringToFront();
+  await dialog.getByRole("tab", { name: "Overview" }).click();
+  await dialog.getByRole("button", { name: "Full Export" }).click();
+  await confirmReview(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(
+    "Another tab or window is already running",
+    { timeout: 30_000 },
+  );
+  expect((await inspectMockArchiveIndex(page)).runs).toHaveLength(1);
+  await secondTab.evaluate(() => (window as unknown as { __releaseRunLock: () => void }).__releaseRunLock());
+  await secondTab.close();
 });
 
 
@@ -1733,12 +1803,7 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
       "production-entrypoint-1",
   );
 
-  await page
-    .getByRole("button", {
-      name:
-        "Open ChatGPT Backup Manager",
-    })
-    .click();
+  await openForegroundManager(page);
   const dialog =
     page.getByRole("dialog", {
       name:
@@ -1761,6 +1826,7 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
       name: "Full Export",
     })
     .click();
+  await confirmReview(page);
 
   await expect
     .poll(
@@ -1789,6 +1855,7 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
     );
   await expect(stopButton).toBeEnabled();
   await stopButton.click();
+  await confirmReview(page);
   await expect(
     dialog.locator(
       "[data-cbm-workflow-status]",
@@ -1822,6 +1889,21 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
     );
   });
 
+  const settledStatus =
+    await dialog
+      .locator("[data-cbm-workflow-status]")
+      .textContent();
+  expect(settledStatus ?? "").not.toContain(
+    "Source acquisition has not settled yet",
+  );
+  expect(settledStatus ?? "").not.toContain(
+    "Requests —",
+  );
+  const resumeAfterStop = dialog.locator(
+    'button[data-cbm-action="resume-run"]',
+  );
+  await expect(resumeAfterStop).toBeDisabled();
+
   const afterStop =
     await inspectMockArchiveIndex(
       page,
@@ -1853,6 +1935,29 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
     ),
   ).toBeDisabled();
   await expect(dialog).toBeVisible();
+  // Round 4: after Stop, archive projections are refreshed from the durable
+  // index (Last run result, not "none recorded") and a cancellation summary
+  // with the run accounting is written next to the forensic run log.
+  await expect(
+    dialog.locator("[data-cbm-dashboard-body]"),
+  ).toContainText("Last run result: CANCELLED · full-export", { timeout: 30_000 });
+  const cancellationSummary = await page.evaluate((runId) => {
+    const bytes = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> })
+      .__cbmMockFiles.get("_logs/" + runId + "/cancellation-summary.json");
+    return bytes === undefined ? null : JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+  }, beforeStop.runs[0]!.run_id);
+  expect(cancellationSummary).toMatchObject({ status: "CANCELLED", mode: "full-export" });
+  // Round 5: stopped items are cancelled / not attempted, never failed, and
+  // Review shows the cancelled run's terminal accounting.
+  const counters = cancellationSummary!.counters as { failed: number; cancelled: number; selected: number };
+  expect(counters.failed).toBe(0);
+  expect(counters.cancelled).toBeGreaterThanOrEqual(1);
+  expect(typeof cancellationSummary!.startedAt).toBe("string");
+  const review = dialog.locator('[data-cbm-section="review"]');
+  await expect(review).toHaveAttribute("data-cbm-review-state", "cancelled");
+  await expect(review).toContainText("Backup cancelled");
+  await expect(review).toContainText("Cancelled / not attempted");
+  await expect(review).not.toContainText("No completed run is available for review");
 });
 
 test("archive attachment is single-flight and explicit reattach switches destinations cleanly", async ({
@@ -1913,15 +2018,7 @@ test("archive attachment is single-flight and explicit reattach switches destina
       "dist/chatgpt-backup-manager.user.js",
   });
 
-  await page
-    .getByRole(
-      "button",
-      {
-        name:
-          "Open ChatGPT Backup Manager",
-      },
-    )
-    .click();
+  await openForegroundManager(page);
   const dialog =
     page.getByRole(
       "dialog",
@@ -2461,6 +2558,11 @@ test("built userscript executes all four canonical local/manual workflow modes w
       },
     );
   await launcher.click();
+  await page
+    .getByRole("menuitem", {
+      name: "Open Backup Manager",
+    })
+    .click();
 
   const dialog =
     page.getByRole(
@@ -2487,6 +2589,11 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "false",
     );
   await launcher.click();
+  await page
+    .getByRole("menuitem", {
+      name: "Open Backup Manager",
+    })
+    .click();
   await expect(dialog)
     .toBeVisible();
 
@@ -2888,6 +2995,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
       },
     )
     .click();
+  await confirmReview(page);
   await expectWorkflowStatusWithDiagnostics(
     page,
     status,
@@ -3072,6 +3180,55 @@ test("built userscript executes all four canonical local/manual workflow modes w
     "1 derived copy set(s) · review required · never canonical",
   );
 
+  // Round 3: Verify archive integrity is reachable from the Archive tab,
+  // renders its result there, and re-hashes indexed outputs (REQ-OUT-008).
+  const integrityCard =
+    dialog.locator(
+      '[data-cbm-section="archive-verification"]',
+    );
+  const verifyIntegrity =
+    dialog.locator(
+      '[data-cbm-tab-panel="archive"] button[data-cbm-action="verify-archive"]',
+    );
+  await verifyIntegrity.click();
+  await expect(integrityCard).toContainText(
+    "indexed output hash(es)",
+    { timeout: 60_000 },
+  );
+  await expect(integrityCard).toContainText(" 0 mismatched");
+  const tamperedPath =
+    "General/Production entrypoint import/Conversation.md";
+  await page.evaluate((relativePath) => {
+    const files = (window as unknown as {
+      __cbmMockFiles: Map<string, Uint8Array>;
+    }).__cbmMockFiles;
+    const bytes = files.get(relativePath);
+    if (bytes === undefined) {
+      throw new Error("missing markdown for tamper check");
+    }
+    const copy = bytes.slice();
+    // Same-size substitution of an ordinary letter keeps the file parseable.
+    const at = copy.findIndex((byte) => byte === 0x65);
+    copy[at] = 0x45;
+    (window as unknown as { __cbmTamperOriginal: Uint8Array }).__cbmTamperOriginal = bytes;
+    files.set(relativePath, copy);
+  }, tamperedPath);
+  await verifyIntegrity.click();
+  await expect(integrityCard).toContainText(
+    /[1-9][0-9]* mismatched/,
+    { timeout: 60_000 },
+  );
+  await expect(integrityCard).not.toContainText("Result: pass");
+  await page.evaluate((relativePath) => {
+    const scope = window as unknown as {
+      __cbmMockFiles: Map<string, Uint8Array>;
+      __cbmTamperOriginal: Uint8Array;
+    };
+    scope.__cbmMockFiles.set(relativePath, scope.__cbmTamperOriginal);
+  }, tamperedPath);
+  await verifyIntegrity.click();
+  await expect(integrityCard).toContainText(" 0 mismatched", { timeout: 60_000 });
+
   const derivedEvidence =
     await page.evaluate(
       async () => {
@@ -3168,6 +3325,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
       },
     )
     .click();
+  await confirmReview(page);
   await expect(status)
     .toContainText(
       "incremental-sync settled: committed 0, unchanged 1",
@@ -3215,6 +3373,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
       },
     )
     .click();
+  await confirmReview(page);
   await expect(status)
     .toContainText(
       "current-thread settled: committed 0, unchanged 1",
@@ -3294,7 +3453,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
   await recoveryButton.click();
   await expect(status)
     .toContainText(
-      "recovery settled: committed 0, unchanged 0, rejected 0, unavailable 1, failed 0",
+      "recovery settled: committed 0, unchanged 0, rejected 0, unavailable 1, skipped 0, failed 0",
       { timeout: 30_000 },
     );
 
@@ -3396,34 +3555,69 @@ test("built userscript executes all four canonical local/manual workflow modes w
     ).toBeDisabled();
   }
 
-  await page.evaluate(() => {
-    (
-      window as unknown as {
-        __cbmMockFiles:
-          Map<string, Uint8Array>;
-      }
-    ).__cbmMockFiles.delete(
-      "Index/Archive Index.sqlite.next",
+  // Round 4 (defect C): the recovery-required state is announced
+  // consistently, and Recovery completes the replacement locally.
+  await expect(status)
+    .toContainText(
+      "Recovery required before ordinary runs",
     );
-  });
-  await dialog
-    .getByRole("tab", {
-      name: "Settings",
-    })
-    .click();
-  await dialog
-    .getByRole(
-      "button",
-      {
-        name: "Refresh health",
-      },
-    )
-    .click();
-  await dialog
-    .getByRole("tab", {
-      name: "Overview",
-    })
-    .click();
+  await expect(
+    dialog.locator(
+      '[data-cbm-section="archive-visibility"]',
+    ),
+  ).toHaveAttribute(
+    "data-cbm-archive-recovery",
+    "required",
+  );
+  const providerRequestsBeforeRecovery =
+    await page.evaluate(
+      () =>
+        performance
+          .getEntriesByType("resource")
+          .filter((entry) =>
+            entry.name.includes("/backend-api/"),
+          ).length,
+    );
+  await recoveryButton.click();
+  await expect(status)
+    .toContainText(
+      "Recovery completed the interrupted canonical Archive Index replacement",
+      { timeout: 30_000 },
+    );
+  expect(
+    await page.evaluate(
+      () =>
+        performance
+          .getEntriesByType("resource")
+          .filter((entry) =>
+            entry.name.includes("/backend-api/"),
+          ).length,
+    ),
+  ).toBe(providerRequestsBeforeRecovery);
+  expect(
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          __cbmMockFiles:
+            Map<string, Uint8Array>;
+        }
+      ).__cbmMockFiles.has(
+        "Index/Archive Index.sqlite.next",
+      ),
+    ),
+  ).toBe(false);
+  await expect(
+    dialog.locator(
+      '[data-cbm-section="archive-visibility"]',
+    ),
+  ).toHaveAttribute(
+    "data-cbm-archive-recovery",
+    "stable",
+  );
+  await expect(dialog)
+    .not.toContainText(
+      "replacement recovery is required",
+    );
   await expect(recoveryButton)
     .toBeDisabled();
   for (const name of [
@@ -3709,6 +3903,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
       },
     )
     .click();
+  await confirmReview(page);
   await expectWorkflowStatusWithDiagnostics(
     page,
     status,
@@ -3840,6 +4035,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
       },
     )
     .click();
+  await confirmReview(page);
   await expect(
     page.locator(
       "#chatgpt-backup-manager-ui",
@@ -3940,6 +4136,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
       },
     )
     .click();
+  await confirmReview(page);
   await expect(
     collisionDialog,
   ).toBeVisible({
@@ -4405,12 +4602,7 @@ test("Manual Resume exposes every open lineage through an exact run selector", a
       "production-entrypoint-1",
   );
 
-  await page
-    .getByRole("button", {
-      name:
-        "Open ChatGPT Backup Manager",
-    })
-    .click();
+  await openForegroundManager(page);
   let dialog =
     page.getByRole("dialog", {
       name:
@@ -4598,18 +4790,7 @@ test("Manual Resume exposes every open lineage through an exact run selector", a
       "production-entrypoint-1",
   );
 
-  const launcher =
-    page.getByRole("button", {
-      name:
-        "Open ChatGPT Backup Manager",
-    });
-  if (
-    await launcher.getAttribute(
-      "aria-expanded",
-    ) !== "true"
-  ) {
-    await launcher.click();
-  }
+  await openForegroundManager(page);
   dialog =
     page.getByRole("dialog", {
       name:
@@ -4906,15 +5087,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
       "production-entrypoint-1",
   );
 
-  await page
-    .getByRole(
-      "button",
-      {
-        name:
-          "Open ChatGPT Backup Manager",
-      },
-    )
-    .click();
+  await openForegroundManager(page);
   let dialog =
     page.getByRole(
       "dialog",
@@ -4972,6 +5145,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
       },
     )
     .click();
+  await confirmReview(page);
 
   let collisionDialog =
     page.getByRole(
@@ -5273,25 +5447,12 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
       "production-entrypoint-1",
   );
 
-  const reloadedLauncher =
-    page.getByRole(
-      "button",
-      {
-        name:
-          "Open ChatGPT Backup Manager",
-      },
-    );
   await expect(
-    reloadedLauncher,
+    page.getByRole("button", {
+      name: "Open ChatGPT Backup Manager",
+    }),
   ).toBeVisible();
-  if (
-    await reloadedLauncher
-      .getAttribute(
-        "aria-expanded",
-      ) !== "true"
-  ) {
-    await reloadedLauncher.click();
-  }
+  await openForegroundManager(page);
   dialog =
     page.getByRole(
       "dialog",
@@ -5907,22 +6068,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
       "production-entrypoint-1",
   );
 
-  const terminalLauncher =
-    page.getByRole(
-      "button",
-      {
-        name:
-          "Open ChatGPT Backup Manager",
-      },
-    );
-  if (
-    await terminalLauncher
-      .getAttribute(
-        "aria-expanded",
-      ) !== "true"
-  ) {
-    await terminalLauncher.click();
-  }
+  await openForegroundManager(page);
   dialog =
     page.getByRole(
       "dialog",
@@ -6021,4 +6167,329 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
   await expect(
     terminalResumeButton,
   ).toBeDisabled();
+});
+
+test("round 4 AUD-005: a header-damaged (NOTADB) Archive Index routes to the Rebuild Archive Index prompt and stays fail-closed until authorized", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.route(
+    "https://chatgpt.com/**",
+    async (route) => {
+      if (route.request().resourceType() === "document") {
+        await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+        return;
+      }
+      await route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "provider network is not expected during index recovery" }),
+      });
+    },
+  );
+  await page.goto("https://chatgpt.com/");
+  await installMockArchiveFileSystem(page);
+  await page.evaluate(() => {
+    (window as unknown as { __cbmMockPickerQueue: string[] }).__cbmMockPickerQueue.push(
+      "archive-d",
+      "archive-d",
+      "archive-d",
+    );
+  });
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  const attachButton = dialog.locator('button[data-cbm-action="attach-archive"]').first();
+  await attachButton.click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  // Round 4: Activity explains how many retained events the list shows and why.
+  await dialog.getByRole("tab", { name: "Activity" }).click();
+  const shown = dialog.locator("[data-cbm-activity-shown]");
+  await expect(shown).toContainText("Showing ");
+  await expect(shown).toContainText("newest-");
+
+  // Round 4 (SF-4): content-free troubleshooting bundle export.
+  await dialog.getByRole("tab", { name: "Settings" }).click();
+  const downloadPromise = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Export troubleshooting bundle" }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^troubleshooting-bundle-.*\.json$/);
+  // Round 5: feedback is visible next to the button on the Settings tab.
+  await expect(dialog.locator("[data-cbm-troubleshooting-status]")).toContainText("Troubleshooting bundle written to _logs/troubleshooting/");
+  await expect(dialog.locator("[data-cbm-troubleshooting-status]")).toContainText("browser download");
+  await expect(dialog.locator("[data-cbm-troubleshooting-status]")).toBeVisible();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Troubleshooting bundle written to _logs/troubleshooting/");
+  const bundle = await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const key = [...files.keys()].find((k) => k.startsWith("archive-d/_logs/troubleshooting/troubleshooting-bundle-"));
+    const record = files.get("archive-d/Archive System/locks/archive-run.lock.json");
+    return {
+      text: key === undefined ? null : new TextDecoder().decode(files.get(key)),
+      archiveUuid: record === undefined ? null : (JSON.parse(new TextDecoder().decode(record)) as { archiveUuid: string }).archiveUuid,
+    };
+  });
+  expect(bundle.text).not.toBeNull();
+  expect(JSON.parse(bundle.text!)).toMatchObject({ reviewRequiredBeforeSharing: true, privacy: { contentFreeByDefault: true } });
+  if (bundle.archiveUuid !== null) {
+    expect(bundle.text).not.toContain(bundle.archiveUuid);
+  }
+  await dialog.getByRole("tab", { name: "Overview" }).click();
+
+  const damaged = await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const key = "archive-d/Index/Archive Index.sqlite";
+    const bytes = files.get(key);
+    if (bytes === undefined) throw new Error("expected canonical index");
+    const copy = bytes.slice();
+    for (let index = 0; index < 64; index += 1) copy[index] = 0x5a;
+    files.set(key, copy);
+    return Array.from(copy);
+  });
+
+  await attachButton.click();
+  const confirm = page.locator("[data-cbm-preflight-confirm]");
+  await expect(confirm).toContainText("Rebuild Archive Index", { timeout: 30_000 });
+  // Round 5: the rebuild prompt's buttons keep a normal size.
+  const confirmBox = await confirm.boundingBox();
+  expect(confirmBox).not.toBeNull();
+  expect(confirmBox!.height).toBeLessThan(64);
+  expect(confirmBox!.width).toBeLessThan(420);
+  // Fail-closed: nothing has been rewritten before the operator authorizes.
+  const beforeAuthorization = await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    return {
+      index: Array.from(files.get("archive-d/Index/Archive Index.sqlite") ?? []),
+      evidence: [...files.keys()].filter((key) => key.startsWith("archive-d/Index/Recovery Evidence/")),
+    };
+  });
+  expect(beforeAuthorization.index).toEqual(damaged);
+  expect(beforeAuthorization.evidence).toEqual([]);
+
+  await confirm.click();
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+          return [...files.keys()].filter((key) =>
+            key.startsWith("archive-d/Index/Recovery Evidence/Archive Index.invalid."),
+          ).length;
+        }),
+      { timeout: 30_000 },
+    )
+    .toBe(1);
+  const after = await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const evidenceKey = [...files.keys()].find((key) =>
+      key.startsWith("archive-d/Index/Recovery Evidence/Archive Index.invalid."),
+    ) as string;
+    const index = files.get("archive-d/Index/Archive Index.sqlite") ?? new Uint8Array();
+    return {
+      evidence: Array.from(files.get(evidenceKey) ?? []),
+      header: new TextDecoder().decode(index.slice(0, 15)),
+    };
+  });
+  expect(after.evidence).toEqual(damaged);
+  // This synthetic archive has no conversation records, so the authorized
+  // rebuild must refuse rather than publish an empty index: the damaged
+  // canonical bytes stay in place (fail-closed) and are also preserved as
+  // Recovery evidence.
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(
+    "Archive Recovery failed: filesystem Recovery found no validated conversation records",
+    { timeout: 30_000 },
+  );
+  expect(
+    await page.evaluate(() =>
+      Array.from(
+        (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.get(
+          "archive-d/Index/Archive Index.sqlite",
+        ) ?? [],
+      ),
+    ),
+  ).toEqual(damaged);
+  void after.header;
+});
+
+test("round 5 R9: a throttled Scan surfaces HTTP 429 / Retry-After instead of waiting silently, and Stop ends it", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  let inventoryRequests = 0;
+  await page.route("https://chatgpt.com/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    if (url.pathname === "/api/auth/session") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accessToken: "mock-throttled-session" }) });
+      return;
+    }
+    if (url.pathname === "/backend-api/conversations") {
+      inventoryRequests += 1;
+      await route.fulfill({
+        status: 429,
+        contentType: "application/json",
+        headers: { "retry-after": "45" },
+        body: JSON.stringify({ detail: "rate limited" }),
+      });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("https://chatgpt.com/");
+  await installMockArchiveFileSystem(page);
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  await dialog.getByRole("button", { name: "Scan ChatGPT" }).click();
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  await expect(status).toContainText("rate-limiting requests (HTTP 429)", { timeout: 30_000 });
+  await expect(status).toContainText(/retrying in \d+ s/);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-scan-rate-limited", "true");
+  expect(inventoryRequests).toBeGreaterThanOrEqual(1);
+  // Stop always terminates the scan and it can be retried.
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  await dialog.locator('button[data-cbm-action="stop-run"]').first().click();
+  if (await page.locator("[data-cbm-preflight-confirm]").isVisible()) {
+    await confirmReview(page);
+  }
+  await expect(status).not.toContainText("rate-limiting requests", { timeout: 30_000 });
+  await dialog.getByRole("tab", { name: "Overview" }).click();
+  await expect(dialog.getByRole("button", { name: "Scan ChatGPT" })).toBeEnabled({ timeout: 30_000 });
+});
+
+test("round 7: Full Export source resolution under HTTP 429 shows the rate-limit status and a ticking elapsed timer", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.route("https://chatgpt.com/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    if (url.pathname === "/api/auth/session") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accessToken: "mock-r7-throttled" }) });
+      return;
+    }
+    if (url.pathname === "/backend-api/conversations") {
+      await route.fulfill({ status: 429, contentType: "application/json", headers: { "retry-after": "45" }, body: JSON.stringify({ detail: "rate limited" }) });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("https://chatgpt.com/");
+  await installMockArchiveFileSystem(page);
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await dialog.getByRole("button", { name: "Full Export" }).click();
+  await confirmReview(page);
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  await expect(status).toContainText("rate-limiting requests (HTTP 429)", { timeout: 30_000 });
+  await expect(status).toContainText(/retrying in \d+ s/);
+  const elapsed = async () => Number(/(\d+) s elapsed/u.exec((await status.textContent()) ?? "")?.[1] ?? -1);
+  const first = await elapsed();
+  await expect.poll(elapsed, { timeout: 10_000 }).toBeGreaterThan(first);
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  await dialog.locator('button[data-cbm-action="stop-run"]').first().click();
+  if (await page.locator("[data-cbm-preflight-confirm]").isVisible()) {
+    await confirmReview(page);
+  }
+  await expect(status).not.toContainText("rate-limiting requests", { timeout: 30_000 });
+});
+
+const WF4_FIXTURE = "tests/fixtures/official-export/wf4-official-export-fixture.json";
+
+async function wf4Route(page: Page, liveAvailable: () => boolean): Promise<void> {
+  await page.route("https://chatgpt.com/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    if (url.pathname === "/api/auth/session") {
+      if (!liveAvailable()) {
+        await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "signed out (synthetic)" }) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accessToken: "mock-wf4-session" }) });
+      return;
+    }
+    if (url.pathname === "/backend-api/conversations") {
+      if (!liveAvailable()) {
+        await route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
+        return;
+      }
+      const filtered = url.searchParams.get("is_archived") === "true" || url.searchParams.get("is_starred") === "true";
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+        total: filtered ? 0 : 1,
+        items: filtered ? [] : [{ id: "wf4-live-only-conv", title: "Live only", create_time: 1_700_000_000, update_time: 1_700_000_100 }],
+      }) });
+      return;
+    }
+    if (url.pathname === "/backend-api/gizmos/snorlax/sidebar") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [], cursor: null }) });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
+  });
+}
+
+async function wf4Open(page: Page) {
+  await page.goto("https://chatgpt.com/");
+  await installMockArchiveFileSystem(page);
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  return dialog;
+}
+
+async function wf4ImportAndSelectAll(page: Page, dialog: ReturnType<Page["getByRole"]>) {
+  await dialog.getByRole("tab", { name: "Selection" }).click();
+  const selection = dialog.locator('[data-cbm-section="selection-import"]');
+  await selection.getByText("Advanced source / recovery import", { exact: true }).click();
+  await selection.getByLabel("Choose official ChatGPT export ZIP or conversations JSON").setInputFiles({
+    name: "conversations.json", mimeType: "application/json", buffer: readFileSync(WF4_FIXTURE),
+  });
+  await selection.getByRole("button", { name: "Assess selected export" }).click();
+  await expect(selection.locator(".source-diagnostics strong")).toContainText("trust structured-complete");
+  await expect(selection.locator(".source-diagnostics strong")).toContainText("candidates 3");
+  await expect(selection.locator(".source-diagnostics strong")).toContainText("fallback source");
+  await selection.getByRole("button", { name: "Select all", exact: true }).click();
+}
+
+test("round 7 WF-4: signed in, import-only conversations cannot be Run selected and the UI explains why", async ({ page }) => {
+  test.setTimeout(120_000);
+  await wf4Route(page, () => true);
+  const dialog = await wf4Open(page);
+  await dialog.getByRole("button", { name: "Scan ChatGPT" }).click();
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-live-session", "inventory-ready", { timeout: 30_000 });
+  await wf4ImportAndSelectAll(page, dialog);
+  const runSelected = dialog.locator('button[data-cbm-action="run-selected-sync"]').first();
+  await expect(runSelected).toBeDisabled();
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-import-only-selection", "true");
+  await expect(dialog.locator("[data-cbm-run-selected-reason]").first()).toContainText("exist only in the prepared import");
+  expect((await inspectMockArchiveIndex(page)).runs).toHaveLength(0);
+});
+
+test("round 7 WF-4: signed out, Run selected archives the 3 import conversations (incl. branching) through the prepared-fallback path", async ({ page }) => {
+  test.setTimeout(180_000);
+  await wf4Route(page, () => false);
+  const dialog = await wf4Open(page);
+  await wf4ImportAndSelectAll(page, dialog);
+  const runSelected = dialog.locator('button[data-cbm-action="run-selected-sync"]').first();
+  await expect(runSelected).toBeEnabled();
+  await runSelected.click();
+  await confirmReview(page);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-run-source", "prepared-fallback", { timeout: 30_000 });
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  await expect(status).toContainText("committed 3", { timeout: 90_000 });
+  const index = await inspectMockArchiveIndex(page);
+  expect(index.runs.at(-1)).toMatchObject({ status: "COMPLETED" });
 });

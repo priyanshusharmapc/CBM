@@ -29,6 +29,8 @@ import type {
   ProductionConversationIndexState,
   ProductionCompletionIndexEvidence,
   PersistProductionCollisionResolutionInput,
+  IdenticalRawAttachmentCompletionInput,
+  IdenticalRawAttachmentCompletionResult,
 } from "./production-operations.js";
 import type {
   ProblemOccurrenceInput,
@@ -118,6 +120,11 @@ export type ArchiveIndexWorkerRequest =
     }
   | {
       readonly id: string;
+      readonly type: "production-run-failure-ids";
+      readonly runId: string;
+    }
+  | {
+      readonly id: string;
       readonly type: "production-resumable-runs";
     }
   | {
@@ -173,6 +180,12 @@ export type ArchiveIndexWorkerRequest =
     }
   | {
       readonly id: string;
+      readonly type: "production-set-problem-state";
+      readonly problemId: string;
+      readonly state: "DEFERRED" | "USER_REVIEWED";
+    }
+  | {
+      readonly id: string;
       readonly type: "production-semantic-statuses";
       readonly conversationIds:
         readonly string[];
@@ -208,6 +221,13 @@ export type ArchiveIndexWorkerRequest =
       readonly id: string;
       readonly type: "production-unchanged";
       readonly input: RecordUnchangedConversationCheckInput;
+    }
+  | {
+      readonly id: string;
+      readonly type: "production-identical-raw-attachment-completion";
+      readonly input: IdenticalRawAttachmentCompletionInput;
+      readonly attachments:
+        readonly AcceptedAttachmentIndexBinding[];
     }
   | {
       readonly id: string;
@@ -320,6 +340,12 @@ export type ArchiveIndexWorkerSuccess =
   | {
       readonly id: string;
       readonly ok: true;
+      readonly type: "production-run-failure-ids";
+      readonly result: readonly string[];
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
       readonly type: "production-resumable-runs";
       readonly result:
         readonly ResumableRunSnapshot[];
@@ -390,6 +416,13 @@ export type ArchiveIndexWorkerSuccess =
   | {
       readonly id: string;
       readonly ok: true;
+      readonly type: "production-set-problem-state";
+      readonly result:
+        ProblemRecord;
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
       readonly type: "production-semantic-statuses";
       readonly result:
         readonly SemanticWorkStatus[];
@@ -435,6 +468,12 @@ export type ArchiveIndexWorkerSuccess =
         readonly acceptedRevisionNumber: number;
         readonly syncCheckCount: number;
       };
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-identical-raw-attachment-completion";
+      readonly result: IdenticalRawAttachmentCompletionResult;
     }
   | {
       readonly id: string;

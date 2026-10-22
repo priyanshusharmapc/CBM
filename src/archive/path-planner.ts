@@ -23,7 +23,9 @@ export const REJECTED_CANDIDATES_DIRECTORY =
 const WINDOWS_INVALID_SEGMENT_CHARACTERS =
   /[<>:"/\\|?*\u0000-\u001F]/g;
 const WINDOWS_RESERVED_DEVICE_NAME =
-  /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+  // BUG-R9-25: Windows also reserves COM/LPT with superscript digits and the
+  // console devices CONIN$/CONOUT$, and ignores spaces before the extension.
+  /^(con|prn|aux|nul|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3]|conin\$|conout\$) *(?:\..*)?$/i;
 const TRAILING_DOTS_OR_SPACES = /[. ]+$/g;
 
 const CONVERSATION_FIXED_DESCENDANTS = [
@@ -455,15 +457,45 @@ function maxLeafSegmentLength(
   return limit;
 }
 
+function leafBasename(originalName: string): string {
+  const parts = originalName.split(/[\\/]/);
+  const last = parts[parts.length - 1]?.trim() ?? "";
+  return last.length > 0 ? last : originalName;
+}
+
+function fitLeafPreservingExtension(
+  desired: string,
+  maxLength: number,
+): string {
+  const extension = /\.[A-Za-z0-9]{1,10}$/.exec(desired)?.[0];
+  if (
+    desired.length <= maxLength ||
+    extension === undefined ||
+    extension.length >= maxLength - 1
+  ) {
+    return fitSafeSegment(desired, maxLength);
+  }
+  const stem = fitSafeSegment(
+    desired.slice(0, desired.length - extension.length),
+    maxLength - extension.length,
+  );
+  return fitSafeSegment(stem + extension, maxLength);
+}
+
 function planLeaf(
   parentRelativePath: string,
   originalName: string,
   prefix: string,
   budget: ArchivePathBudget,
 ): PlannedFilePath {
-  const sanitizedOriginal = sanitizeFilesystemSegment(originalName);
+  // BUG-R8-14: provider names can be path-shaped ("user-x/<hex>/tmp/a.png");
+  // the stored leaf keeps the original basename, and budget truncation
+  // shortens the stem so the extension survives.
+  const sanitizedOriginal = sanitizeFilesystemSegment(
+    leafBasename(originalName),
+  );
   const desired = `${prefix}${sanitizedOriginal}`;
-  const storedName = fitSafeSegment(
+  const storedName = fitLeafPreservingExtension(
     desired,
     maxLeafSegmentLength(parentRelativePath, budget),
   );

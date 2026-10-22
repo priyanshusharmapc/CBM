@@ -902,6 +902,35 @@ export function recordProblemRecovery(
   });
 }
 
+export function setProblemOperatorState(
+  database: SqliteDatabasePort,
+  problemId: string,
+  state: "DEFERRED" | "USER_REVIEWED",
+): ProblemRecord {
+  const id = nonEmpty(problemId, "problemId");
+  return withSavepoint(database, () => {
+    const existing = readProblemRow(database, id);
+    if (existing === undefined) {
+      throw new ProblemRegistryError(
+        "PROBLEM_NOT_FOUND",
+        "cannot update a problem that has no durable history",
+      );
+    }
+    execute(
+      database,
+      "UPDATE problems SET state = ?1, retry_eligible = ?2 WHERE problem_id = ?3",
+      [
+        state,
+        state === "USER_REVIEWED"
+          ? 0
+          : Number(existing.retry_eligible),
+        id,
+      ],
+    );
+    return readProblem(database, id);
+  });
+}
+
 export function recordMobileRecoveryHypothesis(
   database: SqliteDatabasePort,
   input: MobileRecoveryHypothesisInput,
@@ -1094,3 +1123,55 @@ export function projectProblemCompletionAxis(
     blocksCleanComplete: unresolved.length > 0,
   });
 }
+
+/**
+ * Round 7: problems eligible for automatic recovery after objects settled
+ * successfully in this run. A problem recorded before its conversation row
+ * existed (first-archive offline deferral) has no FK link, so the identity in
+ * its detail context is used.
+ */
+export function selectRecoverableProblems(
+  problems: readonly ProblemRecord[],
+  input: {
+    readonly runId: string;
+    readonly successfulConversationIds: ReadonlySet<string>;
+    readonly allObjectsSuccessful: boolean;
+  },
+): readonly ProblemRecord[] {
+  return problems.filter((problem) => {
+    const settled =
+      input.successfulConversationIds.has(
+        problem.linkedConversationId ??
+          problem.detail.context.conversationId,
+      );
+    // BUG-R8-13: a conversation-scoped problem is resolved once that same
+    // conversation is later accepted (COMMITTED or UNCHANGED), even when it
+    // was not retry-eligible (e.g. a BLOCKED protected-rejected-candidate
+    // recorded before the conversation row existed).
+    if (
+      settled &&
+      CONVERSATION_SCOPED_PROBLEM_CATEGORIES.has(
+        problem.category,
+      )
+    ) {
+      return true;
+    }
+    return (
+      problem.retryEligible &&
+      (settled ||
+        (input.allObjectsSuccessful &&
+          problem.detail.context.conversationId ===
+            "run:" + input.runId))
+    );
+  });
+}
+
+const CONVERSATION_SCOPED_PROBLEM_CATEGORIES:
+  ReadonlySet<string> = new Set([
+    "conversation-http-5xx",
+    "conversation-source-failure",
+    "attachment-failure",
+    "protected-rejected-candidate",
+    "integrity-failure",
+    "conversion-verification-failure",
+  ]);

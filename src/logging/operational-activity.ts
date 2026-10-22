@@ -67,6 +67,17 @@ export type OperationalActivityListener = (
 
 export const OPERATIONAL_ACTIVITY_ARCHIVE_BATCH_SIZE = 128;
 
+/**
+ * BUG-R8-07: partial archive batches wait this long for more events before a
+ * segment is written, so a busy run produces ~128-event segments instead of
+ * one tiny segment per await. Full batches and explicit flushes write now.
+ */
+export const OPERATIONAL_ACTIVITY_ARCHIVE_COALESCE_MS = 1000;
+
+export interface OperationalActivityJournalOptions {
+  readonly archiveCoalesceMs?: number;
+}
+
 export type OperationalActivityArchiveSink = (
   events: readonly OperationalActivityEvent[],
 ) => Promise<void>;
@@ -110,10 +121,34 @@ export class OperationalActivityJournal {
     Promise.resolve();
   readonly #archivePending: OperationalActivityEvent[] = [];
   #archiveDrainScheduled = false;
+  #archiveFlushRequests = 0;
+  #archiveCoalesceTimer: ReturnType<typeof setTimeout> | null = null;
+  readonly #archiveCoalesceMs: number;
   #archiveDurableThroughActivitySequence = 0;
   #archivePersistenceFailures = 0;
   readonly #privacyTransform =
     createForensicPrivacyTransform();
+
+  constructor(
+    options: OperationalActivityJournalOptions = {},
+  ) {
+    const coalesceMs =
+      options.archiveCoalesceMs ??
+      OPERATIONAL_ACTIVITY_ARCHIVE_COALESCE_MS;
+    if (!Number.isSafeInteger(coalesceMs) || coalesceMs < 0) {
+      throw new TypeError(
+        "archiveCoalesceMs must be a non-negative safe integer",
+      );
+    }
+    this.#archiveCoalesceMs = coalesceMs;
+  }
+
+  #clearArchiveCoalesceTimer(): void {
+    if (this.#archiveCoalesceTimer !== null) {
+      clearTimeout(this.#archiveCoalesceTimer);
+      this.#archiveCoalesceTimer = null;
+    }
+  }
 
   stats(): OperationalActivityStats {
     return Object.freeze({
@@ -209,11 +244,26 @@ export class OperationalActivityJournal {
       this.#events.length >
       MAX_OPERATIONAL_ACTIVITY_EVENTS
     ) {
-      this.#events.splice(
-        0,
+      // Round 7b: evict the oldest debug event first so high-volume debug
+      // noise (filesystem tracing) cannot flush warn/info/error evidence;
+      // fall back to the oldest event when no debug event remains.
+      let excess =
         this.#events.length -
-          MAX_OPERATIONAL_ACTIVITY_EVENTS,
-      );
+        MAX_OPERATIONAL_ACTIVITY_EVENTS;
+      for (
+        let index = 0;
+        index < this.#events.length && excess > 0;
+      ) {
+        if (this.#events[index]!.severity === "debug") {
+          this.#events.splice(index, 1);
+          excess -= 1;
+        } else {
+          index += 1;
+        }
+      }
+      if (excess > 0) {
+        this.#events.splice(0, excess);
+      }
     }
     this.#notify(event);
     if (
@@ -345,6 +395,16 @@ export class OperationalActivityJournal {
   }
 
   async flushArchive(): Promise<void> {
+    this.#archiveFlushRequests += 1;
+    try {
+      await this.#flushArchiveNow();
+    } finally {
+      this.#archiveFlushRequests -= 1;
+    }
+  }
+
+  async #flushArchiveNow(): Promise<void> {
+    this.#clearArchiveCoalesceTimer();
     const failuresAtStart =
       this.#archivePersistenceFailures;
     while (
@@ -438,7 +498,26 @@ export class OperationalActivityJournal {
     this.#archivePending.push(
       this.#archiveSafeEvent(event),
     );
-    this.#scheduleArchiveDrain(sink);
+    if (
+      this.#archiveCoalesceMs === 0 ||
+      this.#archivePending.length >=
+        OPERATIONAL_ACTIVITY_ARCHIVE_BATCH_SIZE
+    ) {
+      this.#clearArchiveCoalesceTimer();
+      this.#scheduleArchiveDrain(sink);
+      return;
+    }
+    if (
+      this.#archiveCoalesceTimer === null &&
+      !this.#archiveDrainScheduled
+    ) {
+      this.#archiveCoalesceTimer = setTimeout(() => {
+        this.#archiveCoalesceTimer = null;
+        if (this.#archiveSink === sink) {
+          this.#scheduleArchiveDrain(sink);
+        }
+      }, this.#archiveCoalesceMs);
+    }
   }
 
   #scheduleArchiveDrain(
@@ -453,10 +532,21 @@ export class OperationalActivityJournal {
         async () => {
           let persistenceFailed = false;
           try {
+            let first = true;
             while (
               this.#archiveSink === sink &&
-              this.#archivePending.length > 0
+              this.#archivePending.length > 0 &&
+              // BUG-R8-07b: after the first batch, keep draining only full
+              // batches (or when a flush is waiting); a partial remainder
+              // goes back to the coalescing timer instead of becoming a
+              // tiny segment written back-to-back with the previous one.
+              (first ||
+                this.#archiveFlushRequests > 0 ||
+                this.#archiveCoalesceMs === 0 ||
+                this.#archivePending.length >=
+                  OPERATIONAL_ACTIVITY_ARCHIVE_BATCH_SIZE)
             ) {
+              first = false;
               const batch = Object.freeze(
                 this.#archivePending.slice(
                   0,
@@ -489,7 +579,20 @@ export class OperationalActivityJournal {
               this.#archiveSink === sink &&
               this.#archivePending.length > 0
             ) {
-              this.#scheduleArchiveDrain(sink);
+              if (
+                this.#archiveCoalesceMs === 0 ||
+                this.#archivePending.length >=
+                  OPERATIONAL_ACTIVITY_ARCHIVE_BATCH_SIZE
+              ) {
+                this.#scheduleArchiveDrain(sink);
+              } else if (this.#archiveCoalesceTimer === null) {
+                this.#archiveCoalesceTimer = setTimeout(() => {
+                  this.#archiveCoalesceTimer = null;
+                  if (this.#archiveSink === sink) {
+                    this.#scheduleArchiveDrain(sink);
+                  }
+                }, this.#archiveCoalesceMs);
+              }
             }
           }
         },

@@ -57,3 +57,10 @@ Unit tests prove byte-stable output, dynamic fences, table/math/link preservatio
 
 Supersedes the Markdown placeholder decision in ADR-0031. The DOCX placeholder sentence in this ADR is superseded by ADR-0033. The decision to defer active-path selection, numbering, the Prompt Index, and timestamp presentation is superseded by ADR-0034.
 The decision to defer Deep Research activity and full-fidelity event serialization is superseded by ADR-0035.
+
+## Round 9 amendment (2026-10-17)
+
+- Assistant message text is provider-authored Markdown and is passed through (`src/render/provider-markdown.ts`): headings are demoted under the message heading, raw HTML is escaped, lone `$` is escaped, and LaTeX `\(..\)` / `\[..\]` delimiters are rewritten to `$..$` / `$$..$$` so CommonMark does not eat the backslashes (BUG-R9-02). User-typed text is still literal and escaped by `escapePlainText`, with hard line breaks.
+- GFM footnote labels are scoped per message (`[^m3-1]`) so labels cannot collide across messages (BUG-R9-19).
+- Attachments and images show the stored file path, size and SHA-256 when the engine has stored the bytes, and a relative link (BUG-R9-07/08). The document header shows local time, archived/starred/pinned status and the product build id (BUG-R9-11/13/14).
+- Standard vs Full Fidelity remains as specified above; the corpus goldens in `tests/fixtures/round9/golden/` show the exact difference (tool results, reasoning summaries, execution output appear only in Full Fidelity). BUG-R9-17 was closed as conforming.

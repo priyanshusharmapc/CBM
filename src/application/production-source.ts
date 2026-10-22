@@ -123,18 +123,21 @@ export async function buildProductionImportInventory(
         });
       }
     } else {
-      observations.push({
-        kind: "conversation",
-        identity: conversation,
-        displayTitle:
-          candidate.displayTitle,
-        scope: "general",
-      });
-      if (
-        sourceBoolean(
-          raw["is_archived"],
-        )
-      ) {
+      // BUG-R8-04: an archived non-project chat is listed only under Archived
+      // (the live inventory's default General listing excludes archived chats).
+      const archived = sourceBoolean(
+        raw["is_archived"],
+      );
+      if (!archived) {
+        observations.push({
+          kind: "conversation",
+          identity: conversation,
+          displayTitle:
+            candidate.displayTitle,
+          scope: "general",
+        });
+      }
+      if (archived) {
         observations.push({
           kind: "conversation",
           identity: conversation,

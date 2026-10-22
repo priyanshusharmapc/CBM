@@ -1,4 +1,5 @@
 import {
+  ImageRun,
   AlignmentType,
   BookmarkEnd,
   BookmarkStart,
@@ -53,6 +54,21 @@ import {
   type HumanReadableProjection,
   type PromptIndexEntry,
 } from "./human-readable-path.js";
+import {
+  codeBlocks,
+  createDocxNumbering,
+  imageDimensions,
+  markdownToDocxBlocks,
+  plainTextToDocxBlocks,
+} from "./docx-markdown.js";
+import {
+  assetEvidenceFor,
+  conversationStatus,
+  stampText,
+  statusLabel,
+  type RenderPresentation,
+} from "./presentation.js";
+import { artifactDocumentBody } from "./artifact-document.js";
 
 export const STRUCTURAL_DOCX_VERSION = "t033-1" as const;
 export const STRUCTURAL_DOCX_LIBRARY = "dolanmiu/docx" as const;
@@ -70,6 +86,7 @@ export interface StructuralDocxInput {
   readonly conversation: NormalizedConversation;
   readonly profile: StructuralDocxProfile;
   readonly title: string | null;
+  readonly presentation?: RenderPresentation;
 }
 
 const FIXED_DOCUMENT_TIME_MS = Date.UTC(2020, 0, 1);
@@ -118,7 +135,7 @@ export async function renderStructuralDocx(
   input: StructuralDocxInput,
 ): Promise<Uint8Array> {
   const bufferPromise = withDeterministicDocumentGlobals(() => {
-    const numbering = createNumberingState();
+    const numbering = createDocxNumbering();
     const children: Block[] = [];
     children.push(
       styledParagraph(displayTitle(input), {
@@ -146,14 +163,21 @@ export async function renderStructuralDocx(
     children.push(bodyParagraph(omissionStatement(projection)));
     children.push(
       bodyParagraph(
-        timestampStatement("Created", projection.conversationCreated),
+        stampText("Created", projection.conversationCreated, input.presentation),
       ),
     );
     children.push(
       bodyParagraph(
-        timestampStatement("Updated", projection.conversationUpdated),
+        stampText("Updated", projection.conversationUpdated, input.presentation),
       ),
     );
+    const status = conversationStatus(input.conversation);
+    children.push(bodyParagraph(`Archived: ${statusLabel(status.archived)}`));
+    children.push(bodyParagraph(`Starred: ${statusLabel(status.starred)}`));
+    children.push(bodyParagraph(`Pinned: ${statusLabel(status.pinned)}`));
+    if (input.presentation?.buildId !== undefined) {
+      children.push(bodyParagraph(`Product build: ${input.presentation.buildId}`));
+    }
     children.push(
       bodyParagraph(
         `Generator: ${STRUCTURAL_DOCX_LIBRARY} ${STRUCTURAL_DOCX_LIBRARY_VERSION} (${STRUCTURAL_DOCX_LICENSE}), direct structural OOXML ${STRUCTURAL_DOCX_VERSION}. Human-readable path ${HUMAN_READABLE_PATH_VERSION}. Fidelity events ${FIDELITY_EVENTS_VERSION}. HTML is not emitted and HTML is not converted into this document.`,
@@ -175,7 +199,7 @@ export async function renderStructuralDocx(
       );
     }
     for (const message of projection.messages) {
-      renderMessage(message, input.profile, numbering, children);
+      renderMessage(message, input.profile, numbering, children, input.presentation);
     }
     if (
       includeNonMessageObjects(input.profile) &&
@@ -188,7 +212,7 @@ export async function renderStructuralDocx(
         }),
       );
       for (const object of input.conversation.nonMessageObjects) {
-        renderNonMessageObject(object, children);
+        renderNonMessageObject(object, numbering, children);
       }
     }
 
@@ -354,8 +378,11 @@ function renderMessage(
   profile: StructuralDocxProfile,
   numbering: NumberingState,
   children: Block[],
+  presentation?: RenderPresentation,
 ): void {
   const message = entry.message;
+  const mode: "markdown" | "plain" =
+    message.role.role === "assistant" ? "markdown" : "plain";
   children.push(
     new Paragraph({
       heading: HeadingLevel.HEADING_3,
@@ -381,8 +408,8 @@ function renderMessage(
   );
   children.push(bodyParagraph(`Role: ${roleLabel(message.role)}`));
   children.push(bodyParagraph(`Message ID: ${message.messageId}`));
-  children.push(bodyParagraph(timestampStatement("Created", entry.created)));
-  children.push(bodyParagraph(timestampStatement("Updated", entry.updated)));
+  children.push(bodyParagraph(stampText("Created", entry.created, presentation)));
+  children.push(bodyParagraph(stampText("Updated", entry.updated, presentation)));
   let omittedAuxiliary = 0;
   let rendered = 0;
   for (const block of message.content) {
@@ -391,7 +418,7 @@ function renderMessage(
       continue;
     }
     const before = children.length;
-    renderBlock(block, profile, numbering, children);
+    renderBlock(block, profile, numbering, children, mode, presentation);
     if (children.length > before) {
       rendered += 1;
     }
@@ -418,10 +445,12 @@ function renderBlock(
   profile: StructuralDocxProfile,
   numbering: NumberingState,
   children: Block[],
+  mode: "markdown" | "plain" = "markdown",
+  presentation?: RenderPresentation,
 ): void {
   switch (block.kind) {
     case "text":
-      renderText(block.text, numbering, children);
+      renderText(block.text, numbering, children, mode);
       return;
     case "code":
       renderCode(block.code, block.language, children);
@@ -438,25 +467,29 @@ function renderBlock(
       );
       return;
     case "file-attachment":
-      renderAsset("Attachment", block.asset, null, null, null, children);
+      renderAsset("Attachment", block.asset, null, null, null, children, presentation);
       return;
-    case "image":
-      renderAsset(
+    case "image": {
+      const embedded = renderAsset(
         "Image",
         block.asset,
         block.altText,
         block.caption,
         null,
         children,
+        presentation,
       );
-      children.push(
-        noteParagraph(
-          "Image bytes are not embedded. The normalized model stores an attachment reference, not image bytes.",
-        ),
-      );
+      if (!embedded) {
+        children.push(
+          noteParagraph(
+            "Image bytes are not embedded. The normalized model stores an attachment reference, not image bytes.",
+          ),
+        );
+      }
       return;
+    }
     case "audio-transcription":
-      renderAudio(block, children);
+      renderAudio(block, children, presentation);
       return;
     case "video-realtime-media-reference":
       renderAsset(
@@ -466,6 +499,7 @@ function renderBlock(
         null,
         block.description,
         children,
+        presentation,
       );
       return;
     case "citation-reference":
@@ -514,7 +548,7 @@ function renderBlock(
       return;
     case "reasoning-summary":
       children.push(noteParagraph("Provider-exposed reasoning summary"));
-      renderText(block.summary, numbering, children);
+      renderText(block.summary, numbering, children, "markdown");
       if (block.metadata !== null) {
         renderCode(serializeCanonicalJson(block.metadata), "json", children);
       }
@@ -541,82 +575,15 @@ function renderText(
   text: string,
   numbering: NumberingState,
   children: Block[],
+  mode: "markdown" | "plain" = "markdown",
 ): void {
-  const lines = text.split("\n");
-  let index = 0;
-  while (index < lines.length) {
-    const line = lines[index] ?? "";
-    const next = lines[index + 1];
-    if (next !== undefined && isTableStart(line, next)) {
-      const table = consumeTable(lines, index);
-      children.push(table.table);
-      index = table.nextIndex;
-      continue;
-    }
-    if (line.trim().length === 0) {
-      index += 1;
-      continue;
-    }
-    const list = matchListItem(line);
-    if (list !== null) {
-      const reference = list.ordered
-        ? nextOrderedReference(numbering)
-        : "structural-bullets";
-      while (index < lines.length) {
-        const current = lines[index] ?? "";
-        const item = matchListItem(current);
-        if (item === null || item.ordered !== list.ordered) {
-          break;
-        }
-        children.push(
-          new Paragraph({
-            numbering: {
-              reference,
-              level: item.level,
-            },
-            spacing: { after: 80 },
-            children: proseRuns(current),
-          }),
-        );
-        index += 1;
-      }
-      continue;
-    }
-    const heading = /^(#{1,6})(\s+.*)$/.exec(line);
-    if (heading !== null) {
-      const marks = heading[1]?.length ?? 1;
-      children.push(
-        styledParagraph(line, {
-          heading: contentHeading(marks),
-          keepNext: false,
-        }),
-      );
-      index += 1;
-      continue;
-    }
-    const paragraphLines = [line];
-    index += 1;
-    while (index < lines.length) {
-      const current = lines[index] ?? "";
-      const following = lines[index + 1];
-      if (
-        current.trim().length === 0 ||
-        matchListItem(current) !== null ||
-        /^(#{1,6})\s+/.test(current) ||
-        (following !== undefined && isTableStart(current, following))
-      ) {
-        break;
-      }
-      paragraphLines.push(current);
-      index += 1;
-    }
-    children.push(
-      new Paragraph({
-        spacing: { after: 160 },
-        children: proseRuns(paragraphLines.join("\n")),
-      }),
-    );
-  }
+  // BUG-R9-03: assistant Markdown becomes native Word structure; typed text
+  // stays literal with its line breaks.
+  children.push(
+    ...(mode === "markdown"
+      ? markdownToDocxBlocks(text, numbering)
+      : plainTextToDocxBlocks(text)),
+  );
 }
 
 function renderCode(
@@ -624,36 +591,12 @@ function renderCode(
   language: string | null,
   children: Block[],
 ): void {
-  children.push(
-    noteParagraph(
-      `Code${language === null ? "" : `. Language: ${language}`}`,
-    ),
-  );
-  const codeLines = code.split("\n");
-  const runs: TextRun[] = [];
-  codeLines.forEach((line, lineIndex) => {
-    if (lineIndex > 0) {
-      runs.push(new TextRun({ break: 1 }));
-    }
-    runs.push(
-      new TextRun({
-        text: xmlSafe(line),
-        font: "Consolas",
-        size: 20,
-      }),
-    );
-  });
-  if (runs.length === 0) {
-    runs.push(new TextRun({ text: "", font: "Consolas", size: 20 }));
-  }
-  children.push(
-    new Paragraph({
-      shading: { type: "clear", fill: "F4F4F4" },
-      spacing: { before: 60, after: 160 },
-      keepLines: true,
-      children: runs,
-    }),
-  );
+  // BUG-R9-07: the provider placeholder "unknown" is not a language label.
+  const label =
+    language === null || language.trim().toLowerCase() === "unknown"
+      ? null
+      : language;
+  children.push(...codeBlocks(code, label));
 }
 
 function renderAsset(
@@ -663,8 +606,60 @@ function renderAsset(
   caption: string | null,
   description: string | null,
   children: Block[],
-): void {
+  presentation?: RenderPresentation,
+): boolean {
   children.push(noteParagraph(label));
+  const evidence = assetEvidenceFor(presentation, asset);
+  let embedded = false;
+  if (evidence !== null) {
+    const bytes = evidence.bytes;
+    const size = bytes === undefined ? null : imageDimensions(bytes);
+    if (label === "Image" && bytes !== undefined && size !== null && size.width > 0 && size.height > 0) {
+      const maxWidth = 600;
+      const scale = Math.min(1, maxWidth / size.width);
+      children.push(
+        new Paragraph({
+          spacing: { after: 80 },
+          children: [
+            new ImageRun({
+              type: size.type,
+              data: bytes,
+              transformation: {
+                width: Math.max(1, Math.round(size.width * scale)),
+                height: Math.max(1, Math.round(size.height * scale)),
+              },
+              altText: {
+                name: xmlSafe(evidence.originalName ?? asset.originalName ?? "image"),
+                title: xmlSafe(evidence.originalName ?? asset.originalName ?? "image"),
+                description: xmlSafe(altText ?? evidence.originalName ?? asset.originalName ?? "image"),
+              },
+            }),
+          ],
+        }),
+      );
+      embedded = true;
+    }
+    children.push(
+      new Paragraph({
+        spacing: { after: 80 },
+        children: [
+          new TextRun({ text: "Stored file: ", font: "Calibri", size: 22 }),
+          new ExternalHyperlink({
+            link: evidence.relpath
+              .split("/")
+              .map((segment) => encodeURIComponent(segment))
+              .join("/"),
+            children: [
+              new TextRun({
+                text: xmlSafe(evidence.relpath),
+                style: "Hyperlink",
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+  }
   for (const line of optionalLine("Alt text", altText)) {
     children.push(bodyParagraph(line));
   }
@@ -676,16 +671,16 @@ function renderAsset(
   }
   children.push(
     bodyParagraph(
-      `Original name: ${asset.originalName === null ? "unavailable" : asset.originalName}`,
+      `Original name: ${asset.originalName ?? evidence?.originalName ?? "unavailable"}`,
     ),
     bodyParagraph(
-      `MIME type: ${asset.mimeType === null ? "unavailable" : asset.mimeType}`,
+      `MIME type: ${asset.mimeType ?? evidence?.mimeType ?? "unavailable"}`,
     ),
     bodyParagraph(
-      `Byte size: ${asset.byteSize === null ? "unavailable" : String(asset.byteSize)}`,
+      `Byte size: ${asset.byteSize !== null ? String(asset.byteSize) : evidence !== null ? String(evidence.byteSize) : "unavailable"}`,
     ),
     bodyParagraph(
-      `SHA-256: ${asset.sha256 === null ? "unavailable" : asset.sha256}`,
+      `SHA-256: ${asset.sha256 ?? evidence?.sha256 ?? "unavailable"}`,
     ),
     bodyParagraph(
       `Source ID: ${asset.sourceId === null ? "unavailable" : asset.sourceId}`,
@@ -696,6 +691,7 @@ function renderAsset(
     bodyParagraph(`Category: ${asset.category.kind}`),
     bodyParagraph(`Source category: ${asset.category.sourceCategory}`),
   );
+  return embedded;
 }
 
 function renderAudio(
@@ -705,12 +701,13 @@ function renderAudio(
     readonly durationMs: number | null;
   },
   children: Block[],
+  presentation?: RenderPresentation,
 ): void {
   children.push(noteParagraph("Audio transcription"));
   if (block.asset === null) {
     children.push(bodyParagraph("Asset: unavailable"));
   } else {
-    renderAsset("Audio asset", block.asset, null, null, null, children);
+    renderAsset("Audio asset", block.asset, null, null, null, children, presentation);
   }
   children.push(
     bodyParagraph(
@@ -718,7 +715,7 @@ function renderAudio(
     ),
   );
   if (block.transcript !== null) {
-    children.push(bodyParagraph(block.transcript));
+    children.push(...plainTextToDocxBlocks(block.transcript));
   }
 }
 
@@ -841,8 +838,43 @@ function renderDeepResearch(
 
 function renderNonMessageObject(
   object: NormalizedNonMessageObject,
+  numbering: NumberingState,
   children: Block[],
 ): void {
+  const documentBody = artifactDocumentBody(object);
+  if (documentBody !== null) {
+    children.push(
+      styledParagraph(
+        object.title ?? "Canvas document",
+        {
+          heading: HeadingLevel.HEADING_3,
+          keepNext: true,
+        },
+      ),
+    );
+    children.push(
+      bodyParagraph(`Canvas source type: ${object.sourceType}`),
+      bodyParagraph(
+        `Canvas source ID: ${object.sourceId === null ? "unavailable" : object.sourceId}`,
+      ),
+    );
+    if (documentBody.language === null) {
+      renderText(documentBody.content, numbering, children);
+    } else {
+      renderCode(
+        documentBody.content,
+        documentBody.language,
+        children,
+      );
+    }
+    children.push(noteParagraph("Technical structure"));
+    renderCode(
+      serializeCanonicalJson(object.rawPayload),
+      "json",
+      children,
+    );
+    return;
+  }
   children.push(
     styledParagraph(object.objectKind, {
       heading: HeadingLevel.HEADING_3,

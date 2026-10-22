@@ -412,3 +412,17 @@ describe("T010 bounded streaming package output", () => {
     });
   });
 });
+
+describe("R8 package input validation (mutation gap)", () => {
+  const input = (archiveGeneration: number) => ({ enabled: true, maxVolumeBytes: 16 * 1024, packageId: "r8-package", archiveGeneration, createdAt: "2026-10-14T00:00:00.000Z",
+    entries: [{ sourcePath: "General/Fake/Raw Conversation.json", packagePath: "General/Fake/Raw Conversation.json" }] });
+  const run = async (g: number) => {
+    const memory = new MemoryFileSystemAccess();
+    memory.setFile("General/Fake/Raw Conversation.json", bytes(8));
+    try { return (await buildArchivePackage(new FileSystemAccessArchiveAdapter(memory.root), input(g))).state; }
+    catch (e) { return (e as { code?: string }).code ?? String(e); }
+  };
+  it.each([[0, "COMPLETE"], [-1, "INVALID_INPUT"], [1.5, "INVALID_INPUT"], [Number.MAX_SAFE_INTEGER + 1, "INVALID_INPUT"]])("archiveGeneration %s -> %s", async (g, expected) => {
+    expect(await run(g)).toBe(expected);
+  });
+});

@@ -83,8 +83,9 @@ The Activity tab exposes:
 
 Copy and Export use the secret-scrubbed NDJSON projection.
 
-For an authorized local browser harness, the userscript exposes a read-only
-diagnostics object:
+For an authorized local browser harness, the userscript can expose a read-only
+diagnostics object when the page URL contains the explicit opt-in query
+parameter `?cbm-debug=diagnostics`:
 
 `window.__CBM_DIAGNOSTICS__`
 
@@ -98,6 +99,11 @@ It provides:
 The selected archive path for the local session activity store is also exposed
 on the Backup Manager host as `data-cbm-activity-log-path`.
 
+The bridge is absent by default. It is intended for a local test harness or a
+deliberate troubleshooting session only; it does not become enabled merely
+because the manager is mounted. Remove the query parameter before using a
+normal ChatGPT page if the page should not expose the bridge.
+
 The in-memory Activity view and harness projection contain the complete combined session stream. The local session activity store is the full-detail operational record; T028 is the bounded integrity journal for canonical run events plus high-severity operational failures. These surfaces are diagnostic/read-only. They do not grant provider
 authorization, bypass pacing, mutate the archive, or elevate completion state.
 
@@ -109,3 +115,11 @@ authorization, bypass pacing, mutate the archive, or elevate completion state.
 This means seven is a guaranteed visibility floor, not a maximum. The active
 run is never pruned by this implementation, and the logger contains no
 automatic deletion path for completed run directories.
+
+## Activity segment schema 2 (Round 9, BUG-R9-06)
+
+Activity segments are written as NDJSON with `schemaVersion` 2 (`src/logging/activity-segment-compaction.ts`). A successful debug filesystem `-started` event is folded into its matching `-complete` event and written as one compact line `{"s","t","fs","p","d","ss","ms"}` (sequence, time, operation, relative path, data, started sequence, duration ms). Unmatched `-started` events and all other events stay full JSON lines. `session.json` records the storage note. On the owner P3 sample this cut activity logs from 18.86 MB to 7.37 MB (39.1%).
+
+## Project Instructions (Round 9, BUG-R9-01)
+
+When a run includes a project, `<project folder>/Project Instructions.md` holds the project's custom instructions as a fenced text block. If they changed since the last run, the previous version is kept once as `Project Instructions - previous-<sha12>.md`. A `run` activity event records written / unchanged / replaced.

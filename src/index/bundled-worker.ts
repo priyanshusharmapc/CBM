@@ -3,7 +3,7 @@ import {
   type ArchiveIndexWorkerTransport,
 } from "./sqlite-worker-client.js";
 
-declare const __CBM_SQLITE_INDEX_WORKER_BASE64__: string;
+declare const __CBM_SQLITE_INDEX_WORKER_SOURCE__: string;
 
 export const BUNDLED_SQLITE_WORKER_VERSION =
   "bundled-sqlite-worker-1" as const;
@@ -13,22 +13,6 @@ export interface BundledArchiveIndexWorker {
     typeof BUNDLED_SQLITE_WORKER_VERSION;
   readonly client: ArchiveIndexWorkerClient;
   dispose(): void;
-}
-
-function decodeWorkerSource(
-  value: string,
-): string {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (
-    let index = 0;
-    index < binary.length;
-    index += 1
-  ) {
-    bytes[index] =
-      binary.charCodeAt(index);
-  }
-  return new TextDecoder().decode(bytes);
 }
 
 export function createBundledArchiveIndexWorker(
@@ -51,13 +35,10 @@ export function createBundledArchiveIndexWorker(
     );
   }
 
-  const workerSource = decodeWorkerSource(
-    __CBM_SQLITE_INDEX_WORKER_BASE64__,
-  );
   const blobUrl =
     host.URL.createObjectURL(
       new host.Blob(
-        [workerSource],
+        [__CBM_SQLITE_INDEX_WORKER_SOURCE__],
         { type: "text/javascript" },
       ),
     );

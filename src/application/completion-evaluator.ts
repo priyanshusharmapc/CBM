@@ -1,3 +1,4 @@
+import { PRODUCT_BUILD_ID } from "../shared/build-info.js";
 import type { ArchiveFileSystem } from "../filesystem/file-system-access.js";
 import {
   cleanupSafeReplaceEvidence,
@@ -303,6 +304,10 @@ export interface ExecutionReport {
   readonly schemaVersion: 1;
   readonly authority: "T030";
   readonly evaluatorVersion: typeof COMPLETION_EVALUATOR_VERSION;
+  /** BUG-R9-14: the product build that produced this report. */
+  readonly productBuildId?: string;
+  /** Human-readable disclosures for review-only outcomes. */
+  readonly reviewNotes?: readonly string[];
   readonly workflowCanDeclareFinalCompletion: false;
   readonly producerSuccessIsVerifierSuccess: false;
   readonly markdownFidelityVerified: boolean;
@@ -1544,6 +1549,7 @@ export function evaluateCompletion(
     schemaVersion: 1,
     authority: "T030",
     evaluatorVersion: COMPLETION_EVALUATOR_VERSION,
+    productBuildId: PRODUCT_BUILD_ID,
     workflowCanDeclareFinalCompletion: false,
     producerSuccessIsVerifierSuccess: false,
     markdownFidelityVerified: markdownFidelity.verified,

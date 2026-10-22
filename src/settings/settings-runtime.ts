@@ -519,9 +519,3 @@ export function projectSourceSelectedBySettings(
     : explicitlySelected || projectSelected;
 }
 
-export function liveLogCategoryVisible(
-  runtime: RuntimeSettings,
-  category: string,
-): boolean {
-  return runtime.logging.liveFilters.includes(category);
-}

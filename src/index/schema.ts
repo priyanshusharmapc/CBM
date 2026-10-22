@@ -1,4 +1,5 @@
-export const ARCHIVE_INDEX_SCHEMA_VERSION = 1 as const;
+export const ARCHIVE_INDEX_SCHEMA_VERSION = 2 as const;
+export const ARCHIVE_INDEX_PREVIOUS_SCHEMA_VERSION = 1 as const;
 export const ARCHIVE_INDEX_CONTRACT_VERSION = "1.0.0" as const;
 export const CANONICAL_ARCHIVE_INDEX_PATH =
   "Index/Archive Index.sqlite" as const;
@@ -74,6 +75,9 @@ CREATE TABLE IF NOT EXISTS conversations (
   current_normalized_sha256 TEXT,
   completeness_state TEXT NOT NULL,
   status TEXT NOT NULL,
+  is_starred INTEGER CHECK (is_starred IS NULL OR is_starred IN (0, 1)),
+  is_archived INTEGER CHECK (is_archived IS NULL OR is_archived IN (0, 1)),
+  is_pinned INTEGER CHECK (is_pinned IS NULL OR is_pinned IN (0, 1)),
   first_archived_at TEXT,
   last_checked_at TEXT,
   last_accepted_at TEXT,

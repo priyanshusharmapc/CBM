@@ -38,6 +38,13 @@ function inventory(): ChatGptLiveInventory {
               "application/pdf",
             byteSize: 4,
           }),
+          Object.freeze({
+            id: "source-2",
+            name: "requirements.pdf",
+            mimeType:
+              "application/pdf",
+            byteSize: 4,
+          }),
         ]),
         raw: {},
       }),
@@ -79,6 +86,9 @@ describe("production Project Source persistence", () => {
       },
     } as unknown as ChatGptLiveClient;
     const workerClient = {
+      async hierarchy() {
+        return [];
+      },
       async upsertProductionProjectSource(
         input: Record<
           string,
@@ -132,6 +142,7 @@ describe("production Project Source persistence", () => {
         runtime,
         selectedProjectSourceIds: [
           "source-1",
+          "source-2",
         ],
         runId: "run-source",
         observedAt:
@@ -139,22 +150,42 @@ describe("production Project Source persistence", () => {
         maxBytes: 1024,
       });
 
-    expect(downloads).toEqual([
-      expect.objectContaining({
-        fileId: "source-1",
-        projectId: "project-1",
-      }),
-    ]);
-    expect(result).toEqual([
-      expect.objectContaining({
-        sourceId: "source-1",
-        projectId: "project-1",
-        byteSize: 4,
-        sha256:
-          sha256Bytes(bytes),
-        verified: true,
-      }),
-    ]);
+    expect(downloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          fileId: "source-1",
+          projectId: "project-1",
+        }),
+        expect.objectContaining({
+          fileId: "source-2",
+          projectId: "project-1",
+        }),
+      ]),
+    );
+    expect(result).toHaveLength(2);
+    expect(result).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceId: "source-1",
+          projectId: "project-1",
+          byteSize: 4,
+          sha256:
+            sha256Bytes(bytes),
+          verified: true,
+        }),
+        expect.objectContaining({
+          sourceId: "source-2",
+          projectId: "project-1",
+          byteSize: 4,
+          sha256:
+            sha256Bytes(bytes),
+          verified: true,
+        }),
+      ]),
+    );
+    expect(
+      new Set(result.map((item) => item.relpath)).size,
+    ).toBe(2);
     const relpath =
       result[0]!.relpath;
     expect(relpath).toContain(

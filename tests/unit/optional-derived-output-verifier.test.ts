@@ -237,6 +237,27 @@ describe("T041 unsupported and optional derived output verifier", () => {
     expect(declared.disposition).toBe("pass");
   });
 
+  it("does not accept an unknown source type merely as a substring of another token", () => {
+    const canonical = source();
+    const mutated: CanonicalOptionalSource = {
+      ...canonical,
+      fullFidelityMarkdown:
+        canonical.fullFidelityMarkdown.replace(
+          "future_widget_v9",
+          "prefixfuture_widget_v9",
+        ),
+    };
+    const result = verifyOptionalDerivedOutputs({
+      canonicalSources: [mutated],
+      optionalArtifacts: [],
+    });
+    expect(
+      result.checks.find(
+        (item) => item.id === "unsupported:conv-t041:message:m-assistant:content:1",
+      )?.disposition,
+    ).toBe("fail");
+  });
+
   it("verifies share-copy and reader identity while keeping them non-authoritative", () => {
     const canonical = source();
     const result = verifyOptionalDerivedOutputs({

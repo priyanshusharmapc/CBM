@@ -905,3 +905,35 @@ describe("T018 deterministic candidate comparison", () => {
     });
   });
 });
+
+describe("R8 candidate comparison mutation gaps", () => {
+  const withFp = (fp: string | null, extra: Record<string, unknown> = {}) => {
+    const base = makeCandidate({ messages: baseMessages, ...extra });
+    return createCanonicalIngestionCandidate({
+      conversationId: base.identity.id, displayTitle: base.displayTitle, rawSource: base.rawSource, normalized: base.normalized,
+      producerType: "synthetic-test", producerId: "t018", sourceRef: "fixture://r8", ...(fp === null ? {} : { sourceFingerprint: fp }),
+    });
+  };
+  const cmp = (accepted: CanonicalIngestionCandidate, candidate: CanonicalIngestionCandidate) => compareCanonicalCandidates({
+    accepted, acceptedSource: acceptedComplete, candidate, candidateSource: completeSource(candidate),
+    discovery: { inventoryComplete: true, paginationComplete: true, detailTerminationProven: true },
+  });
+  it("equal explicit source fingerprints with identical content are identical", () => {
+    expect(cmp(withFp("1".repeat(64)), withFp("1".repeat(64))).classification).toBe("identical");
+  });
+  it("different explicit source fingerprints with identical content are not identical", () => {
+    expect(cmp(withFp("1".repeat(64)), withFp("2".repeat(64))).classification).not.toBe("identical");
+  });
+  it("a known non-message object that loses payload is not treated as preserved", () => {
+    const obj = (body: Record<string, unknown>) => [{ objectKind: "canvas", sourceType: "provider_canvas", sourceId: "canvas-r8", rawPayload: body }];
+    const accepted = makeCandidate({ messages: baseMessages, nonMessageObjects: obj({ body: "fake canvas", extra: "keep" }) as never });
+    const same = makeCandidate({ messages: baseMessages, nonMessageObjects: obj({ body: "fake canvas", extra: "keep" }) as never });
+    const lossy = makeCandidate({ messages: baseMessages, nonMessageObjects: obj({ body: "fake canvas" }) as never });
+    expect(cmp(accepted, same).classification).toBe("identical");
+    const r = cmp(accepted, lossy);
+    expect([r.classification, r.safeForReplacement]).toEqual([r.classification, false]);
+    expect(r.classification).not.toBe("identical");
+    expect([r.evidence.fullAcceptedNormalizedEvidencePreserved, r.evidence.knownAcceptedNormalizedEvidencePreserved]).toEqual([false, false]);
+    expect(cmp(accepted, same).evidence.knownAcceptedNormalizedEvidencePreserved).toBe(true);
+  });
+});

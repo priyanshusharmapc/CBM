@@ -1,6 +1,7 @@
 import {
   ARCHIVE_INDEX_BOOTSTRAP_SQL,
   ARCHIVE_INDEX_CONTRACT_VERSION,
+  ARCHIVE_INDEX_PREVIOUS_SCHEMA_VERSION,
   ARCHIVE_INDEX_SCHEMA_SQL,
   ARCHIVE_INDEX_SCHEMA_VERSION,
 } from "./schema.js";
@@ -118,6 +119,51 @@ function scalarText(
 
 function toCount(value: number | bigint): number {
   return typeof value === "bigint" ? Number(value) : value;
+}
+
+function migrateArchiveIndexV1ToV2(
+  database: SqliteDatabasePort,
+): void {
+  const columns = new Set(
+    queryRows<{ readonly name: string }>(
+      database,
+      "PRAGMA table_info(conversations)",
+    ).map((row) => row.name),
+  );
+  execute(database, "BEGIN IMMEDIATE");
+  try {
+    for (const column of [
+      "is_starred",
+      "is_archived",
+      "is_pinned",
+    ] as const) {
+      if (columns.has(column)) {
+        continue;
+      }
+      execute(
+        database,
+        `ALTER TABLE conversations ADD COLUMN ${column} INTEGER CHECK (${column} IS NULL OR ${column} IN (0, 1))`,
+      );
+    }
+    execute(
+      database,
+      "UPDATE schema_meta SET value = ?1 WHERE key = 'schema_version'",
+      [String(ARCHIVE_INDEX_SCHEMA_VERSION)],
+    );
+    execute(
+      database,
+      "UPDATE archive_state SET schema_version = ?1 WHERE id = 1",
+      [ARCHIVE_INDEX_SCHEMA_VERSION],
+    );
+    execute(database, "COMMIT");
+  } catch (error) {
+    try {
+      execute(database, "ROLLBACK");
+    } catch {
+      // Preserve the migration failure.
+    }
+    throw error;
+  }
 }
 
 export function readArchiveIndexState(
@@ -240,7 +286,18 @@ export function initializeArchiveIndex(
 
   database.exec(ARCHIVE_INDEX_BOOTSTRAP_SQL);
 
-  const existingVersionText = scalarText(database, "schema_version");
+  let existingVersionText = scalarText(database, "schema_version");
+  if (
+    existingVersionText !== undefined &&
+    Number(existingVersionText) ===
+      ARCHIVE_INDEX_PREVIOUS_SCHEMA_VERSION
+  ) {
+    migrateArchiveIndexV1ToV2(database);
+    existingVersionText = scalarText(
+      database,
+      "schema_version",
+    );
+  }
   if (
     existingVersionText !== undefined &&
     Number(existingVersionText) !== ARCHIVE_INDEX_SCHEMA_VERSION

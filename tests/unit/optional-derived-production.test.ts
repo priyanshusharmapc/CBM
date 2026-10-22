@@ -179,6 +179,10 @@ describe(
                     text:
                       "Reader response with $x^2$.",
                   },
+                  {
+                    type: "file-attachment",
+                    asset: { sourceId: "file-fakeattach-pdf", providerId: "file-fakeattach-pdf", originalName: "fake-invoice.pdf", mimeType: "application/pdf", sourceCategory: "file" },
+                  },
                 ],
               },
             ],
@@ -303,7 +307,8 @@ describe(
                   };
                 },
                 async productionConversationAttachments() {
-                  return [];
+                  // R8: a provider-identified attachment row; null fallback alias must be skipped.
+                  return [{ assetId: "provider:file-fakeattach-pdf", providerId: "file-fakeattach-pdf", fallbackIdentity: null, relpath: "General/Derived Production/Attachments/file-fakeattach-pdf-fake-invoice.pdf" }];
                 },
               },
             },
@@ -417,6 +422,10 @@ describe(
           ).resolves.toBe(true);
         }
 
+        const readerData = JSON.parse(await readText(filesystem, "Derived/Offline Reader/reader-data.json")) as { conversations: { attachments: { name: string; archiveRelativePath: string | null; onActivePath: boolean }[] }[] };
+        expect(readerData.conversations[0]!.attachments.map((a) => [a.name, a.archiveRelativePath, a.onActivePath])).toEqual([
+          ["fake-invoice.pdf", "General/Derived Production/Attachments/file-fakeattach-pdf-fake-invoice.pdf", true],
+        ]);
         const redacted =
           await readText(
             filesystem,

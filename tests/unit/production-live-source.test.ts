@@ -246,6 +246,42 @@ function boundedPreparedSource(
   } as unknown as PreparedImportSource;
 }
 
+function deferredPreparedSource(
+  id: string,
+): PreparedImportSource {
+  return {
+    result: {
+      sourceKind:
+        "conversations-json",
+      sourceRef:
+        "chatgpt-web:signed-in-session",
+      sourceSha256: "deferred-" + id,
+      conversationShardPaths:
+        Object.freeze(["live-provider"]),
+      candidates: Object.freeze([]),
+      assetCatalog: Object.freeze([]),
+      diagnostics: Object.freeze([
+        {
+          code:
+            "LIVE_CONVERSATION_DEFERRED",
+          severity: "warning",
+          detail:
+            "synthetic deferred conversation",
+          sourcePath: id,
+          retryState:
+            "deferred-after-bounded-retries",
+          retryEligible: true,
+        },
+      ]),
+    },
+    assessment: {
+      trustClass: "structured-partial",
+      completenessState: "PARTIAL",
+    },
+    async close() {},
+  } as unknown as PreparedImportSource;
+}
+
 describe("progressive production live-source working set", () => {
   for (const size of [
     1_000,
@@ -392,6 +428,87 @@ describe("progressive production live-source working set", () => {
       /working-set limit is one/,
     );
     await first.release();
+  });
+
+  it("reacquires deferred conversations one-per-round and restores COMPLETE after late success", async () => {
+    const calls: string[] = [];
+    const firstAttempt = new Set<string>();
+    const controller =
+      createProgressiveProductionLiveSource({
+        client:
+          {} as ChatGptLiveClient,
+        inventory:
+          Object.freeze({
+            general: Object.freeze([]),
+            archived: Object.freeze([]),
+            starred: Object.freeze([]),
+            projects: Object.freeze([]),
+            projectConversations: new Map(),
+            paginationProofs: Object.freeze([]),
+          }),
+        conversationIds: Object.freeze([
+          "conversation-a",
+          "conversation-b",
+        ]),
+        retryPolicy: Object.freeze({
+          version: RETRY_POLICY_VERSION,
+          immediateRetryCount: 0,
+          lateRetryRounds: 2,
+          default429CooldownMs: 1,
+          lateRetryDelayMs: 1,
+        }),
+        prepareConversationSource: async (
+          conversationId,
+        ) => {
+          calls.push(conversationId);
+          if (!firstAttempt.has(conversationId)) {
+            firstAttempt.add(conversationId);
+            return deferredPreparedSource(
+              conversationId,
+            );
+          }
+          return boundedPreparedSource(
+            conversationId,
+          );
+        },
+      });
+
+    for (const conversationId of [
+      "conversation-a",
+      "conversation-b",
+    ]) {
+      const lease =
+        await controller.acquireConversation(
+          conversationId,
+        );
+      await lease.release();
+    }
+
+    await controller.deferredRetryController
+      .beforeRound(1);
+    for (const conversationId of [
+      "conversation-a",
+      "conversation-b",
+    ]) {
+      const lease =
+        await controller.acquireConversation(
+          conversationId,
+        );
+      await lease.release();
+    }
+
+    expect(calls).toEqual([
+      "conversation-a",
+      "conversation-b",
+      "conversation-a",
+      "conversation-b",
+    ]);
+    expect(
+      controller.completionAssessment(),
+    ).toEqual({
+      trustClass: "structured-complete",
+      completenessState: "COMPLETE",
+    });
   });
 });
 
@@ -1048,5 +1165,68 @@ describe("production live-source failure provenance", () => {
           ),
       }),
     ]);
+  });
+});
+
+describe("round 6: offline mid-run (TypeError: Failed to fetch on conversation detail)", () => {
+  const inventory = Object.freeze({
+    general: Object.freeze([]), archived: Object.freeze([]), starred: Object.freeze([]),
+    projects: Object.freeze([]), projectConversations: new Map(), paginationProofs: Object.freeze([]),
+  }) as unknown as ChatGptLiveInventory;
+  const policy = Object.freeze({
+    version: RETRY_POLICY_VERSION, immediateRetryCount: 1, lateRetryRounds: 1,
+    default429CooldownMs: 1, lateRetryDelayMs: 1,
+  });
+
+  it("marks the deferral NETWORK_UNAVAILABLE and grants bounded network-recovery rounds until the fetch succeeds", async () => {
+    let failuresLeft = 2; // fails in the initial pass and in late round 1 (archive 42 T20-00-07 path)
+    const client = {
+      async fetchCandidate(id: string) {
+        if (failuresLeft > 0) {
+          failuresLeft -= 1;
+          throw new TypeError("Failed to fetch");
+        }
+        return liveCandidate(id);
+      },
+      async downloadFile() { return new Uint8Array(); },
+    } as unknown as ChatGptLiveClient;
+    const source = createProgressiveProductionLiveSource({
+      client, inventory, conversationIds: ["conversation-offline"], retryPolicy: policy,
+    });
+    const attempt = async () => {
+      try {
+        const lease = await source.acquireConversation("conversation-offline");
+        const ok = lease.source.result.candidates.length === 1;
+        const codes = lease.source.result.diagnostics.map((d) => d.errorCode);
+        await lease.release();
+        return { ok, codes };
+      } catch (error) {
+        return { ok: false, codes: ["threw:" + String((error as Error).message).slice(0, 40)] };
+      }
+    };
+    const first = await attempt();
+    expect(first.ok).toBe(false);
+    expect(first.codes).toContain("NETWORK_UNAVAILABLE");
+    await source.deferredRetryController.beforeRound(1);
+    const late = await attempt();
+    expect(late.ok).toBe(false);
+    expect(source.deferredRetryController.grantNetworkRecoveryRound?.()).toBe(true);
+    await source.deferredRetryController.beforeRound(2);
+    const recovered = await attempt();
+    expect({ recovered, failuresLeft }).toEqual({ recovered: { ok: true, codes: [] }, failuresLeft: 0 });
+  });
+
+  it("does not grant network-recovery rounds for HTTP 5xx deferrals", async () => {
+    const client = {
+      async fetchCandidate() {
+        throw Object.assign(new Error("provider response returned HTTP 503"), { status: 503 });
+      },
+      async downloadFile() { return new Uint8Array(); },
+    } as unknown as ChatGptLiveClient;
+    const source = createProgressiveProductionLiveSource({
+      client, inventory, conversationIds: ["conversation-5xx"], retryPolicy: policy,
+    });
+    try { const lease = await source.acquireConversation("conversation-5xx"); await lease.release(); } catch { /* deferred */ }
+    expect(source.deferredRetryController.grantNetworkRecoveryRound?.()).toBe(false);
   });
 });

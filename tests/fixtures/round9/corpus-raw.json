@@ -1,0 +1,647 @@
+{
+ "conversation_id": "conv-r9-corpus",
+ "create_time": 1790000000.0,
+ "current_node": "last",
+ "default_model_slug": "gpt-fake",
+ "id": "conv-r9-corpus",
+ "is_archived": true,
+ "is_starred": null,
+ "mapping": {
+  "a1": {
+   "children": [
+    "u2a",
+    "u2b"
+   ],
+   "id": "a1",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "text",
+     "parts": [
+      "# Heading level one\n## Heading level two\n### Heading three with `code` and **bold**\n#### Four\n##### Five\n###### Six\n\nSetext heading\n==============\n\nA paragraph with **bold**, *italic*, ***both***, ~~strike~~, `inline code`, ``code with ` backtick``, and a [link](https://example.com/a_b?x=1&y=2 \"Title\").\nAutolink <https://example.org/path> and bare www.example.net and https://bare.example.com/x.\nEscapes stay literal: \\*not bold\\*, \\_not italic\\_, 1\\. not a list, \\# not a heading, \\\\backslash.\nCurrency: it costs $5 and $10 (not math). Inline math \\(a_i^2 + b_{j}\\) and $e^{i\\pi}+1=0$.\n\n\\[\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n\\]\n\n$$\n\\sum_{k=1}^{n} k = \\frac{n(n+1)}{2}\n$$\n\n> A blockquote with **bold**\n> > and a nested quote\n>\n> - list inside quote\n\n1. First ordered\n2. Second ordered\n   - nested bullet\n     - deeper bullet\n       1. deepest ordered\n3. Third ordered\n\n7. starts at seven\n8. eight\n\n- [ ] task open\n- [x] task done\n* star bullet\n+ plus bullet\n\n| Left | Center | Right | Code |\n| :--- | :----: | ----: | ---- |\n| a \\| pipe | **b** | 3.14 | `x|y` |\n| é ü 中文 | \\(x^2\\) | 😀 | `a\\|b` |\n\n```python\ndef f(x: int) -> int:\n    # comment with $dollar and \\(not math\\)\n    return x ** 2\n```\n\n```typescript\nconst x: Array<string> = [\"<b>\", \"*\"];\n```\n\n```bash\necho \"$HOME\" | grep -E '^/home'\n```\n\n```json\n{\"k\": [1, 2, {\"n\": null}]}\n```\n\n```diff\n- old\n+ new\n```\n\n````markdown\n```nested fence```\n````\n\n~~~\ntilde fence, no language\n~~~\n\n    indented code block line\n\nHTML-looking text: <div class=\"x\">not html</div>, <script>alert(1)</script>, a < b > c, x<y.\n\nFootnote reference[^1].\n\n[^1]: The footnote text.\n\n---\n\n![Diagram alt](https://example.com/img.png)\n\nCitation marker: see the source citeturn0search0turn0news3 for details.\n\n:::writing{variant=\"document\" id=\"1\" title=\"Doc\"}\nDirective body stays.\n:::\n\nRTL: مرحبا بالعالم and עברית mixed with English.\nEmoji ZWJ: 👩‍👩‍👧‍👦 flags 🇮🇳 skin 👍🏽.\nVery long line: lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum\n\n```js\n// unterminated fence at end of message\nconsole.log(\"still code\");"
+     ]
+    },
+    "create_time": 1790000002.0,
+    "end_turn": true,
+    "id": "a1",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000002.0,
+    "weight": 1.0
+   },
+   "parent": "sys"
+  },
+  "a2a": {
+   "children": [],
+   "id": "a2a",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "text",
+     "parts": [
+      "Answer to the original question."
+     ]
+    },
+    "create_time": 1790000011.0,
+    "end_turn": null,
+    "id": "a2a",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000011.0,
+    "weight": 1.0
+   },
+   "parent": "u2a"
+  },
+  "a3": {
+   "children": [
+    "voice"
+   ],
+   "id": "a3",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "text",
+     "parts": [
+      "Final answer with a citation citeturn0search0 and a table:\n\n| k | v |\n|---|---|\n| a | 1 |"
+     ]
+    },
+    "create_time": 1790000028.0,
+    "end_turn": true,
+    "id": "a3",
+    "metadata": {
+     "citations": [
+      {
+       "end_ix": 5,
+       "metadata": {
+        "title": "Example Source",
+        "type": "webpage",
+        "url": "https://example.com/source"
+       },
+       "start_ix": 0
+      }
+     ],
+     "content_references": [
+      {
+       "items": [
+        {
+         "attribution": "example.com",
+         "title": "Example Source",
+         "url": "https://example.com/source"
+        }
+       ],
+       "matched_text": "citeturn0search0",
+       "type": "grouped_webpages"
+      }
+     ]
+    },
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000028.0,
+    "weight": 1.0
+   },
+   "parent": "quote"
+  },
+  "avoice": {
+   "children": [
+    "dr"
+   ],
+   "id": "avoice",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "multimodal_text",
+     "parts": [
+      {
+       "content_type": "audio_transcription",
+       "direction": "out",
+       "text": "Voice reply transcript with *markdown-looking* text."
+      }
+     ]
+    },
+    "create_time": 1790000041.0,
+    "end_turn": true,
+    "id": "avoice",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000041.0,
+    "weight": 1.0
+   },
+   "parent": "voice"
+  },
+  "canvas": {
+   "children": [
+    "search"
+   ],
+   "id": "canvas",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "code",
+     "language": "json",
+     "text": "{\"name\": \"Fake Doc\", \"type\": \"document\", \"content\": \"# Canvas title\\n\\nCanvas body with **bold**.\"}"
+    },
+    "create_time": 1790000025.0,
+    "end_turn": null,
+    "id": "canvas",
+    "metadata": {},
+    "recipient": "canmore.create_textdoc",
+    "status": "finished_successfully",
+    "update_time": 1790000025.0,
+    "weight": 1.0
+   },
+   "parent": "ex"
+  },
+  "code": {
+   "children": [
+    "ex"
+   ],
+   "id": "code",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "code",
+     "language": "unknown",
+     "text": "import math\nprint(math.pi)"
+    },
+    "create_time": 1790000023.0,
+    "end_turn": null,
+    "id": "code",
+    "metadata": {},
+    "recipient": "python",
+    "status": "finished_successfully",
+    "update_time": 1790000023.0,
+    "weight": 1.0
+   },
+   "parent": "rr"
+  },
+  "dr": {
+   "children": [
+    "empty"
+   ],
+   "id": "dr",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "text",
+     "parts": [
+      "## Deep research report\n\nFindings paragraph with **bold**.\n\n| Metric | Value |\n| --- | --- |\n| m | 1 |\n\n```python\nprint('dr')\n```"
+     ]
+    },
+    "create_time": 1790000050.0,
+    "end_turn": true,
+    "id": "dr",
+    "metadata": {
+     "deep_research_version": "full",
+     "is_async_task_result_message": true
+    },
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000050.0,
+    "weight": 1.0
+   },
+   "parent": "avoice"
+  },
+  "empty": {
+   "children": [
+    "last"
+   ],
+   "id": "empty",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": "file_search",
+     "role": "tool"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "text",
+     "parts": [
+      ""
+     ]
+    },
+    "create_time": 1790000051.0,
+    "end_turn": null,
+    "id": "empty",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000051.0,
+    "weight": 1.0
+   },
+   "parent": "dr"
+  },
+  "ex": {
+   "children": [
+    "canvas"
+   ],
+   "id": "ex",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": "python",
+     "role": "tool"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "execution_output",
+     "text": "3.141592653589793"
+    },
+    "create_time": 1790000024.0,
+    "end_turn": null,
+    "id": "ex",
+    "metadata": {
+     "aggregate_result": {
+      "code": "print(math.pi)",
+      "jupyter_messages": [],
+      "messages": [],
+      "run_id": "r1",
+      "status": "success"
+     }
+    },
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000024.0,
+    "weight": 1.0
+   },
+   "parent": "code"
+  },
+  "last": {
+   "children": [],
+   "id": "last",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "text",
+     "parts": [
+      "Last message."
+     ]
+    },
+    "create_time": 1790000052.0,
+    "end_turn": true,
+    "id": "last",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000052.0,
+    "weight": 1.0
+   },
+   "parent": "empty"
+  },
+  "quote": {
+   "children": [
+    "a3"
+   ],
+   "id": "quote",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": "web.run",
+     "role": "tool"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "tether_quote",
+     "domain": "example.com",
+     "text": "Quoted text.",
+     "title": "Quoted Page",
+     "url": "https://example.com/q"
+    },
+    "create_time": 1790000027.0,
+    "end_turn": null,
+    "id": "quote",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000027.0,
+    "weight": 1.0
+   },
+   "parent": "search"
+  },
+  "root": {
+   "children": [
+    "u1"
+   ],
+   "id": "root",
+   "message": null,
+   "parent": null
+  },
+  "rr": {
+   "children": [
+    "code"
+   ],
+   "id": "rr",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content": "Thought for 2 seconds",
+     "content_type": "reasoning_recap"
+    },
+    "create_time": 1790000022.0,
+    "end_turn": null,
+    "id": "rr",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000022.0,
+    "weight": 1.0
+   },
+   "parent": "th"
+  },
+  "search": {
+   "children": [
+    "quote"
+   ],
+   "id": "search",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "code",
+     "language": "unknown",
+     "text": "search(\"fake query\")"
+    },
+    "create_time": 1790000026.0,
+    "end_turn": null,
+    "id": "search",
+    "metadata": {},
+    "recipient": "web.run",
+    "status": "finished_successfully",
+    "update_time": 1790000026.0,
+    "weight": 1.0
+   },
+   "parent": "canvas"
+  },
+  "sys": {
+   "children": [
+    "a1"
+   ],
+   "id": "sys",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "system"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "user_editable_context",
+     "user_instructions": "Fake instructions",
+     "user_profile": "Fake profile"
+    },
+    "create_time": 1790000001.5,
+    "end_turn": null,
+    "id": "sys",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000001.5,
+    "weight": 1.0
+   },
+   "parent": "u1"
+  },
+  "th": {
+   "children": [
+    "rr"
+   ],
+   "id": "th",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "assistant"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "thoughts",
+     "source_analysis_msg_id": "x",
+     "thoughts": [
+      {
+       "content": "Considering the **image**.",
+       "summary": "Planning"
+      }
+     ]
+    },
+    "create_time": 1790000021.0,
+    "end_turn": null,
+    "id": "th",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000021.0,
+    "weight": 1.0
+   },
+   "parent": "u2b"
+  },
+  "u1": {
+   "children": [
+    "sys"
+   ],
+   "id": "u1",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "user"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "text",
+     "parts": [
+      "Please format this:\n  - two leading spaces keep\n**not bold** _not italic_ # not heading\n1. not a list\n| not | a table |\n<b>not html</b> & entities &amp; stay\n\\(x\\) and $y$ are typed text\n---\nline after rule"
+     ]
+    },
+    "create_time": 1790000001.0,
+    "end_turn": null,
+    "id": "u1",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000001.0,
+    "weight": 1.0
+   },
+   "parent": "root"
+  },
+  "u2a": {
+   "children": [
+    "a2a"
+   ],
+   "id": "u2a",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "user"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "text",
+     "parts": [
+      "Original question (edited away)"
+     ]
+    },
+    "create_time": 1790000010.0,
+    "end_turn": null,
+    "id": "u2a",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000010.0,
+    "weight": 1.0
+   },
+   "parent": "a1"
+  },
+  "u2b": {
+   "children": [
+    "th"
+   ],
+   "id": "u2b",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "user"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "multimodal_text",
+     "parts": [
+      {
+       "asset_pointer": "sediment://file_00000000aaaa",
+       "content_type": "image_asset_pointer",
+       "height": 2,
+       "metadata": {},
+       "size_bytes": 70,
+       "width": 2
+      },
+      "Edited question with an image attached."
+     ]
+    },
+    "create_time": 1790000020.0,
+    "end_turn": null,
+    "id": "u2b",
+    "metadata": {
+     "attachments": [
+      {
+       "height": 2,
+       "id": "file_00000000aaaa",
+       "mime_type": "image/png",
+       "name": "fake-diagram.png",
+       "size": 70,
+       "width": 2
+      },
+      {
+       "id": "file_00000000bbbb",
+       "mime_type": "text/plain",
+       "name": "fake-notes.txt",
+       "size": 12
+      }
+     ]
+    },
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000020.0,
+    "weight": 1.0
+   },
+   "parent": "a1"
+  },
+  "voice": {
+   "children": [
+    "avoice"
+   ],
+   "id": "voice",
+   "message": {
+    "author": {
+     "metadata": {},
+     "name": null,
+     "role": "user"
+    },
+    "channel": null,
+    "content": {
+     "content_type": "multimodal_text",
+     "parts": [
+      {
+       "content_type": "audio_transcription",
+       "direction": "in",
+       "text": "This is a voice message transcript."
+      },
+      {
+       "asset_pointer": "sediment://file_00000000cccc",
+       "content_type": "audio_asset_pointer",
+       "format": "wav",
+       "metadata": {
+        "end": 1.5,
+        "start": 0
+       },
+       "size_bytes": 1000
+      }
+     ]
+    },
+    "create_time": 1790000040.0,
+    "end_turn": null,
+    "id": "voice",
+    "metadata": {},
+    "recipient": "all",
+    "status": "finished_successfully",
+    "update_time": 1790000040.0,
+    "weight": 1.0
+   },
+   "parent": "a3"
+  }
+ },
+ "pinned_time": null,
+ "project_id": null,
+ "title": "R9 corpus: *every* <type> & feature",
+ "update_time": 1790000052.0
+}

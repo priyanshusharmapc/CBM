@@ -45,6 +45,11 @@ import {
   validateArchivePathBudget,
   type ArchivePathBudget,
 } from "../archive/path-planner.js";
+import {
+  archiveUuidFromRecoveryEvidence,
+  collectProductionArchiveIndexRebuildSnapshot,
+  preserveDamagedArchiveIndex,
+} from "./production-index-recovery.js";
 
 export const PRODUCTION_ARCHIVE_RUNTIME_VERSION =
   "production-runtime-1" as const;
@@ -279,6 +284,11 @@ export interface OpenProductionArchiveRuntimeInput {
   readonly pathBudget?:
     ArchivePathBudget;
   readonly qualifyWritable?: boolean;
+  /**
+   * Permit filesystem-first reconstruction when the canonical index is
+   * missing or corrupt. Ordinary opens remain fail-closed by default.
+   */
+  readonly allowFilesystemRecovery?: boolean;
 }
 
 function randomId(
@@ -608,66 +618,220 @@ export async function openProductionArchiveRuntime(
     "browser",
     input.idFactory,
   );
-  let archiveUuid: string;
+  let archiveUuid!: string;
 
-  try {
-    const openCandidate =
-      await selectCanonicalArchiveIndexOpenCandidate(
-        filesystem,
-        async (bytes) => {
-          const inspected =
-            await worker.client.inspect(
-              bytes,
-            );
-          return (
-            inspected.validation.valid &&
-            inspected.state !== null
-          );
-        },
+  const rebuildFromFilesystem = async (
+    damagedIndexBytes: Uint8Array | undefined,
+    fallbackArchiveUuid: string,
+  ): Promise<void> => {
+    if (input.allowFilesystemRecovery !== true) {
+      throw new ProductionArchiveRuntimeError(
+        damagedIndexBytes === undefined
+          ? "INDEX_MISSING"
+          : "INDEX_INVALID",
+        damagedIndexBytes === undefined
+          ? "selected archive root contains existing files but no valid canonical Archive Index; explicit Recovery is required before mutation"
+          : "selected archive contains an invalid or uninitialized canonical Archive Index",
       );
-    const existing =
-      openCandidate.bytes;
-    if (openCandidate.recoveryRequired) {
+    }
+    await assertArchiveSystemComplete(
+      filesystem,
+    );
+    const evidenceArchiveUuid =
+      await archiveUuidFromRecoveryEvidence(
+        filesystem,
+      );
+    archiveUuid =
+      evidenceArchiveUuid ??
+      fallbackArchiveUuid;
+    const baseIndexSha256 =
+      damagedIndexBytes === undefined
+        ? null
+        : sha256Bytes(damagedIndexBytes);
+    const coordinator =
+      createArchiveMutationCoordinator({
+        filesystem,
+        archiveUuid,
+        ownerKind: "browser",
+        ownerId,
+        runOrCommitId:
+          randomId(
+            "filesystem-recovery",
+            input.idFactory,
+          ),
+        lockPort:
+          createBrowserExclusiveLockPort(
+            input.navigatorValue,
+          ),
+        observeAcceptedBase: async () => ({
+          baseRevision: null,
+          baseRawSha256: null,
+          baseIndexSha256:
+            await currentCanonicalIndexSha256OrNull(
+              filesystem,
+            ),
+        }),
+        now,
+      });
+    await coordinator.runExclusive(
+      {
+        baseRevision: null,
+        baseRawSha256: null,
+        baseIndexSha256,
+      },
+      async (context) => {
+        await context.assertHeld();
+        if (damagedIndexBytes !== undefined) {
+          await preserveDamagedArchiveIndex(
+            filesystem,
+            damagedIndexBytes,
+          );
+        }
+        await worker.client.initialize(
+          archiveUuid,
+          now(),
+        );
+        const recovery =
+          await collectProductionArchiveIndexRebuildSnapshot({
+            filesystem,
+            archiveUuid,
+            now: now(),
+          });
+        await worker.client.rebuild(
+          recovery.snapshot,
+        );
+        await replaceCanonicalIndex(
+          filesystem,
+          await worker.client.exportDatabase(),
+        );
+        await context.assertHeld();
+        recordOperationalActivity({
+          category: "catalog",
+          eventType:
+            "archive.index-rebuilt-from-filesystem",
+          severity: "warn",
+          message:
+            "Filesystem-first Recovery reconstructed and published the canonical Archive Index.",
+          data: Object.freeze({
+            archiveUuid,
+            recoveredConversationCount:
+              recovery.recoveredConversationIds.length,
+            skippedConversationRootCount:
+              recovery.skippedConversationRoots.length,
+          }),
+        });
+      },
+    );
+  };
+
+  // Round 4 (AUD-005): bytes that SQLite cannot open at all (for example
+  // SQLITE_NOTADB after header damage) are an invalid canonical index, not an
+  // unexpected crash. They route to the same preserve-and-rebuild Recovery
+  // prompt as a structurally invalid index and stay fail-closed until the
+  // operator authorizes Recovery.
+  const inspectIndexBytesFailClosed = async (
+    bytes: Uint8Array,
+  ): Promise<Awaited<
+    ReturnType<typeof worker.client.inspect>
+  > | null> => {
+    try {
+      return await worker.client.inspect(bytes);
+    } catch (error) {
       recordOperationalActivity({
         category: "catalog",
         eventType:
-          "archive.index-recovery-candidate-opened",
-        severity: "warn",
+          "archive.index-unreadable",
+        severity: "error",
         message:
-          "Archive Index replacement residue was opened read-only from a verified recovery candidate; explicit Recovery is required before ordinary mutation.",
+          "Canonical Archive Index bytes could not be opened by SQLite; treating the index as invalid (fail-closed, Recovery required).",
         data: Object.freeze({
-          source:
-            openCandidate.source,
+          byteSize: bytes.byteLength,
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            error instanceof Error
+              ? error.message.slice(0, 200)
+              : String(error).slice(0, 200),
         }),
       });
+      return null;
     }
-    if (existing === undefined) {
-      recordOperationalActivity({
-        category: "catalog",
-        eventType:
-          "archive.new-index-initialization",
-        message:
-          "No canonical Archive Index was present; initializing a new archive index.",
-      });
-      archiveUuid = randomId(
-        "archive",
-        input.idFactory,
-      );
-      await ensureProductionRequiredRootDirectories(
-        filesystem,
-      );
-      await worker.client.initialize(
-        archiveUuid,
-        now(),
-      );
-      await writeArchiveSystemIfNew(
-        filesystem,
-      );
-      await replaceCanonicalIndex(
-        filesystem,
-        await worker.client.exportDatabase(),
-      );
-    } else {
+  };
+
+  try {
+    const initializeArchive = async () => {
+        const openCandidate =
+          await selectCanonicalArchiveIndexOpenCandidate(
+            filesystem,
+            async (bytes) => {
+              const inspected =
+                await inspectIndexBytesFailClosed(
+                  bytes,
+                );
+              return (
+                inspected !== null &&
+                inspected.validation.valid &&
+                inspected.state !== null
+              );
+            },
+          );
+    const existing =
+      openCandidate.bytes;
+        if (openCandidate.recoveryRequired) {
+          recordOperationalActivity({
+            category: "catalog",
+            eventType:
+              "archive.index-recovery-candidate-opened",
+            severity: "warn",
+            message:
+              "Archive Index replacement residue was opened read-only from a verified recovery candidate; explicit Recovery is required before ordinary mutation.",
+            data: Object.freeze({
+              source:
+                openCandidate.source,
+            }),
+          });
+        }
+        if (existing === undefined) {
+      const rootEntries =
+        await filesystem.listDirectory("");
+      if (rootEntries.length > 0) {
+        await rebuildFromFilesystem(
+          undefined,
+          randomId(
+            "archive-recovered",
+            input.idFactory,
+          ),
+        );
+      } else {
+        recordOperationalActivity({
+          category: "catalog",
+          eventType:
+            "archive.new-index-initialization",
+          message:
+            "No canonical Archive Index was present; initializing a new archive index.",
+        });
+        archiveUuid = randomId(
+          "archive",
+          input.idFactory,
+        );
+        await ensureProductionRequiredRootDirectories(
+          filesystem,
+        );
+        await worker.client.initialize(
+          archiveUuid,
+          now(),
+        );
+        await writeArchiveSystemIfNew(
+          filesystem,
+        );
+        await replaceCanonicalIndex(
+          filesystem,
+          await worker.client.exportDatabase(),
+        );
+      }
+        } else {
       recordOperationalActivity({
         category: "catalog",
         eventType:
@@ -680,30 +844,48 @@ export async function openProductionArchiveRuntime(
         }),
       });
       const inspected =
-        await worker.client.inspect(
+        await inspectIndexBytesFailClosed(
           existing,
         );
       if (
+        inspected === null ||
         !inspected.validation.valid ||
         inspected.state === null
       ) {
-        throw new ProductionArchiveRuntimeError(
-          "INDEX_INVALID",
-          "selected archive contains an invalid or uninitialized canonical Archive Index",
+        await rebuildFromFilesystem(
+          existing,
+          randomId(
+            "archive-recovered",
+            input.idFactory,
+          ),
+        );
+      } else {
+        archiveUuid =
+          inspected.state.archiveUuid;
+        await assertArchiveSystemComplete(
+          filesystem,
+        );
+        await ensureProductionRequiredRootDirectories(
+          filesystem,
+        );
+        await worker.client.initialize(
+          archiveUuid,
+          now(),
+          existing,
         );
       }
-      archiveUuid =
-        inspected.state.archiveUuid;
-      await assertArchiveSystemComplete(
-        filesystem,
-      );
-      await ensureProductionRequiredRootDirectories(
-        filesystem,
-      );
-      await worker.client.initialize(
-        archiveUuid,
-        now(),
-        existing,
+        }
+    };
+    if (input.navigatorValue.locks === undefined) {
+      await initializeArchive();
+    } else {
+      const initializationLock =
+        createBrowserExclusiveLockPort(
+          input.navigatorValue,
+        );
+      await initializationLock.runExclusive(
+        "chatgpt-backup-manager:archive-initialization:v1",
+        initializeArchive,
       );
     }
   } catch (error) {
@@ -756,6 +938,38 @@ export async function openProductionArchiveRuntime(
       // Quarantine remains authoritative if worker disposal itself fails.
     }
   }
+
+  const assertCanonicalArchiveUuid =
+    async (): Promise<string> => {
+      const bytes =
+        await readCanonicalArchiveIndexBytes(
+          filesystem,
+        );
+      if (bytes === undefined) {
+        throw new ProductionArchiveRuntimeError(
+          "INDEX_MISSING",
+          "canonical Archive Index is missing",
+        );
+      }
+      const inspected =
+        await worker.client.inspect(bytes);
+      if (
+        !inspected.validation.valid ||
+        inspected.state === null ||
+        inspected.state.archiveUuid !== archiveUuid
+      ) {
+        throw new ProductionArchiveRuntimeError(
+          "INDEX_INVALID",
+          "canonical Archive Index archive UUID does not match this runtime",
+        );
+      }
+      return sha256Bytes(bytes);
+    };
+
+  // Round 4: SHA-256 of the canonical index bytes this worker view was loaded
+  // from or last published. Another tab/process publishing a newer index makes
+  // this view stale; a mutation must never export a stale view over it.
+  let workerBaseIndexSha256: string | null = null;
 
   const runtime:
     ProductionArchiveRuntime =
@@ -906,6 +1120,8 @@ export async function openProductionArchiveRuntime(
           filesystem,
           bytes,
         );
+        workerBaseIndexSha256 =
+          sha256Bytes(bytes);
         recordOperationalActivity({
           category: "filesystem",
           eventType:
@@ -941,6 +1157,7 @@ export async function openProductionArchiveRuntime(
         const expectedIndexSha256 =
           await runtime
             .currentIndexSha256();
+        await assertCanonicalArchiveUuid();
         const coordinator =
           runtime.createCoordinator(
             runOrCommitId,
@@ -964,6 +1181,31 @@ export async function openProductionArchiveRuntime(
               },
               async (context) => {
                 await context.assertHeld();
+                await assertCanonicalArchiveUuid();
+                const canonicalBeforeMutation =
+                  await runtime.currentIndexSha256();
+                if (
+                  workerBaseIndexSha256 !== null &&
+                  canonicalBeforeMutation !==
+                    workerBaseIndexSha256
+                ) {
+                  // Another writer published since this view was loaded.
+                  // Rebase on the canonical index under the held lease so its
+                  // rows (runs, run_items, revisions) are never overwritten.
+                  recordOperationalActivity({
+                    category: "catalog",
+                    eventType:
+                      "archive.index-view-rebased",
+                    severity: "warn",
+                    message:
+                      "Archive Index view was stale (another writer published); reloaded from the canonical index before mutating.",
+                    data: Object.freeze({
+                      runOrCommitId,
+                    }),
+                  });
+                  await runtime
+                    .reloadWorkerFromCanonicalIndex();
+                }
                 const result =
                   await mutate();
                 const bytes =
@@ -974,6 +1216,8 @@ export async function openProductionArchiveRuntime(
                   filesystem,
                   bytes,
                 );
+                workerBaseIndexSha256 =
+                  sha256Bytes(bytes);
                 await context.assertHeld();
                 return result;
               },
@@ -1058,6 +1302,8 @@ export async function openProductionArchiveRuntime(
             now(),
             bytes,
           );
+          workerBaseIndexSha256 =
+            sha256Bytes(bytes);
         } catch (error) {
           quarantineRuntime(error);
           throw error;
@@ -1117,6 +1363,12 @@ export async function openProductionArchiveRuntime(
         PRODUCTION_ARCHIVE_RUNTIME_VERSION,
     }),
   });
+  try {
+    workerBaseIndexSha256 =
+      await runtime.currentIndexSha256();
+  } catch {
+    workerBaseIndexSha256 = null;
+  }
   return runtime;
 }
 
@@ -1154,6 +1406,12 @@ export async function selectAndOpenProductionArchiveRuntime(
       : {
           qualifyWritable:
             input.qualifyWritable,
+        }),
+    ...(input.allowFilesystemRecovery === undefined
+      ? {}
+      : {
+          allowFilesystemRecovery:
+            input.allowFilesystemRecovery,
         }),
   });
 }

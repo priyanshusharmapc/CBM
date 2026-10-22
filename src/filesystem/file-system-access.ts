@@ -86,6 +86,11 @@ export interface ArchiveFileSystem {
     options?: { readonly chunkSize?: number },
   ): Promise<WritableStream<Uint8Array>>;
   removeFile(relativePath: string): Promise<boolean>;
+  /**
+   * BUG-R9-16: removes a directory only when it is empty (never recursive).
+   * Returns false when it is missing or not empty.
+   */
+  removeEmptyDirectory?(relativePath: string): Promise<boolean>;
   copyFile(
     sourcePath: string,
     destinationPath: string,
@@ -842,6 +847,44 @@ export class FileSystemAccessArchiveAdapter
     bytes: Uint8Array,
   ): Promise<void> {
     await this.writeChunks(relativePath, [bytes]);
+  }
+
+  async removeEmptyDirectory(relativePath: string): Promise<boolean> {
+    const segments = archiveRelativePathSegments(relativePath);
+    const name = segments.at(-1);
+    if (name === undefined) {
+      return false;
+    }
+    let parent: ArchiveDirectoryHandleLike;
+    try {
+      parent = await this.#directory(segments.slice(0, -1), false);
+      const directory = await parent.getDirectoryHandle(name, { create: false });
+      if (directory.entries !== undefined) {
+        for await (const _entry of directory.entries()) {
+          return false;
+        }
+      }
+    } catch (error) {
+      if (isNamedError(error, "NotFoundError") || isNamedError(error, "TypeMismatchError")) {
+        return false;
+      }
+      throw error;
+    }
+    try {
+      // Non-recursive: the platform refuses a directory that is not empty.
+      await parent.removeEntry(name);
+    } catch (error) {
+      if (isNamedError(error, "NotFoundError") || isNamedError(error, "InvalidModificationError")) {
+        return false;
+      }
+      throw error;
+    }
+    traceFilesystem(
+      "filesystem.remove-empty-directory-complete",
+      relativePath,
+      Object.freeze({ removed: true }),
+    );
+    return true;
   }
 
   async removeFile(relativePath: string): Promise<boolean> {

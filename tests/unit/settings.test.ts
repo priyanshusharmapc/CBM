@@ -22,7 +22,6 @@ import {
 import {
   attachmentSelectedBySettings,
   buildRuntimeSettings,
-  liveLogCategoryVisible,
   localProcessingPoolOptionsFromSettings,
   projectSourceSelectedBySettings,
   resumeCompatibilitySettings,
@@ -493,18 +492,6 @@ describe("T027 settings schema, persistence, migration, and runtime binding", ()
       ),
     ).toBe(true);
 
-    expect(
-      liveLogCategoryVisible(
-        runtime,
-        "verification",
-      ),
-    ).toBe(true);
-    expect(
-      liveLogCategoryVisible(
-        runtime,
-        "acquisition",
-      ),
-    ).toBe(false);
   });
 
   it("binds persisted retry budgets into the production retry policy without changing fixed cooldown semantics", async () => {

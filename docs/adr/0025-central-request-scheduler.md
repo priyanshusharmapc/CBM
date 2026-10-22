@@ -8,9 +8,9 @@ T023 implements REQ-API-001 and REQ-API-002.
 
 The Plan requires one central Request Scheduler for every permitted provider-facing remote request and a conservative provider concurrency of exactly one active request at a time. T057 already provides a separate bounded local-processing lane, and T022 provides explicit manual Resume authorization for resumable runs.
 
-The scheduler must not accidentally weaken either boundary, and it must not pre-implement T024 timing/jitter policy or T026 429/global cooldown policy.
+The scheduler must not accidentally weaken either boundary. Timing/jitter and 429/global-cooldown behavior are implemented in the current remediation stack and remain subject to their own contracts and exact-build qualification.
 
-Live automated/programmatic ChatGPT acquisition remains separately compliance-gated and disabled.
+Signed-in live ChatGPT acquisition is restored by ADR-0037. It remains separately compliance-gated and exact-build qualification-gated; this ADR does not authorize bypassing authentication or protective measures.
 
 ## Decision
 

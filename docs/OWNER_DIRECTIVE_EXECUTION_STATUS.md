@@ -2,6 +2,22 @@
 
 Last reconciled: 2026-10-06
 
+## Current release-program reconciliation — 2026-10-18
+
+The release-program owner answers are recorded in the local release package.
+The agent has standing autonomy for new plan decisions, but hard safety rules
+and owner-only checks remain binding.
+
+The current candidate is version 3.0.0 with build id
+3.0.0+src.3c5705a33f45 and SHA-256
+CB6C8CDBA9631FF72A9A5E6BAB07AA15D43B8EE74F6A21818CAD5F1DFE45EB71.
+Automated qualification is green through Suite B in the isolated copy.
+LibreOffice cross-reader qualification is pending on the build host, and the
+owner-only exact-build checks remain deferred.
+
+The sections below retain the historical owner-directive stack and its
+implementation context; they do not override the current release program.
+
 ## Working authority
 
 GitHub is the canonical implementation workspace. Google Drive is the canonical product/governance workspace. The local Z: checkout is not a second editable source of truth and should be used only when a local runtime or browser qualification genuinely requires it.

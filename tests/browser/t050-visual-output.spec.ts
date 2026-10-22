@@ -311,11 +311,17 @@ function representativeMarkers(
     raw.messages !== undefined &&
     raw.messages.length > 0
   ) {
+    // Round 9 (BUG-R9-02): assistant text is rendered as Markdown, so a
+    // leading ATX heading marker is not visible text; match the visible words.
+    const visible = (text: string): string =>
+      text.replace(/^#{1,6}[ \t]+/, "").slice(0, 24);
     return [
-      raw.messages[0]!.text.slice(0, 24),
-      raw.messages[
-        raw.messages.length - 1
-      ]!.text.slice(0, 24),
+      visible(raw.messages[0]!.text),
+      visible(
+        raw.messages[
+          raw.messages.length - 1
+        ]!.text,
+      ),
     ];
   }
   return Object.freeze([

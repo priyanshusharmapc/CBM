@@ -1,3 +1,6 @@
+import { micromark } from "micromark";
+import { gfm, gfmHtml } from "micromark-extension-gfm";
+import { maskMath } from "./provider-markdown.js";
 import {
   conversationIdentity,
   projectIdentity,
@@ -281,80 +284,44 @@ export function rebuildOfflineReaderCache(
   );
 }
 
+/**
+ * BUG-R9-15: the reader used a line-based Markdown approximation that showed
+ * backslash escapes literally, ignored lists, blockquotes, emphasis and
+ * nested structure. It now renders CommonMark + GFM with micromark (raw HTML
+ * is escaped, not executed) and keeps math for KaTeX.
+ */
 export function renderReaderDisplayHtml(markdown: string): string {
-  const lines = markdown.split("\n");
-  const html: string[] = [];
-  let index = 0;
-  while (index < lines.length) {
-    const line = lines[index] ?? "";
-    const fence = /^( {0,3})(`{3,}|~{3,})([^`~]*)$/.exec(line);
-    if (fence !== null) {
-      const marker = fence[2] ?? "";
-      const language = (fence[3] ?? "").trim();
-      const body: string[] = [];
-      index += 1;
-      while (index < lines.length) {
-        const candidate = lines[index] ?? "";
-        if (closesFence(candidate, marker)) {
-          index += 1;
-          break;
-        }
-        body.push(candidate);
-        index += 1;
-      }
-      const safeLanguage = language.replace(/[^A-Za-z0-9_-]/g, "");
-      const className =
-        safeLanguage.length === 0
-          ? ""
-          : ` class="language-${safeLanguage}"`;
-      html.push(
-        `<pre><code${className}>${escapeHtml(body.join("\n"))}</code></pre>`,
-      );
-      continue;
-    }
-    if (isTableStart(lines, index)) {
-      const header = splitRow(line);
-      index += 2;
-      const rows: string[][] = [];
-      while (index < lines.length && (lines[index] ?? "").includes("|")) {
-        rows.push(splitRow(lines[index] ?? ""));
-        index += 1;
-      }
-      html.push(renderTable(header, rows));
-      continue;
-    }
-    const heading = /^(#{1,6}) (.*)$/.exec(line);
-    if (heading !== null) {
-      const level = (heading[1] ?? "#").length;
-      const text = heading[2] ?? "";
-      const message = /^Message (\d+)$/.exec(text);
-      const id =
-        message === null
-          ? ""
-          : ` id="message-${message[1] ?? ""}"`;
-      html.push(
-        `<h${String(level)}${id}>${renderInline(text)}</h${String(level)}>`,
-      );
-      index += 1;
-      continue;
-    }
-    if (line.trim().length === 0) {
-      index += 1;
-      continue;
-    }
-    const paragraph = [line];
-    index += 1;
-    while (
-      index < lines.length &&
-      (lines[index] ?? "").trim().length > 0 &&
-      !isStructural(lines[index] ?? "")
-    ) {
-      paragraph.push(lines[index] ?? "");
-      index += 1;
-    }
-    html.push(`<p>${renderInline(paragraph.join("\n"))}</p>`);
+  const maths: { tex: string; display: boolean }[] = [];
+  let open = "\uE010";
+  let close = "\uE011";
+  if (markdown.includes(open) || markdown.includes(close)) {
+    open = "\uE012\uE010";
+    close = "\uE011\uE012";
   }
-  return html.join("\n");
+  const masked = maskMath(markdown, (tex, display) => {
+    maths.push({ tex, display });
+    return `${open}${String(maths.length - 1)}${close}`;
+  });
+  let html = micromark(masked, {
+    allowDangerousHtml: false,
+    allowDangerousProtocol: false,
+    extensions: [gfm()],
+    htmlExtensions: [gfmHtml()],
+  });
+  html = html.replace(
+    /<h([1-6])>Message (\d+)<\/h\1>/g,
+    (_match, level: string, number: string) =>
+      `<h${level} id="message-${number}">Message ${number}</h${level}>`,
+  );
+  const pattern = new RegExp(`${open}(\\d+)${close}`, "g");
+  html = html.replace(pattern, (_match, index: string) => {
+    const math = maths[Number(index)];
+    if (math === undefined) {
+      return "";
+    }
+    return `<span class="reader-math" data-display="${math.display ? "block" : "inline"}">${escapeHtml(math.tex)}</span>`;
+  });
+  return html.trimEnd();
 }
 
 function prepareConversations(

@@ -96,6 +96,211 @@ function recordingEngine(
 }
 
 describe("T021 canonical archive workflow orchestration", () => {
+  it("runs deferred live retries after unrelated initial attempts", async () => {
+    const calls: string[] = [];
+    let firstConversationAttempt = true;
+    const engine: CanonicalArchiveObjectEnginePort = {
+      async processConversation(request) {
+        const conversationId = String(
+          request.selection.conversationId,
+        );
+        calls.push(conversationId);
+        if (
+          conversationId === "conversation-a" &&
+          firstConversationAttempt
+        ) {
+          firstConversationAttempt = false;
+          const error = new Error(
+            "deferred live conversation",
+          ) as Error & { code: string };
+          error.code = "LIVE_CONVERSATION_DEFERRED";
+          throw error;
+        }
+        return committedResult(request);
+      },
+    };
+
+    const report = await executeArchiveWorkflow(
+      {
+        mode: "full-export",
+        runId: "run-deferred-retry",
+        inventory: inventory(),
+        selectedConversationIds: [
+          "conversation-a",
+          "conversation-b",
+        ],
+      },
+      engine,
+    );
+
+    expect(calls).toEqual([
+      "conversation-a",
+      "conversation-b",
+      "conversation-a",
+    ]);
+    expect(report.summary).toMatchObject({
+      selected: 2,
+      engineFailures: 0,
+      committed: 2,
+    });
+  });
+
+  it("round 6: extends late rounds while the controller grants network-recovery rounds (archive 42 offline path)", async () => {
+    const rounds: number[] = [];
+    let attemptsA = 0;
+    let grants = 0;
+    const engine: CanonicalArchiveObjectEnginePort = {
+      deferredRetryController: {
+        maxRounds: 1,
+        canRetry: () => true,
+        grantNetworkRecoveryRound: () => { grants += 1; return grants <= 3; },
+        beforeRound: async (round) => { rounds.push(round); },
+      },
+      async processConversation(request) {
+        if (String(request.selection.conversationId) === "conversation-a") {
+          attemptsA += 1;
+          if (attemptsA <= 2) {
+            const error = new Error("deferred live conversation") as Error & { code: string };
+            error.code = "LIVE_CONVERSATION_DEFERRED";
+            throw error;
+          }
+        }
+        return committedResult(request);
+      },
+    };
+    const report = await executeArchiveWorkflow(
+      { mode: "full-export", runId: "run-network-recovery", inventory: inventory(),
+        selectedConversationIds: ["conversation-a", "conversation-b"] },
+      engine,
+    );
+    expect(rounds).toEqual([1, 2]);
+    expect(attemptsA).toBe(3);
+    expect(report.summary).toMatchObject({ engineFailures: 0, committed: 2 });
+  });
+
+  it("runs eligible deferred work in configured rounds and does not retry when the budget is zero", async () => {
+    const calls: string[] = [];
+    const rounds: number[] = [];
+    const firstAttempts = new Set<string>();
+    const engine: CanonicalArchiveObjectEnginePort = {
+      deferredRetryController: {
+        maxRounds: 2,
+        canRetry: () => true,
+        beforeRound: async (round) => {
+          rounds.push(round);
+        },
+      },
+      async processConversation(request) {
+        const conversationId = String(
+          request.selection.conversationId,
+        );
+        calls.push(conversationId);
+        if (!firstAttempts.has(conversationId)) {
+          firstAttempts.add(conversationId);
+          const error = new Error(
+            "deferred live conversation",
+          ) as Error & { code: string };
+          error.code = "LIVE_CONVERSATION_DEFERRED";
+          throw error;
+        }
+        return committedResult(request);
+      },
+    };
+
+    const report = await executeArchiveWorkflow(
+      {
+        mode: "full-export",
+        runId: "run-round-retry",
+        inventory: inventory(),
+        selectedConversationIds: [
+          "conversation-a",
+          "conversation-b",
+        ],
+      },
+      engine,
+    );
+
+    expect(calls).toEqual([
+      "conversation-a",
+      "conversation-b",
+      "conversation-a",
+      "conversation-b",
+    ]);
+    expect(rounds).toEqual([1]);
+    expect(report.summary.engineFailures).toBe(0);
+
+    const zeroRoundCalls: string[] = [];
+    const zeroRoundEngine: CanonicalArchiveObjectEnginePort = {
+      deferredRetryController: {
+        maxRounds: 0,
+        canRetry: () => true,
+        beforeRound: async () => {
+          throw new Error("zero-round controller was entered");
+        },
+      },
+      async processConversation(request) {
+        zeroRoundCalls.push(
+          String(request.selection.conversationId),
+        );
+        const error = new Error(
+          "deferred live conversation",
+        ) as Error & { code: string };
+        error.code = "LIVE_CONVERSATION_DEFERRED";
+        throw error;
+      },
+    };
+
+    const zeroRoundReport = await executeArchiveWorkflow(
+      {
+        mode: "full-export",
+        runId: "run-zero-round-retry",
+        inventory: inventory(),
+        selectedConversationIds: [
+          "conversation-a",
+        ],
+      },
+      zeroRoundEngine,
+    );
+
+    expect(zeroRoundCalls).toEqual([
+      "conversation-a",
+    ]);
+    expect(zeroRoundReport.summary.engineFailures).toBe(1);
+  });
+
+  it("does not late-retry a terminal non-retryable live fetch failure", async () => {
+    const calls: string[] = [];
+    const engine: CanonicalArchiveObjectEnginePort = {
+      async processConversation(request) {
+        calls.push(
+          String(request.selection.conversationId),
+        );
+        const error = new Error(
+          "non-retryable live fetch failure",
+        ) as Error & { code: string };
+        error.code = "LIVE_CONVERSATION_FETCH_FAILED";
+        throw error;
+      },
+    };
+
+    const report = await executeArchiveWorkflow(
+      {
+        mode: "full-export",
+        runId: "run-terminal-live-failure",
+        inventory: inventory(),
+        selectedConversationIds: [
+          "conversation-a",
+        ],
+      },
+      engine,
+    );
+
+    expect(calls).toEqual([
+      "conversation-a",
+    ]);
+    expect(report.summary.engineFailures).toBe(1);
+  });
+
   it("routes Full Export, Incremental Sync, Current Thread, and Recovery through the same canonical object contract", async () => {
     const calls: CanonicalArchiveObjectRequest[] = [];
     const engine = recordingEngine(calls);
@@ -514,6 +719,7 @@ describe("T021 canonical archive workflow orchestration", () => {
     ]);
     expect(report.summary).toEqual({
       selected: 2,
+      skipped: 0,
       engineResults: 1,
       engineFailures: 1,
       committed: 1,

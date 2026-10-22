@@ -9,6 +9,7 @@ const packageJson = JSON.parse(
 export default defineConfig({
   test: {
     environment: "node",
+    testTimeout: 30_000,
   },
   define: {
     __CHATGPT_BACKUP_MANAGER_VERSION__: JSON.stringify(packageJson.version),

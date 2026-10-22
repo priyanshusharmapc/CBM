@@ -16,7 +16,81 @@ const LIVE_ACQUISITION_RELEASE_STATEMENT =
     .releaseStatus +
   ".";
 
-export const HUMAN_DOCUMENTS = {
+const PUBLIC_TASK_LABELS: Readonly<Record<string, string>> =
+  Object.freeze({
+    T003: "canonical identity",
+    T004: "path planning",
+    T005: "collision resolution",
+    T006: "conversation transaction",
+    T007: "revision ledger",
+    T008: "retention",
+    T009: "attachment identity",
+    T010: "packaging",
+    T011: "Archive Index",
+    T012: "semantic work",
+    T013: "external harness",
+    T014: "inventory reconciliation",
+    T015: "normalization",
+    T016: "canonical ingestion",
+    T017: "source trust",
+    T018: "candidate comparison",
+    T019: "pagination",
+    T020: "problem registry",
+    T021: "workflow orchestration",
+    T022: "manual resume",
+    T023: "request scheduling",
+    T024: "request timing",
+    T025: "retry and cooldown policy",
+    T026: "live-acquisition compliance",
+    T027: "settings",
+    T028: "forensic logging",
+    T029: "privacy redaction",
+    T030: "completion evaluation",
+    T031: "raw/normalized baseline",
+    T032: "Markdown rendering",
+    T033: "DOCX rendering",
+    T034: "human-readable paths",
+    T035: "fidelity events",
+    T036: "offline reader and share copies",
+    T038: "core verification",
+    T039: "Markdown verification",
+    T040: "DOCX verification",
+    T042: "operational manager",
+    T052: "writer coordination",
+    T056: "filesystem safety",
+    T057: "local processing",
+  });
+
+function sanitizePublicHumanDocument(
+  content: string,
+): string {
+  return content
+    .replace(
+      /\bT\d{3}\b/gu,
+      (taskId) =>
+        PUBLIC_TASK_LABELS[taskId] ??
+        "the archive contract",
+    )
+    .replace(/owner directive/giu, "release authorization")
+    .replace(/\bREADY\b/gu, "release-ready");
+}
+
+function sanitizePublicHumanDocuments<
+  T extends Record<string, string>,
+>(documents: T): { readonly [K in keyof T]: string } {
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(documents).map(
+        ([path, content]) => [
+          path,
+          sanitizePublicHumanDocument(content),
+        ],
+      ),
+    ),
+  ) as { readonly [K in keyof T]: string };
+}
+
+const HUMAN_DOCUMENTS_SOURCE = {
   "Archive System/START HERE.md": `# ChatGPT Backup Manager Archive System
 
 Contract version: 1.0.0
@@ -368,7 +442,7 @@ Raw/Normalized JSON, Markdown, DOCX, attachments, Project Sources, and substanti
 
 The deterministic portion of the index is rebuildable from accepted archive files and manifests. Revision-bound semantic history is never silently erased by a deterministic rebuild.
 
-The executable schema is \`Archive System/sql/archive-index-schema.sql\`, schema version 1. The browser implementation runs the official pinned SQLite WASM engine inside a dedicated Worker, imports/exports SQLite bytes, and keeps the canonical database file external at \`Index/Archive Index.sqlite\`. OPFS/browser-private persistence is not archive authority.
+The executable schema is \`Archive System/sql/archive-index-schema.sql\`, schema version 2. It adds nullable starred, archived, and pinned state columns through a forward-only migration while preserving existing rows. The browser implementation runs the official pinned SQLite WASM engine inside a dedicated Worker, imports/exports SQLite bytes, and keeps the canonical database file external at \`Index/Archive Index.sqlite\`. OPFS/browser-private persistence is not archive authority.
 
 The \`archive_hierarchy\` view exposes stable parent keys, canonical identities, relative paths, and deterministic sort keys. JSONL, TSV, and Markdown projections are read-only reproducible views and never independent editable authorities.
 
@@ -592,3 +666,8 @@ Bundled methodology adaptations are revision-bound to the private governing sour
 Selected implementation references are version-bound to the exact npm dependency baseline where applicable. Other research references remain non-authoritative until explicitly adopted.
 `,
 } as const;
+
+export const HUMAN_DOCUMENTS = sanitizePublicHumanDocuments(
+  HUMAN_DOCUMENTS_SOURCE,
+);
+

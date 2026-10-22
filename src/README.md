@@ -79,7 +79,7 @@ T056 is the first local filesystem mutation layer. It operates only under a user
 
 ## T011 SQLite index boundary
 
-T011 owns schema version 1, real SQLite WASM import/export, hierarchy/read-only projections, deterministic rebuild mechanics, canonical external index-path staging, and the dedicated worker protocol. Substantive conversation/source bytes remain outside SQLite. T011 does not decide transaction COMMITTED state, cross-process locking, semantic derivation, or provider acquisition. T006, T052, and T012 own those later layers.
+T011 owns schema version 2, including the forward-only starred/archived/pinned state migration, real SQLite WASM import/export, hierarchy/read-only projections, deterministic rebuild mechanics, canonical external index-path staging, and the dedicated worker protocol. Substantive conversation/source bytes remain outside SQLite. T011 does not decide transaction COMMITTED state, cross-process locking, semantic derivation, or provider acquisition. T006, T052, and T012 own those later layers.
 
 ## T006 transaction boundary
 

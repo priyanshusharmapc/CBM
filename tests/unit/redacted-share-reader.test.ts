@@ -89,6 +89,11 @@ function branched() {
         sourceRole: "assistant",
         content: [
           {
+            // R9-02: math is rendered from assistant Markdown; user text is literal.
+            type: "text",
+            text: "Assistant math $x^2$\n\n| A | B |\n| --- | --- |\n| 1 | 2 |",
+          },
+          {
             type: "code",
             language: "js",
             code: "print('keep')",

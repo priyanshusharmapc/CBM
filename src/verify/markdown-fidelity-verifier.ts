@@ -303,6 +303,7 @@ function compareProfile(
   checkTables(profile, included, transcript, checks);
   checkLinks(profile, included, parsed, checks);
   checkMath(profile, included, markdown, checks);
+  checkPlainText(profile, included, transcript, checks);
   checkAssets(profile, included, transcript, checks);
   checkArtifacts(profile, included, transcript, checks);
   checkAuxiliary(profile, selected.messages, included, transcript, checks);
@@ -475,6 +476,7 @@ function checkOmitted(
 function checkFences(
   profile: MarkdownFidelityProfile,
   included: readonly {
+    readonly message?: NormalizedMessage;
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
   transcript: SectionFacts,
@@ -483,12 +485,25 @@ function checkFences(
   const problems: string[] = [];
   for (const entry of included) {
     for (const block of entry.blocks) {
+      if (block.kind === "text" && entryTextMode(entry) === "markdown") {
+        for (const code of sourceMarkdownFacts(block.text).codes) {
+          if (!takeCode(transcript.codes, code.value, code.lang)) {
+            problems.push("a fenced code block inside message Markdown is missing or altered");
+          }
+        }
+      }
       if (block.kind === "code") {
-        const lang = safeInfo(block.language) ? block.language : null;
+        const lang =
+          safeInfo(block.language) && block.language.toLowerCase() !== "unknown"
+            ? block.language
+            : null;
         if (!takeCode(transcript.codes, block.code, lang)) {
           problems.push("code fence value or language does not match source code");
         }
-        if (block.language !== null && !safeInfo(block.language)) {
+        if (
+          block.language !== null &&
+          !safeInfo(block.language)
+        ) {
           if (!transcript.inlineCodes.includes(block.language)) {
             problems.push("unsafe language identifier is missing");
           }
@@ -509,6 +524,7 @@ function checkFences(
 function checkTables(
   profile: MarkdownFidelityProfile,
   included: readonly {
+    readonly message?: NormalizedMessage;
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
   transcript: SectionFacts,
@@ -518,8 +534,8 @@ function checkTables(
   const expected: ExpectedTable[] = [];
   for (const entry of included) {
     for (const block of entry.blocks) {
-      if (block.kind === "text") {
-        expected.push(...extractTables(block.text));
+      if (block.kind === "text" && entryTextMode(entry) === "markdown") {
+        expected.push(...sourceMarkdownFacts(block.text).tables);
       }
       if (block.kind === "deep-research" && block.content !== null) {
         expected.push(...splitResearch(block.content).tables);
@@ -549,6 +565,7 @@ function checkTables(
 function checkLinks(
   profile: MarkdownFidelityProfile,
   included: readonly {
+    readonly message?: NormalizedMessage;
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
   parsed: ParsedDocument,
@@ -562,7 +579,28 @@ function checkLinks(
       expectedUrls.push(citation.url);
     }
   }
-  const actual = parsed.urls.filter((url) => !url.startsWith("#"));
+  const sourceUrls: string[] = [];
+  for (const entry of included) {
+    if (entryTextMode(entry) !== "markdown") {
+      continue;
+    }
+    for (const block of entry.blocks) {
+      if (block.kind === "text") {
+        sourceUrls.push(...sourceMarkdownFacts(block.text).urls);
+      }
+    }
+  }
+  const actual = parsed.urls.filter((url) => {
+    if (url.startsWith("#") || url.startsWith("Attachments/")) {
+      return false;
+    }
+    const at = sourceUrls.indexOf(url);
+    if (at !== -1) {
+      sourceUrls.splice(at, 1);
+      return false;
+    }
+    return true;
+  });
   const remaining = [...actual];
   for (const url of expectedUrls) {
     const index = remaining.indexOf(url);
@@ -608,6 +646,7 @@ function checkLinks(
 function checkMath(
   profile: MarkdownFidelityProfile,
   included: readonly {
+    readonly message?: NormalizedMessage;
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
   markdown: string,
@@ -631,13 +670,14 @@ function checkMath(
     for (const block of entry.blocks) {
       const texts: string[] = [];
       if (block.kind === "text") {
+        if (entryTextMode(entry) === "plain") {
+          continue;
+        }
         texts.push(block.text);
       } else if (block.kind === "reasoning-summary") {
         texts.push(block.summary);
       } else if (block.kind === "deep-research" && block.content !== null) {
         texts.push(...splitResearch(block.content).prose);
-      } else if (block.kind === "audio-transcription" && block.transcript !== null) {
-        texts.push(block.transcript);
       }
       for (const text of texts) {
         for (const span of mathSpans(text)) {
@@ -648,7 +688,9 @@ function checkMath(
   }
 
   for (const [span, required] of expected) {
-    const observed = countOccurrences(rawTranscript, span);
+    const observed = Math.max(
+      ...canonicalMathForms(span).map((form) => countOccurrences(rawTranscript, form)),
+    );
     if (observed < required) {
       problems.push(
         `math source ${JSON.stringify(span)} occurred ${String(observed)} time(s) in raw Transcript but ${String(required)} were required`,
@@ -666,6 +708,7 @@ function checkMath(
 function checkAssets(
   profile: MarkdownFidelityProfile,
   included: readonly {
+    readonly message?: NormalizedMessage;
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
   transcript: SectionFacts,
@@ -712,6 +755,7 @@ function checkAssets(
 function checkArtifacts(
   profile: MarkdownFidelityProfile,
   included: readonly {
+    readonly message?: NormalizedMessage;
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
   transcript: SectionFacts,
@@ -875,16 +919,51 @@ function checkObjects(
     return;
   }
   for (const object of conversation.nonMessageObjects) {
-    if (!objects.headings.includes(object.objectKind) && !objects.inlineCodes.includes(object.objectKind)) {
+    const titledCanvas =
+      object.objectKind === "canvas" &&
+      object.title !== null &&
+      objects.headings.includes(object.title);
+    if (
+      !titledCanvas &&
+      !objects.headings.includes(object.objectKind) &&
+      !objects.inlineCodes.includes(object.objectKind)
+    ) {
       problems.push(`non-message object kind ${object.objectKind} is missing`);
     }
-    for (const value of [object.sourceType, object.sourceId, object.title]) {
+    for (const value of [object.sourceType, object.sourceId]) {
       if (value !== null && !objects.inlineCodes.includes(value)) {
         problems.push(`non-message object field ${value} is missing`);
       }
     }
+    if (
+      object.title !== null &&
+      !objects.inlineCodes.includes(object.title) &&
+      !objects.headings.includes(object.title)
+    ) {
+      problems.push(`non-message object field ${object.title} is missing`);
+    }
     if (!takeJson(objects.codes, object.rawPayload)) {
       problems.push("non-message object payload was not parsed");
+    }
+    if (object.objectKind === "canvas") {
+      const payload = object.rawPayload;
+      const body =
+        typeof payload === "object" &&
+        payload !== null &&
+        !Array.isArray(payload)
+          ? ["content", "body", "markdown", "text", "code"]
+              .map((key) =>
+                typeof (payload as Readonly<Record<string, unknown>>)[key] === "string"
+                  ? (payload as Readonly<Record<string, unknown>>)[key] as string
+                  : null,
+              )
+              .find((value) => value !== null) ?? null
+          : typeof payload === "string"
+            ? payload
+            : null;
+      if (body !== null && !objects.text.includes(body)) {
+        problems.push("Canvas document body is missing");
+      }
     }
   }
   pushGroup(checks, `objects:${profile}`, problems, "non-message objects match source identity");
@@ -916,6 +995,7 @@ function checkCoverage(
 
 function collectCitations(
   included: readonly {
+    readonly message?: NormalizedMessage;
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
 ): NormalizedCitationReference[] {
@@ -1120,7 +1200,11 @@ function inspect(tree: MdNode): ParsedDocument {
   const visit = (node: MdNode): void => {
     if (node.type === "heading") {
       const text = plain(node);
-      sectionName = sectionForHeading(text, sectionName);
+      // R9: only CBM's own level-2 headings switch sections; headings inside
+      // message content are nested at level 4+ and cannot hijack a section.
+      if ((node.depth ?? 0) <= 2) {
+        sectionName = sectionForHeading(text, sectionName);
+      }
       const current = ensure(sectionName);
       current.headings.push(text);
       headings.push({ depth: node.depth ?? 0, text });
@@ -1632,4 +1716,140 @@ function check(
   detail: string,
 ): MarkdownFidelityCheck {
   return Object.freeze({ id, disposition, detail });
+}
+
+
+// ---------------------------------------------------------------------------
+// Round 9: role-aware expectations.
+//
+// Assistant text is provider Markdown and is checked by parsing the SOURCE
+// text independently (tables, fenced code, links). Typed text (user, tool,
+// system) is literal and is checked character-for-character against the
+// parsed transcript text. The contract for LaTeX delimiters is documented in
+// ADR-0032 (round 9): `\(x\)` may be written as `$x$` and `\[x\]` as `$$x$$`.
+// ---------------------------------------------------------------------------
+
+type EntryTextMode = "markdown" | "plain";
+
+function entryTextMode(entry: {
+  readonly message?: NormalizedMessage;
+  readonly blocks?: readonly NormalizedContentBlock[];
+}): EntryTextMode {
+  return entry.message === undefined || entry.message.role.role === "assistant"
+    ? "markdown"
+    : "plain";
+}
+
+export function canonicalMathForms(span: string): string[] {
+  const forms = [span, span.replaceAll("\\", "\\\\")];
+  if (span.startsWith("\\[") && span.endsWith("\\]")) {
+    forms.push(`$$${span.slice(2, -2)}$$`);
+  } else if (span.startsWith("\\(") && span.endsWith("\\)")) {
+    forms.push(`$${span.slice(2, -2).trim()}$`);
+  }
+  return forms;
+}
+
+function canonicalizeSourceMath(text: string): string {
+  let output = "";
+  let index = 0;
+  while (index < text.length) {
+    const match = matchMathAt(text, index);
+    if (match !== null) {
+      const span = text.slice(index, match.end);
+      const forms = canonicalMathForms(span);
+      output += forms[forms.length - 1] ?? span;
+      index = match.end;
+      continue;
+    }
+    output += text[index] ?? "";
+    index += 1;
+  }
+  return output;
+}
+
+interface SourceMarkdownFacts {
+  readonly codes: { readonly value: string; readonly lang: string | null }[];
+  readonly tables: ExpectedTable[];
+  readonly urls: string[];
+}
+
+function sourceMarkdownFacts(text: string): SourceMarkdownFacts {
+  const codes: { value: string; lang: string | null }[] = [];
+  const urls: string[] = [];
+  const visitRaw = (node: MdNode): void => {
+    if (node.type === "code") {
+      const lang = node.lang ?? null;
+      codes.push({
+        value: node.value ?? "",
+        lang: lang === null || lang.toLowerCase() === "unknown" ? null : lang,
+      });
+    } else if (node.type === "link" && node.url !== undefined) {
+      urls.push(node.url);
+    } else if (node.type === "definition" && node.url !== undefined) {
+      urls.push(node.url);
+    }
+    for (const child of node.children ?? []) {
+      visitRaw(child);
+    }
+  };
+  visitRaw(parseMarkdown(text));
+  const tables: ExpectedTable[] = [];
+  const visitTables = (node: MdNode): void => {
+    if (node.type === "table") {
+      tables.push({
+        align: (node.align ?? []) as ExpectedTable["align"],
+        rows: (node.children ?? []).map((row) =>
+          (row.children ?? []).map((cell) => plain(cell)),
+        ),
+      });
+    }
+    for (const child of node.children ?? []) {
+      visitTables(child);
+    }
+  };
+  visitTables(parseMarkdown(canonicalizeSourceMath(text)));
+  return { codes, tables, urls };
+}
+
+function normalizePlainCompare(text: string): string {
+  return text.replaceAll("\u00a0", " ");
+}
+
+function checkPlainText(
+  profile: MarkdownFidelityProfile,
+  included: readonly {
+    readonly message: NormalizedMessage;
+    readonly blocks: readonly NormalizedContentBlock[];
+  }[],
+  transcript: SectionFacts,
+  checks: MarkdownFidelityCheck[],
+): void {
+  const problems: string[] = [];
+  const haystack = normalizePlainCompare(transcript.text);
+  for (const entry of included) {
+    if (entryTextMode(entry) !== "plain") {
+      continue;
+    }
+    for (const block of entry.blocks) {
+      const texts =
+        block.kind === "text"
+          ? [block.text]
+          : block.kind === "audio-transcription" && block.transcript !== null
+            ? [block.transcript]
+            : [];
+      for (const text of texts) {
+        for (const line of text.replaceAll("\r\n", "\n").split("\n")) {
+          const expected = line.replace(/\s+$/u, "");
+          if (expected.trim().length === 0) {
+            continue;
+          }
+          if (!haystack.includes(expected.replaceAll("\t", "    "))) {
+            problems.push(`literal text line is not rendered verbatim: ${JSON.stringify(expected.slice(0, 60))}`);
+          }
+        }
+      }
+    }
+  }
+  pushGroup(checks, `plain-text:${profile}`, problems, "typed text renders character-for-character with its line breaks");
 }

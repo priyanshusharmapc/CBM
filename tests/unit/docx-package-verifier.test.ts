@@ -57,7 +57,7 @@ function conversation() {
         content: [
           {
             type: "text",
-            text: "Assistant prose 🚀 𐀀 unique-assistant-prose survives exactly.",
+            text: "Assistant prose 🚀 𐀀 unique-assistant-prose survives exactly.\n\nPrice $5 and math $x^2$ plus $$E=mc^2$$\n\n| Col A | Col B |\n| ---: | :--- |\n| a\\|b | 1 |\n\n# Section heading\n- alpha item\n1. first item",  // R9: Markdown structure is assistant content
           },
           {
             type: "code",
@@ -579,5 +579,28 @@ describe("T040 independent DOCX package verifier", () => {
     });
     expect(failed("coverage:standard", result)).toBe(true);
     expect(result.cleanFidelityAllowed).toBe(false);
+  });
+});
+
+describe("R8 table row-count check (mutation gap)", () => {
+  it("fails when the last table row is dropped from the DOCX", async () => {
+    let removed = false;
+    const droppedRow = await verifyDocxPackage({
+      conversation: conversation(),
+      title: "DOCX fixture",
+      documents: await documents((bytes) =>
+        rewriteZip(bytes, (name, text) => {
+          if (name !== "word/document.xml" || text === null) return null;
+          const start = text.lastIndexOf("<w:tr>") >= 0 ? text.lastIndexOf("<w:tr>") : text.lastIndexOf("<w:tr ");
+          const end = text.indexOf("</w:tr>", start);
+          if (start < 0 || end < 0) return null;
+          removed = true;
+          return { text: text.slice(0, start) + text.slice(end + "</w:tr>".length) };
+        }),
+      ),
+    });
+    expect(removed).toBe(true);
+    expect(failed("tables:standard", droppedRow)).toBe(true);
+    expect(droppedRow.producerSuccessIsVerifierSuccess).toBe(false);
   });
 });

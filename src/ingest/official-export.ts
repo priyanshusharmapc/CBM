@@ -717,6 +717,60 @@ export async function createOfficialExportZipSource(
   });
 }
 
+const ACCOUNT_USER_ID = /user-[A-Za-z0-9]{16,}/g;
+const ACCOUNT_KEYS: ReadonlySet<string> = new Set([
+  "user_id",
+  "user_email",
+  "email",
+  "account_user_id",
+]);
+
+/**
+ * BUG-R9-05: the provider's account user id (`user-…`) and the conversation
+ * owner's email reach Normalized/derived outputs through upload names
+ * (`user-…/<hash>/tmp/x.png`) and the `owner` object. Raw JSON stays
+ * verbatim; normalized copies are redacted.
+ */
+export function redactAccountIdentifiers<T extends NormalizedJsonValue | null>(
+  value: T,
+): T {
+  const visit = (item: NormalizedJsonValue, key: string | null): NormalizedJsonValue => {
+    if (typeof item === "string") {
+      if (key !== null && ACCOUNT_KEYS.has(key)) {
+        return "[redacted]";
+      }
+      return item.replace(ACCOUNT_USER_ID, "user-[redacted]");
+    }
+    if (Array.isArray(item)) {
+      return Object.freeze(item.map((entry) => visit(entry, null)));
+    }
+    if (item !== null && typeof item === "object") {
+      const out: Record<string, NormalizedJsonValue> = {};
+      for (const [entryKey, entryValue] of Object.entries(item)) {
+        Object.defineProperty(out, entryKey, {
+          value: visit(entryValue, entryKey),
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
+      }
+      return Object.freeze(out);
+    }
+    return item;
+  };
+  return (value === null ? null : visit(value, null)) as T;
+}
+
+/** A provider file name without any upload path prefix (BUG-R9-05). */
+export function providerFileName(name: string | null): string | null {
+  if (name === null) {
+    return null;
+  }
+  const base = name.split(/[\\/]/).filter((piece) => piece.length > 0).pop();
+  const cleaned = (base ?? "").replace(ACCOUNT_USER_ID, "user-[redacted]");
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 function cloneUnknownExtras(
   source: Record<string, unknown>,
   excludedKeys: ReadonlySet<string>,
@@ -842,6 +896,15 @@ function resolveAssetReference(
   });
 }
 
+const PROVIDER_CONTEXT_TOOL_CONTENT_TYPES: ReadonlySet<string> =
+  new Set([
+    "user_editable_context",
+    "model_editable_context",
+    "tether_browsing_display",
+    "tether_quote",
+    "system_error",
+  ]);
+
 function contentTypeOf(
   value: Record<string, unknown>,
 ): string | null {
@@ -849,6 +912,25 @@ function contentTypeOf(
     optionalString(value.content_type) ??
     optionalString(value.type)
   );
+}
+
+/** metadata.attachments of the message being normalized (BUG-R9-04). */
+let currentMessageAttachments: readonly Record<string, unknown>[] = [];
+
+function attachmentForPointer(
+  pointer: string,
+): Record<string, unknown> | null {
+  const providerId = providerIdFromAssetPointer(pointer);
+  if (providerId === null) {
+    return null;
+  }
+  for (const entry of currentMessageAttachments) {
+    const id = optionalString(entry.id);
+    if (id !== null && providerIdFromAssetPointer(id) === providerId) {
+      return entry;
+    }
+  }
+  return null;
 }
 
 function assetBlockFromPart(
@@ -869,18 +951,31 @@ function assetBlockFromPart(
   const metadata = isRecord(part.metadata)
     ? part.metadata
     : null;
-  const originalName =
+  // BUG-R9-04: an uploaded image part (`image_asset_pointer`) carries no
+  // name; the message's metadata.attachments entry with the same file id
+  // does. Use it only when the part itself names nothing.
+  const attachment = attachmentForPointer(pointer);
+  const originalName = providerFileName(
     optionalString(part.name) ??
     optionalString(part.filename) ??
     (metadata === null
       ? null
-      : optionalString(metadata.filename));
+      : optionalString(metadata.filename)) ??
+    (attachment === null
+      ? null
+      : optionalString(attachment.name) ??
+        optionalString(attachment.filename)),
+  );
   const mimeType =
     optionalString(part.mime_type) ??
     optionalString(part.mimeType) ??
     (metadata === null
       ? null
-      : optionalString(metadata.mime_type));
+      : optionalString(metadata.mime_type)) ??
+    (attachment === null
+      ? null
+      : optionalString(attachment.mime_type) ??
+        optionalString(attachment.mimeType));
 
   const resolved = resolveAssetReference(
     {
@@ -899,7 +994,7 @@ function assetBlockFromPart(
     originalName,
     mimeType,
     sourceCategory: sourceType,
-    sourceExtras: asJsonObject(part),
+    sourceExtras: redactAccountIdentifiers(asJsonObject(part)),
   };
 
   const lower = sourceType.toLowerCase();
@@ -1017,7 +1112,7 @@ function partToBlocks(
       {
         type: "text",
         text: part.text,
-        sourceExtras: asJsonObject(part),
+        sourceExtras: redactAccountIdentifiers(asJsonObject(part)),
       },
     ];
   }
@@ -1218,14 +1313,22 @@ function contentToBlocks(
           }),
       });
     }
-    return blocks.length > 0
-      ? blocks
-      : [
-          unknownBlock(
-            contentType,
-            content,
-          ),
-        ];
+    // BUG-R8-12: a thoughts message whose items expose no summary is
+    // withheld private reasoning (REQ-INGEST-006), recorded above as a
+    // PRIVATE_REASONING_OMITTED diagnostic. It is a declared omission, not
+    // unsupported material. Only a malformed `thoughts` field stays unknown.
+    if (
+      blocks.length === 0 &&
+      !Array.isArray(content.thoughts)
+    ) {
+      return [
+        unknownBlock(
+          contentType,
+          content,
+        ),
+      ];
+    }
+    return blocks;
   }
 
   if (
@@ -1335,6 +1438,24 @@ function contentToBlocks(
           content.result === undefined
             ? asJsonValue(content)
             : asJsonValue(content.result),
+        sourceExtras: asJsonObject(content),
+      },
+    ];
+  }
+
+  // BUG-R8-08: provider context and tool-display content types seen in
+  // Project conversations (project instructions, file search over Project
+  // Sources). They are structured provider records, not unknown material;
+  // the whole payload is kept as a tool-result so nothing is dropped.
+  if (PROVIDER_CONTEXT_TOOL_CONTENT_TYPES.has(contentType)) {
+    return [
+      {
+        type: "tool-result",
+        toolName: contentType,
+        callId:
+          optionalString(content.tether_id) ??
+          null,
+        result: asJsonValue(content),
         sourceExtras: asJsonObject(content),
       },
     ];
@@ -1493,6 +1614,100 @@ function messageSourceExtras(
   });
 }
 
+
+function seenProviderIds(
+  assetReferences: CanonicalIngestionAssetReference[],
+): Set<string> {
+  const seen = new Set<string>();
+  for (const reference of assetReferences) {
+    if (reference.providerId !== null) {
+      seen.add(reference.providerId);
+    }
+  }
+  return seen;
+}
+
+function attachmentsFromMessageMetadata(
+  rawMessage: Record<string, unknown>,
+  catalog: readonly OfficialExportAssetCatalogEntry[],
+  assetReferences: CanonicalIngestionAssetReference[],
+  diagnostics: CanonicalIngestionDiagnostic[],
+): readonly ProviderExposedContentBlock[] {
+
+  const metadata = isRecord(rawMessage.metadata)
+    ? rawMessage.metadata
+    : null;
+  if (metadata === null || !Array.isArray(metadata.attachments)) {
+    return Object.freeze([]);
+  }
+
+  const seen = seenProviderIds(assetReferences);
+  const blocks: ProviderExposedContentBlock[] = [];
+
+  for (const entry of metadata.attachments) {
+    if (!isRecord(entry)) {
+      continue;
+    }
+    const id = optionalString(entry.id);
+    if (id === null) {
+      continue;
+    }
+    const providerId = providerIdFromAssetPointer(id);
+    if (providerId === null || seen.has(providerId)) {
+      continue;
+    }
+
+    const originalName = providerFileName(
+      optionalString(entry.name) ??
+      optionalString(entry.filename),
+    );
+    const mimeType =
+      optionalString(entry.mime_type) ??
+      optionalString(entry.mimeType);
+    // Prefer a file-service pointer so providerId extraction matches
+    // content.parts asset_pointer shapes used by live and export fixtures.
+    const pointer = id.includes("://")
+      ? id
+      : "file-service://" + id;
+    const resolved = resolveAssetReference(
+      {
+        pointer,
+        originalName,
+        mimeType,
+      },
+      catalog,
+      diagnostics,
+    );
+    assetReferences.push(resolved);
+    seen.add(providerId);
+
+    const asset = {
+      sourceId: pointer,
+      providerId: resolved.providerId,
+      originalName,
+      mimeType,
+      sourceCategory: "metadata.attachments",
+      sourceExtras: redactAccountIdentifiers(asJsonObject(entry)),
+    };
+    const lowerMime = (mimeType ?? "").toLowerCase();
+    if (lowerMime.startsWith("image/")) {
+      blocks.push({
+        type: "image",
+        asset,
+        altText: null,
+        caption: null,
+      });
+    } else {
+      blocks.push({
+        type: "file-attachment",
+        asset,
+      });
+    }
+  }
+
+  return Object.freeze(blocks);
+}
+
 function messageInputFromNode(
   node: ExportMappingNode,
   catalog: readonly OfficialExportAssetCatalogEntry[],
@@ -1522,15 +1737,40 @@ function messageInputFromNode(
   const messageId =
     optionalString(rawMessage.id) ?? node.nodeId;
 
-  return {
-    messageId,
-    sourceRole,
-    content: contentToBlocks(
+  // Content parts first (image_asset_pointer / file_attachment), then
+  // metadata.attachments for uploads that never appear in parts (PDF/CSV).
+  const rawMetadata = isRecord(rawMessage.metadata)
+    ? rawMessage.metadata
+    : null;
+  currentMessageAttachments =
+    rawMetadata !== null && Array.isArray(rawMetadata.attachments)
+      ? rawMetadata.attachments.filter(isRecord)
+      : [];
+  let partBlocks: readonly ProviderExposedContentBlock[];
+  try {
+    partBlocks = contentToBlocks(
       rawMessage.content,
       catalog,
       assetReferences,
       diagnostics,
+    );
+  } finally {
+    currentMessageAttachments = [];
+  }
+  const contentBlocks = [
+    ...partBlocks,
+    ...attachmentsFromMessageMetadata(
+      rawMessage,
+      catalog,
+      assetReferences,
+      diagnostics,
     ),
+  ];
+
+  return {
+    messageId,
+    sourceRole,
+    content: Object.freeze(contentBlocks),
     sourceExtras: messageSourceExtras(
       node,
       rawMessage,
@@ -1671,10 +1911,10 @@ export function normalizeProviderConversationRecord(
     return message === null ? [] : [message];
   });
 
-  const topLevelExtras = cloneUnknownExtras(
+  const topLevelExtras = redactAccountIdentifiers(cloneUnknownExtras(
     conversation,
     KNOWN_CONVERSATION_KEYS,
-  );
+  ));
   const normalized =
     normalizeProviderExposedConversation({
       conversationId,

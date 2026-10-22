@@ -515,3 +515,21 @@ describe("T011 SQLite dedicated-worker session protocol", () => {
   });
 
 });
+
+describe("R8 worker session response shapes", () => {
+  it("propagates a coded error's code, omits code for uncoded errors, and returns ok:true attachment lists", async () => {
+    const session = createArchiveIndexWorkerSession(runtime);
+    expect((await session.handle({ id: "b", type: "initialize", archiveUuid: "", now: "bad" } as never)).response).toEqual({
+      id: "b", ok: false, type: "initialize",
+      error: { name: "ArchiveIndexError", message: "archiveUuid must be non-empty", code: "INVALID_ARCHIVE_UUID" },
+    });
+    expect((await session.handle({ id: "e", type: "export" })).response).toEqual({
+      id: "e", ok: false, type: "export", error: { name: "Error", message: "Archive Index worker is not initialized" },
+    });
+    await session.handle({ id: "i", type: "initialize", archiveUuid: "archive-r8", now: "2026-10-03T00:00:00.000Z" });
+    expect((await session.handle({ id: "pa", type: "production-conversation-attachments", conversationId: "none" } as never)).response).toEqual({
+      id: "pa", ok: true, type: "production-conversation-attachments", result: [],
+    });
+    session.close();
+  });
+});

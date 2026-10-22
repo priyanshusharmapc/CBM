@@ -466,6 +466,9 @@ async function launchManagerContext(
   return chromium.launchPersistentContext(
     userDataDirectory,
     {
+      executablePath:
+        process.env.CBM_SUITE_B_CHROME_PATH ||
+        undefined,
       headless: false,
       viewport: {
         width: 1366,

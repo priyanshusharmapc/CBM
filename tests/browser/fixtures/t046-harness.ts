@@ -40,7 +40,11 @@ declare global {
 }
 
 async function mount(): Promise<void> {
-  const manager = installOperationalManager(document, window);
+  const manager = installOperationalManager(
+    document,
+    window,
+    { exposeDiagnostics: true },
+  );
 
   const projection: OperationalStateProjection = {
     schemaVersion: 1,

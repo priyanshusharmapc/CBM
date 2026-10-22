@@ -14,7 +14,7 @@ The pinned official package is `@sqlite.org/sqlite-wasm@3.53.4-build2`. The olde
 
 Implement:
 
-- schema version 1 with the canonical Data Model tables;
+- schema version 2 with the canonical Data Model tables and nullable starred/archived/pinned conversation-state columns migrated forward from version 1;
 - `archive_hierarchy` and current-revision views;
 - explicit schema/contract metadata and one archive-state singleton;
 - one-current-revision uniqueness;

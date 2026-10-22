@@ -28,6 +28,8 @@ import {
 import {
   projectProblemCompletionAxis,
   recordHttp5xxProblemOccurrence,
+  recordProblemOccurrence,
+  recordProblemRecovery,
 } from "../../src/index/problem-registry.js";
 
 async function database():
@@ -229,6 +231,39 @@ describe(
               "Projects/Project One/",
           });
 
+          upsertProductionProjectSource(
+            db,
+            {
+              sourceId: "project-source-1",
+              projectId: "project-1",
+              providerId: "provider-file-1",
+              projectDisplayName: "Project Renamed",
+              projectCanonicalRelpath: "Projects/Project Renamed/",
+              displayName: "requirements-renamed.pdf",
+              mimeType: "application/pdf",
+              byteSize: 1234,
+              sha256: "a".repeat(64),
+              relpath:
+                "Projects/Project One/Project Sources/requirements-renamed.pdf",
+              observedAt: "2026-10-10T06:00:00.000Z",
+              integrityState: "VERIFIED",
+            },
+          );
+          const renamedProject =
+            queryRows<{
+              project_id: string;
+              display_name: string;
+              canonical_relpath: string;
+            }>(
+              db,
+              "SELECT project_id, display_name, canonical_relpath FROM projects WHERE project_id = 'project-1'",
+            )[0];
+          expect(renamedProject).toEqual({
+            project_id: "project-1",
+            display_name: "Project Renamed",
+            canonical_relpath: "Projects/Project One/",
+          });
+
           const after =
             queryRows<{
               current_index_generation:
@@ -244,7 +279,7 @@ describe(
           ).toBe(
             Number(
               before.current_index_generation,
-            ) + 1,
+            ) + 2,
           );
         } finally {
           db.close();
@@ -1189,5 +1224,165 @@ describe("production completion evidence projection", () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe("round 7: offline deferral problem recorded before the conversation row exists", () => {
+  it("is found for the conversation and resolves when that conversation commits later in the run", async () => {
+    const db = await database();
+    try {
+      startProductionArchiveRun(db, {
+        runId: "run-offline-first",
+        mode: "full-export",
+        startedAt: "2026-10-13T20:45:00.000Z",
+        scopeJson: JSON.stringify({ selectedConversationIds: ["conversation-1"] }),
+        settingsFingerprint: "settings-offline",
+      });
+      const problem = recordProblemOccurrence(db, {
+        category: "conversation-source-failure",
+        severity: "WARNING",
+        retryEligible: true,
+        occurredAt: "2026-10-13T20:45:48.000Z",
+        runId: "run-offline-first",
+        attemptNumber: 1,
+        errorCode: "NETWORK_UNAVAILABLE",
+        errorMessage: "Failed to fetch",
+        retryState: "deferred",
+        context: { conversationId: "conversation-1", conversationTitle: "conversation-1", scope: null, projectId: null, projectName: null, archiveRelpath: null },
+      } as Parameters<typeof recordProblemOccurrence>[1]);
+      expect(problem.linkedConversationId).toBeNull();
+      // Conversation commits later in the same run.
+      seedAcceptedConversation(db);
+      const open = readProductionProblems(db, { runId: "some-other-run", conversationIds: ["conversation-1"] });
+      expect(open.map((p) => p.problemId)).toEqual([problem.problemId]);
+      recordProblemRecovery(db, {
+        category: "conversation-source-failure",
+        conversationId: open[0]!.linkedConversationId ?? open[0]!.detail.context.conversationId,
+        recoveredAt: "2026-10-13T20:47:09.000Z",
+        runId: "run-offline-first",
+        method: "native-structured",
+        sourceType: "production-live",
+        sourceRef: null,
+        evidenceIds: ["workflow.t021-settled"],
+        archiveRelpath: null,
+        notes: null,
+      });
+      const after = readProductionProblems(db, { runId: "run-offline-first", conversationIds: ["conversation-1"] });
+      expect(after).toEqual([]);
+      expect(projectProblemCompletionAxis(after)).toMatchObject({ unresolvedCount: 0, blocksCleanComplete: false });
+    } finally {
+      db.close();
+    }
+  });
+});
+
+import { selectRecoverableProblems } from "../../src/index/problem-registry.js";
+describe("round 7: selectRecoverableProblems", () => {
+  const p = (linked: string | null, ctx: string, retryEligible = true) =>
+    ({ problemId: ctx, retryEligible, linkedConversationId: linked, detail: { context: { conversationId: ctx } } }) as never;
+  it("recovers unlinked (pre-row) deferral problems whose conversation committed in this run", () => {
+    const out = selectRecoverableProblems([p(null, "c1"), p(null, "c2"), p("c3", "c3", false), p(null, "run:r1")], {
+      runId: "r1", successfulConversationIds: new Set(["c1", "c3"]), allObjectsSuccessful: true,
+    });
+    expect(out.map((x: { problemId: string }) => x.problemId)).toEqual(["c1", "run:r1"]);
+  });
+});
+
+describe("R8 run-item settlement validation (mutation gap)", () => {
+  it("null candidate class is allowed; a blank candidate class is rejected", async () => {
+    const db = await database();
+    try {
+      startProductionArchiveRun(db, { runId: "run-r8-settle", mode: "incremental-sync", startedAt: "2026-10-09T00:00:00.000Z", scopeJson: "{}", settingsFingerprint: "settings-r8" });
+      startProductionRunItemAttempt(db, { runId: "run-r8-settle", conversationId: "fake-conv-1" });
+      const settled = settleProductionRunItemAttempt(db, { runId: "run-r8-settle", conversationId: "fake-conv-1", status: "UNAVAILABLE", candidateClass: null, errorCode: null } as never);
+      expect([settled.status, settled.attemptCount]).toEqual(["UNAVAILABLE", 1]);
+      startProductionRunItemAttempt(db, { runId: "run-r8-settle", conversationId: "fake-conv-2" });
+      expect(() => settleProductionRunItemAttempt(db, { runId: "run-r8-settle", conversationId: "fake-conv-2", status: "UNAVAILABLE", candidateClass: "   ", errorCode: null } as never)).toThrow();
+    } finally {
+      db.close();
+    }
+  });
+});
+
+import { readProductionCollisionResolutions, recordProductionCollisionResolution } from "../../src/index/production-operations.js";
+
+describe("R8 collision evidence round-trip and tamper detection (mutation gap)", () => {
+  const record = {
+    requestedPath: "General/Fake Chat", resultingPath: "General/Fake Chat (2)", versionNumber: 2,
+    incomingIdentity: { kind: "conversation", id: "fake-conv-b" }, occupyingIdentities: [{ kind: "conversation", id: "fake-conv-a" }],
+    decisionSource: "timeout", openedAtMs: 1000, expiresAtMs: 31000, decidedAtMs: 31000, decisionWindowMs: 30000,
+    nonOverwriting: true, persistenceRequired: true, finalResultsRequired: true,
+  };
+  it("reads back exactly what was recorded and rejects evidence that no longer matches its row", async () => {
+    const db = await database();
+    try {
+      startProductionArchiveRun(db, { runId: "run-r8-collision", mode: "full-export", startedAt: "2026-10-09T00:00:00.000Z", scopeJson: "{}", settingsFingerprint: "settings-r8" });
+      recordProductionCollisionResolution(db, { collisionId: "col-r8-1", runId: "run-r8-collision", createdAt: "2026-10-09T00:00:31.000Z", record } as never);
+      expect(readProductionCollisionResolutions(db, "run-r8-collision")).toEqual([record]);
+      execute(db, "UPDATE collisions SET resolved_relpath = 'General/Other (3)' WHERE collision_id = 'col-r8-1'");
+      expect(() => readProductionCollisionResolutions(db, "run-r8-collision")).toThrow("production collision evidence does not match its indexed row");
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("BUG-R8-13: problems resolve when the same conversation is later accepted", () => {
+  const p = (category: string, retryEligible: boolean, linked: string | null, ctx: string) =>
+    ({ problemId: category + ":" + ctx, category, retryEligible, linkedConversationId: linked, detail: { context: { conversationId: ctx } } }) as never;
+  const ids = (out: readonly unknown[]) => out.map((x) => (x as { problemId: string }).problemId);
+  it("a pre-row protected-rejected-candidate (BLOCKED, not retry-eligible) recovers when that conversation commits", () => {
+    // Live shape (archive 83, 00:17 IST run): category protected-rejected-candidate, state BLOCKED,
+    // retry_eligible 0, conversation_id NULL (no accepted row yet), context.conversationId set.
+    const out = selectRecoverableProblems([p("protected-rejected-candidate", false, null, "c-new")], {
+      runId: "r2", successfulConversationIds: new Set(["c-new"]), allObjectsSuccessful: true,
+    });
+    expect(ids(out)).toEqual(["protected-rejected-candidate:c-new"]);
+  });
+  it("every conversation-scoped kind recovers on later acceptance; archive-wide kinds and other conversations do not", () => {
+    const kinds = ["conversation-http-5xx", "conversation-source-failure", "attachment-failure", "protected-rejected-candidate", "integrity-failure", "conversion-verification-failure"];
+    const problems = [
+      ...kinds.map((k) => p(k, false, "c1", "c1")),
+      p("filesystem-issue", false, "c1", "c1"),
+      p("archive-verification-failure", false, "c1", "c1"),
+      p("externally-added-unverified-content", false, "c1", "c1"),
+      p("protected-rejected-candidate", false, null, "c-other"),
+    ];
+    const out = selectRecoverableProblems(problems, { runId: "r2", successfulConversationIds: new Set(["c1"]), allObjectsSuccessful: false });
+    expect(ids(out)).toEqual(kinds.map((k) => k + ":c1"));
+  });
+  it("retry-eligible behaviour is unchanged (round 7 case still recovers; run-scoped needs all objects successful)", () => {
+    const out = selectRecoverableProblems([p("filesystem-issue", true, null, "c1"), p("filesystem-issue", true, null, "run:r2")], {
+      runId: "r2", successfulConversationIds: new Set(["c1"]), allObjectsSuccessful: false,
+    });
+    expect(ids(out)).toEqual(["filesystem-issue:c1"]);
+  });
+});
+
+describe("BUG-R8-13: DB path — BLOCKED rejection recorded before the row exists clears after a later accepted run", () => {
+  it("is selected for recovery, becomes RECOVERED, and leaves no unresolved problem", async () => {
+    const db = await database();
+    try {
+      startProductionArchiveRun(db, { runId: "run-reject", mode: "full-export", startedAt: "2026-10-14T18:47:00.000Z", scopeJson: "{}", settingsFingerprint: "s" });
+      const problem = recordProblemOccurrence(db, {
+        category: "protected-rejected-candidate", severity: "ERROR", state: "BLOCKED", retryEligible: false,
+        occurredAt: "2026-10-14T18:47:30.000Z", runId: "run-reject", attemptNumber: 1,
+        errorCode: "ACCEPTANCE_REJECTED", errorMessage: "fixture", retryState: null,
+        context: { conversationId: "conversation-1", conversationTitle: "conversation-1", scope: null, projectId: null, projectName: null, archiveRelpath: null },
+      } as Parameters<typeof recordProblemOccurrence>[1]);
+      expect(problem.linkedConversationId).toBeNull();
+      seedAcceptedConversation(db);
+      const open = readProductionProblems(db, { runId: "run-accept", conversationIds: ["conversation-1"] });
+      const picked = selectRecoverableProblems(open, { runId: "run-accept", successfulConversationIds: new Set(["conversation-1"]), allObjectsSuccessful: true });
+      expect(picked.map((p) => p.problemId)).toEqual([problem.problemId]);
+      for (const p of picked) recordProblemRecovery(db, {
+        category: p.category, conversationId: p.linkedConversationId ?? p.detail.context.conversationId,
+        recoveredAt: "2026-10-14T19:21:00.000Z", runId: "run-accept", method: "native-structured", sourceType: "production-live",
+        sourceRef: null, evidenceIds: [], archiveRelpath: null, notes: null,
+      } as Parameters<typeof recordProblemRecovery>[1]);
+      const after = readProductionProblems(db, { runId: "run-accept", conversationIds: ["conversation-1"] });
+      expect(after).toEqual([]);
+      expect(projectProblemCompletionAxis(after)).toMatchObject({ unresolvedCount: 0 });
+    } finally { db.close(); }
   });
 });

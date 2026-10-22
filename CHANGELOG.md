@@ -1,5 +1,41 @@
 # Changelog
 
+## 2026-10-18 Release program and Round 9 candidate
+
+- The release program now records the Chrome desktop + Violentmonkey target,
+  one-hash traceability, mutation-proof requirements, owner-only checks, and
+  append-only evidence rules.
+- The Round 9 baseline reproduces as
+  1C55121A821AB72A70853B5ACA00FA6728E1A67E07CC7CCECF5B0637B77C61B4 with
+  build id 2.3.15-rebuild.0+src.3c5705a33f45.
+- The OD-13 candidate changes the package and userscript metadata to version
+  3.0.0 with the approved user-facing description. Its current dist hash is
+  CB6C8CDBA9631FF72A9A5E6BAB07AA15D43B8EE74F6A21818CAD5F1DFE45EB71 and its
+  build id is 3.0.0+src.3c5705a33f45.
+- The candidate has passed typecheck, build, unit/contract qualification,
+  Suite A, visual generation, browser qualification, and Suite B in the
+  isolated environment. LibreOffice cross-reader qualification remains
+  pending on the build host; owner exact-build checks remain deferred.
+
+## 2026-10-17 Round 9
+
+- Corrected Markdown and DOCX fidelity for assistant Markdown, LaTeX, tables,
+  lists, quotes, footnotes, attachments, images, timestamps, and full-fidelity
+  provider events.
+- Added project-name/source handling, privacy redaction, schema-2 activity-log
+  compaction, build identity evidence, stage cleanup, and Windows-safe path
+  handling.
+- The Round 9 reproducible baseline is recorded in the release program and is
+  not itself a release acceptance claim.
+
+## Historical Round 8
+
+- Established the local-first archive contract, independent verification,
+  deterministic revision history, SQLite indexing, crash recovery, and the
+  Chromium + Violentmonkey qualification lane.
+- Round 8 evidence remains historical input to the current release program;
+  the current candidate must be re-verified on its own hash.
+
 ## 2026-10-05 Post-convergence hardening
 
 - Ran an adversarial post-T055 unit/integration/browser/release hardening campaign.
@@ -304,3 +340,17 @@ This project is not yet released.
 - Preserved two failed CI runs as evidence: exact optional-property typing, then a stale T004 global-stage assertion.
 - Final GitHub Actions run 37133333088 passed pinned install, typecheck, all tests, deterministic build, and scaffold/no-network verification.
 - Live automated/programmatic acquisition remains disabled.
+## Release-program hardening (2026-10-18)
+
+- Replaced base64-encoded product worker JavaScript with readable bundled
+  module source and added a build-time binary-only base64 gate.
+- Made the page-world diagnostics bridge opt-in via
+  `?cbm-debug=diagnostics`; ordinary userscript pages expose no global bridge.
+- Rendered provider Canvas documents as titled Full Fidelity Markdown/DOCX
+  sections while retaining the raw technical payload, and preserved quote
+  borders on nested DOCX list paragraphs.
+- Added the forward-only SQLite schema migration for nullable starred,
+  archived, and pinned conversation state, including live acceptance updates.
+- Added exact-token optional-output verification, pre-1900 LMT labeling, and
+  persistence of `PRIVATE_REASONING_OMITTED` on accepted revision evidence.
+

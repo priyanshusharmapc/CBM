@@ -149,6 +149,6 @@ T030 is that evaluator. It does not replace T038, it does not parse Markdown, an
 
 ## Live acquisition
 
-The architecture may define an adapter boundary for provider-facing acquisition, but live automated/programmatic ChatGPT extraction remains disabled until the exact service surface has a documented permitted basis.
+The signed-in live adapter is restored under ADR-0037 for explicit foreground-user runs. It remains compliance-gated and readiness-gated: the exact service surface and owner-authorized exact-build qualification must be evidenced before release, and the adapter must not bypass authentication, CAPTCHA, rate limits, anti-abuse controls, or other protective measures.
 
-Official export and manual/external ingestion remain distinct, unblocked source classes.
+Official export and manual/external ingestion remain distinct fallback source classes.

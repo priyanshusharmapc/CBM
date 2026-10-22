@@ -213,6 +213,13 @@ export function problemInputForExecution(
 
   if (
     result.terminalDisposition ===
+    "SKIPPED"
+  ) {
+    return null;
+  }
+
+  if (
+    result.terminalDisposition ===
     "UNAVAILABLE"
   ) {
     return Object.freeze({

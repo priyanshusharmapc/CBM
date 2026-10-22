@@ -26,6 +26,7 @@ import {
 import {
   projectArchiveVisibility,
   renderArchiveRefreshFailure,
+  renderNoArchiveSelected,
 } from "../../src/ui/archive-visibility.js";
 import type {
   OperationalManagerController,
@@ -380,5 +381,24 @@ describe("T045 archive visibility projection", () => {
     expect(projection.shareCopy.archiveAuthority).toBe(false);
     expect(projection.durableReports).toEqual([]);
     database.close();
+  });
+});
+
+describe("R8 archive visibility gap tests", () => {
+  it("reader capabilities require both reader-data and reader.js (data without script -> all false)", async () => {
+    const runtime = await sqlite();
+    const database = openTransientSqliteDatabase(runtime);
+    seedIndex(database);
+    const { reader, share } = generatedDerived();
+    const noScript = { ...reader, files: reader.files.filter((f) => !f.relativePath.endsWith("/reader.js")) };
+    const projection = projectArchiveVisibility({ database, reader: noScript, shareCopies: [share], executionReports: [durableReport()] });
+    expect(projection.reader).toMatchObject({
+      enabled: true, localFullTextSearch: false, projectGrouping: false, promptOutlineJumpNavigation: false,
+      attachmentIndicators: false, branchVisibility: false, standardAndFullFidelityViews: false,
+    });
+  });
+  it("renderNoArchiveSelected throws the exact slot-missing error when the section is absent", () => {
+    const manager = { host: { shadowRoot: { querySelector: () => null }, ownerDocument: {} } } as unknown as OperationalManagerController;
+    expect(() => renderNoArchiveSelected(manager)).toThrow(new Error("T045 archive visibility slot is missing"));
   });
 });

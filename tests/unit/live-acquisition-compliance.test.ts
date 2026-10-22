@@ -67,10 +67,13 @@ describe("T026 owner-corrected live-acquisition boundary", () => {
       protectiveMeasureBypassAllowed: false,
     });
     expect(currentReleaseLiveAcquisitionDecision("chatgpt-web")).toEqual({
-      status: "LIVE_CLIENT_AVAILABLE",
+      status: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
       requestedSurface: "chatgpt-web",
-      reasons: [],
-      permissionMintingAvailable: true,
+      reasons: [
+        "AGREEMENT_REFERENCE_MISSING",
+        "EVIDENCE_REFERENCE_MISSING",
+      ],
+      permissionMintingAvailable: false,
     });
   });
 

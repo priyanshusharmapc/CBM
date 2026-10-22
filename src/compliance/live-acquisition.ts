@@ -184,7 +184,14 @@ export function evaluateLiveAcquisitionGate(
   if (!input.implementationEnabled) {
     reasons.push("IMPLEMENTATION_NOT_YET_PRESENT");
   }
-  if (input.basis !== null) {
+  if (input.basis === null) {
+    if (input.implementationEnabled) {
+      reasons.push(
+        "AGREEMENT_REFERENCE_MISSING",
+        "EVIDENCE_REFERENCE_MISSING",
+      );
+    }
+  } else {
     const basis = input.basis;
     if (basis.serviceSurface !== input.requestedSurface) reasons.push("SERVICE_SURFACE_MISMATCH");
     if (basis.agreementReference.trim().length === 0) reasons.push("AGREEMENT_REFERENCE_MISSING");

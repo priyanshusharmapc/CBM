@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   createBrowserProviderAdmissionCoordinationPort,
+  BROWSER_PROVIDER_COORDINATION_STORAGE_KEY,
 } from "../../src/scheduler/browser-provider-coordination.js";
 import {
   REQUEST_TIMING_POLICY_VERSION,
@@ -118,6 +119,58 @@ describe("browser provider admission coordination", () => {
     });
   });
 
+  it("honors a persisted Retry-After cooldown across tab coordinators", async () => {
+    const storage = new MemoryStorage();
+    const locks = new SerialLockManager();
+    let clockMs = 1_000;
+    const waits: number[] = [];
+    const options = {
+      navigatorValue: navigatorWithLocks(locks),
+      storage,
+      nowMs: () => clockMs,
+      wait: async (
+        delayMs: number,
+        _signal: AbortSignal,
+      ): Promise<void> => {
+        waits.push(delayMs);
+        clockMs += delayMs;
+      },
+    };
+    const firstPort =
+      createBrowserProviderAdmissionCoordinationPort(options);
+    const secondPort =
+      createBrowserProviderAdmissionCoordinationPort(options);
+
+    const firstLease = await firstPort.acquire({
+      kind: "conversation-detail",
+      timingPolicy: POLICY,
+      random: () => 0,
+      signal: new AbortController().signal,
+    });
+    await firstLease.release({
+      outcome: "FAILED",
+      elapsedMs: 10,
+      timeoutMs: 1_000,
+      cooldownUntilMs: 4_000,
+    });
+
+    clockMs = 1_100;
+    const secondLease = await secondPort.acquire({
+      kind: "conversation-detail",
+      timingPolicy: POLICY,
+      random: () => 0,
+      signal: new AbortController().signal,
+    });
+
+    expect(waits).toContain(2_900);
+    expect(secondLease.timing.scheduledStartAtMs).toBe(4_000);
+    await secondLease.release({
+      outcome: "SUCCESS",
+      elapsedMs: 10,
+      timeoutMs: 1_000,
+    });
+  });
+
   it("shares minimum spacing and adaptive slowdown state across tabs", async () => {
     const storage = new MemoryStorage();
     const locks = new SerialLockManager();
@@ -188,5 +241,29 @@ describe("browser provider admission coordination", () => {
       adaptiveSlowdownLevel: 0,
       lastStartMs: 1_200,
     });
+  });
+});
+
+describe("R8 persisted coordination state validation (mutation gap)", () => {
+  const KEY = BROWSER_PROVIDER_COORDINATION_STORAGE_KEY;
+  const acquireWith = async (state: unknown) => {
+    const storage = new MemoryStorage();
+    storage.setItem(KEY, JSON.stringify(state));
+    const port = createBrowserProviderAdmissionCoordinationPort({ navigatorValue: navigatorWithLocks(new SerialLockManager()), storage, nowMs: () => 5_000, wait: async () => undefined });
+    try {
+      const lease = await port.acquire({ kind: "conversation-detail", timingPolicy: POLICY, random: () => 0, signal: new AbortController().signal });
+      await lease.release({ outcome: "SUCCESS", elapsedMs: 1, timeoutMs: 1_000 });
+      return "ok";
+    } catch (e) { return (e as Error).message; }
+  };
+  it.each([
+    [{ schemaVersion: 1, lastStartMs: null, adaptiveSlowdownLevel: 0, cooldownUntilMs: null }, "ok"],
+    [{ schemaVersion: 1, lastStartMs: 0, adaptiveSlowdownLevel: 3, cooldownUntilMs: 0 }, "ok"],
+    [{ schemaVersion: 1, lastStartMs: -5, adaptiveSlowdownLevel: 0, cooldownUntilMs: null }, "cross-tab provider coordination state is invalid"],
+    [{ schemaVersion: 1, lastStartMs: null, adaptiveSlowdownLevel: 4, cooldownUntilMs: null }, "cross-tab provider coordination state is invalid"],
+    [{ schemaVersion: 1, lastStartMs: null, adaptiveSlowdownLevel: 0, cooldownUntilMs: -1 }, "cross-tab provider coordination state is invalid"],
+    [{ schemaVersion: 2, lastStartMs: null, adaptiveSlowdownLevel: 0, cooldownUntilMs: null }, "cross-tab provider coordination state is invalid"],
+  ])("state %# -> %s", async (state, expected) => {
+    expect(await acquireWith(state)).toBe(expected);
   });
 });

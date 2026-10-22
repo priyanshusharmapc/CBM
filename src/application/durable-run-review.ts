@@ -13,6 +13,7 @@ export interface DurableRunReviewProjection {
   readonly artifactPath: string;
   readonly conversationIds: readonly string[];
   readonly blockingReasons: readonly string[];
+  readonly reviewNotes?: readonly string[];
   readonly summary: ArchiveWorkflowRunSummary;
 }
 
@@ -152,8 +153,16 @@ export function projectDurableRunReview(
       "execution report terminalPartition.objects must be an array",
     );
   }
+  const reviewNotes =
+    report.reviewNotes === undefined
+      ? undefined
+      : stringArray(
+          report.reviewNotes,
+          "execution report reviewNotes",
+        );
 
   let unavailable = 0;
+  let skipped = 0;
   let failed = 0;
   for (const item of terminalPartition.objects) {
     const entry = objectValue(
@@ -165,6 +174,8 @@ export function projectDurableRunReview(
     }
     if (entry.terminalClass === "unavailable") {
       unavailable += 1;
+    } else if (entry.terminalClass === "skipped_by_user") {
+      skipped += 1;
     } else if (entry.terminalClass === "failed") {
       failed += 1;
     }
@@ -197,6 +208,7 @@ export function projectDurableRunReview(
     unchanged +
     rejected +
     unavailable +
+    skipped +
     failed;
   if (terminalCount > selected) {
     throw new TypeError(
@@ -214,6 +226,9 @@ export function projectDurableRunReview(
       report.blockingReasons,
       "execution report blockingReasons",
     ),
+    ...(reviewNotes === undefined
+      ? {}
+      : { reviewNotes }),
     summary: Object.freeze({
       selected,
       engineResults:
@@ -223,6 +238,7 @@ export function projectDurableRunReview(
       unchanged,
       rejected,
       unavailable,
+      skipped,
       failed,
     }),
   });

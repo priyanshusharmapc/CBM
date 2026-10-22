@@ -24,6 +24,7 @@ interface ProviderCoordinationState {
   readonly schemaVersion: 1;
   readonly lastStartMs: number | null;
   readonly adaptiveSlowdownLevel: number;
+  readonly cooldownUntilMs: number | null;
 }
 
 interface StorageLike {
@@ -46,6 +47,7 @@ function defaultState(): ProviderCoordinationState {
     schemaVersion: 1 as const,
     lastStartMs: null,
     adaptiveSlowdownLevel: 0,
+    cooldownUntilMs: null,
   });
 }
 
@@ -60,6 +62,11 @@ function parseState(
     const value = JSON.parse(raw) as Record<string, unknown>;
     const lastStartMs = value.lastStartMs;
     const level = value.adaptiveSlowdownLevel;
+    const cooldownUntilMs =
+      value.cooldownUntilMs === null ||
+      value.cooldownUntilMs === undefined
+        ? null
+        : value.cooldownUntilMs;
     if (
       value.schemaVersion !== 1 ||
       !(
@@ -71,7 +78,13 @@ function parseState(
       typeof level !== "number" ||
       !Number.isSafeInteger(level) ||
       level < 0 ||
-      level > policy.adaptiveSlowdownMaxLevel
+      level > policy.adaptiveSlowdownMaxLevel ||
+      !(
+        cooldownUntilMs === null ||
+        (typeof cooldownUntilMs === "number" &&
+          Number.isFinite(cooldownUntilMs) &&
+          cooldownUntilMs >= 0)
+      )
     ) {
       throw new Error("invalid provider coordination state");
     }
@@ -79,6 +92,7 @@ function parseState(
       schemaVersion: 1 as const,
       lastStartMs,
       adaptiveSlowdownLevel: level,
+      cooldownUntilMs,
     });
   } catch {
     throw new Error(
@@ -199,7 +213,7 @@ export function createBrowserProviderAdmissionCoordinationPort(
             ),
             input.timingPolicy,
           );
-          const planningNow = nowMs();
+          let planningNow = nowMs();
           if (
             state.lastStartMs !== null &&
             state.lastStartMs > planningNow
@@ -207,6 +221,15 @@ export function createBrowserProviderAdmissionCoordinationPort(
             throw new Error(
               "cross-tab provider coordination clock moved behind the last admission",
             );
+          }
+          const cooldownRemaining =
+            (state.cooldownUntilMs ?? 0) - planningNow;
+          if (cooldownRemaining > 0) {
+            await wait(
+              cooldownRemaining,
+              input.signal,
+            );
+            planningNow = nowMs();
           }
 
           const timing = planRequestStart({
@@ -240,6 +263,8 @@ export function createBrowserProviderAdmissionCoordinationPort(
               lastStartMs: admittedAtMs,
               adaptiveSlowdownLevel:
                 state.adaptiveSlowdownLevel,
+              cooldownUntilMs:
+                state.cooldownUntilMs,
             });
           persistState(
             options.storage,
@@ -298,6 +323,11 @@ export function createBrowserProviderAdmissionCoordinationPort(
                     state.adaptiveSlowdownLevel,
                     outcome,
                   ),
+                cooldownUntilMs:
+                  Math.max(
+                    state.cooldownUntilMs ?? 0,
+                    outcome.cooldownUntilMs ?? 0,
+                  ) || null,
               });
             persistState(
               options.storage,

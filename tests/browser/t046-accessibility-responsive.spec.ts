@@ -2,7 +2,30 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "esbuild";
-import { expect, test } from "@playwright/test";
+import {
+  expect,
+  test,
+  type Page,
+} from "@playwright/test";
+
+async function openForegroundManager(
+  page: Page,
+): Promise<void> {
+  const launcher = page.getByRole("button", {
+    name: "Open ChatGPT Backup Manager",
+  });
+  if (
+    (await launcher.getAttribute("aria-expanded")) !==
+    "true"
+  ) {
+    await launcher.click();
+    await page
+      .getByRole("menuitem", {
+        name: "Open Backup Manager",
+      })
+      .click();
+  }
+}
 
 const VIEWPORTS = Object.freeze([
   { width: 1920, height: 1080 },
@@ -70,11 +93,15 @@ function hostHtml(): string {
     background: color-mix(in srgb, CanvasText 5%, Canvas);
     border-right: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
     bottom: 0;
+    contain: paint;
     left: 0;
+    overflow: hidden;
     position: fixed;
     top: 0;
+    transform: translateZ(0);
     width: 260px;
   }
+  #stale-nav { display: none; }
   .sidebar-title { padding: 16px; }
   .profile-wrap {
     bottom: 12px;
@@ -98,6 +125,9 @@ function hostHtml(): string {
 </style>
 </head>
 <body>
+<nav id="stale-nav" aria-label="Chat history">
+  <button type="button" aria-label="Open profile">Hidden profile</button>
+</nav>
 <aside data-testid="sidebar" aria-label="Chat history">
   <div class="sidebar-title">Synthetic ChatGPT navigation</div>
   <div class="profile-wrap">
@@ -246,9 +276,29 @@ for (const viewport of VIEWPORTS) {
           setTimeout(resolve, 50),
         );
         observer.disconnect();
+        const launcherCluster =
+          host.shadowRoot?.querySelector(
+            ".launcher-cluster",
+          );
+        if (!(launcherCluster instanceof HTMLElement)) {
+          return false;
+        }
+        const accountRect = target.getBoundingClientRect();
+        const launcherRect =
+          launcherCluster.getBoundingClientRect();
+        const separated =
+          launcherRect.bottom <= accountRect.top ||
+          launcherRect.top >= accountRect.bottom ||
+          launcherRect.right <= accountRect.left ||
+          launcherRect.left >= accountRect.right;
+        const sidebar = document.querySelector(
+          '[data-testid="sidebar"]',
+        );
         return (
-          host.nextSibling === target &&
-          host.parentElement === target.parentElement &&
+          host.parentElement === document.body &&
+          sidebar?.contains(host) !== true &&
+          host.dataset.cbmHostSurface === "viewport-portal" &&
+          separated &&
           childMutations === 0
         );
       });
@@ -291,10 +341,88 @@ for (const viewport of VIEWPORTS) {
 
       await page.keyboard.press("Enter");
 
+      const actionMenu = page.getByRole("menu", {
+        name: "Backup actions",
+      });
+      await expect(actionMenu).toBeVisible();
+      await expect(
+        actionMenu.getByRole("menuitem", {
+          name: "Full Export",
+        }),
+      ).toBeVisible();
+      await expect(
+        actionMenu.getByRole("menuitem", {
+          name: "Incremental Sync",
+        }),
+      ).toBeVisible();
+      await expect(
+        actionMenu.getByRole("menuitem", {
+          name: "Current Thread",
+        }),
+      ).toBeVisible();
+      await expect(
+        actionMenu.getByRole("menuitem", {
+          name: "Archive",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await expect(
+        actionMenu.getByRole("menuitem", {
+          name: "Verify Archive",
+        }),
+      ).toBeVisible();
+      await expect(
+        actionMenu.getByRole("menuitem", {
+          name: "Problems",
+        }),
+      ).toBeVisible();
+      const labelClipped = await page.evaluate(() => {
+        const host = document.getElementById(
+          "chatgpt-backup-manager-ui",
+        );
+        const label =
+          host?.shadowRoot?.querySelector(
+            ".launcher-label",
+          );
+        if (!(label instanceof HTMLElement)) {
+          return false;
+        }
+        const box = label.getBoundingClientRect();
+        return box.width <= 1 && box.height <= 1;
+      });
+      expect(labelClipped).toBe(true);
+
       const dialog = page.getByRole("dialog", {
         name: "ChatGPT Backup Manager",
       });
+      await expect(dialog).toBeHidden();
+      await actionMenu
+        .getByRole("menuitem", {
+          name: "Open Backup Manager",
+        })
+        .click();
       await expect(dialog).toBeVisible();
+      const painted = await dialog.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const x = Math.min(
+          window.innerWidth - 2,
+          Math.max(0, rect.left + Math.min(rect.width / 2, 80)),
+        );
+        const y = Math.min(
+          window.innerHeight - 2,
+          Math.max(0, rect.top + 24),
+        );
+        const hit = document.elementFromPoint(x, y);
+        const host = document.getElementById(
+          "chatgpt-backup-manager-ui",
+        );
+        return (
+          hit === host ||
+          (host?.contains(hit) ?? false) ||
+          (host?.shadowRoot?.contains(hit ?? null) ?? false)
+        );
+      });
+      expect(painted).toBe(true);
       await expect(dialog).toHaveAttribute(
         "aria-modal",
         "false",
@@ -542,7 +670,7 @@ for (const viewport of VIEWPORTS) {
         }),
       ).toBe(true);
 
-      await launcher.click();
+      await openForegroundManager(page);
       await expect(dialog).toBeVisible();
 
       const screenshot = testInfo.outputPath(
@@ -585,11 +713,7 @@ test("T046 product surfaces render active Run and persistent Settings states", a
   });
   await waitForHarness(page);
 
-  await page
-    .getByRole("button", {
-      name: "Open ChatGPT Backup Manager",
-    })
-    .click();
+  await openForegroundManager(page);
 
   const dialog = page.getByRole("dialog", {
     name: "ChatGPT Backup Manager",
@@ -1165,11 +1289,7 @@ test("post-convergence import UI contains invalid-input failures inside the mana
   await page.addScriptTag({ content: harness });
   await waitForHarness(page);
 
-  await page
-    .getByRole("button", {
-      name: "Open ChatGPT Backup Manager",
-    })
-    .click();
+  await openForegroundManager(page);
 
   const dialog = page.getByRole("dialog", {
     name: "ChatGPT Backup Manager",
@@ -1250,11 +1370,7 @@ test("post-convergence selection search preserves keyboard focus across rerender
   await page.addScriptTag({ content: harness });
   await waitForHarness(page);
 
-  await page
-    .getByRole("button", {
-      name: "Open ChatGPT Backup Manager",
-    })
-    .click();
+  await openForegroundManager(page);
   await page
     .getByRole("tab", {
       name: "Selection",
@@ -1298,11 +1414,7 @@ test("post-convergence invalid date range is contained without corrupting select
     pageErrors.push(error.message);
   });
 
-  await page
-    .getByRole("button", {
-      name: "Open ChatGPT Backup Manager",
-    })
-    .click();
+  await openForegroundManager(page);
   await page
     .getByRole("tab", {
       name: "Selection",

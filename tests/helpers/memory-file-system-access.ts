@@ -275,7 +275,10 @@ class MemoryDirectoryHandle
     return new MemoryFileHandle(this.#filesystem, path);
   }
 
-  async removeEntry(name: string): Promise<void> {
+  async removeEntry(
+    name: string,
+    options?: { readonly recursive?: boolean },
+  ): Promise<void> {
     const path = normalize(this.#prefix, name);
     if (this.#filesystem.faults.failRemoveFor?.has(path)) {
       throw new Error("injected remove failure: " + path);
@@ -283,7 +286,29 @@ class MemoryDirectoryHandle
     if (this.#filesystem.files.delete(path)) {
       return;
     }
-    if (this.#filesystem.directories.delete(path)) {
+    if (this.#filesystem.directories.has(path)) {
+      // File System Access semantics: a non-empty directory is removed only
+      // with { recursive: true }, and then its whole subtree goes with it.
+      const childPrefix = path + "/";
+      const fileChildren = [...this.#filesystem.files.keys()].filter((key) =>
+        key.startsWith(childPrefix),
+      );
+      const directoryChildren = [...this.#filesystem.directories].filter(
+        (key) => key.startsWith(childPrefix),
+      );
+      if (
+        options?.recursive !== true &&
+        fileChildren.length + directoryChildren.length > 0
+      ) {
+        const error = new Error("directory is not empty: " + path);
+        error.name = "InvalidModificationError";
+        throw error;
+      }
+      for (const key of fileChildren) this.#filesystem.files.delete(key);
+      for (const key of directoryChildren) {
+        this.#filesystem.directories.delete(key);
+      }
+      this.#filesystem.directories.delete(path);
       return;
     }
     throw notFound("entry not found: " + path);

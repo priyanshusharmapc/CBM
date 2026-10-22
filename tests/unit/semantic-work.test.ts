@@ -740,3 +740,21 @@ describe("T012 revision-bound semantic work state", () => {
     }
   });
 });
+
+describe("R8 semantic slot fingerprint binding (mutation gap)", () => {
+  it("a slot with the bound fingerprint is accepted; a different fingerprint is SOURCE_FINGERPRINT_MISMATCH", async () => {
+    const db = await database();
+    try {
+      seedRevisionOne(db);
+      const ok = ensureSemanticWorkSlot(db, { conversationId: "conversation-1", acceptedRevision: 1, sourceFingerprint: "fingerprint-1", detectedAt: "2026-10-04T00:01:00.000Z" });
+      expect(ok).toBe("MISSING");
+      let code = "none";
+      try {
+        ensureSemanticWorkSlot(db, { conversationId: "conversation-1", acceptedRevision: 1, sourceFingerprint: "fingerprint-other", detectedAt: "2026-10-04T00:02:00.000Z" });
+      } catch (e) { code = (e as SemanticWorkError).code; }
+      expect(code).toBe("SOURCE_FINGERPRINT_MISMATCH");
+    } finally {
+      db.close();
+    }
+  });
+});

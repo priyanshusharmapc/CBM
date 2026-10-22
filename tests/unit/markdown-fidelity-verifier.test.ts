@@ -46,6 +46,12 @@ function conversation() {
         sourceExtras: { sourceNodeId: "node-b" },
         content: [
           {
+            // R9: tables and math are assistant Markdown; the same text typed
+            // by the user (above) is literal.
+            type: "text",
+            text: "Price $5 and math $x^2$ plus $$E=mc^2$$\n\n| Col A | Col B |\n| ---: | :--- |\n| a\\|b | 1 |",
+          },
+          {
             type: "code",
             language: "python",
             code: "print('hi')\n````\nstill code",
@@ -277,7 +283,7 @@ describe("T039 independent markdown fidelity verifier", () => {
       conversation: conversation(),
       title: "Markdown fixture",
       documents: documents(conversation(), (markdown) =>
-        markdown.replace("| a\\\\\\|b | 1 |", "| a|b | 1 |"),
+        markdown.replace(/(- Role: Assistant[\s\S]*?)\| a\\\|b \| 1 \|/, "$1| a|b | 1 |"),
       ),
     });
     expect(table.cleanFidelityAllowed).toBe(false);
@@ -492,5 +498,24 @@ describe("T039 independent markdown fidelity verifier", () => {
     expect(result.cleanFidelityAllowed).toBe(false);
     expect(failed("auxiliary:standard", result)).toBe(true);
     expect(mutated[0]?.bytes).not.toBeUndefined();
+  });
+});
+
+describe("R8 deep-research title check (mutation gap)", () => {
+  it("fails standard auxiliary when the deep research title is removed", () => {
+    let hits = 0;
+    const result = verifyMarkdownFidelity({
+      conversation: conversation(),
+      title: "Markdown fixture",
+      documents: documents(conversation(), (markdown, profile) => {
+        if (profile !== "standard") return markdown;
+        hits = markdown.split("Report title").length - 1;
+        return markdown.replaceAll("Report title", "Renamed heading");
+      }),
+    });
+    expect(hits).toBeGreaterThan(0);
+    const check = result.checks.find((item) => item.id === "auxiliary:standard");
+    expect(check?.disposition).toBe("fail");
+    expect(check?.detail).toContain("deep research title is missing");
   });
 });

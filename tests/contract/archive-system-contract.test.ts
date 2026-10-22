@@ -665,10 +665,10 @@ describe("T002 self-describing Archive System", () => {
       "all reachable and orphaned message-bearing nodes",
     );
     expect(human?.content).toContain(
-      "T017 owns that classification",
+      "source trust owns that classification",
     );
     expect(human?.content).toContain(
-      "T018 separately owns deterministic candidate acceptance",
+      "candidate comparison separately owns deterministic candidate acceptance",
     );
 
     const parsed = JSON.parse(machine?.content ?? "{}") as {
@@ -746,7 +746,7 @@ describe("T002 self-describing Archive System", () => {
       "A renderer cannot upgrade PARTIAL or UNKNOWN acquisition into COMPLETE",
     );
     expect(human?.content).toContain(
-      "only makes the recovery input eligible to enter the ordinary T018 deterministic acceptance path",
+      "only makes the recovery input eligible to enter the ordinary candidate comparison deterministic acceptance path",
     );
     expect(human?.content).toContain(
       "Unknown sources remain UNKNOWN and are not eligible for acceptance",
@@ -824,7 +824,7 @@ describe("T002 self-describing Archive System", () => {
     );
 
     expect(human?.content).toContain(
-      "T018 deterministic candidate classes are",
+      "candidate comparison deterministic candidate classes are",
     );
     expect(human?.content).toContain(
       "Timestamps and cursors may optimize discovery",
@@ -911,7 +911,7 @@ describe("T002 self-describing Archive System", () => {
       "A changing cursor alone is never proof of progress or completion",
     );
     expect(human?.content).toContain(
-      "An INCOMPLETE pagination proof cannot support T017 structured-complete status",
+      "An INCOMPLETE pagination proof cannot support source trust structured-complete status",
     );
 
     const parsed = JSON.parse(machine?.content ?? "{}") as {
@@ -1077,7 +1077,7 @@ describe("T002 self-describing Archive System", () => {
       "Recovery may begin from filesystem-first conversation state",
     );
     expect(human?.content).toContain(
-      "T030 remains the authority for multi-axis terminal completion classification",
+      "completion evaluation remains the authority for multi-axis terminal completion classification",
     );
 
     const parsed = JSON.parse(machine?.content ?? "{}") as {
@@ -1247,7 +1247,7 @@ describe("T002 self-describing Archive System", () => {
       "Automatic remote Resume after browser/process restart is prohibited",
     );
     expect(human?.content).toContain(
-      "T023 remains the owner of the central remote Request Scheduler",
+      "request scheduling remains the owner of the central remote Request Scheduler",
     );
 
     const parsed = JSON.parse(machine?.content ?? "{}") as {
@@ -1327,10 +1327,10 @@ describe("T002 self-describing Archive System", () => {
       "Local hashing/normalization/rendering-compatible work does not consume the remote provider slot",
     );
     expect(human?.content).toContain(
-      "T024 owns minimum spacing, jitter, and phase-aware timeout/cancellation policy",
+      "request timing owns minimum spacing, jitter, and phase-aware timeout/cancellation policy",
     );
     expect(human?.content).toContain(
-      "T025 owns Retry-After interpretation, 429/global cooldown",
+      "retry and cooldown policy owns Retry-After interpretation, 429/global cooldown",
     );
 
     const parsed = JSON.parse(machine?.content ?? "{}") as {
@@ -1427,7 +1427,7 @@ describe("T002 self-describing Archive System", () => {
       "sole physical provider slot remains occupied until that executor actually settles",
     );
     expect(human?.content).toContain(
-      "T024 does not interpret HTTP 429, Retry-After, or retry budgets",
+      "request timing does not interpret HTTP 429, Retry-After, or retry budgets",
     );
 
     const parsed = JSON.parse(machine?.content ?? "{}") as {
@@ -1512,7 +1512,7 @@ describe("T002 self-describing Archive System", () => {
     );
 
     expect(human?.content).toContain(
-      "owner directive restores the product's signed-in live backup capability",
+      "release authorization restores the product's signed-in live backup capability",
     );
     expect(human?.content).toContain(
       "owner explicitly authorizes it",
@@ -1634,7 +1634,7 @@ describe("T002 self-describing Archive System", () => {
       "Finalization is quiescent",
     );
     expect(human?.content).toContain(
-      "T029 owns that policy boundary",
+      "privacy redaction owns that policy boundary",
     );
 
     const parsed = JSON.parse(machine?.content ?? "{}") as {
@@ -1750,7 +1750,7 @@ describe("T002 self-describing Archive System", () => {
       "Redaction does not substitute for user review",
     );
     expect(human?.content).toContain(
-      "T036 generates the optional Redacted Share Copy from accepted Markdown",
+      "offline reader and share copies generates the optional Redacted Share Copy from accepted Markdown",
     );
     expect(human?.content).toContain(
       "Deleting that cache does not delete canonical archive objects",
@@ -1827,7 +1827,7 @@ describe("T002 self-describing Archive System", () => {
       "Provider request concurrency remains exactly one",
     );
     expect(human?.content).toContain(
-      "T042 owns rendering those same descriptors",
+      "operational manager owns rendering those same descriptors",
     );
     expect(human?.content).toContain(
       "Dead, UI-only, behaviorless, or hidden contradictory settings are not allowed",
@@ -1953,10 +1953,10 @@ describe("T031 raw/normalized baseline contract", () => {
         artifact.path === "Archive System/archive-contract.json",
     );
     expect(human?.content).toContain(
-      "T032 replaces the Markdown slots with canonical Conversation.md and Conversation - Full Fidelity.md",
+      "Markdown rendering replaces the Markdown slots with canonical Conversation.md and Conversation - Full Fidelity.md",
     );
     expect(human?.content).toContain(
-      "T033 replaces the DOCX slots with canonical Conversation.docx and Conversation - Full Fidelity.docx",
+      "DOCX rendering replaces the DOCX slots with canonical Conversation.docx and Conversation - Full Fidelity.docx",
     );
     expect(human?.content).toContain(
       "No HTML artifact is emitted",

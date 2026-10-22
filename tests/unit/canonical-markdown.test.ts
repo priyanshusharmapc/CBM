@@ -113,8 +113,11 @@ describe("T032 canonical markdown serializer", () => {
     expect(first).toContain("$$E=mc^2$$");
     expect(first).toContain("Price $5");
     expect(first).toContain("| ---: | :--- |");
-    expect(first).toContain("| a\\\\\\|b | 1 |");
     const transcript = first.slice(first.indexOf("## Transcript"));
+    // R9-02: user text is literal; pipes, dollars and line breaks survive.
+    expect(transcript).toContain(
+      "Price \\$5 and math \\$x^2\\$ plus \\$\\$E=mc^2\\$\\$\n\n\\| Col A \\| Col B \\|\\\n\\| ---: \\| :--- \\|\\\n\\| a\\\\\\|b \\| 1 \\|\n\n\\# not a heading\\\n1\\. not a list",
+    );
     expect(transcript).not.toContain("\n# not a heading");
     expect(transcript).toContain("\\# not a heading");
     expect(first.slice(0, first.indexOf("## Transcript"))).toContain("\n# not a heading");
@@ -141,7 +144,63 @@ describe("T032 canonical markdown serializer", () => {
     expect(first).not.toContain("1970-");
   });
 
-  it("preserves multiline display math verbatim before Markdown escaping", () => {
+  it("renders a Canvas document body as authored Markdown while retaining technical structure", () => {
+    const markdown = renderCanonicalMarkdown({
+      conversation: normalizeProviderExposedConversation({
+        conversationId: "canvas-render",
+        messages: [],
+        nonMessageObjects: [
+          {
+            objectKind: "canvas",
+            sourceType: "canvas",
+            sourceId: "canvas-doc-1",
+            title: "Canvas Board",
+            rawPayload: {
+              name: "Canvas Board",
+              type: "document",
+              content: "# Authored heading\n\n**bold body**.",
+            },
+          },
+        ],
+      }),
+      profile: "full-fidelity",
+      title: "Canvas fixture",
+    });
+    const section = markdown.slice(
+      markdown.indexOf("### Canvas Board"),
+    );
+    expect(section).toContain("#### Authored heading");
+    expect(section).toContain("**bold body**.");
+    expect(section).toContain("Technical structure:");
+    expect(section).toContain(
+      '{"content":"# Authored heading\\n\\n**bold body**.","name":"Canvas Board","type":"document"}',
+    );
+  });
+
+  it("keeps bold delimiters around inline math while preserving TeX tokens", () => {
+    const markdown = renderCanonicalMarkdown({
+      conversation: normalizeProviderExposedConversation({
+        conversationId: "bold-math",
+        messages: [
+          {
+            messageId: "assistant-bold-math",
+            sourceRole: "assistant",
+            content: [
+              {
+                type: "text",
+                text: "**$x^2$** and $\\mathbf{x}$",
+              },
+            ],
+          },
+        ],
+      }),
+      profile: "standard",
+      title: "Bold math",
+    });
+    expect(markdown).toContain("**$x^2$** and $\\mathbf{x}$");
+  });
+
+  it("R9-02: rewrites LaTeX bracket delimiters to $$/$ so CommonMark keeps every backslash", () => {
     const math =
       "\\[\nF:\\mathbb{R}^n\\to\\mathbb{R}^n\n\\]";
     const source =
@@ -176,13 +235,16 @@ describe("T032 canonical markdown serializer", () => {
         title: "Multiline math",
       });
 
-    expect(markdown).toContain(math);
     expect(markdown).toContain(
-      "| map | \\(F(x)\\) |",
+      "Before display math.\n$$\nF:\\mathbb{R}^n\\to\\mathbb{R}^n\n$$\nAfter display math.",
+    );
+    expect(markdown).not.toContain(math);
+    expect(markdown).toContain(
+      "| map | $F(x)$ |",
     );
   });
 
-  it("preserves table shape when an inline-math cell contains backslashes", () => {
+  it("R9-02: a pipe table typed by the user stays literal text", () => {
     const source = normalizeProviderExposedConversation({
       conversationId: "conv-table-math",
       messages: [
@@ -207,11 +269,9 @@ describe("T032 canonical markdown serializer", () => {
       title: "Table math",
     });
 
-    expect(markdown).toContain(
-      "| :--- | ---: | :---: |",
-    );
-    expect(markdown).toContain(
-      "| a\\\\\\|b | long value | $\\alpha+\\beta$ |",
+    const transcript = markdown.slice(markdown.indexOf("## Transcript"));
+    expect(transcript).toContain(
+      "\\| A \\| B \\| C \\|\\\n\\| :--- \\| ---: \\| :---: \\|\\\n\\| a\\\\\\|b \\| long value \\| \\$\\\\alpha+\\\\beta\\$ \\|",
     );
   });
 

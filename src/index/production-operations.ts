@@ -6,7 +6,9 @@ import {
   type SqliteDatabasePort,
 } from "./archive-index.js";
 import {
+  applyAcceptedAttachmentIndexBinding,
   readAcceptedAttachment,
+  type AcceptedAttachmentIndexBinding,
   type AcceptedAttachmentRecord,
 } from "../archive/attachment-store.js";
 import type {
@@ -33,6 +35,7 @@ import {
   recordInitialAcceptedRevisionLedger,
   recordRejectedCandidate,
   recordUnchangedConversationCheck,
+  RevisionLedgerError,
   type ConversationLedgerMetrics,
   type RecordAcceptedRevisionLedgerInput,
   type RecordInitialAcceptedRevisionInput,
@@ -101,6 +104,8 @@ export interface ProductionRunHistoryEntry {
   readonly status: string;
   readonly summaryRelpath: string | null;
   readonly forensicManifestRelpath: string | null;
+  /** Round 5: durable run_items count per status (ACCEPTED_NEW, CANCELLED, ...). */
+  readonly itemStatusCounts: Readonly<Record<string, number>>;
 }
 
 
@@ -162,6 +167,9 @@ export interface ProductionConversationIndexState {
   readonly currentNormalizedSha256: string | null;
   readonly completenessState: string;
   readonly status: string;
+  readonly isStarred: boolean | null;
+  readonly isArchived: boolean | null;
+  readonly isPinned: boolean | null;
   readonly sourceFingerprint: string | null;
   readonly sourceClass: string | null;
   readonly sourceObservedAt: string | null;
@@ -414,9 +422,22 @@ export function readRecentProductionRuns(
      LIMIT ?1`,
     [limit],
   );
+  const counts = new Map<string, Record<string, number>>();
+  for (const row of rows) {
+    const record: Record<string, number> = {};
+    for (const item of queryRows<{ status: string; n: number }>(
+      database,
+      "SELECT status, COUNT(*) AS n FROM run_items WHERE run_id = ?1 GROUP BY status",
+      [row.run_id],
+    )) {
+      record[item.status] = Number(item.n);
+    }
+    counts.set(row.run_id, record);
+  }
   return Object.freeze(
     rows.map((row) =>
       Object.freeze({
+        itemStatusCounts: Object.freeze(counts.get(row.run_id) ?? {}),
         runId: row.run_id,
         mode: row.mode,
         startedAt: row.started_at,
@@ -428,6 +449,27 @@ export function readRecentProductionRuns(
           row.forensic_manifest_relpath,
       }),
     ),
+  );
+}
+
+export function readProductionRunFailureConversationIds(
+  database: SqliteDatabasePort,
+  runId: string,
+): readonly string[] {
+  const id = nonEmpty(runId, "runId");
+  const rows = queryRows<{
+    conversation_id: string;
+  }>(
+    database,
+    `SELECT conversation_id
+     FROM run_items
+     WHERE run_id = ?1
+       AND status IN ('FAILED', 'UNAVAILABLE', 'REJECTED')
+     ORDER BY conversation_id`,
+    [id],
+  );
+  return Object.freeze(
+    rows.map((row) => row.conversation_id),
   );
 }
 
@@ -1054,6 +1096,9 @@ export function readProductionConversationIndexState(
     current_normalized_sha256: string | null;
     completeness_state: string;
     status: string;
+    is_starred: number | bigint | null;
+    is_archived: number | bigint | null;
+    is_pinned: number | bigint | null;
     source_fingerprint: string | null;
     source_class: string | null;
     source_observed_at: string | null;
@@ -1074,6 +1119,9 @@ export function readProductionConversationIndexState(
        c.current_normalized_sha256,
        c.completeness_state,
        c.status,
+       c.is_starred,
+       c.is_archived,
+       c.is_pinned,
        r.source_fingerprint,
        r.source_class,
        r.source_observed_at,
@@ -1108,6 +1156,18 @@ export function readProductionConversationIndexState(
     completenessState:
       row.completeness_state,
     status: row.status,
+    isStarred:
+      row.is_starred === null
+        ? null
+        : countValue(row.is_starred) !== 0,
+    isArchived:
+      row.is_archived === null
+        ? null
+        : countValue(row.is_archived) !== 0,
+    isPinned:
+      row.is_pinned === null
+        ? null
+        : countValue(row.is_pinned) !== 0,
     sourceFingerprint:
       row.source_fingerprint,
     sourceClass: row.source_class,
@@ -1259,12 +1319,13 @@ export function readProductionProblems(
         (
           problem.linkedRunId ===
             runId ||
-          (
-            problem.linkedConversationId !==
-              null &&
-            ids.has(
-              problem.linkedConversationId,
-            )
+          // Round 7: a problem recorded before the conversation row existed
+          // (first-archive offline deferral) has no FK link yet; fall back
+          // to the conversation identity carried in its detail context.
+          ids.has(
+            problem.linkedConversationId ??
+              problem.detail.context
+                .conversationId,
           )
         ),
     ),
@@ -1450,7 +1511,7 @@ export function upsertProductionProjectSource(
      ON CONFLICT(project_id)
      DO UPDATE SET
        display_name = excluded.display_name,
-       canonical_relpath = excluded.canonical_relpath,
+       canonical_relpath = projects.canonical_relpath,
        last_seen_at = excluded.last_seen_at,
        status = 'ACTIVE'`,
     [
@@ -1572,6 +1633,148 @@ export function applyUnchangedProductionCheck(
     database,
     input,
   );
+}
+
+/**
+ * BUG-R8-11: identical Raw whose accepted attachment index is missing
+ * attachment identities (incomplete prior harvest) is completed against the
+ * EXISTING current revision. This is not a T007 changed revision: the Raw
+ * hash does not change, so no revision/change-ledger/transaction row is
+ * written. Missing attachments are bound to the current revision and the
+ * check is recorded as an unchanged sync check (run item UNCHANGED).
+ */
+export interface IdenticalRawAttachmentCompletionInput {
+  readonly conversationId: string;
+  readonly runId: string;
+  readonly checkedAt: string;
+  readonly candidateRawSha256: string;
+  readonly revisionNumber: number;
+  readonly classification: string;
+  readonly isStarred?: boolean | null;
+  readonly isArchived?: boolean | null;
+  readonly isPinned?: boolean | null;
+}
+
+export interface IdenticalRawAttachmentCompletionResult {
+  readonly revisionNumber: number;
+  readonly rawSha256: string;
+  readonly assetsCreated: number;
+  readonly relationsCreated: number;
+  readonly syncCheckCount: number;
+}
+
+export function applyIdenticalRawAttachmentCompletion(
+  database: SqliteDatabasePort,
+  input: IdenticalRawAttachmentCompletionInput,
+  attachments: readonly AcceptedAttachmentIndexBinding[],
+): IdenticalRawAttachmentCompletionResult {
+  const conversationId = nonEmpty(
+    input.conversationId,
+    "conversationId",
+  );
+  if (attachments.length === 0) {
+    throw new RevisionLedgerError(
+      "INVALID_INPUT",
+      "identical Raw attachment completion requires at least one attachment binding",
+    );
+  }
+  const state = queryRows<{
+    readonly current_revision: number | bigint;
+    readonly current_raw_sha256: string | null;
+  }>(
+    database,
+    `SELECT current_revision, current_raw_sha256
+     FROM conversations
+     WHERE conversation_id = ?1`,
+    [conversationId],
+  )[0];
+  if (state === undefined) {
+    throw new RevisionLedgerError(
+      "CONVERSATION_NOT_FOUND",
+      "identical Raw attachment completion requires an accepted conversation",
+    );
+  }
+  if (
+    state.current_raw_sha256 === null ||
+    state.current_raw_sha256 !==
+      input.candidateRawSha256
+  ) {
+    throw new RevisionLedgerError(
+      "UNCHANGED_HASH_MISMATCH",
+      "identical Raw attachment completion must match the accepted Raw hash",
+    );
+  }
+  const currentRevision = countValue(
+    state.current_revision,
+  );
+  if (
+    currentRevision < 1 ||
+    input.revisionNumber !== currentRevision
+  ) {
+    throw new RevisionLedgerError(
+      "BASE_STATE_MISMATCH",
+      "identical Raw attachment completion must bind to the current accepted revision",
+    );
+  }
+  for (const attachment of attachments) {
+    if (
+      attachment.conversationId !==
+        conversationId ||
+      attachment.revisionNumber !==
+        currentRevision
+    ) {
+      throw new RevisionLedgerError(
+        "INVALID_INPUT",
+        "identical Raw attachment completion bindings must target the current revision of the same conversation",
+      );
+    }
+  }
+
+  let assetsCreated = 0;
+  let relationsCreated = 0;
+  for (const attachment of attachments) {
+    const applied =
+      applyAcceptedAttachmentIndexBinding(
+        database,
+        attachment,
+      );
+    if (applied.assetCreated) {
+      assetsCreated += 1;
+    }
+    if (applied.relationCreated) {
+      relationsCreated += 1;
+    }
+  }
+  const metrics =
+    recordUnchangedConversationCheck(
+      database,
+      {
+        conversationId,
+        runId: input.runId,
+        checkedAt: input.checkedAt,
+        classification:
+          input.classification,
+        candidateRawSha256:
+          input.candidateRawSha256,
+        ...(input.isStarred === undefined
+          ? {}
+          : { isStarred: input.isStarred }),
+        ...(input.isArchived === undefined
+          ? {}
+          : { isArchived: input.isArchived }),
+        ...(input.isPinned === undefined
+          ? {}
+          : { isPinned: input.isPinned }),
+      },
+    );
+  return Object.freeze({
+    revisionNumber: currentRevision,
+    rawSha256: input.candidateRawSha256,
+    assetsCreated,
+    relationsCreated,
+    syncCheckCount:
+      metrics.syncCheckCount,
+  });
 }
 
 export function applyRejectedProductionCandidate(

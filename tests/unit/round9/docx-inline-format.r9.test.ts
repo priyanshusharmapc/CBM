@@ -1,0 +1,34 @@
+// BUG-R9-03: inline Markdown formatting becomes real Word run properties.
+import JSZip from "jszip";
+import { describe, expect, it } from "vitest";
+import { renderCorpus } from "../../fixtures/round9/corpus.js";
+
+function runsOf(xml: string): { text: string; b: boolean; i: boolean; strike: boolean; mono: boolean }[] {
+  return [...xml.matchAll(/<w:r>(.*?)<\/w:r>/gs)].map((m) => {
+    const body = m[1]!;
+    return {
+      text: [...body.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map((t) => t[1]).join(""),
+      b: /<w:b\/>|<w:b w:val="true"\/>/.test(body),
+      i: /<w:i\/>|<w:i w:val="true"\/>/.test(body),
+      strike: /<w:strike\/>|<w:strike w:val="true"\/>/.test(body),
+      mono: /Consolas|Courier/.test(body),
+    };
+  });
+}
+
+describe("BUG-R9-03 DOCX inline formatting", () => {
+  it("bold/italic/strike/code runs of the corpus paragraph carry exact run properties", async () => {
+    const { baseline } = await renderCorpus();
+    const docx = baseline.artifacts.find((a) => a.relativePath === "Conversation.docx")!;
+    const xml = await (await JSZip.loadAsync(docx.bytes)).file("word/document.xml")!.async("string");
+    const para = [...xml.matchAll(/<w:p[ >].*?<\/w:p>/gs)].map((m) => m[0]).find((p) => p.includes("A paragraph with "))!;
+    const runs = runsOf(para).filter((r) => r.text.length > 0);
+    const pick = (t: string) => runs.find((r) => r.text === t);
+    expect(pick("bold")).toMatchObject({ b: true, i: false, strike: false, mono: false });
+    expect(pick("italic")).toMatchObject({ b: false, i: true });
+    expect(pick("both")).toMatchObject({ b: true, i: true });
+    expect(pick("strike")).toMatchObject({ strike: true, b: false });
+    expect(pick("inline code")).toMatchObject({ mono: true, b: false });
+    expect(pick("A paragraph with ")).toMatchObject({ b: false, i: false, strike: false, mono: false });
+  });
+});

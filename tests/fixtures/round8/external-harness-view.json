@@ -1,0 +1,159 @@
+{
+  "contractVersion": "1.0.0",
+  "schemaCatalogVersion": "1.0.0",
+  "semanticSchemaVersion": "1.0.0",
+  "protocolVersion": "1.0.0",
+  "canonicalIndexPath": "Index/Archive Index.sqlite",
+  "deterministicOwner": "ChatGPT Backup Manager or any contract-conforming deterministic producer",
+  "semanticOwner": "authorized external harness/LLM for allocated R0-R4 fields",
+  "operations": {
+    "validate-archive": {
+      "id": "validate-archive",
+      "owner": "read-only",
+      "requiresWriterLease": false,
+      "requiresBaseCompareAndSwap": false,
+      "mayMutateDeterministicState": false,
+      "mayMutateSemanticState": false,
+      "requiredContractSections": [
+        "authority",
+        "identity",
+        "sqliteIndex",
+        "safeWrite"
+      ],
+      "requiredArtifacts": [
+        "Archive System/archive-contract.json",
+        "Archive System/archive-schema.json",
+        "Index/Archive Index.sqlite"
+      ],
+      "resultRule": "Validation is evidence only and never upgrades incomplete source or mutation state."
+    },
+    "render-deterministic": {
+      "id": "render-deterministic",
+      "owner": "deterministic",
+      "requiresWriterLease": true,
+      "requiresBaseCompareAndSwap": true,
+      "mayMutateDeterministicState": true,
+      "mayMutateSemanticState": false,
+      "requiredContractSections": [
+        "identity",
+        "pathPlanning",
+        "safeWrite"
+      ],
+      "requiredArtifacts": [
+        "Archive System/archive-contract.json",
+        "Index/Archive Index.sqlite"
+      ],
+      "resultRule": "Rendered candidates become accepted only through the ordinary verified conversation transaction."
+    },
+    "plan-path": {
+      "id": "plan-path",
+      "owner": "deterministic",
+      "requiresWriterLease": false,
+      "requiresBaseCompareAndSwap": false,
+      "mayMutateDeterministicState": false,
+      "mayMutateSemanticState": false,
+      "requiredContractSections": [
+        "identity",
+        "pathPlanning"
+      ],
+      "requiredArtifacts": [
+        "Archive System/archive-contract.json"
+      ],
+      "resultRule": "Planning is pure; accepted path mutation occurs only inside the ordinary deterministic write protocol."
+    },
+    "resolve-collision": {
+      "id": "resolve-collision",
+      "owner": "deterministic",
+      "requiresWriterLease": false,
+      "requiresBaseCompareAndSwap": false,
+      "mayMutateDeterministicState": false,
+      "mayMutateSemanticState": false,
+      "requiredContractSections": [
+        "identity",
+        "collisionResolution"
+      ],
+      "requiredArtifacts": [
+        "Archive System/archive-contract.json"
+      ],
+      "resultRule": "Resolution is producer-neutral and may never overwrite an unrelated accepted object."
+    },
+    "update-index": {
+      "id": "update-index",
+      "owner": "deterministic",
+      "requiresWriterLease": true,
+      "requiresBaseCompareAndSwap": true,
+      "mayMutateDeterministicState": true,
+      "mayMutateSemanticState": false,
+      "requiredContractSections": [
+        "sqliteIndex",
+        "safeWrite"
+      ],
+      "requiredArtifacts": [
+        "Archive System/sql/archive-index-schema.sql",
+        "Index/Archive Index.sqlite"
+      ],
+      "resultRule": "Canonical SQLite mutation follows ordinary transaction, validation, staging, promotion and recovery rules."
+    },
+    "update-integrity": {
+      "id": "update-integrity",
+      "owner": "deterministic",
+      "requiresWriterLease": true,
+      "requiresBaseCompareAndSwap": true,
+      "mayMutateDeterministicState": true,
+      "mayMutateSemanticState": false,
+      "requiredContractSections": [
+        "safeWrite"
+      ],
+      "requiredArtifacts": [
+        "_integrity/archive-manifest.json",
+        "_integrity/hash-ledger.ndjson"
+      ],
+      "resultRule": "Integrity evidence describes ordinary accepted state and cannot create acceptance by itself."
+    },
+    "write-semantic": {
+      "id": "write-semantic",
+      "owner": "semantic",
+      "requiresWriterLease": true,
+      "requiresBaseCompareAndSwap": true,
+      "mayMutateDeterministicState": false,
+      "mayMutateSemanticState": true,
+      "requiredContractSections": [
+        "semantic",
+        "sqliteIndex",
+        "safeWrite"
+      ],
+      "requiredArtifacts": [
+        "Archive System/schemas/semantic-write.schema.json",
+        "Index/Archive Index.sqlite"
+      ],
+      "resultRule": "Semantic writes are revision/fingerprint-bound and cannot modify deterministic archive fields."
+    },
+    "verify-output": {
+      "id": "verify-output",
+      "owner": "read-only",
+      "requiresWriterLease": false,
+      "requiresBaseCompareAndSwap": false,
+      "mayMutateDeterministicState": false,
+      "mayMutateSemanticState": false,
+      "requiredContractSections": [
+        "safeWrite"
+      ],
+      "requiredArtifacts": [
+        "Archive System/archive-contract.json"
+      ],
+      "resultRule": "Independent verification may fail a candidate but cannot itself promote or rewrite accepted state."
+    }
+  },
+  "requiredBootstrapArtifacts": [
+    "Archive System/archive-contract.json",
+    "Archive System/archive-schema.json",
+    "Archive System/external-harness-protocol.json",
+    "Archive System/source-lineage.json",
+    "Archive System/source-register.json",
+    "Archive System/sql/archive-index-schema.sql"
+  ],
+  "dynamicAuthorityPaths": [
+    "Index/Archive Index.sqlite",
+    "Archive System/locks/archive-write.lock.json"
+  ]
+}

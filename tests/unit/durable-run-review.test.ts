@@ -120,6 +120,58 @@ describe("durable run Review projection", () => {
     });
   });
 
+  it("reconstructs user-skipped terminal accounting after reconnect", () => {
+    const projection =
+      projectDurableRunReview(
+        {
+          authority: "T030",
+          runId: "run-skipped",
+          mode: "incremental-sync",
+          headline: "partial",
+          relativePath:
+            "_logs/run-skipped/execution-report.json",
+          scope: {
+            conversationIds: [
+              "conversation-complete",
+              "conversation-skipped",
+            ],
+          },
+          accounting: {
+            newCount: 1,
+            changedCount: 0,
+            unchangedCount: 0,
+            repairCount: 0,
+            rejectedCount: 0,
+            acceptedIncrementCount: 0,
+          },
+          blockingReasons: [],
+          terminalPartition: {
+            objects: [
+              {
+                kind: "conversation",
+                terminalClass: "complete",
+              },
+              {
+                kind: "conversation",
+                terminalClass: "skipped_by_user",
+              },
+            ],
+          },
+        },
+        {
+          runId: "run-skipped",
+          mode: "incremental-sync",
+        },
+      );
+
+    expect(projection.summary).toMatchObject({
+      selected: 2,
+      committed: 1,
+      skipped: 1,
+      failed: 0,
+    });
+  });
+
   it("does not double-count changed repair/increment subcategories during reconnect", () => {
     for (const accounting of [
       {

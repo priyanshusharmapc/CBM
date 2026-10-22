@@ -1,4 +1,16 @@
 import {
+  ACTIVITY_SEGMENT_SCHEMA_VERSION,
+  ACTIVITY_SEGMENT_STORAGE_NOTE,
+  activitySegmentNdjson,
+} from "../logging/activity-segment-compaction.js";
+import {
+  createInventoryWatch,
+  retryInventoryOnTransportFailure,
+} from "../application/inventory-watch.js";
+import {
+  isTransientTransportFailure,
+} from "../scheduler/retry-policy.js";
+import {
   ARCHIVE_WORKFLOW_MODES,
   ARCHIVE_WORKFLOW_SCHEMA_VERSION,
   CANONICAL_ARCHIVE_AUTHORITY,
@@ -9,12 +21,16 @@ import {
   runRecovery,
   type ArchiveWorkflowMode,
   type ArchiveWorkflowProgressEvent,
+  type UserSkipControl,
   type ArchiveWorkflowRunReport,
   type CanonicalArchiveObjectEnginePort,
   type CanonicalArchiveObjectResult,
   type WorkflowConversationSelection,
   type WorkflowObjectExecution,
 } from "../application/archive-workflows.js";
+import {
+  ARCHIVE_CONTRACT_VERSION,
+} from "../interop/archive-system/model.js";
 import {
   createProductionCanonicalEngine,
   inspectProductionConversationRecoveryHealth,
@@ -53,12 +69,15 @@ import {
 } from "../application/optional-derived-production.js";
 import {
   selectAndOpenProductionArchiveRuntime,
+  ProductionArchiveRuntimeError,
   type ProductionArchiveRuntime,
 } from "../application/production-archive-runtime.js";
 import {
   MAX_PRODUCTION_PROJECT_SOURCE_BYTES,
   persistSelectedProductionProjectSources,
+  type ProductionProjectSourceUnavailable,
   type PersistedProductionProjectSource,
+  persistProductionProjectInstructions,
 } from "../application/production-project-source.js";
 import {
   resolveProductionSelection,
@@ -71,6 +90,7 @@ import {
   buildLiveInventoryFromPreparedSource,
   buildProductionLiveInventory,
   createProgressiveProductionLiveSource,
+  createWindowConnectivityPort,
   prepareProductionLiveSource,
   type ProgressiveProductionLiveSource,
   type ProgressiveProductionLiveSourceLease,
@@ -112,6 +132,11 @@ import {
 import {
   inspectConversationTransactionRecoveryHealth,
 } from "../archive/conversation-transaction.js";
+import {
+  acquireArchiveRunLease,
+  type ArchiveRunLeaseHandle,
+  type ArchiveRunLeaseLocks,
+} from "../archive/run-lease.js";
 import type {
   DirectoryPickerHostLike,
 } from "../filesystem/file-system-access.js";
@@ -123,6 +148,20 @@ import type {
   ProblemRecord,
 } from "../index/problem-registry.js";
 import {
+  selectRecoverableProblems,
+} from "../index/problem-registry.js";
+/** Round 5: 429 cooldown (60 s) + late-retry delay (30 s) + margin. */
+const SCAN_STALL_GRACE_MS = 150_000;
+declare const __CHATGPT_BACKUP_MANAGER_VERSION__: string | undefined;
+const PRODUCT_VERSION_FOR_DIAGNOSTICS: string =
+  typeof __CHATGPT_BACKUP_MANAGER_VERSION__ === "string"
+    ? __CHATGPT_BACKUP_MANAGER_VERSION__
+    : "0.0.0-dev";
+import {
+  TROUBLESHOOTING_EXPORT_DIRECTORY,
+  buildRuntimeTroubleshootingExport,
+} from "../logging/troubleshooting-export.js";
+import {
   attachOperationalActivityArchiveSink,
   attachOperationalActivityLogger,
   detachOperationalActivityArchiveSink,
@@ -130,6 +169,7 @@ import {
   flushOperationalActivity,
   operationalActivityStats,
   recordOperationalActivity,
+  subscribeOperationalActivity,
   type OperationalActivityArchiveSink,
 } from "../logging/operational-activity.js";
 import {
@@ -148,7 +188,10 @@ import {
   renderNoArchiveSelected,
 } from "../ui/archive-visibility.js";
 import {
+  formatScanScopeSummary,
   installOperationalManager,
+  runSelectedBlockedReason,
+  importOnlySelectionBlockedReason,
   type OperationalManagerController,
 } from "../ui/operational-manager.js";
 import {
@@ -165,6 +208,7 @@ import {
 import {
   mountSelectionImportUi,
   reconcileConversationSelectionForInventory,
+  SelectionImportUiError,
   type ConversationSelectionMetadata,
   type PreparedImportSource,
   type SelectionImportUiController,
@@ -174,6 +218,15 @@ import {
   mountSettingsPanel,
   type SettingsPanelController,
 } from "../ui/settings-panel.js";
+import {
+  sha256Bytes,
+} from "../shared/sha256.js";
+import {
+  verifyMarkdownFidelity,
+} from "../verify/markdown-fidelity-verifier.js";
+import {
+  verifyDocxPackage,
+} from "../verify/docx-package-verifier.js";
 
 export const PRODUCTION_ENTRYPOINT_VERSION =
   "production-entrypoint-1" as const;
@@ -492,6 +545,23 @@ function preparedSourceSelectionMetadata(
   );
 }
 
+function syncProblemsMenuCount(
+  manager: OperationalManagerController,
+  count: number,
+): void {
+  const button =
+    manager.host.shadowRoot?.querySelector<HTMLButtonElement>(
+      '[data-cbm-menu="problems"]',
+    );
+  if (button === null || button === undefined) {
+    return;
+  }
+  button.textContent =
+    count > 0
+      ? "Problems (" + String(count) + ")"
+      : "Problems";
+}
+
 function renderRunReview(
   manager: OperationalManagerController,
   input: {
@@ -501,8 +571,19 @@ function renderRunReview(
     readonly artifactPath: string;
     readonly semanticPending: number | null;
     readonly failureDetail: string;
+    readonly reviewNotes?: readonly string[];
     readonly durableProblems:
       readonly ProblemRecord[];
+    readonly archiveStatusByConversationId?:
+      ReadonlyMap<string, string>;
+    readonly actions?: {
+      readonly retry: (conversationId: string) => void;
+      readonly setProblemState: (
+        problemId: string,
+        state: "DEFERRED" | "USER_REVIEWED",
+      ) => Promise<void>;
+      readonly jump: (conversationId: string) => void;
+    };
   },
 ): void {
   const shadow = manager.host.shadowRoot;
@@ -523,14 +604,23 @@ function renderRunReview(
 
   const doc = manager.host.ownerDocument;
   const heading = doc.createElement("h2");
+  const permittedGaps =
+    input.summary.failed === 0 &&
+    input.summary.rejected === 0 &&
+    (input.summary.skipped > 0 ||
+      input.summary.unavailable > 0) &&
+    input.headline !== "failed" &&
+    input.headline !== "cancelled";
   heading.textContent =
-    input.headline === "clean-complete"
-      ? "Backup complete"
-      : input.headline === "partial"
-        ? "Backup completed with attention required"
-        : input.headline === "cancelled"
-          ? "Backup cancelled"
-          : "Backup failed";
+    permittedGaps
+      ? "Backup complete with permitted skips"
+      : input.headline === "clean-complete"
+        ? "Backup complete"
+        : input.headline === "partial"
+          ? "Backup completed with attention required"
+          : input.headline === "cancelled"
+            ? "Backup cancelled"
+            : "Backup failed";
 
   const note = doc.createElement("p");
   note.className = "projection-note";
@@ -545,6 +635,7 @@ function renderRunReview(
     ["Unchanged", input.summary.unchanged],
     ["Rejected", input.summary.rejected],
     ["Unavailable", input.summary.unavailable],
+    ["Skipped", input.summary.skipped],
     ["Failed", input.summary.failed],
   ] as const;
   for (const [label, value] of rows) {
@@ -593,6 +684,12 @@ function renderRunReview(
   archiveState.textContent =
     `T030 completion: ${input.headline} · ${input.semanticPending === null ? "semantic status not recomputed during archive reconnect" : `semantic non-current: ${String(input.semanticPending)}`}.${input.failureDetail}`;
   body.append(archiveState);
+  for (const reviewNote of input.reviewNotes ?? []) {
+    const note = doc.createElement("p");
+    note.className = "projection-note";
+    note.textContent = reviewNote;
+    body.append(note);
+  }
   detail.append(summary, body);
 
   section.replaceChildren(
@@ -605,6 +702,10 @@ function renderRunReview(
 
   const problemHeading = doc.createElement("h2");
   problemHeading.textContent = "Problems";
+  syncProblemsMenuCount(
+    manager,
+    input.durableProblems.length,
+  );
 
   if (input.durableProblems.length === 0) {
     const clean = doc.createElement("div");
@@ -687,7 +788,27 @@ function renderRunReview(
         ? null
         : `retry ${detail.currentRetryState}`,
       `${String(problem.occurrenceCount)} occurrence(s)`,
+      `${String(
+        detail.occurrences.filter(
+          (occurrence) =>
+            occurrence.runId !== null &&
+            occurrence.runId === problem.linkedRunId,
+        ).length,
+      )} attempt(s) this run`,
       `${String(detail.cumulativeAttempts)} cumulative attempt(s)`,
+      "archive status " +
+        (input.archiveStatusByConversationId?.get(
+          detail.context.conversationId,
+        ) ??
+          (detail.context.archiveRelpath === null
+            ? "no accepted conversation row"
+            : "path recorded")),
+      "manual recovery " +
+        (detail.recoveries.length === 0
+          ? "none recorded"
+          : detail.recoveries[
+              detail.recoveries.length - 1
+            ]!.method),
       `first ${problem.firstSeenAt}`,
       `last ${problem.lastSeenAt}`,
     ].filter(
@@ -695,10 +816,97 @@ function renderRunReview(
         value !== null,
     ).join(" · ");
 
+    const scopeLine = doc.createElement("p");
+    scopeLine.className = "problem-meta";
+    const scope = detail.context.scope;
+    scopeLine.textContent =
+      (scope === "project"
+        ? "Project"
+        : scope === "general"
+          ? "General"
+          : "Scope unavailable") +
+      (detail.context.projectName === null
+        ? ""
+        : " · " + detail.context.projectName);
+    const actions = doc.createElement("div");
+    actions.className = "problem-actions";
+    const copyId = doc.createElement("button");
+    copyId.type = "button";
+    copyId.className = "control";
+    copyId.textContent = "Copy conversation ID";
+    copyId.addEventListener("click", () => {
+      void navigator.clipboard?.writeText(
+        detail.context.conversationId,
+      );
+    });
+    const copyTitle = doc.createElement("button");
+    copyTitle.type = "button";
+    copyTitle.className = "control";
+    copyTitle.textContent = "Copy title";
+    copyTitle.addEventListener("click", () => {
+      void navigator.clipboard?.writeText(
+        detail.context.conversationTitle,
+      );
+    });
+    const retry = doc.createElement("button");
+    retry.type = "button";
+    retry.className = "control";
+    retry.textContent = "Retry now";
+    retry.disabled = problem.retryEligible !== true;
+    retry.addEventListener("click", () => {
+      input.actions?.retry(
+        detail.context.conversationId,
+      );
+    });
+    const later = doc.createElement("button");
+    later.type = "button";
+    later.className = "control";
+    later.textContent = "Leave for later";
+    later.addEventListener("click", () => {
+      void input.actions
+        ?.setProblemState(problem.problemId, "DEFERRED")
+        .then(() => {
+          badge.textContent = "DEFERRED · " + problem.severity;
+        });
+    });
+    const reviewed = doc.createElement("button");
+    reviewed.type = "button";
+    reviewed.className = "control";
+    reviewed.textContent = "Mark reviewed";
+    reviewed.addEventListener("click", () => {
+      void input.actions
+        ?.setProblemState(
+          problem.problemId,
+          "USER_REVIEWED",
+        )
+        .then(() => {
+          badge.textContent =
+            "USER_REVIEWED · " + problem.severity;
+        });
+    });
+    const jump = doc.createElement("button");
+    jump.type = "button";
+    jump.className = "control";
+    jump.textContent = "Show log events";
+    jump.addEventListener("click", () => {
+      input.actions?.jump(
+        detail.context.conversationId,
+      );
+    });
+    actions.append(
+      copyId,
+      copyTitle,
+      retry,
+      later,
+      reviewed,
+      jump,
+    );
     item.append(
       header,
       identity,
+      scopeLine,
       reason,
+      actions,
     );
     list.append(item);
   }
@@ -762,6 +970,11 @@ function describeInitialWorkflowAvailability(
       );
     }
   }
+  for (const button of manager.host.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+    "[data-cbm-show-when]",
+  ) ?? []) {
+    button.hidden = true;
+  }
   workflowStatus(manager).textContent =
     "Choose or reconnect the canonical local archive before starting a backup. Signed-in ChatGPT remains the primary source; prepared import is an explicit fallback.";
 }
@@ -770,28 +983,32 @@ function setWorkflowBusy(
   manager: OperationalManagerController,
   busy: boolean,
 ): void {
-  for (const button of workflowButtons(manager)) {
-    button.disabled = busy;
-    button.setAttribute(
-      "aria-disabled",
-      String(busy),
-    );
-  }
-  for (const action of [
-    "run-selected-sync",
-    "run-recovery",
-    "resume-run",
-    "generate-derived",
-  ]) {
-    for (const button of actionButtons(
-      manager,
-      action,
-    )) {
-      button.disabled = busy;
+  // A false transition must not enable run actions. The caller's
+  // refreshWorkflowActionability decides which of them are allowed.
+  if (busy) {
+    for (const button of workflowButtons(manager)) {
+      button.disabled = true;
       button.setAttribute(
         "aria-disabled",
-        String(busy),
+        "true",
       );
+    }
+    for (const action of [
+      "run-selected-sync",
+      "run-recovery",
+      "resume-run",
+      "generate-derived",
+    ]) {
+      for (const button of actionButtons(
+        manager,
+        action,
+      )) {
+        button.disabled = true;
+        button.setAttribute(
+          "aria-disabled",
+          "true",
+        );
+      }
     }
   }
   const resumeRunSelect =
@@ -800,22 +1017,27 @@ function setWorkflowBusy(
         "[data-cbm-resume-run-select]",
       );
   if (
+    busy &&
     resumeRunSelect !== null &&
     resumeRunSelect !== undefined
   ) {
-    resumeRunSelect.disabled =
-      busy ||
-      resumeRunSelect.options.length === 0;
+    resumeRunSelect.disabled = true;
   }
-  for (const button of actionButtons(
-    manager,
+  for (const action of [
     "stop-run",
-  )) {
-    button.disabled = !busy;
-    button.setAttribute(
-      "aria-disabled",
-      String(!busy),
-    );
+    "pause-acquisition",
+    "skip-current",
+  ]) {
+    for (const button of actionButtons(
+      manager,
+      action,
+    )) {
+      button.disabled = !busy;
+      button.setAttribute(
+        "aria-disabled",
+        String(!busy),
+      );
+    }
   }
   manager.host.dataset.cbmWorkflowBusy =
     String(busy);
@@ -1276,6 +1498,7 @@ function preservedResumeReport(
         rejected += 1;
         break;
       case "UNAVAILABLE":
+      case "SKIPPED":
         unavailable += 1;
         break;
       case "FAILED":
@@ -1308,6 +1531,7 @@ function preservedResumeReport(
         unchanged,
         rejected,
         unavailable,
+        skipped: 0,
         failed,
       }),
     finalCompletionAuthority:
@@ -1425,6 +1649,7 @@ function mergePreservedResumeReport(
         unchanged,
         rejected,
         unavailable,
+        skipped: 0,
         failed,
       }),
   });
@@ -1445,6 +1670,7 @@ function finalRunStatus(
   if (
     report.summary.failed > 0 ||
     report.summary.unavailable > 0 ||
+    report.summary.skipped > 0 ||
     report.summary.rejected > 0
   ) {
     return "PARTIAL";
@@ -1547,6 +1773,9 @@ export function installProductionEntrypoint(
 
   let preparedSource:
     PreparedImportSource | null = null;
+  // Round 7: conversation ids of the last successful signed-in inventory.
+  let liveInventoryConversationIds:
+    ReadonlySet<string> | null = null;
   let inventory:
     ReconciledArchiveInventory =
     reconcileArchiveInventory([]);
@@ -1568,6 +1797,12 @@ export function installProductionEntrypoint(
     RuntimeSettings | null = null;
   let destroyed = false;
   let running = false;
+  let activeUserSkip: UserSkipControl | null = null;
+  let acquisitionClient: ChatGptLiveClient | null = null;
+  let laneTimer: number | null = null;
+  let lastOperatorVerification: readonly string[] | null = null;
+  let operatorReviewOpen = false;
+  let verificationInFlight = false;
   let activeRunStop:
     (() => void) | null = null;
   let activeOperationSettlement:
@@ -1632,6 +1867,87 @@ export function installProductionEntrypoint(
     resolve?.();
   }
 
+  /**
+   * Round 4: single active run per archive across tabs/windows/profiles.
+   * Returns null (and explains why) when another holder is active.
+   */
+  // Round 4: stable per-browser-profile id (localStorage is profile-scoped,
+  // like Web Locks). Not a secret and not linked to the account.
+  function browserProfileLeaseId(): string | null {
+    try {
+      const key = "chatgpt-backup-manager:run-lease-profile";
+      const existing = windowValue.localStorage.getItem(key);
+      if (existing !== null && existing.length > 0) {
+        return existing;
+      }
+      const created = "profile-" + windowValue.crypto.randomUUID();
+      windowValue.localStorage.setItem(key, created);
+      return created;
+    } catch {
+      return null;
+    }
+  }
+  async function acquireRunLeaseOrExplain(
+    activeRuntime: ProductionArchiveRuntime,
+    operation: string,
+  ): Promise<ArchiveRunLeaseHandle | null> {
+    const reloadBeforeStart =
+      operation !== "recovery";
+    const locks = (
+      windowValue.navigator as Navigator & {
+        readonly locks?: ArchiveRunLeaseLocks;
+      }
+    ).locks;
+    let result;
+    try {
+      result = await acquireArchiveRunLease({
+        locks,
+        filesystem: activeRuntime.filesystem,
+        archiveUuid: activeRuntime.archiveUuid,
+        ownerId: activeRuntime.ownerId,
+        operation,
+        profileId: browserProfileLeaseId(),
+      });
+    } catch (error) {
+      workflowStatus(manager).textContent =
+        "The archive run lease could not be acquired, so nothing was started: " +
+        (error instanceof Error ? error.message : String(error));
+      return null;
+    }
+    if (result.acquired) {
+      // This tab's Archive Index view may predate another tab's run; start
+      // every exclusive operation from the canonical index on disk.
+      try {
+        if (reloadBeforeStart) {
+          await activeRuntime.reloadWorkerFromCanonicalIndex();
+        }
+      } catch (error) {
+        await result.handle.release().catch(() => undefined);
+        workflowStatus(manager).textContent =
+          "The canonical Archive Index could not be reloaded before starting, so nothing was started: " +
+          (error instanceof Error ? error.message : String(error));
+        return null;
+      }
+      manager.host.dataset.cbmRunLease = "held";
+      return result.handle;
+    }
+    workflowStatus(manager).textContent = result.message;
+    manager.host.dataset.cbmRunLease = "refused";
+    recordOperationalActivity({
+      category: "run",
+      eventType: "run.lease-refused",
+      severity: "warn",
+      message: result.message,
+      data: Object.freeze({
+        reason: result.reason,
+        operation,
+        holderOperation: result.holder?.operation ?? null,
+        holderExpiresAt: result.holder?.expiresAt ?? null,
+      }),
+    });
+    return null;
+  }
+
   async function waitForActiveOperationSettlement():
     Promise<void> {
     const pending =
@@ -1643,6 +1959,41 @@ export function installProductionEntrypoint(
 
   const now = (): string =>
     new Date().toISOString();
+
+  async function archiveStatusForProblems(
+    problems: readonly ProblemRecord[],
+  ): Promise<ReadonlyMap<string, string>> {
+    const ids = [
+      ...new Set(
+        problems.flatMap((problem) =>
+          problem.linkedConversationId === null
+            ? []
+            : [problem.linkedConversationId],
+        ),
+      ),
+    ];
+    const entries: Array<[string, string]> = [];
+    if (runtime === null) {
+      return new Map(entries);
+    }
+    for (const conversationId of ids) {
+      const state =
+        await runtime.worker.client
+          .productionConversationState(
+            conversationId,
+          );
+      entries.push([
+        conversationId,
+        state === null
+          ? "no accepted conversation row"
+          : "acceptance " +
+            state.status +
+            ", source " +
+            state.completenessState,
+      ]);
+    }
+    return new Map(entries);
+  }
 
   async function inspectLocalRecoveryState(
     activeRuntime: ProductionArchiveRuntime,
@@ -1805,9 +2156,42 @@ export function installProductionEntrypoint(
       );
     }
 
+    const importOnlyReason =
+      importOnlySelectionBlockedReason({
+        preparedImportActive:
+          preparedSource !== null,
+        liveInventoryConversationIds,
+        selectedConversationIds:
+          projection
+            ?.selectedConversationIds ??
+          selection.getProjection()
+            .selectedConversationIds,
+      });
+    manager.host.dataset.cbmImportOnlySelection =
+      String(importOnlyReason !== null);
     const selectedReady =
       ordinaryWorkflowEnabled &&
-      selectedCount > 0;
+      selectedCount > 0 &&
+      importOnlyReason === null;
+    const runSelectedReason =
+      selectedReady
+        ? null
+        : ordinaryWorkflowEnabled &&
+            selectedCount > 0 &&
+            importOnlyReason !== null
+          ? importOnlyReason
+          : runSelectedBlockedReason({
+            destroyed,
+            running,
+            attaching:
+              archiveAttachmentPromise !== null,
+            archiveReady,
+            resumablePending:
+              resumableRun !== null,
+            recoveryPending:
+              recoveryActionable,
+            selectedCount,
+          });
     for (const button of actionButtons(
       manager,
       "run-selected-sync",
@@ -1820,6 +2204,17 @@ export function installProductionEntrypoint(
           !selectedReady,
         ),
       );
+      button.title =
+        runSelectedReason ?? "";
+    }
+    for (const slot of manager.host.shadowRoot?.querySelectorAll<HTMLElement>(
+      "[data-cbm-run-selected-reason]",
+    ) ?? []) {
+      slot.textContent =
+        runSelectedReason ??
+        `Ready: ${String(selectedCount)} conversation(s) selected.`;
+      slot.dataset.cbmBlocked =
+        String(runSelectedReason !== null);
     }
 
     const recoveryReady =
@@ -1873,6 +2268,19 @@ export function installProductionEntrypoint(
       );
     }
 
+    for (const button of manager.host.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+      "[data-cbm-show-when]",
+    ) ?? []) {
+      const when = button.dataset.cbmShowWhen;
+      const visible =
+        when === "recovery"
+          ? recoveryReady
+          : when === "resume"
+            ? resumeReady
+            : true;
+      button.hidden = !visible;
+    }
+
     manager.host.dataset
       .cbmWorkflowActionable =
       String(
@@ -1883,6 +2291,20 @@ export function installProductionEntrypoint(
       String(
         selectedReady,
       );
+    const resumeRunSelect =
+      manager.host.shadowRoot
+        ?.querySelector<HTMLSelectElement>(
+          "[data-cbm-resume-run-select]",
+        );
+    if (
+      resumeRunSelect !== null &&
+      resumeRunSelect !== undefined
+    ) {
+      resumeRunSelect.disabled =
+        !workflowEnabled ||
+        resumeRunSelect.options.length === 0 ||
+        !localRecoveryHealth.ready;
+    }
   }
 
   async function handleArchiveRefreshFailure(
@@ -1973,6 +2395,7 @@ export function installProductionEntrypoint(
         heading,
         item,
       );
+      syncProblemsMenuCount(manager, 1);
     }
 
     refreshWorkflowActionability();
@@ -1982,6 +2405,13 @@ export function installProductionEntrypoint(
     Promise<void> {
     if (runtime === null) {
       renderNoArchiveSelected(manager);
+      renderDashboard([
+        "App version: " + PRODUCTION_ENTRYPOINT_VERSION,
+        "Archive contract: " + ARCHIVE_CONTRACT_VERSION,
+        "No archive is attached.",
+        "Compliance mode: " +
+          LIVE_ACQUISITION_RELEASE_STATUS,
+      ]);
       return;
     }
     recordOperationalActivity({
@@ -2161,6 +2591,38 @@ export function installProductionEntrypoint(
           ),
       }),
     );
+    // Round 4: the Archive card must agree with local recovery health (for
+    // example a staged Index replacement residue), and the operator is told
+    // how to proceed instead of seeing "healthy" next to a disabled action.
+    {
+      const visibility =
+        manager.host.shadowRoot?.querySelector<HTMLElement>(
+          '[data-cbm-section="archive-visibility"]',
+        );
+      if (visibility !== null && visibility !== undefined) {
+        visibility.dataset.cbmArchiveRecovery =
+          localRecoveryHealth.ready ? "stable" : "required";
+        if (!localRecoveryHealth.ready) {
+          const note =
+            visibility.querySelector<HTMLElement>(".projection-note");
+          if (note !== null) {
+            note.textContent =
+              "Archive recovery required · " +
+              localRecoveryHealth.reason +
+              " · choose Recovery (local only, no ChatGPT requests).";
+          }
+        }
+      }
+      if (!localRecoveryHealth.ready && !running) {
+        workflowStatus(manager).textContent =
+          "Recovery required before ordinary runs: " +
+          localRecoveryHealth.reason +
+          ". Choose Recovery; it works only on local archive files and makes no ChatGPT requests.";
+        manager.host.dataset.cbmRecoveryPrompt = "required";
+      } else {
+        delete manager.host.dataset.cbmRecoveryPrompt;
+      }
+    }
     const previouslySelectedRunId =
       resumableRun?.runId ?? null;
     resumableRun =
@@ -2247,6 +2709,122 @@ export function installProductionEntrypoint(
           multiRunNote;
       };
 
+    const countNode = (type: string): number =>
+      hierarchy.filter(
+        (row) => row.node_type === type,
+      ).length;
+    const lastRun = recentRuns[0] ?? null;
+    const lastSuccess =
+      recentRuns.find(
+        (run) => run.status === "COMPLETED",
+      ) ?? null;
+    const attachmentCount =
+      conversationStates.reduce(
+        (sum, state) => sum + state.assetCount,
+        0,
+      );
+    const problemRunId =
+      recentRuns[0]?.runId ?? "dashboard";
+    const problemRecords =
+      conversationIds.length === 0
+        ? []
+        : await activeArchiveRuntime.worker.client
+            .productionProblems(
+              problemRunId,
+              conversationIds,
+            );
+    const unresolvedProblems =
+      problemRecords.filter((problem) =>
+        problem.state === "OPEN" ||
+        problem.state === "RETRY_WAIT" ||
+        problem.state === "DEFERRED" ||
+        problem.state === "BLOCKED",
+      );
+    const unresolvedHttp5xx =
+      unresolvedProblems.filter(
+        (problem) =>
+          problem.category ===
+            "conversation-http-5xx" ||
+          (
+            problem.detail.lastHttpStatus !==
+              null &&
+            problem.detail.lastHttpStatus >= 500
+          ),
+      ).length;
+    renderDashboard([
+      "App version: " + PRODUCTION_ENTRYPOINT_VERSION,
+      "Archive contract: " + ARCHIVE_CONTRACT_VERSION,
+      "Destination: " + activeArchiveRuntime.archiveUuid,
+      "Directory permission: " +
+        (localRecoveryHealth.ready
+          ? "ready"
+          : localRecoveryHealth.reason),
+      "Archive identity: " +
+        activeArchiveRuntime.archiveUuid,
+      "Last successful backup: " +
+        (lastSuccess === null
+          ? "none recorded"
+          : lastSuccess.runId +
+            " · " +
+            (lastSuccess.endedAt ?? "open")),
+      "Last run result: " +
+        (lastRun === null
+          ? "none recorded"
+          : lastRun.status + " · " + lastRun.mode),
+      "Last verification: " +
+        (lastOperatorVerification === null
+          ? "index " +
+            (validation.valid ? "valid" : "invalid") +
+            " · quick_check " +
+            validation.quickCheck
+          : lastOperatorVerification.join(" · ")),
+      "Unresolved problems: " +
+        String(unresolvedProblems.length),
+      "Unresolved HTTP 500 count: " +
+        String(unresolvedHttp5xx),
+      "Resumable run: " +
+        (resumableRuns.length === 0
+          ? "none"
+          : String(resumableRuns.length) + " open"),
+      "Accepted conversations: " +
+        String(countNode("conversation")),
+      "Projects: " + String(countNode("project")),
+      "Attachments: " + String(attachmentCount),
+      "Project Sources: " +
+        String(countNode("project-source")),
+      "Compliance mode: " +
+        LIVE_ACQUISITION_RELEASE_STATUS,
+    ]);
+    const previousRun =
+      recentRuns.find(
+        (run) => run.status !== "RUNNING",
+      ) ?? null;
+    const runFailureIds =
+      previousRun === null
+        ? []
+        : await activeArchiveRuntime.worker.client
+            .productionRunFailureIds(
+              previousRun.runId,
+            );
+    const failureIds = [
+      ...new Set([
+        ...runFailureIds,
+        ...conversationStates
+          .filter(
+            (state) =>
+              state.status.toUpperCase() ===
+              "REJECTED",
+          )
+          .map((state) => state.conversationId),
+        ...unresolvedProblems.flatMap((problem) =>
+          problem.linkedConversationId === null
+            ? []
+            : [problem.linkedConversationId],
+        ),
+      ]),
+    ];
+    selection.setFailureConversationIds(failureIds);
+
     if (
       resumeRunSelect !== null &&
       resumeRunSelect !== undefined
@@ -2272,7 +2850,8 @@ export function installProductionEntrypoint(
         resumableRuns.length === 0;
       resumeRunSelect.disabled =
         running ||
-        resumableRuns.length === 0;
+        resumableRuns.length === 0 ||
+        !localRecoveryHealth.ready;
       if (resumableRun !== null) {
         resumeRunSelect.value =
           resumableRun.runId;
@@ -2472,7 +3051,18 @@ export function installProductionEntrypoint(
               failureDetail:
                 " Restored from durable local archive after reconnect." +
                 blockingDetail,
+              ...(projection.reviewNotes === undefined
+                ? {}
+                : {
+                    reviewNotes:
+                      projection.reviewNotes,
+                  }),
               durableProblems,
+              archiveStatusByConversationId:
+                await archiveStatusForProblems(
+                  durableProblems,
+                ),
+              actions: problemReviewActions(),
             });
             reviewedRunId =
               latestTerminalRun.runId;
@@ -2565,6 +3155,15 @@ export function installProductionEntrypoint(
 
     const activeRuntime =
       runtime;
+    const derivedRunLease =
+      await acquireRunLeaseOrExplain(
+        activeRuntime,
+        "derived-outputs",
+      );
+    if (derivedRunLease === null) {
+      refreshWorkflowActionability();
+      return;
+    }
     const operationId =
       "derived-" +
       Date.now().toString(36) +
@@ -2705,6 +3304,7 @@ export function installProductionEntrypoint(
         "Derived output generation failed without changing canonical archive authority: " +
         message;
     } finally {
+      await derivedRunLease.release().catch(() => undefined);
       endActiveOperation();
       if (!destroyed) {
         refreshWorkflowActionability();
@@ -2714,6 +3314,7 @@ export function installProductionEntrypoint(
 
   async function attachArchiveDestination(
     replaceExisting: boolean,
+    allowFilesystemRecovery = false,
   ): Promise<ProductionArchiveRuntime> {
     if (
       !replaceExisting &&
@@ -2758,6 +3359,11 @@ export function installProductionEntrypoint(
             navigatorValue:
               windowValue.navigator,
             now,
+            ...(allowFilesystemRecovery
+              ? {
+                  allowFilesystemRecovery: true,
+                }
+              : {}),
           });
         if (destroyed) {
           opened.close();
@@ -2791,13 +3397,9 @@ export function installProductionEntrypoint(
             await opened.filesystem.writeChunks(
               path,
               [
+                // BUG-R9-06: compact routine filesystem tracing.
                 new TextEncoder().encode(
-                  events
-                    .map((event) =>
-                      JSON.stringify(event),
-                    )
-                    .join("\n") +
-                    "\n",
+                  activitySegmentNdjson(events),
                 ),
               ],
             );
@@ -2812,7 +3414,8 @@ export function installProductionEntrypoint(
               new TextEncoder().encode(
                 JSON.stringify(
                   {
-                    schemaVersion: 1,
+                    schemaVersion:
+                      ACTIVITY_SEGMENT_SCHEMA_VERSION,
                     sessionId:
                       activitySessionId,
                     startedAt: now(),
@@ -2821,7 +3424,7 @@ export function installProductionEntrypoint(
                     retentionPolicy:
                       "run logs are retained without automatic pruning; the UI exposes at least the seven most recent indexed runs",
                     eventStorage:
-                      "privacy-scrubbed ordered NDJSON batches under segments/; filenames encode inclusive first-last activity sequence",
+                      ACTIVITY_SEGMENT_STORAGE_NOTE,
                   },
                   null,
                   2,
@@ -3014,6 +3617,55 @@ export function installProductionEntrypoint(
     return preserved;
   }
 
+  function inventoryTransportRetryOptions(
+    label: "scan" | "run",
+    aborted: () => boolean,
+    onProgress: () => void,
+  ) {
+    const connectivity =
+      createWindowConnectivityPort(
+        windowValue,
+        60_000,
+      );
+    return Object.freeze({
+      isTransportFailure:
+        isTransientTransportFailure,
+      aborted,
+      waitForOnline: () =>
+        connectivity.waitForOnline(
+          undefined,
+          connectivity.maxWaitMs,
+        ),
+      delay: () =>
+        new Promise<void>((resolve) => {
+          windowValue.setTimeout(resolve, 5_000);
+        }),
+      onRetry: (attempt: number, error: unknown) => {
+        onProgress();
+        recordOperationalActivity({
+          category: "api",
+          eventType:
+            "retry.inventory-network-retry",
+          severity: "warn",
+          message:
+            (label === "scan"
+              ? "Signed-in scan"
+              : "Run source resolution") +
+            " lost the network connection (Failed to fetch); waiting for connectivity, then retrying the inventory listing once.",
+          data: Object.freeze({
+            attempt,
+            errorName:
+              error instanceof Error
+                ? error.name
+                : "UnknownError",
+          }),
+        });
+        workflowStatus(manager).textContent =
+          "Network connection to ChatGPT lost; waiting for connectivity, then retrying the inventory listing automatically…";
+      },
+    });
+  }
+
   async function scanLiveInventory(): Promise<void> {
     if (destroyed || running) {
       return;
@@ -3023,6 +3675,21 @@ export function installProductionEntrypoint(
       return;
     }
     beginActiveOperation();
+    const scanAbortController =
+      new AbortController();
+    activeRunStop = () => {
+      if (scanAbortController.signal.aborted) {
+        return;
+      }
+      scanAbortController.abort(
+        new Error("inventory scan stopped by operator"),
+      );
+      requestScheduler.dispose();
+      workflowStatus(manager).textContent =
+        "Stopping the inventory scan safely.";
+      manager.host.dataset.cbmScanStop =
+        "requested";
+    };
     setWorkflowBusy(manager, true);
     recordOperationalActivity({
       category: "ui",
@@ -3039,6 +3706,10 @@ export function installProductionEntrypoint(
     workflowStatus(manager).textContent =
       "Scanning the signed-in ChatGPT account for conversations and Projects.";
     manager.setWorkflowStage("scan");
+    let scanTicker: number | null = null;
+    let scanStopWatch: (() => void) | null = null;
+    let scanStallError = null as Error | null;
+    let scanUnsubscribe: (() => void) | null = null;
     try {
       const activeSettings =
         runtimeSettings ??
@@ -3059,17 +3730,89 @@ export function installProductionEntrypoint(
           retryPolicyFromSettings(
             activeSettings,
           ),
+        signal:
+          scanAbortController.signal,
+      });
+      // Round 5 (R9): the scan never waits silently. A 1 s ticker surfaces
+      // HTTP 429 / Retry-After cooldowns from the client's transport lane,
+      // and a stall watchdog aborts the scan with a clear, retryable error
+      // when no inventory progress arrives within the inventory timeout plus
+      // the bounded 429 cooldown and late-retry delay.
+      const scanStallLimitMs =
+        activeSettings.acquisition.inventoryTimeoutMs +
+        SCAN_STALL_GRACE_MS;
+      const scanWatch = createInventoryWatch({
+        lane: client,
+        stallLimitMs: scanStallLimitMs,
+        initialPhase: "Scanning",
+        stopHint: "Stop cancels the scan.",
+        stallAdvice:
+          "The scan was stopped; wait a few minutes and choose Scan again.",
+        setInterval: (fn, ms) => windowValue.setInterval(fn, ms),
+        clearInterval: (h) => windowValue.clearInterval(h as number),
+        onStatus: (status) => {
+          if (status.rateLimited) {
+            manager.host.dataset.cbmScanRateLimited = "true";
+          } else {
+            delete manager.host.dataset.cbmScanRateLimited;
+          }
+          workflowStatus(manager).textContent = status.text;
+        },
+        onStall: (error) => {
+          scanStallError = error;
+          scanAbortController.abort(error);
+          requestScheduler.dispose();
+        },
+      });
+      scanTicker = 0;
+      scanStopWatch = () => scanWatch.stop();
+      // Successful provider responses (e.g. each inventory page) also count
+      // as progress; repeated 429s do not.
+      scanUnsubscribe = subscribeOperationalActivity((event) => {
+        if (event.eventType !== "api.response-received") return;
+        const status = (event.data as { readonly status?: unknown } | undefined)?.status;
+        if (typeof status === "number" && status >= 200 && status < 300) {
+          scanWatch.responseProgress();
+        }
       });
       const remoteInventory =
-        await client.inventory(
-          activeSettings.acquisition
-            .scanScopes,
+        await retryInventoryOnTransportFailure(
+          () =>
+            client.inventory(
+              activeSettings.acquisition
+                .scanScopes,
+              (phase, discovered) => {
+                scanWatch.progress(phase, discovered);
+                delete manager.host.dataset.cbmScanRateLimited;
+                setTextSlots(
+                  manager,
+                  "[data-cbm-scan-state]",
+                  phase,
+                );
+                workflowStatus(manager).textContent =
+                  phase +
+                  " · discovered " +
+                  String(discovered);
+              },
+            ),
+          inventoryTransportRetryOptions(
+            "scan",
+            () => scanAbortController.signal.aborted,
+            () => scanWatch.responseProgress(),
+          ),
         );
       const liveInventory =
         await buildProductionLiveInventory(
           remoteInventory,
         );
       inventory = liveInventory;
+      liveInventoryConversationIds =
+        new Set(
+          liveInventory.conversations.map(
+            (record) =>
+              String(record.identity.id),
+          ),
+        );
       const liveMetadata =
         liveInventorySelectionMetadata(
           remoteInventory,
@@ -3098,7 +3841,7 @@ export function installProductionEntrypoint(
         message:
           dateMetadataUnavailableCount >
           0
-            ? "Signed-in inventory scan completed, but some provider rows did not include a usable update/create timestamp."
+            ? `Signed-in inventory scan completed, but ${String(dateMetadataUnavailableCount)} of ${String(count)} provider row(s) did not include a usable update/create timestamp; those rows show "date unavailable" and cannot be date-filtered.`
             : "Signed-in inventory scan completed with usable date metadata for every visible conversation.",
         data: Object.freeze({
           conversationCount:
@@ -3122,10 +3865,47 @@ export function installProductionEntrypoint(
       manager.host.dataset.cbmLiveSession =
         "inventory-ready";
       workflowStatus(manager).textContent =
-        `Signed-in scan found ${String(count)} conversation(s). Review selection criteria before running a backup.`;
+        formatScanScopeSummary({
+          conversations: count,
+          general: remoteInventory.general.length,
+          projects: remoteInventory.projects.length,
+          projectConversations: Array.from(
+            remoteInventory.projectConversations.values(),
+          ).reduce((total, items) => total + items.length, 0),
+          starred: remoteInventory.starred.length,
+          archived: remoteInventory.archived.length,
+          dateUnavailable: dateMetadataUnavailableCount,
+        });
       manager.setWorkflowStage("select");
       manager.activateTab("selection");
     } catch (error) {
+      if (scanStallError !== null) {
+        recordOperationalActivity({
+          category: "error",
+          eventType: "scan.inventory-stalled",
+          severity: "error",
+          message: scanStallError.message,
+        });
+        setTextSlots(manager, "[data-cbm-scan-state]", "Scan timed out");
+        manager.host.dataset.cbmLiveSession = "scan-error";
+        workflowStatus(manager).textContent =
+          "Signed-in scan failed: " + scanStallError.message;
+        return;
+      }
+      if (scanAbortController.signal.aborted) {
+        setTextSlots(
+          manager,
+          "[data-cbm-scan-state]",
+          "Scan cancelled",
+        );
+        manager.host.dataset.cbmLiveSession =
+          "scan-cancelled";
+        workflowStatus(manager).textContent =
+          "Inventory scan cancelled by the operator; selection remains incomplete.";
+        return;
+      }
+      // The signed-in inventory is no longer known to be available.
+      liveInventoryConversationIds = null;
       const message =
         error instanceof Error
           ? error.message
@@ -3164,10 +3944,39 @@ export function installProductionEntrypoint(
         error.code === "AUTH_REQUIRED"
           ? "auth-required"
           : "scan-error";
+      const rateLimited =
+        error instanceof ChatGptLiveClientError &&
+        error.status === 429;
+      if (isTransientTransportFailure(error)) {
+        manager.host.dataset.cbmLiveSession =
+          "scan-network-error";
+        workflowStatus(manager).textContent =
+          "Signed-in scan failed: the network connection to ChatGPT was lost (" +
+          message +
+          ") and the automatic retry after reconnecting also failed. Nothing was changed; check the connection and choose Scan again.";
+        return;
+      }
       workflowStatus(manager).textContent =
-        `Signed-in scan failed: ${message}`;
+        `Signed-in scan failed: ${message}` +
+        (rateLimited
+          ? " ChatGPT is rate-limiting requests (HTTP 429" +
+            (error.retryAfter === null ? "" : ", Retry-After " + error.retryAfter) +
+            "); wait a few minutes, then choose Scan again."
+          : "");
     } finally {
+      if (scanTicker !== null) {
+        scanStopWatch?.();
+      }
+      scanUnsubscribe?.();
+      delete manager.host.dataset.cbmScanRateLimited;
       endActiveOperation();
+      activeRunStop = null;
+      if (scanAbortController.signal.aborted) {
+        requestScheduler =
+          new CentralRequestScheduler({
+            providerCoordination,
+          });
+      }
       if (!destroyed) {
         setWorkflowBusy(manager, false);
         refreshWorkflowActionability();
@@ -3181,7 +3990,42 @@ export function installProductionEntrypoint(
   )) {
     button.addEventListener("click", () => {
       void attachArchiveDestination(true).catch(
-        (error) => {
+        async (error) => {
+          const isRecoverableIndexFailure =
+            error instanceof ProductionArchiveRuntimeError &&
+            (
+              error.code === "INDEX_MISSING" ||
+              error.code === "INDEX_INVALID"
+            );
+          if (isRecoverableIndexFailure) {
+            const approved =
+              await presentOperatorReview({
+                title:
+                  "Recover archive from canonical files?",
+                confirmLabel:
+                  "Rebuild Archive Index",
+                allowConfirm: true,
+                lines: [
+                  "The selected archive contains canonical conversation files but its SQLite Archive Index is missing or invalid.",
+                  "Recovery will scan validated _record.json, Raw Conversation.json, Normalized Conversation.json, and available outputs, preserve damaged index evidence, and publish a rebuilt index under the archive writer lock.",
+                  "Select the archive directory again to authorize this explicit Recovery operation.",
+                ],
+              });
+            if (approved) {
+              void attachArchiveDestination(
+                true,
+                true,
+              ).catch((recoveryError) => {
+                const message =
+                  recoveryError instanceof Error
+                    ? recoveryError.message
+                    : String(recoveryError);
+                workflowStatus(manager).textContent =
+                  `Archive Recovery failed: ${message}`;
+              });
+            }
+            return;
+          }
           const message =
             error instanceof Error
               ? error.message
@@ -3199,6 +4043,119 @@ export function installProductionEntrypoint(
   )) {
     button.addEventListener("click", () => {
       void scanLiveInventory();
+    });
+  }
+
+  for (const button of actionButtons(
+    manager,
+    "export-troubleshooting",
+  )) {
+    button.addEventListener("click", () => {
+      // Round 5: feedback appears next to the button (Settings tab) as well
+      // as in the workflow status, and the scrubbed JSON is also offered as
+      // a browser download.
+      const troubleshootingStatus = (text: string): void => {
+        workflowStatus(manager).textContent = text;
+        const slot =
+          manager.host.shadowRoot?.querySelector<HTMLElement>(
+            "[data-cbm-troubleshooting-status]",
+          );
+        if (slot !== null && slot !== undefined) {
+          slot.textContent = text;
+        }
+      };
+      troubleshootingStatus("Building the content-free troubleshooting bundle…");
+      void (async () => {
+        const activeRuntime = runtime;
+        if (activeRuntime === null) {
+          troubleshootingStatus(
+            "Attach the local archive first; the troubleshooting bundle is written to its _logs/troubleshooting folder.");
+          return;
+        }
+        const stats = operationalActivityStats();
+        const generatedAt = new Date().toISOString();
+        const exported =
+          buildRuntimeTroubleshootingExport({
+            generatedAt,
+            productVersion: PRODUCT_VERSION_FOR_DIAGNOSTICS,
+            rawUserAgent:
+              windowValue.navigator.userAgent,
+            userscriptManagerName:
+              "Violentmonkey",
+            userscriptManagerVersion: "0",
+            capabilities: Object.freeze({
+              fileSystemAccess:
+                "showDirectoryPicker" in windowValue,
+              webLocks:
+                windowValue.navigator.locks !== undefined,
+              dedicatedWorker:
+                typeof Worker === "function",
+            }),
+            diagnostics: Object.freeze([]),
+            aggregateCounts: Object.freeze({
+              retainedActivityEvents: stats.eventCount,
+              activityPersistenceFailures:
+                stats.persistenceFailures +
+                stats.archivePersistenceFailures,
+            }),
+            loggerPersistenceFailures:
+              stats.persistenceFailures,
+            correlations: Object.freeze([
+              Object.freeze({
+                scope: "other" as const,
+                rawId: activeRuntime.archiveUuid,
+              }),
+            ]),
+            // Ephemeral: pseudonyms are not linkable across exports and the
+            // key is never written anywhere.
+            pseudonymKey:
+              windowValue.crypto.randomUUID() +
+              windowValue.crypto.randomUUID(),
+          });
+        const path =
+          TROUBLESHOOTING_EXPORT_DIRECTORY +
+          "/" +
+          exported.fileName;
+        await activeRuntime.filesystem.writeChunks(
+          path,
+          [new TextEncoder().encode(exported.text)],
+        );
+        recordOperationalActivity({
+          category: "filesystem",
+          eventType: "troubleshooting.bundle-exported",
+          message:
+            "Content-free troubleshooting bundle written to the local archive (review before sharing).",
+          data: Object.freeze({ path }),
+        });
+        let downloaded = false;
+        try {
+          const blob = new Blob([exported.text], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const anchor = windowValue.document.createElement("a");
+          anchor.href = url;
+          anchor.download = exported.fileName;
+          anchor.rel = "noopener";
+          anchor.style.display = "none";
+          windowValue.document.body.append(anchor);
+          anchor.click();
+          anchor.remove();
+          windowValue.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+          downloaded = true;
+        } catch {
+          downloaded = false;
+        }
+        troubleshootingStatus(
+          "Troubleshooting bundle written to " +
+          path +
+          " in the local archive" +
+          (downloaded ? " and offered as a browser download (" + exported.fileName + ")" : "") +
+          ". It is content-free by default; review it before sharing.");
+        manager.host.dataset.cbmTroubleshootingBundle = path;
+      })().catch((error: unknown) => {
+        troubleshootingStatus(
+          "Troubleshooting bundle export failed: " +
+          (error instanceof Error ? error.message : String(error)));
+      });
     });
   }
 
@@ -3270,9 +4227,40 @@ export function installProductionEntrypoint(
         refreshWorkflowActionability();
         return;
       }
+      const importOnlyReason =
+        importOnlySelectionBlockedReason({
+          preparedImportActive:
+            preparedSource !== null,
+          liveInventoryConversationIds,
+          selectedConversationIds:
+            selection.getProjection()
+              .selectedConversationIds,
+        });
+      if (importOnlyReason !== null) {
+        recordOperationalActivity({
+          category: "ui",
+          eventType:
+            "run.preflight-blocked",
+          severity: "warn",
+          message:
+            "Run selected was blocked: the selection exists only in the fallback import, not in the signed-in inventory.",
+          data: Object.freeze({
+            mode: "incremental-sync",
+            reason: "import-only-selection",
+            selectedCount,
+          }),
+        });
+        workflowStatus(manager).textContent =
+          importOnlyReason;
+        refreshWorkflowActionability();
+        return;
+      }
       const incremental =
         workflowButtons(manager).find(
           (candidate) =>
+            candidate.classList.contains(
+              "mode-card",
+            ) &&
             candidate.dataset.cbmMode ===
             "incremental-sync",
         );
@@ -3288,6 +4276,9 @@ export function installProductionEntrypoint(
       const recovery =
         workflowButtons(manager).find(
           (candidate) =>
+            candidate.classList.contains(
+              "mode-card",
+            ) &&
             candidate.dataset.cbmMode ===
             "recovery",
         );
@@ -3314,6 +4305,14 @@ export function installProductionEntrypoint(
       PreparedImportSource | null,
     resumeAuthorization:
       ManualResumeAuthorization | null = null,
+    runSignal:
+      AbortSignal | undefined = undefined,
+    prepareTick:
+      | ((status: {
+          readonly text: string;
+          readonly rateLimited: boolean;
+        }) => void)
+      | null = null,
   ): Promise<{
     readonly source:
       PreparedImportSource | null;
@@ -3332,6 +4331,8 @@ export function installProductionEntrypoint(
       readonly string[];
     readonly persistedProjectSources:
       readonly PersistedProductionProjectSource[];
+    readonly unavailableProjectSources?:
+      readonly ProductionProjectSourceUnavailable[];
   }> {
     if (mode === "recovery") {
       if (runtime === null) {
@@ -3402,6 +4403,19 @@ export function installProductionEntrypoint(
         runId: id,
         origin: "foreground-user",
       });
+    // Linked to the run signal; additionally aborted by the round-7
+    // source-resolution stall watchdog.
+    const resolveAbort =
+      new AbortController();
+    if (runSignal?.aborted === true) {
+      resolveAbort.abort(runSignal.reason);
+    } else {
+      runSignal?.addEventListener(
+        "abort",
+        () => resolveAbort.abort(runSignal.reason),
+        { once: true },
+      );
+    }
     const client =
       new ChatGptLiveClient({
         scheduler:
@@ -3425,8 +4439,12 @@ export function installProductionEntrypoint(
           retryPolicyFromSettings(
             activeSettings,
           ),
+        signal:
+          resolveAbort.signal,
       });
+    acquisitionClient = client;
 
+    let liveInventoryReady = false;
     try {
       workflowStatus(
         manager,
@@ -3471,7 +4489,10 @@ export function installProductionEntrypoint(
               retryPolicyFromSettings(
                 activeSettings,
               ),
+            signal:
+              runSignal,
           });
+        liveInventoryReady = true;
         const liveInventory =
           await buildLiveInventoryFromPreparedSource(
             liveSource,
@@ -3524,14 +4545,90 @@ export function installProductionEntrypoint(
         });
       }
 
-      const remoteInventory =
-        await client.inventory(
-          activeSettings.acquisition
-            .scanScopes,
-        );
+      // Round 7: Full Export / Incremental Sync source resolution gets the
+      // same HTTP 429 status, ticking elapsed time, stall watchdog and
+      // one network retry as Scan.
+      let resolveStall: Error | null = null;
+      const resolveWatch = createInventoryWatch({
+        lane: client,
+        stallLimitMs:
+          activeSettings.acquisition.inventoryTimeoutMs +
+          SCAN_STALL_GRACE_MS,
+        initialPhase: "Resolving signed-in source",
+        stopHint: "Stop cancels the run.",
+        stallAdvice:
+          "The run stopped before changing the archive; wait a few minutes and start it again.",
+        setInterval: (fn, ms) => windowValue.setInterval(fn, ms),
+        clearInterval: (h) => windowValue.clearInterval(h as number),
+        onStatus: (status) => {
+          workflowStatus(manager).textContent = status.text;
+          prepareTick?.(status);
+        },
+        onStall: (error) => {
+          resolveStall = error;
+          resolveAbort.abort(error);
+        },
+      });
+      const resolveUnsubscribe = subscribeOperationalActivity((event) => {
+        if (event.eventType !== "api.response-received") return;
+        const status = (event.data as { readonly status?: unknown } | undefined)?.status;
+        if (typeof status === "number" && status >= 200 && status < 300) {
+          resolveWatch.responseProgress();
+        }
+      });
+      let remoteInventory: Awaited<ReturnType<typeof client.inventory>>;
+      try {
+        remoteInventory =
+          await retryInventoryOnTransportFailure(
+            () =>
+              client.inventory(
+                activeSettings.acquisition
+                  .scanScopes,
+                (phase, discovered) => {
+                  resolveWatch.progress(phase, discovered);
+                  setTextSlots(
+                    manager,
+                    "[data-cbm-scan-state]",
+                    phase,
+                  );
+                  workflowStatus(manager).textContent =
+                    phase +
+                    " · discovered " +
+                    String(discovered);
+                },
+              ),
+            inventoryTransportRetryOptions(
+              "run",
+              () => resolveAbort.signal.aborted,
+              () => resolveWatch.responseProgress(),
+            ),
+          );
+      } catch (error) {
+        if (resolveStall !== null) {
+          recordOperationalActivity({
+            category: "error",
+            eventType: "run.source-resolution-stalled",
+            severity: "error",
+            message: (resolveStall as Error).message,
+          });
+          throw resolveStall;
+        }
+        throw error;
+      } finally {
+        resolveWatch.stop();
+        resolveUnsubscribe();
+      }
+      liveInventoryReady = true;
       const liveInventory =
         await buildProductionLiveInventory(
           remoteInventory,
+        );
+      liveInventoryConversationIds =
+        new Set(
+          liveInventory.conversations.map(
+            (record) =>
+              String(record.identity.id),
+          ),
         );
       const selectedIds =
         applyResolvedInventory(
@@ -3566,6 +4663,12 @@ export function installProductionEntrypoint(
             requestedAttachmentIds,
           explicitlySelectedProjectSourceIds:
             requestedProjectSourceIds,
+          fullAccountExport:
+            mode === "full-export" &&
+            selectedIds.length === 0 &&
+            requestedProjectIds.length === 0 &&
+            requestedAttachmentIds.length === 0 &&
+            requestedProjectSourceIds.length === 0,
         });
       const progressiveLiveSource =
         createProgressiveProductionLiveSource({
@@ -3585,10 +4688,18 @@ export function installProductionEntrypoint(
             retryPolicyFromSettings(
               activeSettings,
             ),
+          signal:
+            runSignal,
+          connectivity:
+            createWindowConnectivityPort(
+              windowValue,
+            ),
         });
       let persistedProjectSources:
         readonly PersistedProductionProjectSource[] =
         Object.freeze([]);
+      const unavailableProjectSources:
+        ProductionProjectSourceUnavailable[] = [];
       if (
         effectiveSelection
           .projectSourceIds.length >
@@ -3612,7 +4723,83 @@ export function installProductionEntrypoint(
             observedAt: now(),
             maxBytes:
               MAX_PRODUCTION_PROJECT_SOURCE_BYTES,
+            onSourceUnavailable: (failure) => {
+              unavailableProjectSources.push(failure);
+              recordOperationalActivity({
+                category: "error",
+                eventType:
+                  "project-source.unavailable",
+                severity: "warn",
+                message:
+                  "The provider refused one Project Source; it was skipped and the run continues.",
+                data: Object.freeze({
+                  runId: id,
+                  sourceId: failure.sourceId,
+                  projectId: failure.projectId,
+                  status: failure.status,
+                  code: failure.code,
+                }),
+              });
+            },
           });
+      }
+      if (runtime !== null) {
+        // BUG-R9-01: archive the custom instructions of every project with
+        // a conversation in this run's scope.
+        const scopeIds = new Set(requestedIds);
+        const instructionProjects =
+          remoteInventory.projects.filter(
+            (project) =>
+              (project.instructions ?? null) !== null &&
+              (remoteInventory.projectConversations
+                .get(project.id) ?? [])
+                .some((summary) =>
+                  scopeIds.has(summary.id),
+                ),
+          );
+        if (instructionProjects.length > 0) {
+          try {
+            const written =
+              await persistProductionProjectInstructions({
+                runtime,
+                projects: instructionProjects,
+              });
+            recordOperationalActivity({
+              category: "run",
+              eventType:
+                "project-instructions.persisted",
+              message:
+                "Project custom instructions were archived as Project Instructions.md.",
+              data: Object.freeze({
+                runId: id,
+                projects: Object.freeze(
+                  written.map((item) =>
+                    Object.freeze({
+                      projectId: item.projectId,
+                      state: item.state,
+                    }),
+                  ),
+                ),
+              }),
+            });
+          } catch (error) {
+            recordOperationalActivity({
+              category: "error",
+              eventType:
+                "project-instructions.failed",
+              severity: "warn",
+              message:
+                "Project custom instructions could not be archived; the run continues.",
+              data: Object.freeze({
+                runId: id,
+                error:
+                  error instanceof Error
+                    ? error.message
+                    : String(error),
+              }),
+            });
+          }
+        }
       }
       return Object.freeze({
         source: null,
@@ -3632,13 +4819,28 @@ export function installProductionEntrypoint(
           effectiveSelection
             .projectSourceIds,
         persistedProjectSources,
+        unavailableProjectSources:
+          Object.freeze([
+            ...unavailableProjectSources,
+          ]),
       });
     } catch (error) {
       if (
-        fallbackSource === null
+        liveInventoryReady ||
+        fallbackSource === null ||
+        error instanceof SelectionImportUiError
       ) {
+        if (
+          error instanceof SelectionImportUiError
+        ) {
+          throw new Error(
+            "The signed-in scan succeeded, but the selection is not in that inventory. The prepared import was not substituted: an official export is a fallback source used only when signed-in acquisition is unavailable, so conversations that exist only in the import cannot be archived while you are signed in (deselect them, or run while signed out to use the import). " +
+              error.message,
+          );
+        }
         throw error;
       }
+      liveInventoryConversationIds = null;
       const fallbackInventory =
         await buildProductionImportInventory(
           fallbackSource.result,
@@ -3758,6 +4960,175 @@ export function installProductionEntrypoint(
           ),
       });
     }
+  }
+
+  function problemReviewActions(): NonNullable<
+    Parameters<typeof renderRunReview>[1]["actions"]
+  > {
+    return {
+      retry(conversationId: string): void {
+        if (running || runtime === null) {
+          workflowStatus(manager).textContent =
+            "Retry waits until the active run is idle and an archive is attached.";
+          return;
+        }
+        selection.setState(
+          Object.freeze({
+            ...selection.getState(),
+            selectedConversationIds: Object.freeze([
+              conversationId,
+            ]),
+          }),
+        );
+        workflowButtons(manager)
+          .find(
+            (candidate) =>
+              candidate.classList.contains("mode-card") &&
+              candidate.dataset.cbmMode ===
+                "incremental-sync",
+          )
+          ?.click();
+      },
+      async setProblemState(
+        problemId: string,
+        state: "DEFERRED" | "USER_REVIEWED",
+      ): Promise<void> {
+        if (runtime === null) {
+          throw new Error(
+            "Attach an archive before changing problem state.",
+          );
+        }
+        await runtime.worker.client.setProductionProblemState(
+          problemId,
+          state,
+        );
+      },
+      jump(conversationId: string): void {
+        const logFilter =
+          manager.host.shadowRoot?.querySelector<HTMLInputElement>(
+            "[data-cbm-log-conversation]",
+          );
+        if (
+          logFilter !== null &&
+          logFilter !== undefined
+        ) {
+          logFilter.value = conversationId;
+          logFilter.dispatchEvent(new Event("input"));
+        }
+        manager.host.dataset.cbmLogConversation =
+          conversationId;
+        manager.activateTab("activity");
+      },
+    };
+  }
+
+  function renderArchiveVerification(
+    lines: readonly string[],
+  ): void {
+    const body =
+      manager.host.shadowRoot?.querySelector<HTMLElement>(
+        "[data-cbm-archive-verification-body]",
+      );
+    if (body === null || body === undefined) {
+      return;
+    }
+    body.replaceChildren();
+    for (const line of lines) {
+      const row =
+        manager.host.ownerDocument.createElement("p");
+      row.className = "projection-note";
+      row.textContent = line;
+      body.append(row);
+    }
+  }
+
+  function renderDashboard(lines: readonly string[]): void {
+    const body =
+      manager.host.shadowRoot?.querySelector<HTMLElement>(
+        "[data-cbm-dashboard-body]",
+      );
+    if (body === null || body === undefined) {
+      return;
+    }
+    body.replaceChildren();
+    for (const line of lines) {
+      const row =
+        manager.host.ownerDocument.createElement("p");
+      row.className = "projection-note";
+      row.textContent = line;
+      body.append(row);
+    }
+  }
+
+  function presentOperatorReview(input: {
+    readonly title: string;
+    readonly lines: readonly string[];
+    readonly confirmLabel: string;
+    readonly allowConfirm: boolean;
+  }): Promise<boolean> {
+    if (operatorReviewOpen) {
+      return Promise.resolve(false);
+    }
+    const shadow = manager.host.shadowRoot;
+    const dialog =
+      shadow?.querySelector<HTMLElement>(
+        "[data-cbm-preflight]",
+      );
+    const title =
+      shadow?.querySelector<HTMLElement>(
+        "[data-cbm-preflight-title]",
+      );
+    const body =
+      shadow?.querySelector<HTMLElement>(
+        "[data-cbm-preflight-body]",
+      );
+    const confirm =
+      shadow?.querySelector<HTMLButtonElement>(
+        "[data-cbm-preflight-confirm]",
+      );
+    const cancel =
+      shadow?.querySelector<HTMLButtonElement>(
+        "[data-cbm-preflight-cancel]",
+      );
+    if (
+      dialog === null ||
+      dialog === undefined ||
+      title === null ||
+      title === undefined ||
+      body === null ||
+      body === undefined ||
+      confirm === null ||
+      confirm === undefined ||
+      cancel === null ||
+      cancel === undefined
+    ) {
+      return Promise.resolve(input.allowConfirm);
+    }
+    title.textContent = input.title;
+    body.replaceChildren();
+    for (const line of input.lines) {
+      const row =
+        manager.host.ownerDocument.createElement("p");
+      row.textContent = line;
+      body.append(row);
+    }
+    confirm.textContent = input.confirmLabel;
+    confirm.hidden = !input.allowConfirm;
+    dialog.hidden = false;
+    operatorReviewOpen = true;
+    return new Promise((resolve) => {
+      const finish = (accepted: boolean): void => {
+        confirm.removeEventListener("click", onConfirm);
+        cancel.removeEventListener("click", onCancel);
+        dialog.hidden = true;
+        operatorReviewOpen = false;
+        resolve(accepted);
+      };
+      const onConfirm = (): void => finish(true);
+      const onCancel = (): void => finish(false);
+      confirm.addEventListener("click", onConfirm);
+      cancel.addEventListener("click", onCancel);
+    });
   }
 
   async function executeMode(
@@ -4033,14 +5404,26 @@ export function installProductionEntrypoint(
       return;
     }
 
+    let recoveryReconciledIndexReplacement = false;
     if (
       mode === "recovery" &&
       resumeContext === null
     ) {
+      const recoveryPreludeLease =
+        await acquireRunLeaseOrExplain(
+          runtime,
+          "recovery",
+        );
+      if (recoveryPreludeLease === null) {
+        refreshWorkflowActionability();
+        return;
+      }
       try {
         const indexRecoveryRequired =
           await runtime
             .indexReplacementRecoveryRequired();
+        recoveryReconciledIndexReplacement =
+          indexRecoveryRequired;
         if (indexRecoveryRequired) {
           await runtime
             .reconcileCanonicalIndexReplacement(
@@ -4104,12 +5487,25 @@ export function installProductionEntrypoint(
                 ? "Recovery found no recoverable local state."
                 : "Recovery reconciled pending local transaction state; no conversation-level recovery work remains.",
           });
+          const recoveryDoneMessage =
+            recoveryReconciledIndexReplacement
+              ? "Recovery completed the interrupted canonical Archive Index replacement from local files (no ChatGPT requests); the archive is locally healthy."
+              : before.ready
+                ? "Recovery is not required: the attached archive is already locally healthy."
+                : "Recovery completed local transaction reconciliation; no additional conversation-level recovery work remains.";
+          try {
+            await refreshArchiveVisibility();
+          } catch {
+            // Status below still reports the completed local reconciliation.
+          }
           workflowStatus(
             manager,
           ).textContent =
-            before.ready
-              ? "Recovery is not required: the attached archive is already locally healthy."
-              : "Recovery completed local transaction reconciliation; no additional conversation-level recovery work remains.";
+            recoveryDoneMessage;
+          manager.host.dataset.cbmRecoveryResult =
+            recoveryReconciledIndexReplacement
+              ? "index-replacement-completed"
+              : "no-local-work";
           refreshWorkflowActionability();
           return;
         }
@@ -4174,6 +5570,10 @@ export function installProductionEntrypoint(
           localRecoveryHealth.reason;
         refreshWorkflowActionability();
         return;
+      } finally {
+        await recoveryPreludeLease
+          .release()
+          .catch(() => undefined);
       }
     }
 
@@ -4182,6 +5582,276 @@ export function installProductionEntrypoint(
     let releaseRunPreparedSource:
       (() => Promise<void>) | null = null;
     optionalDerivedResult = null;
+    const archiveLabel =
+      runtime?.archiveUuid ??
+      "No archive identity";
+    if (
+      resumeContext === null &&
+      (mode === "full-export" ||
+        mode === "incremental-sync" ||
+        mode === "current-thread")
+    ) {
+      const localIds = new Set<string>();
+      if (runtime !== null) {
+        try {
+          const hierarchy =
+            await runtime.worker.client.hierarchy();
+          for (const row of hierarchy) {
+            if (row.node_type === "conversation") {
+              localIds.add(row.canonical_id);
+            }
+          }
+        } catch {
+          // The review still states that canonical comparison classifies the rest.
+        }
+      }
+      const currentId =
+        mode === "current-thread"
+          ? currentChatConversationId(
+              windowValue.location,
+            )
+          : null;
+      const currentRecord =
+        currentId === null
+          ? null
+          : inventory.conversations.find(
+              (record) =>
+                String(record.identity.id) ===
+                currentId,
+            ) ?? null;
+      const explicitIds =
+        mode === "current-thread"
+          ? currentId === null
+            ? []
+            : [currentId]
+          : requestedConversationIds;
+      const reviewScopeIds =
+        mode === "current-thread" ||
+        explicitIds.length > 0
+          ? explicitIds
+          : inventory.conversations.map((record) =>
+              String(record.identity.id),
+            );
+      const scopeText =
+        mode === "current-thread"
+          ? currentId === null
+            ? "Current Thread needs a /c/<conversation-id> route."
+            : "Current Thread backs up one conversation through the canonical archive."
+          : explicitIds.length === 0
+            ? mode === "full-export"
+              ? "No individual conversations are selected. Confirming exports every conversation in the current inventory."
+              : "No individual conversations are selected. Confirming reconciles every conversation in the current inventory."
+            : String(explicitIds.length) +
+              " selected conversation(s) will enter this run.";
+      const newCount = reviewScopeIds.filter(
+        (id) => !localIds.has(id),
+      ).length;
+      const archivedCount = reviewScopeIds.filter(
+        (id) => localIds.has(id),
+      ).length;
+      const reviewScopeSet = new Set(reviewScopeIds);
+      const knownScopeAttachments =
+        inventory.conversationAttachments.filter(
+          (record) =>
+            record.conversationIds.some((id) =>
+              reviewScopeSet.has(String(id)),
+            ),
+        ).length;
+      const settings = runtimeSettings;
+      const inheritAttachments =
+        settings?.processing.attachmentsInheritParent !==
+        false;
+      const accepted = await presentOperatorReview({
+        title:
+          mode === "current-thread"
+            ? "Review Current Thread"
+            : mode === "full-export"
+              ? "Review Full Export"
+              : "Review Incremental Sync",
+        confirmLabel: "Start backup",
+        allowConfirm:
+          mode !== "current-thread" ||
+          currentId !== null,
+        lines: [
+          scopeText,
+          "Destination: " + archiveLabel,
+          "Permission: " +
+            (localRecoveryHealth.ready
+              ? "local archive health is ready"
+              : localRecoveryHealth.reason),
+          mode === "current-thread"
+            ? "Conversation id: " +
+              (currentId ?? "missing")
+            : "Selected conversations: " +
+              String(reviewScopeIds.length) +
+              (explicitIds.length === 0
+                ? " (every conversation in the current inventory)"
+                : ""),
+          mode === "current-thread"
+            ? "Title: " +
+              (currentRecord === null
+                ? "title appears after inventory contains this conversation"
+                : currentRecord.displayTitles[0] ??
+                  currentId ??
+                  "untitled")
+            : "Project Sources selected: " +
+              String(requestedProjectSourceIds.length),
+          "Known attachments in this scope: " +
+            String(
+              inheritAttachments
+                ? knownScopeAttachments
+                : requestedAttachmentIds.length,
+            ) +
+            (inheritAttachments
+              ? " (attachments inherit the selected conversations; explicit checkboxes " +
+                String(requestedAttachmentIds.length) +
+                ")"
+              : " (explicit attachment checkboxes only)"),
+          "Scan scopes: " +
+            (settings?.acquisition.scanScopes.join(", ") ??
+              "default"),
+          "Retries: immediate " +
+            String(
+              settings?.acquisition.immediateRetryCount ??
+                "default",
+            ) +
+            " · late rounds " +
+            String(
+              settings?.acquisition.lateRetryRounds ??
+                "default",
+            ),
+          preparedSource === null
+            ? "Source: signed-in ChatGPT."
+            : "Source order: the signed-in account is scanned first. This prepared import is used only if that scan fails. The counts above describe the inventory now on screen.",
+          "New to this archive: " +
+            String(
+              mode === "current-thread"
+                ? currentId !== null &&
+                  !localIds.has(currentId)
+                  ? 1
+                  : 0
+                : newCount,
+            ),
+          "Already archived, comparison still required: " +
+            String(
+              mode === "current-thread"
+                ? currentId !== null &&
+                  localIds.has(currentId)
+                  ? 1
+                  : 0
+                : archivedCount,
+            ),
+          "Remote missing: " +
+            String(
+              inventory.conversations.length === 0
+                ? 0
+                : [...localIds].filter(
+                    (id) =>
+                      !inventory.conversations.some(
+                        (record) =>
+                          String(record.identity.id) ===
+                          id,
+                      ),
+                  ).length,
+            ) +
+            " archived conversation(s) are absent from the current inventory.",
+          "Awaiting canonical comparison: " +
+            String(
+              mode === "current-thread"
+                ? currentId !== null &&
+                  localIds.has(currentId)
+                  ? 1
+                  : 0
+                : archivedCount,
+            ) +
+            ". Unchanged, updated candidate, repair needed, remote older, protected, external modification, and verification needed are subdivisions of that comparison and are counted when the run compares source evidence.",
+          "Scheduler spacing ms: " +
+            String(
+              settings?.acquisition.requestSpacingMs ??
+                "default",
+            ) +
+            " · jitter max ms: " +
+            String(
+              settings?.acquisition.jitterMaxMs ??
+                "default",
+            ),
+          "Timeouts inventory/conversation/file ms: " +
+            String(
+              settings?.acquisition.inventoryTimeoutMs ??
+                "default",
+            ) +
+            "/" +
+            String(
+              settings?.acquisition
+                .conversationTimeoutMs ?? "default",
+            ) +
+            "/" +
+            String(
+              settings?.acquisition.fileTimeoutMs ??
+                "default",
+            ),
+          "Verification after run: " +
+            String(settings?.archive.verifyAfterRun ?? true),
+          "Outputs: raw JSON, normalized JSON, Markdown, and DOCX remain mandatory.",
+        ],
+      });
+      if (!accepted) {
+        workflowStatus(manager).textContent =
+          "The run was not started.";
+        return;
+      }
+    }
+    const routeConversationId =
+      currentChatConversationId(
+        windowValue.location,
+      );
+    const skipOrder =
+      mode === "current-thread" &&
+      routeConversationId !== null
+        ? [routeConversationId]
+        : requestedConversationIds.length > 0
+          ? requestedConversationIds
+          : inventory.conversations.map(
+              (record) =>
+                String(record.identity.id),
+            );
+    activeUserSkip = {
+      skipNext: false,
+      inFlightId: null,
+      orderedIds: [...skipOrder].sort((left, right) =>
+        left.localeCompare(right),
+      ),
+      skipped: new Set<string>(),
+      settled: new Set<string>(),
+    };
+    if (laneTimer !== null) {
+      window.clearInterval(laneTimer);
+    }
+    laneTimer = window.setInterval(() => {
+      const root = manager.host.shadowRoot;
+      const lane = acquisitionClient?.transportLane();
+      if (root === null || lane === undefined) {
+        return;
+      }
+      const http = root.querySelector<HTMLElement>(
+        '[data-cbm-lane="http-status"]',
+      );
+      const retry = root.querySelector<HTMLElement>(
+        '[data-cbm-lane="retry-countdown"]',
+      );
+      if (http !== null) {
+        http.textContent =
+          lane.lastHttpStatus === null
+            ? "no response yet"
+            : String(lane.lastHttpStatus);
+      }
+      if (retry !== null) {
+        retry.textContent =
+          lane.retryCountdownMs === null
+            ? "no retry wait"
+            : String(lane.retryCountdownMs) + " ms";
+      }
+    }, 1000);
     setWorkflowBusy(
       manager,
       true,
@@ -4229,11 +5899,16 @@ export function installProductionEntrypoint(
       BundledLocalProcessingPool | null =
       null;
     let stopRequested = false;
+    const runAbortController =
+      new AbortController();
     activeRunStop = () => {
       if (stopRequested) {
         return;
       }
       stopRequested = true;
+      runAbortController.abort(
+        new Error("operator requested stop"),
+      );
       recordOperationalActivity({
         category: "ui",
         eventType:
@@ -4254,6 +5929,31 @@ export function installProductionEntrypoint(
         "requested";
     };
 
+    let runCountersSnapshot: {
+      readonly selected: number;
+      readonly completed: number;
+      readonly committed: number;
+      readonly unchanged: number;
+      readonly rejected: number;
+      readonly unavailable: number;
+      readonly failed: number;
+      readonly skipped: number;
+    } | null = null;
+    const runLease =
+      runtime === null
+        ? null
+        : await acquireRunLeaseOrExplain(
+            runtime,
+            mode,
+          );
+    if (runLease === null) {
+      activeRunStop = null;
+      manager.activateTab("overview");
+      refreshWorkflowActionability();
+      return;
+    }
+    const runPrepareStartedAtMs =
+      Date.now();
     renderWorkflowRunState(
       manager,
       {
@@ -4506,6 +6206,35 @@ export function installProductionEntrypoint(
               resumeContext
                 ?.authorization ??
                 null,
+              runAbortController.signal,
+              (status) => {
+                if (stopRequested) return;
+                renderWorkflowRunState(
+                  manager,
+                  {
+                    runId: id,
+                    mode,
+                    phase: "starting",
+                    detail: status.text,
+                    ...(requestedConversationIds.length > 0
+                      ? {
+                          selected:
+                            requestedConversationIds.length,
+                        }
+                      : {}),
+                    completed: 0,
+                    currentObject:
+                      status.rateLimited
+                        ? "Resolving signed-in source (rate-limited by ChatGPT)"
+                        : "Resolving signed-in source",
+                    currentOrdinal: 0,
+                    elapsedMs:
+                      Date.now() -
+                      runPrepareStartedAtMs,
+                    etaMs: null,
+                  },
+                );
+              },
             );
       if (stopRequested) {
         const stopError =
@@ -4726,9 +6455,28 @@ export function installProductionEntrypoint(
         resumePendingProviderScope
           ? resolvedScopeConversationIds
           : unfinishedResumeIds;
+      if (activeUserSkip !== null) {
+        const engineOrder = [
+          ...workflowSelectedConversationIds,
+        ].sort((left, right) =>
+          left.localeCompare(right),
+        );
+        activeUserSkip.orderedIds.splice(
+          0,
+          activeUserSkip.orderedIds.length,
+          ...engineOrder,
+        );
+      }
       const workflowEngine:
         CanonicalArchiveObjectEnginePort =
         Object.freeze({
+          ...(progressiveLiveSource === null
+            ? {}
+            : {
+                deferredRetryController:
+                  progressiveLiveSource
+                    .deferredRetryController,
+              }),
           async processConversation(
             request:
               Parameters<
@@ -4818,7 +6566,9 @@ export function installProductionEntrypoint(
                 terminalDisposition !==
                   "COMMITTED" &&
                 terminalDisposition !==
-                  "UNCHANGED"
+                  "UNCHANGED" &&
+                terminalDisposition !==
+                  "SKIPPED"
               ) {
                 const failedStatus:
                   | "REJECTED"
@@ -4846,9 +6596,17 @@ export function installProductionEntrypoint(
                         candidateClass:
                           result
                             .comparisonDisposition,
+                        // Round 4: a verifier rejection carries an explicit
+                        // code instead of whichever evidence id came first.
                         errorCode:
-                          result.evidenceIds[0] ??
-                          null,
+                          failedStatus === "REJECTED" &&
+                          result.comparisonDisposition ===
+                            "HOLD_UNCERTAIN" &&
+                          (result.verificationState === "FAIL" ||
+                            result.verificationState === "WARN")
+                            ? "VERIFICATION_REJECTED"
+                            : result.evidenceIds[0] ??
+                              null,
                       }),
                 );
               }
@@ -4871,6 +6629,31 @@ export function installProductionEntrypoint(
                   : error instanceof Error
                     ? error.name
                     : "UNKNOWN_ENGINE_FAILURE";
+              const deferredLiveFailure =
+                progressiveLiveSource !== null &&
+                errorCode ===
+                  "SOURCE_CONVERSATION_MISSING" &&
+                (
+                  progressiveLease === null ||
+                  progressiveLease.source.result.diagnostics.some(
+                    (diagnostic) =>
+                      diagnostic.sourcePath ===
+                        conversationId &&
+                      diagnostic.retryEligible === true,
+                  )
+                );
+              const effectiveErrorCode =
+                deferredLiveFailure
+                  ? "LIVE_CONVERSATION_DEFERRED"
+                  : errorCode;
+              const surfacedError =
+                deferredLiveFailure &&
+                error instanceof Error
+                  ? Object.assign(error, {
+                      code:
+                        "LIVE_CONVERSATION_DEFERRED",
+                    })
+                  : error;
               const cancelled =
                 stopRequested ||
                 errorCode ===
@@ -4903,7 +6686,7 @@ export function installProductionEntrypoint(
                         errorCode:
                           cancelled
                             ? "OPERATOR_STOP_REQUESTED"
-                            : errorCode,
+                            : effectiveErrorCode,
                       }),
                 );
               } catch {
@@ -4911,7 +6694,7 @@ export function installProductionEntrypoint(
                 // attempt remains explicitly resumable if settlement cannot
                 // itself be published.
               }
-              throw error;
+              throw surfacedError;
             } finally {
               if (
                 progressiveLease !==
@@ -5016,7 +6799,53 @@ export function installProductionEntrypoint(
       let rejectedObjects = 0;
       let unavailableObjects = 0;
       let failedObjects = 0;
+      // Round 6: deferred live failures are waiting for a late retry round,
+      // not failed, until the run settles.
+      let retryWaitingObjects = 0;
+      let skippedObjects = 0;
       let settledDurationTotalMs = 0;
+      const latestProgressExecutionByConversation =
+        new Map<string, WorkflowObjectExecution>();
+
+      const applyProgressExecutionContribution = (
+        execution: WorkflowObjectExecution,
+        direction: 1 | -1,
+      ): void => {
+        if (
+          execution.kind ===
+          "engine-failure"
+        ) {
+          if (execution.errorCode === "LIVE_CONVERSATION_DEFERRED") {
+            retryWaitingObjects += direction;
+          } else {
+            failedObjects += direction;
+          }
+          return;
+        }
+        switch (
+          execution.result
+            .terminalDisposition
+        ) {
+          case "COMMITTED":
+            committedObjects += direction;
+            break;
+          case "UNCHANGED":
+            unchangedObjects += direction;
+            break;
+          case "REJECTED":
+            rejectedObjects += direction;
+            break;
+          case "UNAVAILABLE":
+            unavailableObjects += direction;
+            break;
+          case "SKIPPED":
+            skippedObjects += direction;
+            break;
+          case "FAILED":
+            failedObjects += direction;
+            break;
+        }
+      };
 
       const observeWorkflowProgress = (
         event: ArchiveWorkflowProgressEvent,
@@ -5071,18 +6900,10 @@ export function installProductionEntrypoint(
             });
           }
         } else {
-          if (!preserved) {
-            settledDurationTotalMs +=
-              Math.max(
-                0,
-                nowMs -
-                  objectStartedAtMs,
-              );
-            newlyCompletedObjects += 1;
-            completedObjects =
-              preservedCompletedCount +
-              newlyCompletedObjects;
-          } else {
+          activeUserSkip?.settled.add(
+            conversationId,
+          );
+          if (preserved) {
             completedObjects =
               Math.max(
                 completedObjects,
@@ -5092,18 +6913,75 @@ export function installProductionEntrypoint(
           const execution =
             event.execution;
           if (
+            !preserved &&
+            execution !== null
+          ) {
+            const previousExecution =
+              latestProgressExecutionByConversation
+                .get(conversationId);
+            if (
+              previousExecution === undefined
+            ) {
+              settledDurationTotalMs +=
+                Math.max(
+                  0,
+                  nowMs -
+                    objectStartedAtMs,
+                );
+            } else {
+              applyProgressExecutionContribution(
+                previousExecution,
+                -1,
+              );
+            }
+            latestProgressExecutionByConversation
+              .set(
+                conversationId,
+                execution,
+              );
+            newlyCompletedObjects =
+              latestProgressExecutionByConversation
+                .size;
+            completedObjects =
+              preservedCompletedCount +
+              newlyCompletedObjects;
+            applyProgressExecutionContribution(
+              execution,
+              1,
+            );
+          } else if (
+            preserved &&
+            execution !== null
+          ) {
+            applyProgressExecutionContribution(
+              execution,
+              1,
+            );
+          }
+          if (
             execution?.kind ===
             "engine-failure"
           ) {
-            failedObjects += 1;
+            const deferredForRetry =
+              execution.errorCode ===
+              "LIVE_CONVERSATION_DEFERRED";
             recordOperationalActivity({
-              category: "error",
-              eventType:
-                "processing.object-engine-failed",
-              severity: "error",
-              message:
-                "Canonical object engine failed.",
+              category: deferredForRetry
+                ? "api"
+                : "error",
+              eventType: deferredForRetry
+                ? "processing.object-deferred-for-retry"
+                : "processing.object-engine-failed",
+              severity: deferredForRetry
+                ? "warn"
+                : "error",
+              message: deferredForRetry
+                ? "Conversation deferred for a late retry round (not a failure yet)."
+                : "Canonical object engine failed.",
               data: Object.freeze({
+                errorCode:
+                  execution.errorCode ??
+                  null,
                 runId: id,
                 conversationId:
                   String(
@@ -5168,26 +7046,6 @@ export function installProductionEntrypoint(
                     .evidenceIds,
               }),
             });
-            switch (
-              execution.result
-                .terminalDisposition
-            ) {
-              case "COMMITTED":
-                committedObjects += 1;
-                break;
-              case "UNCHANGED":
-                unchangedObjects += 1;
-                break;
-              case "REJECTED":
-                rejectedObjects += 1;
-                break;
-              case "UNAVAILABLE":
-                unavailableObjects += 1;
-                break;
-              case "FAILED":
-                failedObjects += 1;
-                break;
-            }
           }
         }
         const elapsedMs =
@@ -5210,6 +7068,16 @@ export function installProductionEntrypoint(
                   (totalObjectsForProgress -
                     completedObjects),
               );
+        runCountersSnapshot = Object.freeze({
+          selected: totalObjectsForProgress,
+          completed: completedObjects,
+          committed: committedObjects,
+          unchanged: unchangedObjects,
+          rejected: rejectedObjects,
+          unavailable: unavailableObjects,
+          failed: failedObjects,
+          skipped: skippedObjects,
+        });
         renderWorkflowRunState(
           manager,
           {
@@ -5248,12 +7116,116 @@ export function installProductionEntrypoint(
               unavailableObjects,
             failed:
               failedObjects,
+            retryWaiting:
+              retryWaitingObjects,
+            skipped:
+              skippedObjects,
             sourceMode:
               resolvedSource.sourceMode,
             provider:
               providerTelemetry(),
             processing:
               processingTelemetry(),
+            lanes: [
+              [
+                "Run id",
+                id,
+              ],
+              [
+                "Mode",
+                mode,
+              ],
+              [
+                "Conversation",
+                event.selection.displayTitles[0] ??
+                  "untitled",
+              ],
+              [
+                "Conversation id",
+                String(event.selection.conversationId),
+              ],
+              [
+                "Project ids",
+                event.selection.projectIds.join(", ") ||
+                  "General",
+              ],
+              [
+                "Attempt",
+                String(event.ordinal + 1),
+              ],
+              [
+                "HTTP status",
+                acquisitionClient === null ||
+                acquisitionClient.transportLane()
+                  .lastHttpStatus === null
+                  ? "no response yet"
+                  : String(
+                      acquisitionClient.transportLane()
+                        .lastHttpStatus,
+                    ),
+              ],
+              [
+                "Request elapsed",
+                String(Math.max(0, nowMs - objectStartedAtMs)) +
+                  " ms",
+              ],
+              [
+                "Retry countdown",
+                acquisitionClient === null ||
+                acquisitionClient.transportLane()
+                  .retryCountdownMs === null
+                  ? "no retry wait"
+                  : String(
+                      acquisitionClient.transportLane()
+                        .retryCountdownMs,
+                    ) + " ms",
+              ],
+              [
+                "Jitter / pacing",
+                String(
+                  providerTelemetry().pacingDelayMs ?? 0,
+                ) + " ms",
+              ],
+              [
+                "Global cooldown",
+                "level " +
+                  String(
+                    providerTelemetry()
+                      .adaptiveSlowdownLevel,
+                  ),
+              ],
+              [
+                "Worker concurrency",
+                String(
+                  processingTelemetry()
+                    .configuredConcurrency,
+                ),
+              ],
+              [
+                "Transaction id",
+                event.execution?.kind === "engine-result"
+                  ? event.execution.result.commitId ??
+                    "not committed in this phase"
+                  : "not committed in this phase",
+              ],
+              [
+                "Relative path",
+                event.selection.archiveRelpath ??
+                  "assigned during commit",
+              ],
+              [
+                "Logger health",
+                forensicLogger === null
+                  ? "not attached"
+                  : "attached",
+              ],
+              [
+                "Acquisition pause",
+                requestScheduler.isAcquisitionPaused()
+                  ? "paused — local processing continues"
+                  : "scheduling",
+              ],
+            ],
           },
         );
       };
@@ -5430,6 +7402,9 @@ export function installProductionEntrypoint(
                 runId: id,
                 inventory:
                   runInventory,
+                ...(activeUserSkip === null
+                  ? {}
+                  : { userSkip: activeUserSkip }),
                 ...(workflowSelectedConversationIds.length === 0
                   ? {}
                   : {
@@ -5448,6 +7423,9 @@ export function installProductionEntrypoint(
                 runId: id,
                 inventory:
                   runInventory,
+                ...(activeUserSkip === null
+                  ? {}
+                  : { userSkip: activeUserSkip }),
                 ...(workflowSelectedConversationIds.length === 0
                   ? {}
                   : {
@@ -5482,6 +7460,9 @@ export function installProductionEntrypoint(
                 inventory:
                   runInventory,
                 conversationId,
+                ...(activeUserSkip === null
+                  ? {}
+                  : { userSkip: activeUserSkip }),
               },
               workflowEngine,
               observeWorkflowProgress,
@@ -5524,6 +7505,9 @@ export function installProductionEntrypoint(
               {
                 runId: id,
                 conversations,
+                ...(activeUserSkip === null
+                  ? {}
+                  : { userSkip: activeUserSkip }),
               },
               workflowEngine,
               observeWorkflowProgress,
@@ -5564,7 +7548,8 @@ export function installProductionEntrypoint(
           report.summary.failed > 0
             ? "error"
             : report.summary.unavailable > 0 ||
-                report.summary.rejected > 0
+                report.summary.rejected > 0 ||
+                report.summary.skipped > 0
               ? "warn"
               : "info",
         message:
@@ -5582,6 +7567,8 @@ export function installProductionEntrypoint(
             report.summary.rejected,
           unavailable:
             report.summary.unavailable,
+          skipped:
+            report.summary.skipped,
           failed:
             report.summary.failed,
         }),
@@ -5604,6 +7591,15 @@ export function installProductionEntrypoint(
                 execution.selection
                   .conversationId,
               );
+            if (
+              execution.kind ===
+                "engine-result" &&
+              execution.result
+                .terminalDisposition ===
+                "SKIPPED"
+            ) {
+              return null;
+            }
             const attemptNumber =
               attemptNumberByConversation.get(
                 conversationId,
@@ -5743,26 +7739,13 @@ export function installProductionEntrypoint(
               ]),
             );
         const recoverableProblems =
-          unresolvedProblems.filter(
-            (problem) =>
-              problem.retryEligible &&
-              (
-                (
-                  problem
-                    .linkedConversationId !==
-                    null &&
-                  successfulConversationIds.has(
-                    problem
-                      .linkedConversationId,
-                  )
-                ) ||
-                (
-                  allObjectsSuccessful &&
-                  problem.detail.context
-                    .conversationId ===
-                    "run:" + id
-                )
-              ),
+          selectRecoverableProblems(
+            unresolvedProblems,
+            {
+              runId: id,
+              successfulConversationIds,
+              allObjectsSuccessful,
+            },
           );
         if (
           recoverableProblems.length >
@@ -5862,6 +7845,8 @@ export function installProductionEntrypoint(
             report.summary.rejected,
           unavailable:
             report.summary.unavailable,
+          skipped:
+            report.summary.skipped,
           failed:
             report.summary.failed,
         }),
@@ -5962,8 +7947,8 @@ export function installProductionEntrypoint(
                   },
           forensicManifest,
           forensicVerification,
-          projectSources:
-            resolvedSource
+          projectSources: [
+            ...resolvedSource
               .persistedProjectSources
               .map((projectSource) =>
                 Object.freeze({
@@ -5972,9 +7957,23 @@ export function installProductionEntrypoint(
                       .sourceId,
                   verified:
                     projectSource
-                      .verified,
+                      .verified as boolean,
                 }),
               ),
+            // BUG-R8-06: a refused Source is reported as unverified, so the
+            // run completes but is never presented as backup-complete.
+            ...(("unavailableProjectSources" in resolvedSource
+              ? (resolvedSource as { readonly unavailableProjectSources?: readonly ProductionProjectSourceUnavailable[] }).unavailableProjectSources
+              : undefined) ?? [])
+              .map((failure: ProductionProjectSourceUnavailable) =>
+                Object.freeze({
+                  sourceId: failure.sourceId,
+                  verified: false,
+                  providerRead: "refused" as const,
+                  displayName: failure.displayName,
+                }),
+              ),
+          ],
           backupCompletePrecondition,
         });
       if (
@@ -6143,7 +8142,10 @@ export function installProductionEntrypoint(
               "COMMITTED" &&
             execution.result
               .terminalDisposition !==
-              "UNCHANGED",
+              "UNCHANGED" &&
+            execution.result
+              .terminalDisposition !==
+              "SKIPPED",
         );
       const failureDetail =
         firstEngineFailure?.kind ===
@@ -6175,6 +8177,18 @@ export function installProductionEntrypoint(
             report.summary.unavailable,
           failed:
             report.summary.failed,
+          skipped:
+            report.summary.skipped,
+          retryWaiting:
+            completion.problems.filter(
+              (problem) =>
+                problem.state === "RETRY_WAIT",
+            ).length,
+          blocked:
+            completion.problems.filter(
+              (problem) =>
+                problem.state === "BLOCKED",
+            ).length,
           completed:
             report.summary.selected,
           currentObject: null,
@@ -6507,7 +8521,7 @@ export function installProductionEntrypoint(
         }),
       );
       workflowStatus(manager).textContent =
-        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, failed ${String(report.summary.failed)}; T030 ${completion.report.headline}; semantic non-current ${String(semanticPending)}. ${completion.artifact.path}.${failureDetail}`;
+        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, skipped ${String(report.summary.skipped)}, failed ${String(report.summary.failed)}; T030 ${completion.report.headline}; semantic non-current ${String(semanticPending)}. ${completion.artifact.path}.${failureDetail}`;
       recordOperationalActivity({
         category: "verification",
         eventType:
@@ -6543,8 +8557,19 @@ export function installProductionEntrypoint(
           completion.artifact.path,
         semanticPending,
         failureDetail,
+        ...(completion.report.reviewNotes === undefined
+          ? {}
+          : {
+              reviewNotes:
+                completion.report.reviewNotes,
+            }),
         durableProblems:
           completion.problems,
+        archiveStatusByConversationId:
+          await archiveStatusForProblems(
+            completion.problems,
+          ),
+        actions: problemReviewActions(),
       });
       reviewedRunId = id;
       manager.setWorkflowStage("review");
@@ -6686,6 +8711,103 @@ export function installProductionEntrypoint(
             : durableRunLineageExists
               ? "Backup stop was requested, but durable terminal publication needs Recovery before another ordinary run starts."
               : "Backup setup was stopped before a durable run was created.";
+        // Round 4: keep the accounting of work accepted before the stop
+        // visible (it is durably indexed) and refresh archive projections.
+        const cancelCountersLive =
+          runCountersSnapshot as typeof runCountersSnapshot | null as {
+            readonly selected: number;
+            readonly completed: number;
+            readonly committed: number;
+            readonly unchanged: number;
+            readonly rejected: number;
+            readonly unavailable: number;
+            readonly failed: number;
+            readonly skipped: number;
+          } | null;
+        // Round 5: the terminal accounting of a stopped run comes from the
+        // durable run_items, so items stopped mid-attempt or never attempted
+        // are "cancelled / not attempted", never "failed".
+        let durableCancelCounters: {
+          readonly selected: number;
+          readonly completed: number;
+          readonly committed: number;
+          readonly unchanged: number;
+          readonly rejected: number;
+          readonly unavailable: number;
+          readonly failed: number;
+          readonly skipped: number;
+          readonly cancelled: number;
+        } | null = null;
+        let cancelStartedAt: string | null = null;
+        if (cancellationPersisted && activeRuntime !== null) {
+          try {
+            const history =
+              await activeRuntime.worker.client.productionRecentRuns(25);
+            const entry = history.find((run) => run.runId === id);
+            if (entry !== undefined) {
+              cancelStartedAt = entry.startedAt;
+              const c = entry.itemStatusCounts;
+              const sumOf = (prefix: string): number =>
+                Object.entries(c)
+                  .filter(([status]) => status.startsWith(prefix))
+                  .reduce((total, [, n]) => total + n, 0);
+              const committed = sumOf("ACCEPTED");
+              const unchanged = c.UNCHANGED ?? 0;
+              const rejected = c.REJECTED ?? 0;
+              const unavailable = c.UNAVAILABLE ?? 0;
+              const failed = c.FAILED ?? 0;
+              const skipped = c.SKIPPED ?? 0;
+              const recorded = Object.values(c).reduce((a, b) => a + b, 0);
+              const selected = Math.max(
+                cancelCountersLive?.selected ?? recorded,
+                recorded,
+              );
+              const cancelled =
+                (c.CANCELLED ?? 0) + (c.RUNNING ?? 0) + (selected - recorded);
+              durableCancelCounters = Object.freeze({
+                selected,
+                completed: committed + unchanged + rejected + unavailable + failed + skipped,
+                committed,
+                unchanged,
+                rejected,
+                unavailable,
+                failed,
+                skipped,
+                cancelled,
+              });
+            }
+          } catch {
+            // Fall back to the live progress snapshot.
+          }
+        }
+        const cancelCounters: {
+          readonly selected: number;
+          readonly completed: number;
+          readonly committed: number;
+          readonly unchanged: number;
+          readonly rejected: number;
+          readonly unavailable: number;
+          readonly failed: number;
+          readonly skipped: number;
+          readonly cancelled?: number;
+        } | null = durableCancelCounters ?? cancelCountersLive;
+        const cancelDetail =
+          cancelCounters === null
+            ? detail
+            : detail +
+              " Accepted before stop: committed " +
+              String(cancelCounters.committed) +
+              ", unchanged " +
+              String(cancelCounters.unchanged) +
+              ", failed " +
+              String(cancelCounters.failed) +
+              (cancelCounters.cancelled === undefined
+                ? ""
+                : ", cancelled / not attempted " +
+                  String(cancelCounters.cancelled)) +
+              " of " +
+              String(cancelCounters.selected) +
+              " selected; accepted items remain indexed.";
         renderWorkflowRunState(
           manager,
           {
@@ -6695,11 +8817,43 @@ export function installProductionEntrypoint(
               cancellationPersisted
                 ? "cancelled"
                 : "failed",
-            detail,
+            detail: cancelDetail,
+            ...(cancelCounters ?? {}),
           },
         );
+        if (
+          cancellationPersisted &&
+          activeRuntime !== null
+        ) {
+          try {
+            await activeRuntime.filesystem.writeChunks(
+              "_logs/" + id + "/cancellation-summary.json",
+              [
+                new TextEncoder().encode(
+                  JSON.stringify(
+                    {
+                      schemaVersion: 1,
+                      runId: id,
+                      mode,
+                      status: "CANCELLED",
+                      startedAt: cancelStartedAt,
+                      endedAt: failureAt,
+                      counters: cancelCounters,
+                      note:
+                        "Operator stop. Accepted items stay canonical and indexed; the full execution report is produced only by normal completion evaluation.",
+                    },
+                    null,
+                    2,
+                  ) + "\n",
+                ),
+              ],
+            );
+          } catch {
+            // The durable CANCELLED run row remains the authority.
+          }
+        }
         workflowStatus(manager).textContent =
-          detail;
+          cancelDetail;
         manager.host.dataset.cbmRunStop =
           cancellationPersisted
             ? "cancelled"
@@ -6707,6 +8861,65 @@ export function installProductionEntrypoint(
         manager.setWorkflowStage(
           "review",
         );
+        manager.activateTab(
+          "review",
+        );
+        try {
+          await refreshArchiveVisibility();
+        } catch {
+          // Projection refresh failure never changes durable cancellation truth.
+        }
+        // Round 5: Review shows the cancelled run's terminal accounting
+        // instead of "No completed run is available for review".
+        {
+          const reviewSection =
+            manager.host.shadowRoot?.querySelector<HTMLElement>(
+              '[data-cbm-section="review"]',
+            );
+          if (reviewSection !== null && reviewSection !== undefined) {
+            const doc = manager.host.ownerDocument;
+            const heading = doc.createElement("h2");
+            heading.textContent = cancellationPersisted
+              ? "Backup cancelled"
+              : "Backup stop needs Recovery";
+            const note = doc.createElement("p");
+            note.className = "projection-note";
+            note.textContent =
+              mode + " · " + id +
+              (cancellationPersisted
+                ? " · CANCELLED · _logs/" + id + "/cancellation-summary.json"
+                : "") +
+              ". Accepted items remain canonical and indexed.";
+            const kpis = doc.createElement("div");
+            kpis.className = "review-kpis";
+            const rows: readonly (readonly [string, number])[] =
+              cancelCounters === null
+                ? []
+                : [
+                    ["Selected", cancelCounters.selected],
+                    ["Committed", cancelCounters.committed],
+                    ["Unchanged", cancelCounters.unchanged],
+                    ["Rejected", cancelCounters.rejected],
+                    ["Unavailable", cancelCounters.unavailable],
+                    ["Failed", cancelCounters.failed],
+                    ...(cancelCounters.cancelled === undefined
+                      ? []
+                      : [["Cancelled / not attempted", cancelCounters.cancelled] as const]),
+                  ];
+            for (const [label, value] of rows) {
+              const card = doc.createElement("div");
+              card.className = "kpi";
+              const strong = doc.createElement("strong");
+              strong.textContent = String(value);
+              const span = doc.createElement("span");
+              span.textContent = label;
+              card.append(strong, span);
+              kpis.append(card);
+            }
+            reviewSection.dataset.cbmReviewState = "cancelled";
+            reviewSection.replaceChildren(heading, note, kpis);
+          }
+        }
         manager.activateTab(
           "review",
         );
@@ -7102,6 +9315,7 @@ export function installProductionEntrypoint(
           heading,
           item,
         );
+        syncProblemsMenuCount(manager, 1);
       }
       manager.setWorkflowStage("review");
       manager.activateTab("review");
@@ -7168,7 +9382,14 @@ export function installProductionEntrypoint(
             providerCoordination,
           });
       }
+      await runLease.release().catch(() => undefined);
       endActiveOperation();
+      activeUserSkip = null;
+      acquisitionClient = null;
+      if (laneTimer !== null) {
+        window.clearInterval(laneTimer);
+        laneTimer = null;
+      }
       if (!destroyed) {
         setWorkflowBusy(
           manager,
@@ -7355,9 +9576,470 @@ export function installProductionEntrypoint(
     button.addEventListener(
       "click",
       () => {
-        activeRunStop?.();
+        void presentOperatorReview({
+          title: "Stop the active run",
+          confirmLabel: "Stop run",
+          allowConfirm: true,
+          lines: [
+            "Committed archive files remain.",
+            "Unfinished work stays resumable or recoverable.",
+            "Resume does not start by itself after Stop.",
+          ],
+        }).then((accepted) => {
+          if (accepted) {
+            activeRunStop?.();
+          }
+        });
       },
     );
+  }
+
+  for (const button of actionButtons(
+    manager,
+    "pause-acquisition",
+  )) {
+    button.addEventListener("click", () => {
+      if (requestScheduler.isAcquisitionPaused()) {
+        requestScheduler.resumeAcquisition();
+        button.textContent = "Pause acquisition";
+        workflowStatus(manager).textContent =
+          "Acquisition scheduling resumed. Local processing was not stopped.";
+      } else {
+        requestScheduler.pauseAcquisition();
+        button.textContent = "Resume acquisition";
+        workflowStatus(manager).textContent =
+          "New acquisition scheduling is paused. Local processing of work already in flight continues.";
+      }
+    });
+  }
+
+  for (const button of actionButtons(
+    manager,
+    "skip-current",
+  )) {
+    button.addEventListener("click", () => {
+      if (activeUserSkip === null) {
+        workflowStatus(manager).textContent =
+          "Skip is available only during an active backup run.";
+        return;
+      }
+      if (activeUserSkip.orderedIds.length === 0) {
+        workflowStatus(manager).textContent =
+          "Skip names a conversation after the run scope is known. The in-flight conversation keeps its real result.";
+        return;
+      }
+      const currentIndex =
+        activeUserSkip.inFlightId === null
+          ? -1
+          : activeUserSkip.orderedIds.indexOf(
+              activeUserSkip.inFlightId,
+            );
+      const searchFrom =
+        currentIndex >= 0 ? currentIndex + 1 : 0;
+      let targetId: string | null = null;
+      for (
+        let index = searchFrom;
+        index < activeUserSkip.orderedIds.length;
+        index += 1
+      ) {
+        const candidate =
+          activeUserSkip.orderedIds[index] ?? null;
+        if (
+          candidate !== null &&
+          candidate !== activeUserSkip.inFlightId &&
+          !activeUserSkip.settled.has(candidate) &&
+          !activeUserSkip.skipped.has(candidate)
+        ) {
+          targetId = candidate;
+          break;
+        }
+      }
+      if (targetId === null) {
+        workflowStatus(manager).textContent =
+          "There is no later conversation to skip. The in-flight conversation keeps its real result.";
+        return;
+      }
+      activeUserSkip.skipped.add(targetId);
+      workflowStatus(manager).textContent =
+        "Conversation " +
+        targetId +
+        " will be recorded as user-skipped when its turn starts. The in-flight conversation keeps its real result.";
+    });
+  }
+
+  for (const button of actionButtons(
+    manager,
+    "verify-archive",
+  )) {
+    button.addEventListener("click", () => {
+      void verifyAttachedArchive();
+    });
+  }
+
+  async function verifyAttachedArchive(): Promise<void> {
+    if (verificationInFlight) {
+      workflowStatus(manager).textContent =
+        "Archive verification is already running.";
+      return;
+    }
+    if (running) {
+      workflowStatus(manager).textContent =
+        "Archive verification waits until the active backup run settles.";
+      return;
+    }
+    const activeRuntime = runtime;
+    if (activeRuntime === null) {
+      workflowStatus(manager).textContent =
+        "Attach an archive before verification. This check does not contact ChatGPT.";
+      manager.activateTab("archive");
+      return;
+    }
+    verificationInFlight = true;
+    try {
+      await performArchiveVerification(activeRuntime);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : String(error);
+      workflowStatus(manager).textContent =
+        "Archive verification failed safely: " + message;
+      recordOperationalActivity({
+        category: "error",
+        eventType: "ui.archive-verification-failed",
+        severity: "error",
+        message: "Archive verification failed.",
+        data: Object.freeze({ message }),
+      });
+    } finally {
+      verificationInFlight = false;
+    }
+  }
+
+  async function performArchiveVerification(
+    activeRuntime: ProductionArchiveRuntime,
+  ): Promise<void> {
+    const validation =
+      await activeRuntime.worker.client.validate();
+    const hierarchy =
+      await activeRuntime.worker.client.hierarchy();
+    const conversationIds = hierarchy
+      .filter((row) => row.node_type === "conversation")
+      .map((row) => row.canonical_id);
+    const inspected = await inspectLocalRecoveryState(
+      activeRuntime,
+      validation.valid,
+      conversationIds,
+    );
+    localRecoveryHealth = inspected.health;
+    const requiredNames = [
+      "Raw Conversation.json",
+      "Normalized Conversation.json",
+      "Conversation.md",
+      "Conversation.docx",
+      "Conversation - Full Fidelity.md",
+      "Conversation - Full Fidelity.docx",
+      "_verification.json",
+      "_record.json",
+    ];
+    let filesChecked = 0;
+    let missingFiles = 0;
+    let hashesMatched = 0;
+    let hashesMismatched = 0;
+    let hashesUnchecked = 0;
+    let conversionGaps = 0;
+    const conversionNames = new Set([
+      "Conversation.md",
+      "Conversation.docx",
+      "Conversation - Full Fidelity.md",
+      "Conversation - Full Fidelity.docx",
+    ]);
+    const digestFile = async (
+      relativePath: string,
+    ): Promise<string | null> => {
+      try {
+        const bytes = await activeRuntime.filesystem.readAllBytes(
+          relativePath,
+          { maxBytes: 64 * 1024 * 1024 },
+        );
+        return sha256Bytes(bytes).toLowerCase();
+      } catch {
+        return null;
+      }
+    };
+    const compareHash = async (
+      relativePath: string,
+      recorded: string | null,
+    ): Promise<void> => {
+      if (recorded === null) {
+        hashesUnchecked += 1;
+        return;
+      }
+      const actual = await digestFile(relativePath);
+      if (
+        actual !== null &&
+        actual === recorded.toLowerCase()
+      ) {
+        hashesMatched += 1;
+        return;
+      }
+      hashesMismatched += 1;
+    };
+    const verifyIndependentRenderers = async (
+      root: string,
+      state: NonNullable<
+        Awaited<ReturnType<
+          ProductionArchiveRuntime["worker"]["client"]["productionConversationState"]
+        >>
+      >,
+    ): Promise<void> => {
+      try {
+        const read = async (
+          name: string,
+        ): Promise<Uint8Array> =>
+          activeRuntime.filesystem.readAllBytes(
+            root + "/" + name,
+            { maxBytes: 64 * 1024 * 1024 },
+          );
+        const conversation =
+          JSON.parse(
+            new TextDecoder().decode(
+              await read("Normalized Conversation.json"),
+            ),
+          );
+        const markdown =
+          await verifyMarkdownFidelity({
+            conversation,
+            title: state.displayTitle,
+            documents: [
+              {
+                profile: "standard",
+                bytes: await read("Conversation.md"),
+              },
+              {
+                profile: "full-fidelity",
+                bytes: await read(
+                  "Conversation - Full Fidelity.md",
+                ),
+              },
+            ],
+          });
+        const docx =
+          await verifyDocxPackage({
+            conversation,
+            title: state.displayTitle,
+            documents: [
+              {
+                profile: "standard",
+                bytes: await read("Conversation.docx"),
+              },
+              {
+                profile: "full-fidelity",
+                bytes: await read(
+                  "Conversation - Full Fidelity.docx",
+                ),
+              },
+            ],
+          });
+        if (
+          markdown.disposition === "fail" ||
+          docx.disposition === "fail"
+        ) {
+          hashesMismatched += 1;
+          conversionGaps += 1;
+        } else if (
+          markdown.disposition === "warn" ||
+          docx.disposition === "warn"
+        ) {
+          conversionGaps += 1;
+        }
+      } catch {
+        hashesMismatched += 1;
+        conversionGaps += 1;
+      }
+    };
+    for (const conversationId of conversationIds) {
+      const state =
+        await activeRuntime.worker.client.productionConversationState(
+          conversationId,
+        );
+      if (state === null) {
+        missingFiles += requiredNames.length;
+        conversionGaps += 1;
+        hashesUnchecked += 2;
+        continue;
+      }
+      const root = state.canonicalRelpath.replace(/\/+$/, "");
+      await compareHash(
+        root + "/Raw Conversation.json",
+        state.currentRawSha256,
+      );
+      await compareHash(
+        root + "/Normalized Conversation.json",
+        state.currentNormalizedSha256,
+      );
+      await verifyIndependentRenderers(
+        root,
+        state,
+      );
+      // REQ-OUT-008: every indexed human-readable output of the current
+      // revision is re-hashed against its recorded SHA-256, so a modified
+      // Markdown/DOCX file is a mismatch even when it still parses.
+      const evidence =
+        await activeRuntime.worker.client.productionCompletionEvidence(
+          "archive-verification",
+          conversationId,
+        );
+      for (const output of evidence.outputs) {
+        if (output.outputKind === "normalized") {
+          continue;
+        }
+        // Round 5: accept archive-relative relpaths written by earlier
+        // filesystem rebuilds as well as conversation-relative ones.
+        const outputRelpath =
+          output.relpath.replace(/^\/+/, "");
+        await compareHash(
+          outputRelpath.startsWith(root + "/")
+            ? outputRelpath
+            : root + "/" + outputRelpath,
+          output.sha256,
+        );
+      }
+      for (const name of requiredNames) {
+        filesChecked += 1;
+        let bytes: Uint8Array | null = null;
+        try {
+          bytes = await activeRuntime.filesystem.readAllBytes(
+            root + "/" + name,
+            { maxBytes: 64 * 1024 * 1024 },
+          );
+        } catch {
+          bytes = null;
+        }
+        if (
+          bytes === null ||
+          bytes.byteLength === 0
+        ) {
+          missingFiles += 1;
+          if (conversionNames.has(name)) {
+            conversionGaps += 1;
+          }
+          continue;
+        }
+        const contentBytes = bytes;
+        if (
+          name.endsWith(".docx") &&
+          (contentBytes[0] !== 0x50 ||
+            contentBytes[1] !== 0x4b)
+        ) {
+          hashesMismatched += 1;
+          conversionGaps += 1;
+        }
+        if (
+          name === "_verification.json" ||
+          name === "_record.json"
+        ) {
+          try {
+            JSON.parse(
+              new TextDecoder().decode(contentBytes),
+            );
+          } catch {
+            hashesMismatched += 1;
+          }
+        }
+      }
+    }
+    const projectSourceRows =
+      hierarchy.filter(
+        (row) => row.node_type === "project-source",
+      );
+    for (const row of projectSourceRows) {
+      filesChecked += 1;
+      const sourceState =
+        await activeRuntime.worker.client
+          .productionProjectSourceState(
+            row.canonical_id,
+          );
+      if (
+        sourceState === null ||
+        sourceState.integrityState !== "VERIFIED" ||
+        sourceState.sha256 === null ||
+        sourceState.byteSize === null ||
+        sourceState.relpath.trim().length === 0
+      ) {
+        missingFiles += 1;
+        continue;
+      }
+      try {
+        const bytes =
+          await activeRuntime.filesystem.readAllBytes(
+            sourceState.relpath,
+            {
+              maxBytes: Math.max(
+                1,
+                sourceState.byteSize,
+              ),
+            },
+          );
+        if (
+          bytes.byteLength !==
+            sourceState.byteSize ||
+          sha256Bytes(bytes) !==
+            sourceState.sha256
+        ) {
+          hashesMismatched += 1;
+        } else {
+          hashesMatched += 1;
+        }
+      } catch {
+        missingFiles += 1;
+      }
+    }
+
+    const hashesChecked =
+      hashesMatched + hashesMismatched + hashesUnchecked;
+    const result =
+      validation.valid &&
+      missingFiles === 0 &&
+      hashesMismatched === 0 &&
+      hashesUnchecked === 0 &&
+      localRecoveryHealth.ready
+        ? "pass"
+        : missingFiles === 0 &&
+            validation.valid &&
+            hashesMismatched === 0
+          ? "warn"
+          : "fail";
+    const lines = [
+      "Records checked: " + String(hierarchy.length),
+      "Files checked: " + String(filesChecked),
+      "Hashes checked: " +
+        String(hashesChecked) +
+        " raw, normalized, and indexed output hash(es); " +
+        String(hashesMatched) +
+        " matched file bytes, " +
+        String(hashesMismatched) +
+        " mismatched, " +
+        String(hashesUnchecked) +
+        " could not be recomputed",
+      "Conversion gaps: " + String(conversionGaps),
+      "Result: " + result,
+      "Orphan or missing files: " + String(missingFiles),
+      "Catalog mismatches: foreign-key issues " +
+        String(validation.foreignKeyIssueCount) +
+        " · quick_check " +
+        validation.quickCheck,
+      "Unresolved transactions: " +
+        (localRecoveryHealth.ready
+          ? "none"
+          : localRecoveryHealth.reason),
+      "This check did not contact ChatGPT.",
+    ];
+    lastOperatorVerification = Object.freeze([...lines]);
+    renderDashboard(lines);
+    renderArchiveVerification(lines);
+    workflowStatus(manager).textContent = lines.join(" ");
+    manager.activateTab("archive");
   }
 
   for (const button of workflowButtons(manager)) {

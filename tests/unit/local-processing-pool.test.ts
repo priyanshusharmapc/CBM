@@ -801,3 +801,23 @@ describe("T057 bounded local processing pool", () => {
   });
 
 });
+
+describe("R8 local-processing-pool abort listener hygiene", () => {
+  it("removes exactly the abort listener it added once a signalled job succeeds", async () => {
+    const workers: FakeWorker[] = [];
+    const pool = new LocalProcessingPool(() => { const w = new FakeWorker(); workers.push(w); return w; }, { concurrency: 1 });
+    const controller = new AbortController();
+    const add = vi.spyOn(controller.signal, "addEventListener");
+    const remove = vi.spyOn(controller.signal, "removeEventListener");
+    const handle = pool.submit(hashTask(1), { signal: controller.signal });
+    workers[0]!.emitMessage(success(workers[0]!.requests[0]!));
+    await handle.result;
+    expect(handle.snapshot().state).toBe("SUCCEEDED");
+    const added = add.mock.calls.filter((c) => c[0] === "abort");
+    const removed = remove.mock.calls.filter((c) => c[0] === "abort");
+    expect(added.length).toBe(1);
+    expect(removed.length).toBe(1);
+    expect(removed[0]![1]).toBe(added[0]![1]);
+    pool.dispose();
+  });
+});

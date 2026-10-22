@@ -105,6 +105,7 @@ export interface ProviderAdmissionCoordinationOutcome {
   readonly outcome: RequestTimingOutcome;
   readonly elapsedMs: number;
   readonly timeoutMs: number;
+  readonly cooldownUntilMs?: number | null;
 }
 
 export interface ProviderAdmissionCoordinationLease {
@@ -256,6 +257,33 @@ interface InternalJob {
     ProviderAdmissionCoordinationLease | null;
   coordinationOutcome:
     ProviderAdmissionCoordinationOutcome | null;
+}
+
+function retryAfterCooldownUntil(
+  error: unknown,
+  nowMs: number,
+): number | null {
+  if (
+    typeof error !== "object" ||
+    error === null ||
+    !("status" in error) ||
+    (error as { readonly status?: unknown }).status !== 429
+  ) {
+    return null;
+  }
+  const retryAfter =
+    "retryAfter" in error &&
+    typeof (error as { readonly retryAfter?: unknown }).retryAfter === "string"
+      ? (error as { readonly retryAfter: string }).retryAfter.trim()
+      : "";
+  const fallbackMs = 60_000;
+  const delayMs =
+    /^\d+(?:\.\d+)?$/.test(retryAfter)
+      ? Math.max(0, Math.ceil(Number(retryAfter) * 1000))
+      : retryAfter.length > 0 && Number.isFinite(Date.parse(retryAfter))
+        ? Math.max(0, Date.parse(retryAfter) - nowMs)
+        : fallbackMs;
+  return nowMs + delayMs;
 }
 
 function nonEmpty(value: string, label: string): string {
@@ -457,6 +485,7 @@ export class CentralRequestScheduler {
   #lastAdmissionStartedAtMs: number | null = null;
   #pacingTimer: unknown | null = null;
   #pacingRequestId: string | null = null;
+  #acquisitionPaused = false;
   #disposed = false;
 
   constructor(
@@ -942,6 +971,11 @@ export class CentralRequestScheduler {
           outcome: "FAILED" as const,
           elapsedMs,
           timeoutMs: job.timeoutMs ?? 1,
+          cooldownUntilMs:
+            retryAfterCooldownUntil(
+              failure,
+              this.#timing.nowMs(),
+            ),
         });
       this.#adaptiveSlowdown.record(
         coordinationOutcome,
@@ -1048,9 +1082,26 @@ export class CentralRequestScheduler {
     );
   }
 
+  pauseAcquisition(): void {
+    this.#acquisitionPaused = true;
+  }
+
+  resumeAcquisition(): void {
+    if (this.#disposed) {
+      return;
+    }
+    this.#acquisitionPaused = false;
+    this.#drain();
+  }
+
+  isAcquisitionPaused(): boolean {
+    return this.#acquisitionPaused;
+  }
+
   #drain(): void {
     if (
       this.#disposed ||
+      this.#acquisitionPaused ||
       this.#activeRequestId !== null ||
       this.#pacingTimer !== null ||
       this.#coordinationPendingRequestId !== null ||
@@ -1147,6 +1198,18 @@ export class CentralRequestScheduler {
               timing.jitterMs;
             coordinatedJob.adaptiveSlowdownMs =
               timing.adaptiveSlowdownMs;
+            if (this.#acquisitionPaused) {
+              this.#releaseCoordination(
+                coordinatedJob,
+                Object.freeze({
+                  outcome: "CANCELLED" as const,
+                  elapsedMs: 0,
+                  timeoutMs:
+                    lease.timing.timeoutMs,
+                }),
+              );
+              return;
+            }
             if (
               timing.delayBeforeStartMs > 0
             ) {
@@ -1247,6 +1310,7 @@ export class CentralRequestScheduler {
 
           if (
             this.#disposed ||
+            this.#acquisitionPaused ||
             this.#activeRequestId !== null ||
             job?.state !== "QUEUED"
           ) {

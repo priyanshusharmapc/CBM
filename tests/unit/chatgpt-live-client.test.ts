@@ -16,6 +16,9 @@ import {
   authorizeManualResume,
   type ResumableRunSnapshot,
 } from "../../src/application/manual-resume.js";
+import type {
+  PaginationProof,
+} from "../../src/ingest/pagination-progress.js";
 
 const IMMEDIATE_POLICY: RequestTimingPolicy =
   Object.freeze({
@@ -520,6 +523,76 @@ describe("signed-in ChatGPT live client", () => {
         ],
       }),
     ]);
+    requestScheduler.dispose();
+  });
+
+  it("rejects malformed general inventory envelopes before recording source exhaustion", async () => {
+    const fetchImpl: typeof fetch =
+      async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({ accessToken: "token" });
+        }
+        if (url.startsWith("/backend-api/conversations?")) {
+          return jsonResponse({ error: "unexpected payload" });
+        }
+        throw new Error("unexpected URL " + url);
+      };
+
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission: createLiveChatGptRemoteRequestPermission({
+        runId: "run-malformed-general",
+        origin: "foreground-user",
+      }),
+      fetchImpl,
+    });
+
+    const proofs: PaginationProof[] = [];
+    await expect(
+      client.listGeneralConversations({}, proofs),
+    ).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+    expect(proofs[0]).toMatchObject({
+      state: "INCOMPLETE",
+    });
+    requestScheduler.dispose();
+  });
+
+  it("rejects malformed project conversation envelopes before recording source exhaustion", async () => {
+    const fetchImpl: typeof fetch =
+      async (input) => {
+        const url = String(input);
+        if (url === "/api/auth/session") {
+          return jsonResponse({ accessToken: "token" });
+        }
+        if (url.startsWith("/backend-api/gizmos/project-1/conversations?")) {
+          return jsonResponse({ error: "unexpected payload" });
+        }
+        throw new Error("unexpected URL " + url);
+      };
+
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission: createLiveChatGptRemoteRequestPermission({
+        runId: "run-malformed-project",
+        origin: "foreground-user",
+      }),
+      fetchImpl,
+    });
+
+    const proofs: PaginationProof[] = [];
+    await expect(
+      client.listProjectConversations("project-1", proofs),
+    ).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+    expect(proofs[0]).toMatchObject({
+      state: "INCOMPLETE",
+    });
     requestScheduler.dispose();
   });
 
@@ -2014,4 +2087,39 @@ describe("signed-in ChatGPT live client", () => {
     expect(called).toBe(false);
     requestScheduler.dispose();
   });
+});
+
+describe("BUG-R8-05 same-origin signed project-source downloads", () => {
+  for (const downloadUrl of [
+    "/backend-api/estuary/content?id=file_x&ts=1&sig=s",
+    "https://chatgpt.com/backend-api/estuary/content?id=file_x&ts=1&sig=s",
+  ]) {
+    it("fetches a same-origin estuary download_url with the signed-in session (" + (downloadUrl.startsWith("/") ? "relative" : "absolute") + ")", async () => {
+      const seen: { url: string; auth: string | null; credentials: string | undefined }[] = [];
+      const requestScheduler = scheduler();
+      const client = new ChatGptLiveClient({
+        scheduler: requestScheduler,
+        permission: createLiveChatGptRemoteRequestPermission({ runId: "run-r8-estuary", origin: "foreground-user" }),
+        retryPolicy: Object.freeze({ version: 1 as const, immediateRetryCount: 0, lateRetryRounds: 0, default429CooldownMs: 1, lateRetryDelayMs: 1 }),
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          const auth = new Headers(init?.headers).get("Authorization");
+          seen.push({ url, auth, credentials: init?.credentials });
+          if (url === "/api/auth/session") return jsonResponse({ accessToken: "token" });
+          if (url.startsWith("/backend-api/files/download/file_x?gizmo_id=g-p")) return jsonResponse({ download_url: downloadUrl });
+          if (url === "/backend-api/estuary/content?id=file_x&ts=1&sig=s") {
+            return auth === "Bearer token" && init?.credentials === "include"
+              ? new Response(new Uint8Array([4, 5, 6]), { status: 200 })
+              : new Response("not found", { status: 404 });
+          }
+          if (url === "/backend-api/files/file_x/download") return new Response("{}", { status: 403, headers: { "content-type": "application/json" } });
+          return new Response("unexpected " + url, { status: 500 });
+        },
+      });
+      await expect(client.downloadFile({ fileId: "file_x", projectId: "g-p" })).resolves.toEqual(new Uint8Array([4, 5, 6]));
+      expect(seen.map((s) => s.url).filter((u) => u.includes("estuary"))).toEqual(["/backend-api/estuary/content?id=file_x&ts=1&sig=s"]);
+      expect(seen.some((s) => s.url.includes("chatgpt.com"))).toBe(false);
+      requestScheduler.dispose();
+    });
+  }
 });

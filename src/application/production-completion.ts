@@ -1,3 +1,4 @@
+import { PRODUCT_BUILD_ID } from "../shared/build-info.js";
 import {
   evaluateCompletion,
   persistExecutionReport,
@@ -142,6 +143,8 @@ export interface ProductionCompletionInput {
     readonly {
       readonly sourceId: string;
       readonly verified: boolean;
+      readonly providerRead?: "refused";
+      readonly displayName?: string;
     }[];
   /**
    * T087/KBUG-144: captured before the current run mutates the canonical
@@ -175,6 +178,22 @@ export interface ProductionCompletionResult {
         ProductionArchiveRuntime["worker"]["client"]["productionProblems"]
       >
     >;
+}
+
+export function describeProjectSourceReadDisposition(input: {
+  readonly displayName: string;
+  readonly providerRead: "refused";
+  readonly retainedVerified: boolean;
+}): string {
+  const displayName =
+    input.displayName.trim() || "unnamed Project Source";
+  return input.retainedVerified
+    ? "Project Source \"" +
+      displayName +
+      "\" was refused in the current run; it was verified in an earlier run and the retained local bytes were reverified."
+    : "Project Source \"" +
+      displayName +
+      "\" was refused in the current run and no retained verified copy was available.";
 }
 
 interface VerifiedConversation {
@@ -255,6 +274,7 @@ export interface ProductionAttemptExecutionView {
     | "UNCHANGED"
     | "REJECTED"
     | "UNAVAILABLE"
+    | "SKIPPED"
     | "FAILED";
   readonly transactionState?:
     ConversationTransactionState | null;
@@ -298,7 +318,8 @@ export function resolveProductionAttemptTransactionState(
   if (
     execution.terminalDisposition === "UNCHANGED" ||
     execution.terminalDisposition === "REJECTED" ||
-    execution.terminalDisposition === "UNAVAILABLE"
+    execution.terminalDisposition === "UNAVAILABLE" ||
+    execution.terminalDisposition === "SKIPPED"
   ) {
     return "NOT_APPLICABLE";
   }
@@ -1109,6 +1130,8 @@ function resultState(
       return "partial";
     case "UNAVAILABLE":
       return "unavailable";
+    case "SKIPPED":
+      return "skipped_by_user";
     case "FAILED":
       return "failed";
   }
@@ -1155,6 +1178,8 @@ interface ProductionBackupCompleteMarker {
   readonly executionReportSha256: string;
   readonly integrityManifestSha256: string;
   readonly integrityHashLedgerSha256: string;
+  /** BUG-R9-14: the product build that completed the run. */
+  readonly productBuildId: string;
 }
 
 export interface BackupCompletePrecondition {
@@ -1964,6 +1989,8 @@ export async function persistBackupCompleteMarker(
         sha256Bytes(
           ledgerBytes,
         ),
+      productBuildId:
+        PRODUCT_BUILD_ID,
     });
   const expectedIndexSha256 =
     await runtime.currentIndexSha256();
@@ -2369,6 +2396,7 @@ export async function finalizeProductionCompletion(
     new Set<string>();
   const completionEvidenceIssues =
     new Set<string>();
+  const reviewNotes: string[] = [];
   let filesystemIssueCount = 0;
 
   for (
@@ -2453,7 +2481,10 @@ export async function finalizeProductionCompletion(
             : observed ===
                 "unavailable"
               ? "missing"
-              : "partial",
+              : observed ===
+                  "skipped_by_user"
+                ? "unknown"
+                : "partial",
       rendererSucceeded:
         verified !== null,
     });
@@ -2627,15 +2658,72 @@ export async function finalizeProductionCompletion(
     projectSourceIds.add(
       sourceId,
     );
+
+    let durableVerified =
+      projectSource.verified;
+    const durableState =
+      await input.runtime.worker.client
+        .productionProjectSourceState(
+          sourceId,
+        );
+    if (
+      durableState === null ||
+      durableState.integrityState !==
+        "VERIFIED" ||
+      durableState.sha256 === null ||
+      durableState.byteSize === null ||
+      durableState.relpath.trim().length === 0
+    ) {
+      durableVerified = false;
+    } else {
+      try {
+        const bytes =
+          await input.runtime.filesystem
+            .readAllBytes(
+              durableState.relpath,
+              {
+                maxBytes:
+                  Math.max(
+                    1,
+                    durableState.byteSize,
+                  ),
+              },
+            );
+        durableVerified =
+          bytes.byteLength ===
+            durableState.byteSize &&
+          sha256Bytes(bytes) ===
+            durableState.sha256;
+      } catch {
+        durableVerified = false;
+      }
+    }
+
+    if (
+      projectSource.providerRead === "refused"
+    ) {
+      reviewNotes.push(
+        describeProjectSourceReadDisposition({
+          displayName:
+            projectSource.displayName ??
+            sourceId,
+          providerRead:
+            projectSource.providerRead,
+          retainedVerified:
+            durableVerified,
+        }),
+      );
+    }
+
     selectedObjects.push({
       objectId: sourceId,
       kind: "project-source",
       observedState:
-        projectSource.verified
+        durableVerified
           ? "complete"
           : "unavailable",
     });
-    if (!projectSource.verified) {
+    if (!durableVerified) {
       completionEvidenceIssues.add(
         "project-source-unverified:" +
           sourceId,
@@ -2713,7 +2801,7 @@ export async function finalizeProductionCompletion(
           ),
       );
 
-  const report =
+  const evaluatedReport =
     evaluateCompletion({
       runId:
         input.workflow.runId,
@@ -2805,6 +2893,12 @@ export async function finalizeProductionCompletion(
       workflowReport:
         input.workflow,
     });
+  const report = Object.freeze({
+    ...evaluatedReport,
+    reviewNotes: Object.freeze(
+      [...reviewNotes].sort(),
+    ),
+  });
   const artifact =
     await persistExecutionReport(
       input.runtime.filesystem,

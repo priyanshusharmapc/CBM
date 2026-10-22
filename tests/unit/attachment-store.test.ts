@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   CONTENT_ADDRESSED_ASSET_STORE_ROOT,
+  applyAcceptedAttachmentIndexBinding,
   readAcceptedAttachment,
   storeAcceptedAttachment,
 } from "../../src/archive/attachment-store.js";
@@ -493,5 +494,28 @@ describe("T009 immutable attachment identity and physical store", () => {
       providerId: null,
       fallbackIdentity: first,
     });
+  });
+});
+
+describe("R8 applyAcceptedAttachmentIndexBinding", () => {
+  it("creates a new asset row from a candidate index binding and returns it", async () => {
+    const runtime = await sqlite();
+    const database = await seededDatabase(runtime);
+    try {
+      const logicalIdentity = await attachmentLogicalIdentity({ providerId: "provider-file-9" });
+      const applied = applyAcceptedAttachmentIndexBinding(database, {
+        conversationId: "conversation-assets", revisionNumber: 1, providerId: "provider-file-9",
+        originalFilename: "report.pdf", mimeType: "application/pdf", byteSize: 3, sha256: HASH_A,
+        relpath: "General/Attachment Test/Attachments/attachment_report.pdf", firstSeenAt: "2026-10-04T00:01:00.000Z",
+        role: "attachment", sourceMessageId: "message-1", occurrenceOrdinal: 0, logicalIdentity,
+      });
+      expect(applied.assetCreated).toBe(true);
+      expect(applied.relationCreated).toBe(true);
+      expect(applied.attachment.assetId).toBe("provider:provider-file-9");
+      expect(applied.attachment.relpath).toBe("General/Attachment Test/Attachments/attachment_report.pdf");
+      expect(queryRows<{ count: number }>(database, "SELECT COUNT(*) AS count FROM assets")[0]?.count).toBe(1);
+    } finally {
+      database.close();
+    }
   });
 });

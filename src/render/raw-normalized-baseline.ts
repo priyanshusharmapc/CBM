@@ -1,3 +1,4 @@
+import type { RenderPresentation } from "./presentation.js";
 import type {
   ConversationTransactionPreparation,
   TransactionArtifactRole,
@@ -96,6 +97,8 @@ export type RawBaselineSource =
 export interface RawNormalizedBaselineInput {
   readonly raw: RawBaselineSource;
   readonly normalized: NormalizedConversation;
+  /** Round 9: renderer-side evidence (stored assets, time zone, build id). */
+  readonly presentation?: RenderPresentation;
 }
 
 export interface BaselineArtifact {
@@ -751,6 +754,9 @@ export async function buildRawNormalizedBaseline(
         conversation: normalized,
         profile: output.profile,
         title,
+        ...(input.presentation === undefined
+          ? {}
+          : { presentation: input.presentation }),
       }),
     }),
   );
@@ -764,6 +770,9 @@ export async function buildRawNormalizedBaseline(
       conversation: normalized,
       profile: output.profile,
       title,
+      ...(input.presentation === undefined
+        ? {}
+        : { presentation: input.presentation }),
     });
     docxArtifacts.push(
       docxTranscriptArtifact({

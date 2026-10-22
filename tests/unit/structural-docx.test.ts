@@ -39,7 +39,7 @@ function conversation() {
         content: [
           {
             type: "text",
-            text: "Assistant emoji 🚀 and supplementary 𐀀 survive exactly.",
+            text: "Assistant emoji 🚀 and supplementary 𐀀 survive exactly.\n\nPrice $5 and math $x^2$ plus $$E=mc^2$$\n\n| Col A | Col B |\n| ---: | :--- |\n| a\\|b | 1 |\n\n# Section heading\n- alpha item\n- beta item\n1. first item\n2. second item",  // R9: Markdown structure is assistant content
           },
           {
             type: "code",
@@ -246,6 +246,74 @@ describe("T033 structural DOCX renderer", () => {
     expect(Math.random).toBe(originalRandom);
   });
 
+  it("keeps the quote border on every paragraph of a quoted list", async () => {
+    const quoted = normalizeProviderExposedConversation({
+      conversationId: "quoted-list",
+      messages: [
+        {
+          messageId: "quoted-message",
+          sourceRole: "assistant",
+          content: [
+            {
+              type: "text",
+              text: "> Quoted introduction\n>\n> - first quoted item\n> - second quoted item",
+            },
+          ],
+        },
+      ],
+    });
+    const files = await packageXml(
+      await renderStructuralDocx({
+        conversation: quoted,
+        profile: "standard",
+        title: "Quoted list",
+      }),
+    );
+    const document = files.get("word/document.xml") ?? "";
+    const quotedListParagraphs = [
+      ...document.matchAll(
+        /<w:p>.*?<w:pStyle w:val="ListParagraph".*?<\/w:p>/gs,
+      ),
+    ].map((match) => match[0]);
+    expect(quotedListParagraphs).toHaveLength(2);
+    quotedListParagraphs.forEach((paragraph, index) => {
+      expect(paragraph).toContain("<w:pBdr>");
+      expect(paragraph).toContain('w:val="single"');
+      expect(paragraph).toContain(
+        index === 0 ? "first quoted item" : "second quoted item",
+      );
+    });
+  });
+
+  it("preserves bold styling on an inline math run", async () => {
+    const mathConversation = normalizeProviderExposedConversation({
+      conversationId: "bold-math-docx",
+      messages: [
+        {
+          messageId: "bold-math-message",
+          sourceRole: "assistant",
+          content: [
+            {
+              type: "text",
+              text: "**$x^2$** and $\\mathbf{x}$",
+            },
+          ],
+        },
+      ],
+    });
+    const files = await packageXml(
+      await renderStructuralDocx({
+        conversation: mathConversation,
+        profile: "standard",
+        title: "Bold math",
+      }),
+    );
+    const document = files.get("word/document.xml") ?? "";
+    expect(document).toContain("Cambria Math");
+    expect(document).toContain("x^2");
+    expect(document).toContain("<w:b/>");
+  });
+
   it("keeps auxiliary and non-message content in Full Fidelity only", async () => {
     const full = await renderStructuralDocx({
       conversation: conversation(),
@@ -259,6 +327,7 @@ describe("T033 structural DOCX renderer", () => {
     expect(document).toContain("future-widget");
     expect(document).toContain("UNKNOWN_PROVIDER_CONTENT");
     expect(document).toContain("canvas-1");
+    expect(document).toContain("Board");
     expect(document).toContain("keep");
     expect(document).not.toContain(
       "Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.",

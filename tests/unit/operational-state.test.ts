@@ -136,12 +136,12 @@ function completionInput(): CompletionEvaluationInput {
       quickCheck: "ok",
       foreignKeyIssueCount: 0,
       foreignKeysEnabled: true,
-      schemaVersion: 1,
+      schemaVersion: 2,
       archiveStateCount: 1,
     },
     indexState: {
       archiveUuid: "archive-t043",
-      schemaVersion: 1,
+      schemaVersion: 2,
       archiveContractVersion: "1.0.0",
       currentIndexGeneration: 5,
       currentIndexSha256: "abc123",
@@ -391,5 +391,25 @@ describe("T043 operational state projection", () => {
         forensicEvents: [wrong],
       }),
     ).toThrow(/event runId/);
+  });
+});
+
+import { renderWorkflowRunState } from "../../src/ui/operational-state.js";
+describe("R8 operational-state gap tests", () => {
+  it("rejects a negative safe-integer count with INVALID_COUNT and the exact label", () => {
+    const report = evaluateCompletion(completionInput());
+    const base = runtime();
+    expect(() => projectOperationalState({ runtime: { ...base, retry: { ...base.retry, attempt: -1 } }, completion: report, forensicEvents: [] }))
+      .toThrowError(/^retry\.attempt must be a non-negative safe integer$/);
+    expect(() => projectOperationalState({ runtime: { ...base, retry: { ...base.retry, attempt: 1.5 } }, completion: report, forensicEvents: [] }))
+      .toThrowError(/^retry\.attempt must be a non-negative safe integer$/);
+  });
+  it("renderWorkflowRunState throws the exact slot error when the sections are missing", () => {
+    const controller = { host: { shadowRoot: { querySelector: () => null }, ownerDocument: {} } } as never;
+    expect(() => renderWorkflowRunState(controller, { runId: "r", mode: "m", phase: "running", detail: "d" }))
+      .toThrow(new Error("T043 operational-state/live-log slots are missing"));
+    const onlyLog = { host: { shadowRoot: { querySelector: (sel: string) => (sel.includes("live-log") ? { dataset: {} } : null) }, ownerDocument: {} } } as never;
+    expect(() => renderWorkflowRunState(onlyLog, { runId: "r", mode: "m", phase: "running", detail: "d" }))
+      .toThrow(new Error("T043 operational-state/live-log slots are missing"));
   });
 });

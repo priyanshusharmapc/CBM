@@ -57,3 +57,7 @@ Unit tests prove byte-stable OOXML, headings, lists, tables, code, citations, me
 
 Supersedes the DOCX placeholder decision in ADR-0031 and the DOCX placeholder sentence in ADR-0032. Does not supersede Markdown generation or independent verification. The decision to defer active-path selection, numbering, the Prompt Index, and timestamp presentation is superseded by ADR-0034.
 The decision to defer Deep Research activity and full-fidelity event serialization is superseded by ADR-0035.
+
+## Round 9 amendment (2026-10-17)
+
+The DOCX body is built from the same Markdown the `.md` transcript contains, parsed with micromark/mdast (GFM) in `src/render/docx-markdown.ts` (BUG-R9-03). Headings, bold/italic/strike, inline code, links, lists (nested, ordered, task), block quotes, tables (cell count limited to the header width as GFM does, BUG-R9-20), code blocks, math and footnotes become real Word structures. Stored images are embedded as `<w:drawing>`. The package verifier compares visible text derived from the same parse. Known cosmetic gap: a list inside a block quote has no left border (BUG-R9-23).

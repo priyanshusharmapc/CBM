@@ -70,6 +70,8 @@ export interface ChatGptLiveProjectFileSummary {
 export interface ChatGptLiveProjectSummary {
   readonly id: string;
   readonly name: string;
+  /** BUG-R9-01: the project's custom instructions, when the provider exposes them. */
+  readonly instructions?: string | null;
   readonly files?:
     readonly ChatGptLiveProjectFileSummary[];
   readonly raw: JsonRecord;
@@ -104,6 +106,7 @@ export interface ChatGptLiveClientOptions {
     RequestTimingPort;
   readonly resume?:
     RemoteRequestResumeContext;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export class ChatGptLiveClientError extends Error {
@@ -168,6 +171,33 @@ function optionalNumber(
     : null;
 }
 
+/**
+ * Provider conversation list items carry create_time/update_time either as
+ * epoch seconds (number), numeric strings, or ISO-8601 strings depending on
+ * the endpoint. Normalize all of them to epoch seconds so downstream date
+ * metadata is not silently dropped (DS-3 "date unavailable").
+ */
+export function optionalProviderTimestamp(
+  value: unknown,
+): number | null {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (/^-?\d+(\.\d+)?$/u.test(trimmed)) {
+    const numeric = Number(trimmed);
+    return Number.isFinite(numeric) ? numeric : null;
+  }
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) ? parsed / 1000 : null;
+}
+
 function optionalBoolean(
   value: unknown,
 ): boolean {
@@ -217,9 +247,9 @@ function conversationSummary(
       optionalString(value.title) ??
       "Untitled Conversation",
     updateTime:
-      optionalNumber(value.update_time),
+      optionalProviderTimestamp(value.update_time),
     createTime:
-      optionalNumber(value.create_time),
+      optionalProviderTimestamp(value.create_time),
     isArchived:
       endpointMembership.archived === true ||
       optionalBoolean(value.is_archived),
@@ -305,10 +335,18 @@ function projectSummary(
           file !== null,
       ),
   );
+  const instructions =
+    optionalString(gizmo.instructions) ??
+    optionalString(wrapper.instructions);
   return Object.freeze({
     id,
     name,
     files,
+    instructions:
+      instructions === null ||
+      instructions.trim().length === 0
+        ? null
+        : instructions,
     raw: value,
   });
 }
@@ -585,6 +623,9 @@ export class ChatGptLiveClient {
     LiveChatGptRemoteRequestPermission;
   readonly #fetch: typeof fetch;
   readonly #maxPages: number;
+  /** BUG-R9-01: project display names seen by listProjects, by project id. */
+  readonly #projectNames =
+    new Map<string, string>();
   readonly #pageSize: number;
   readonly #maxJsonBytes: number;
   readonly #localProcessingPool:
@@ -593,8 +634,12 @@ export class ChatGptLiveClient {
     RetryCoordinator;
   readonly #resume:
     RemoteRequestResumeContext | null;
+  readonly #signal:
+    AbortSignal | undefined;
   #token: string | null = null;
   #accountId: string | null = null;
+  #lastHttpStatus: number | null = null;
+  #retryNotBeforeMs: number | null = null;
   #sessionPromise:
     Promise<ChatGptLiveSession> | null = null;
   #sequence = 0;
@@ -625,6 +670,8 @@ export class ChatGptLiveClient {
     this.#resume =
       options.resume ??
       null;
+    this.#signal =
+      options.signal;
 
     if (
       !Number.isSafeInteger(this.#maxPages) ||
@@ -756,6 +803,7 @@ export class ChatGptLiveClient {
                 headers,
                 signal: context.signal,
               });
+            this.#rememberTransport(response);
             recordOperationalActivity({
               category: "api",
               eventType: "api.response-received",
@@ -1090,6 +1138,67 @@ export class ChatGptLiveClient {
     return this.#session(false);
   }
 
+  transportLane(): {
+    readonly lastHttpStatus: number | null;
+    readonly retryCountdownMs: number | null;
+  } {
+    const nowMs = Date.now();
+    const cooldownUntil =
+      this.#retryCoordinator.globalCooldownUntilMs;
+    const cooldownMs =
+      cooldownUntil === null
+        ? null
+        : Math.max(0, cooldownUntil - nowMs);
+    const headerMs =
+      this.#retryNotBeforeMs === null
+        ? null
+        : Math.max(
+            0,
+            this.#retryNotBeforeMs - nowMs,
+          );
+    const retryCountdownMs =
+      cooldownMs === null
+        ? headerMs
+        : headerMs === null
+          ? cooldownMs
+          : Math.max(cooldownMs, headerMs);
+    return Object.freeze({
+      lastHttpStatus: this.#lastHttpStatus,
+      retryCountdownMs:
+        retryCountdownMs === null ||
+        retryCountdownMs === 0
+          ? null
+          : retryCountdownMs,
+    });
+  }
+
+  #rememberTransport(response: Response): void {
+    this.#lastHttpStatus = response.status;
+    const retryAfter =
+      response.headers.get("retry-after");
+    if (retryAfter === null) {
+      return;
+    }
+    const trimmed = retryAfter.trim();
+    if (trimmed.length === 0) {
+      return;
+    }
+    const seconds = Number(trimmed);
+    const nowMs = Date.now();
+    if (
+      Number.isFinite(seconds) &&
+      seconds >= 0
+    ) {
+      this.#retryNotBeforeMs =
+        nowMs + seconds * 1000;
+      return;
+    }
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) {
+      this.#retryNotBeforeMs = parsed;
+    }
+  }
+
   async #request(
     path: string,
     input: RequestInit,
@@ -1196,7 +1305,13 @@ export class ChatGptLiveClient {
             id,
             execute,
           }),
-        ]);
+        ],
+        this.#signal === undefined
+          ? {}
+          : {
+              signal: this.#signal,
+            },
+      );
     const result =
       batch.results[0];
     if (
@@ -1350,6 +1465,18 @@ export class ChatGptLiveClient {
         );
       const data =
         pageResult.data;
+      if (!Array.isArray(data.items)) {
+        const proof =
+          tracker.upstreamEndedWithoutTerminal(
+            "general conversation pagination returned a malformed items collection",
+          );
+        proofSink?.push(proof);
+        throw new ChatGptLiveClientError(
+          "INVALID_RESPONSE",
+          "general conversation pagination returned a malformed items collection",
+          { path },
+        );
+      }
       const total =
         optionalNumber(data.total);
       if (
@@ -1363,9 +1490,7 @@ export class ChatGptLiveClient {
           );
       }
       const items =
-        Array.isArray(data.items)
-          ? data.items
-          : [];
+        data.items;
       const previousUniqueCount =
         dedupeConversations(
           combined,
@@ -1533,6 +1658,12 @@ export class ChatGptLiveClient {
           );
         if (parsed !== null) {
           projects.push(parsed);
+          if (parsed.name !== parsed.id) {
+            this.#projectNames.set(
+              parsed.id,
+              parsed.name,
+            );
+          }
         }
       }
       const unique =
@@ -1653,10 +1784,20 @@ export class ChatGptLiveClient {
         );
       const data =
         pageResult.data;
+      if (!Array.isArray(data.items)) {
+        const proof =
+          tracker.upstreamEndedWithoutTerminal(
+            "project conversation pagination returned a malformed items collection",
+          );
+        proofSink?.push(proof);
+        throw new ChatGptLiveClientError(
+          "INVALID_RESPONSE",
+          "project conversation pagination returned a malformed items collection",
+          { path },
+        );
+      }
       const items =
-        Array.isArray(data.items)
-          ? data.items
-          : [];
+        data.items;
       const previousUniqueCount =
         dedupeConversations(
           conversations,
@@ -1747,6 +1888,10 @@ export class ChatGptLiveClient {
       "starred",
       "archived",
     ],
+    onPhase?: (
+      phase: string,
+      discovered: number,
+    ) => void,
   ): Promise<ChatGptLiveInventory> {
     const selected =
       new Set<SupportedArchiveScanScope>(
@@ -1771,6 +1916,8 @@ export class ChatGptLiveClient {
     // The scheduler already enforces provider concurrency = 1. Running
     // independent inventory scopes sequentially avoids leaving sibling
     // provider work queued or active after one scope fails.
+    onPhase?.("preparing", 0);
+    onPhase?.("listing General", 0);
     const general =
       selected.has("general")
         ? await this.listGeneralConversations(
@@ -1778,15 +1925,10 @@ export class ChatGptLiveClient {
             generalProofs,
           )
         : Object.freeze([]);
-    const archived =
-      selected.has("archived")
-        ? await this.listGeneralConversations(
-            {
-              archived: true,
-            },
-            archivedProofs,
-          )
-        : Object.freeze([]);
+    onPhase?.(
+      "listing Starred",
+      general.length,
+    );
     const starred =
       selected.has("starred")
         ? await this.listGeneralConversations(
@@ -1796,12 +1938,37 @@ export class ChatGptLiveClient {
             starredProofs,
           )
         : Object.freeze([]);
+    onPhase?.(
+      "listing Archived",
+      general.length + starred.length,
+    );
+    const archived =
+      selected.has("archived")
+        ? await this.listGeneralConversations(
+            {
+              archived: true,
+            },
+            archivedProofs,
+          )
+        : Object.freeze([]);
+    const discoveredBeforeProjects =
+      general.length +
+      archived.length +
+      starred.length;
+    onPhase?.(
+      "listing Projects",
+      discoveredBeforeProjects,
+    );
     const projects =
       selected.has("projects")
         ? await this.listProjects(
             projectProofs,
           )
         : Object.freeze([]);
+    onPhase?.(
+      "listing Project conversations",
+      discoveredBeforeProjects + projects.length,
+    );
     const projectConversations =
       new Map<
         string,
@@ -1819,6 +1986,24 @@ export class ChatGptLiveClient {
         );
       }
     }
+    onPhase?.(
+      "reconciling inventory",
+      discoveredBeforeProjects +
+        projects.length +
+        Array.from(projectConversations.values()).reduce(
+          (sum, rows) => sum + rows.length,
+          0,
+        ),
+    );
+    onPhase?.(
+      "complete",
+      discoveredBeforeProjects +
+        projects.length +
+        Array.from(projectConversations.values()).reduce(
+          (sum, rows) => sum + rows.length,
+          0,
+        ),
+    );
     return Object.freeze({
       general,
       archived,
@@ -1920,6 +2105,21 @@ export class ChatGptLiveClient {
     ) {
       detail.project_id =
         projectId;
+    }
+    // BUG-R9-01: the engine names the project folder from project_name; the
+    // conversation detail never carries it, so the folder was the id.
+    const knownProjectName =
+      typeof detail.project_id === "string"
+        ? this.#projectNames.get(
+            detail.project_id,
+          )
+        : undefined;
+    if (
+      knownProjectName !== undefined &&
+      detail.project_name === undefined
+    ) {
+      detail.project_name =
+        knownProjectName;
     }
     const normalizeInput = {
       sourcePath:
@@ -2112,6 +2312,37 @@ export class ChatGptLiveClient {
               String(
                 envelope.download_url,
               );
+            // BUG-R8-05: ChatGPT returns same-origin /backend-api/estuary/content
+            // URLs for project sources and some attachments. They need the
+            // signed-in session (bearer + cookies); fetching them anonymously
+            // returns 404 and the run fell through to a 403 fallback.
+            const sameOriginPath =
+              sameOriginBackendPath(url);
+            if (sameOriginPath !== null) {
+              const sessionResponse =
+                await this.#retryRemote(
+                  "signed-file:" + sameOriginPath,
+                  () =>
+                    this.#request(
+                      sameOriginPath,
+                      { method: "GET" },
+                      "attachment-file",
+                      input.projectId == null
+                        ? {}
+                        : {
+                            "chatgpt-project-id":
+                              input.projectId,
+                          },
+                      true,
+                      input.maxBytes ??
+                        Number.MAX_SAFE_INTEGER,
+                    ),
+                );
+              return new Uint8Array(
+                await sessionResponse
+                  .arrayBuffer(),
+              );
+            }
             const signed =
               await this.#retryRemote(
                 "signed-file:" + url,
@@ -2258,4 +2489,37 @@ export class ChatGptLiveClient {
       await response.arrayBuffer(),
     );
   }
+}
+
+const SAME_ORIGIN_CHATGPT_HOSTS: ReadonlySet<string> = new Set([
+  "chatgpt.com",
+  "chat.openai.com",
+]);
+
+/** Returns the path+query for a ChatGPT same-origin /backend-api/ URL, else null. */
+export function sameOriginBackendPath(
+  url: string,
+): string | null {
+  if (url.startsWith("/") && !url.startsWith("//")) {
+    return url.startsWith("/backend-api/") ? url : null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  const pageHost =
+    typeof globalThis.location === "object" &&
+    globalThis.location !== null
+      ? globalThis.location.host
+      : null;
+  if (
+    parsed.protocol !== "https:" ||
+    !(SAME_ORIGIN_CHATGPT_HOSTS.has(parsed.hostname) || parsed.host === pageHost) ||
+    !parsed.pathname.startsWith("/backend-api/")
+  ) {
+    return null;
+  }
+  return parsed.pathname + parsed.search;
 }

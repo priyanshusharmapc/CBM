@@ -24,6 +24,7 @@ import {
   bindProductionRunForensicArtifacts,
   applyRejectedProductionCandidate,
   applyUnchangedProductionCheck,
+  applyIdenticalRawAttachmentCompletion,
   finishProductionArchiveRun,
   readProductionAttachmentIndexState,
   readProductionProjectSourceIndexState,
@@ -33,6 +34,7 @@ import {
   readProductionCollisionResolutions,
   readProductionProblems,
   readProductionSemanticStatuses,
+  readProductionRunFailureConversationIds,
   readRecentProductionRuns,
   recordProductionCollisionResolution,
   settleProductionRunItemAttempt,
@@ -44,6 +46,7 @@ import {
 import {
   recordProblemOccurrence,
   recordProblemRecovery,
+  setProblemOperatorState,
 } from "./problem-registry.js";
 import {
   detectResumableRuns,
@@ -369,6 +372,17 @@ export function createArchiveIndexWorkerSession(
                 request.limit,
               ),
           });
+        case "production-run-failure-ids":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              readProductionRunFailureConversationIds(
+                requireDatabase(),
+                request.runId,
+              ),
+          });
         case "production-resumable-runs":
           return success({
             id: request.id,
@@ -472,6 +486,17 @@ export function createArchiveIndexWorkerSession(
                 requireDatabase(),
                 request.input,
               ),
+          });
+        case "production-set-problem-state":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: setProblemOperatorState(
+              requireDatabase(),
+              request.problemId,
+              request.state,
+            ),
           });
         case "production-recover-problem":
           return success({
@@ -594,6 +619,18 @@ export function createArchiveIndexWorkerSession(
             },
           });
         }
+        case "production-identical-raw-attachment-completion":
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result:
+              applyIdenticalRawAttachmentCompletion(
+                requireDatabase(),
+                request.input,
+                request.attachments,
+              ),
+          });
         case "production-rejected": {
           const rejected =
             applyRejectedProductionCandidate(

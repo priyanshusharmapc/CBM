@@ -211,6 +211,7 @@ describe("T007 revision/increment/repair/rejection ledgers", () => {
             sourceFingerprint: RAW_1,
             sourceClass: "structured-complete",
             completenessState: "COMPLETE",
+            diagnosticCodes: ["PRIVATE_REASONING_OMITTED"],
             counts: {
               messageCount: 2,
               exchangeCount: 1,
@@ -271,6 +272,16 @@ describe("T007 revision/increment/repair/rejection ledgers", () => {
           state: "COMMITTED",
           candidate_revision: 1,
         },
+      ]);
+      expect(
+        queryRows<{ acceptance_reason: string }>(
+          database,
+          `SELECT acceptance_reason
+           FROM conversation_revisions
+           WHERE conversation_id = 'conversation-initial'`,
+        ),
+      ).toEqual([
+        { acceptance_reason: "initial archive; PRIVATE_REASONING_OMITTED" },
       ]);
     } finally {
       database.close();
@@ -653,6 +664,25 @@ describe("T007 revision/increment/repair/rejection ledgers", () => {
       } catch {
         // The database may already be closed after export.
       }
+    }
+  });
+});
+
+describe("R8 revision-ledger archive generation", () => {
+  it("an unchanged check bumps the generation but preserves last_commit_id", async () => {
+    const runtime = await sqlite();
+    const database = await seededDatabase(runtime);
+    try {
+      const read = () => queryRows<{ g: number; c: string | null }>(database, "SELECT current_index_generation AS g, last_commit_id AS c FROM archive_state WHERE id = 1")[0];
+      execute(database, "PRAGMA foreign_keys = OFF", []);
+      execute(database, "UPDATE archive_state SET last_commit_id = ?1 WHERE id = 1", ["commit-fake-0001"]);
+      execute(database, "PRAGMA foreign_keys = ON", []);
+      const before = read()!;
+      expect(before.c).toBe("commit-fake-0001");
+      recordUnchangedConversationCheck(database, { conversationId: "conversation-1", runId: "run-unchanged", checkedAt: "2026-10-04T00:02:00.000Z", classification: "identical", candidateRawSha256: RAW_1 });
+      expect(read()).toEqual({ g: Number(before.g) + 1, c: "commit-fake-0001" });
+    } finally {
+      database.close();
     }
   });
 });

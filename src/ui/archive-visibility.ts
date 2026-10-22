@@ -124,6 +124,9 @@ interface RevisionRow {
   readonly rejected_candidate_count: number | bigint;
   readonly completeness_state: string;
   readonly status: string;
+  readonly is_starred: number | bigint | null;
+  readonly is_archived: number | bigint | null;
+  readonly is_pinned: number | bigint | null;
 }
 
 function numberValue(value: number | bigint): number {
@@ -366,7 +369,10 @@ export function projectArchiveVisibility(input: {
        repair_count,
        rejected_candidate_count,
        completeness_state,
-       status
+       status,
+       is_starred,
+       is_archived,
+       is_pinned
      FROM conversations
      ORDER BY display_title, conversation_id`,
   );
@@ -393,6 +399,18 @@ export function projectArchiveVisibility(input: {
         completenessState:
           row.completeness_state,
         status: row.status,
+        isStarred:
+          row.is_starred === null
+            ? null
+            : numberValue(row.is_starred) !== 0,
+        isArchived:
+          row.is_archived === null
+            ? null
+            : numberValue(row.is_archived) !== 0,
+        isPinned:
+          row.is_pinned === null
+            ? null
+            : numberValue(row.is_pinned) !== 0,
         sourceFingerprint: null,
         sourceClass: null,
         sourceObservedAt: null,
@@ -807,6 +825,29 @@ export function renderArchiveVisibility(
     ),
   );
 
+  const revisionPageSize = 100;
+  const storedRevisionPage = Number(
+    section.dataset.cbmRevisionPage ?? "0",
+  );
+  const revisionPage = Number.isFinite(storedRevisionPage)
+    ? Math.max(0, storedRevisionPage)
+    : 0;
+  const revisionPageCount = Math.max(
+    1,
+    Math.ceil(projection.revisions.length / revisionPageSize),
+  );
+  const boundedRevisionPage = Math.min(
+    revisionPage,
+    revisionPageCount - 1,
+  );
+  section.dataset.cbmRevisionPage = String(
+    boundedRevisionPage,
+  );
+  const visibleRevisions = projection.revisions.slice(
+    boundedRevisionPage * revisionPageSize,
+    boundedRevisionPage * revisionPageSize +
+      revisionPageSize,
+  );
   const revisionRows: Node[] = [];
   if (projection.revisions.length === 0) {
     revisionRows.push(
@@ -817,7 +858,7 @@ export function renderArchiveVisibility(
       ),
     );
   } else {
-    for (const row of projection.revisions) {
+    for (const row of visibleRevisions) {
       revisionRows.push(
         textRow(
           documentValue,
@@ -834,6 +875,35 @@ export function renderArchiveVisibility(
       revisionRows,
     ),
   );
+  if (revisionPageCount > 1) {
+    const pager = documentValue.createElement("div");
+    pager.className = "selection-toolbar";
+    const previous = documentValue.createElement("button");
+    previous.type = "button";
+    previous.className = "control";
+    previous.textContent = "Previous revisions";
+    previous.disabled = boundedRevisionPage === 0;
+    previous.addEventListener("click", () => {
+      section.dataset.cbmRevisionPage = String(
+        boundedRevisionPage - 1,
+      );
+      renderArchiveVisibility(manager, projection);
+    });
+    const next = documentValue.createElement("button");
+    next.type = "button";
+    next.className = "control";
+    next.textContent = "Next revisions";
+    next.disabled =
+      boundedRevisionPage >= revisionPageCount - 1;
+    next.addEventListener("click", () => {
+      section.dataset.cbmRevisionPage = String(
+        boundedRevisionPage + 1,
+      );
+      renderArchiveVisibility(manager, projection);
+    });
+    pager.append(previous, next);
+    section.append(pager);
+  }
 
   section.append(
     disclosure(

@@ -567,6 +567,44 @@ describe("T038 independent core source/output verifier", () => {
     expect(truncatedResult.checks.some((item) => item.detail.includes("recent-turn"))).toBe(true);
   });
 
+  it("covers source text containing literal Markdown backslash escapes (live UNAVAILABLE regression)", async () => {
+    const lines = [
+      "intro",
+      "\\*literal stars\\*",
+      "1\\. escaped ordinal",
+      "regex \\d+\\.\\d+ and path C:\\tmp\\_x",
+      "math stays \\(x^2\\)",
+    ];
+    const text = lines.join("\n");
+    const build = async (sourceText: string, renderedText: string) => {
+      const raw = {
+        id: "conv-esc", conversation_id: "conv-esc", title: "Escape fixture",
+        project_id: null, project_name: null, create_time: 1, update_time: 2, current_node: "n0",
+        mapping: { n0: { id: "n0", parent: null, children: [], message: { id: "m0", author: { role: "assistant" }, content: { parts: [sourceText] } } } },
+      };
+      const normalized = (text: string) => normalizeProviderExposedConversation({
+        conversationId: "conv-esc",
+        messages: [{ messageId: "m0", sourceRole: "assistant" as const, content: [{ type: "text" as const, text }], sourceExtras: { sourceNodeId: "n0" } }],
+      });
+      const rendered = await buildRawNormalizedBaseline({ raw: { authority: "canonical-object", value: raw as NormalizedJsonValue }, normalized: normalized(renderedText) });
+      const source = await buildRawNormalizedBaseline({ raw: { authority: "canonical-object", value: raw as NormalizedJsonValue }, normalized: normalized(sourceText) });
+      const humans = new Set(["Conversation.md", "Conversation - Full Fidelity.md"]);
+      return source.artifacts.map((artifact) => ({
+        relativePath: artifact.relativePath,
+        bytes: humans.has(artifact.relativePath)
+          ? (rendered.artifacts.find((other) => other.relativePath === artifact.relativePath)?.bytes ?? artifact.bytes)
+          : artifact.bytes,
+      }));
+    };
+    const ok = await verifyCoreSourceOutput({ artifacts: await build(text, text), sourceCompleteness: COMPLETE });
+    expect(ok.checks.filter((item) => item.id.startsWith("coverage:evidence:") && item.disposition === "fail")).toEqual([]);
+
+    // Fail-closed: Markdown that omits the escaped line must still be caught.
+    const dropped = lines.filter((_, index) => index !== 1).join("\n");
+    const missing = await verifyCoreSourceOutput({ artifacts: refreshRecord(await build(text, dropped)), sourceCompleteness: COMPLETE });
+    expect(missing.checks.some((item) => item.id === "coverage:evidence:standard:markdown" && item.disposition === "fail")).toBe(true);
+  });
+
   it("ignores an optional derived file and does not let it upgrade partial source", async () => {
     const artifacts = [
       ...(await producedArtifacts(["a", "b", "c", "d", "e"])),
@@ -586,5 +624,22 @@ describe("T038 independent core source/output verifier", () => {
     expect(result.optionalOutputVerifierImplemented).toBe(false);
     expect(result.cleanVerifiedCompleteAllowed).toBe(false);
     expect(result.checks.find((item) => item.id === "optional-artifacts-not-authority")?.disposition).toBe("pass");
+  });
+});
+
+describe("R8 auxiliary-leak warning (mutation gap)", () => {
+  it("warns when standard Markdown contains full-fidelity-only reasoning text", async () => {
+    let artifacts = await producedArtifacts(["a", "b", "c", "d", "e"]);
+    const paths = artifacts.map((a) => a.relativePath);
+    const standardMd = paths.find((p) => p.endsWith(".md") && !/full/i.test(p));
+    expect(standardMd).toBeDefined();
+    const md = artifacts.find((a) => a.relativePath === standardMd)!;
+    const text = new TextDecoder().decode(md.bytes);
+    expect(text.includes("reasoning-unique-zeta")).toBe(false);
+    artifacts = refreshRecord(replaceArtifact(artifacts, standardMd!, new TextEncoder().encode(text + "\n\nreasoning-unique-zeta\n")));
+    const result = await verifyCoreSourceOutput({ artifacts, sourceCompleteness: COMPLETE });
+    const leaks = result.checks.filter((c) => c.id.startsWith("profile:auxiliary-leak:"));
+    expect(leaks.map((c) => c.disposition)).toEqual(["warn"]);
+    expect(leaks[0]!.detail).toContain("reasoning");
   });
 });

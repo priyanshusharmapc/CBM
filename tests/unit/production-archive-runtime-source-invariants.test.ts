@@ -1166,13 +1166,15 @@ describe("production archive runtime source invariants", () => {
       ".cbmLiveLogFilters",
     );
     expect(managerSource).toContain(
-      "configuredFilters.has(\n              event.category",
+      "liveLogFilterKeys(event).some(",
     );
     expect(managerSource).toContain(
       '.cbmLogVerbosity ===\n      "verbose"',
     );
+    // DS-3: verbosity still gates informational detail; WARN/ERROR reasons
+    // are always shown (see activityEventDetail).
     expect(managerSource).toContain(
-      "!verbose ||",
+      "return verbose || important ?",
     );
   });
 
@@ -1409,6 +1411,40 @@ describe("production archive runtime source invariants", () => {
     ).toBeLessThan(
       persistBody.indexOf("await mutate()"),
     );
+  });
+
+  it("serializes first-open initialization and rejects canonical UUID drift before ordinary mutation", () => {
+    const runtimeSource = readFileSync(
+      new URL(
+        "../../src/application/production-archive-runtime.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(runtimeSource).toContain(
+      "chatgpt-backup-manager:archive-initialization:v1",
+    );
+    expect(runtimeSource).toContain(
+      "createBrowserExclusiveLockPort(",
+    );
+    expect(runtimeSource).toContain(
+      "assertCanonicalArchiveUuid",
+    );
+    expect(runtimeSource).toContain(
+      "canonical Archive Index archive UUID does not match this runtime",
+    );
+    const mutationStart = runtimeSource.indexOf(
+      "async persistIndexMutation<T>(",
+    );
+    const mutationEnd = runtimeSource.indexOf(
+      "async reloadWorkerFromCanonicalIndex()",
+      mutationStart,
+    );
+    expect(mutationStart).toBeGreaterThanOrEqual(0);
+    expect(mutationEnd).toBeGreaterThan(mutationStart);
+    expect(
+      runtimeSource.slice(mutationStart, mutationEnd),
+    ).toContain("await assertCanonicalArchiveUuid();");
   });
 
   it("creates the canonical required root directories and wires T030-owned backup completion evidence", () => {

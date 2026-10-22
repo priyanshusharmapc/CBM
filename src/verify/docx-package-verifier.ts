@@ -11,6 +11,9 @@ import {
 } from "@xmldom/xmldom";
 import { parseAsync, renderDocument } from "docx-preview";
 import mammoth from "mammoth";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import type {
   NormalizedCitationReference,
   NormalizedContentBlock,
@@ -59,6 +62,9 @@ const AUXILIARY_NOTE =
   "Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.";
 const IMAGE_FALLBACK =
   "Image bytes are not embedded. The normalized model stores an attachment reference, not image bytes.";
+// Round 9: an image whose stored bytes are embedded is followed by a link
+// to the stored file instead of the "not embedded" fallback note.
+const EMBEDDED_IMAGE_MARKER = "Stored file: Attachments/";
 const UNRESOLVED_CITATION = "No destination was invented";
 
 const ROLE_LABELS: Record<NormalizedMessageRole, string> = {
@@ -769,7 +775,7 @@ function messageProblems(
     problems.push("role sequence does not match normalized messages");
   }
   for (const message of messages) {
-    if (!semantic.text.includes(message.messageId)) {
+    if (!containsIdToken(semantic.text, message.messageId)) {
       problems.push(`message id ${message.messageId} is missing`);
     }
   }
@@ -804,6 +810,7 @@ function promptProblems(
 
 function textProblems(
   included: readonly {
+    readonly message?: NormalizedMessage;
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
   text: string,
@@ -815,9 +822,15 @@ function textProblems(
       if (block.kind !== "text") {
         continue;
       }
-      for (const token of ordinaryTextTokens(block.text)) {
-        const expected = compact(token);
-        if (expected.length > 0 && !compactText.includes(expected)) {
+      const markdown = isMarkdownEntry(item);
+      const tokens = markdown
+        ? markdownVisibleTokens(block.text)
+        : ordinaryTextTokens(block.text);
+      const lettersText = markdown ? lettersOnly(text) : "";
+      for (const token of tokens) {
+        const expected = markdown ? lettersOnly(token) : compact(token);
+        const haystack = markdown ? lettersText : compactText;
+        if (expected.length > 0 && !haystack.includes(expected)) {
           problems.push(`ordinary text is missing: ${token.slice(0, 80)}`);
         }
       }
@@ -828,12 +841,19 @@ function textProblems(
 
 function tableProblems(
   included: readonly {
+    readonly message?: NormalizedMessage;
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
   tables: readonly (readonly (readonly string[])[])[],
 ): string[] {
   const expected = included.flatMap((item) =>
-    item.blocks.flatMap((block) => tablesInBlock(block)),
+    item.blocks.flatMap((block) =>
+      block.kind === "text"
+        ? isMarkdownEntry(item)
+          ? markdownSourceTables(block.text)
+          : []
+        : tablesInBlock(block),
+    ),
   );
   const unused = tables.map((rows) => ({ rows, used: false }));
   const problems: string[] = [];
@@ -852,6 +872,7 @@ function tableProblems(
 
 function codeProblems(
   included: readonly {
+    readonly message?: NormalizedMessage;
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
   text: string,
@@ -860,7 +881,10 @@ function codeProblems(
   const compactText = compact(text);
   for (const item of included) {
     for (const block of item.blocks) {
-      const snippets = codeSnippets(block);
+      const snippets =
+        block.kind === "text" && isMarkdownEntry(item)
+          ? markdownSourceCodes(block.text)
+          : codeSnippets(block);
       for (const snippet of snippets) {
         if (compact(snippet).length === 0) {
           continue;
@@ -913,7 +937,7 @@ function assetProblems(
         if (block.asset.originalName !== null && !text.includes(block.asset.originalName)) {
           problems.push(`image name ${block.asset.originalName} is missing`);
         }
-        if (!text.includes(IMAGE_FALLBACK)) {
+        if (!text.includes(IMAGE_FALLBACK) && !text.includes(EMBEDDED_IMAGE_MARKER)) {
           problems.push("image fallback is missing");
         }
       }
@@ -987,6 +1011,18 @@ function auxiliaryProblems(
   return problems;
 }
 
+function escapeIdForRegExp(id: string): string {
+  return id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// BUG-R8-03: ids must match as whole tokens; "m-u1" must not match inside "m-u1e".
+function containsIdToken(text: string, id: string): boolean {
+  if (id.length === 0) {
+    return false;
+  }
+  return new RegExp(`(?<![A-Za-z0-9_\\-])${escapeIdForRegExp(id)}(?![A-Za-z0-9_\\-])`, "u").test(text);
+}
+
 function coverageProblems(
   selected: {
     readonly messages: readonly NormalizedMessage[];
@@ -999,7 +1035,7 @@ function coverageProblems(
   const required = [ids[0], ids[Math.floor((ids.length - 1) / 2)], ids[ids.length - 1]]
     .filter((id): id is string => id !== undefined);
   for (const id of required) {
-    if (!text.includes(id)) {
+    if (!containsIdToken(text, id)) {
       problems.push(`representative message id ${id} is missing`);
     }
   }
@@ -1008,7 +1044,7 @@ function coverageProblems(
     "",
   );
   for (const id of selected.omittedMessageIds) {
-    if (transcriptText.includes(id)) {
+    if (containsIdToken(transcriptText, id)) {
       problems.push(`off-path message id ${id} is present`);
     }
   }
@@ -1025,6 +1061,7 @@ function readerProblemsFor(
 ): string[] {
   const problems: string[] = [];
   const compactReader = compact(readerText);
+  const lettersReader = lettersOnly(readerText);
   if (!readerText.includes(input.conversation.conversationId)) {
     problems.push("reader text is missing the conversation id");
   }
@@ -1040,17 +1077,27 @@ function readerProblemsFor(
         continue;
       }
       if (block.kind === "text") {
-        for (const token of ordinaryTextTokens(block.text)) {
-          const expected = compact(token);
-          if (expected.length > 0 && !compactReader.includes(expected)) {
+        const markdown = message.role.role === "assistant";
+        const tokens = markdown
+          ? markdownVisibleTokens(block.text)
+          : ordinaryTextTokens(block.text);
+        for (const token of tokens) {
+          const expected = markdown ? lettersOnly(token) : compact(token);
+          const haystack = markdown ? lettersReader : compactReader;
+          if (expected.length > 0 && !haystack.includes(expected)) {
             problems.push(`reader text is missing ordinary text: ${token.slice(0, 80)}`);
           }
         }
       }
-      for (const table of tablesInBlock(block)) {
+      const markdownTables = block.kind === "text" && message.role.role === "assistant";
+      for (const table of markdownTables ? markdownSourceTables(block.text) : tablesInBlock(block)) {
         for (const row of table.rows) {
           for (const cell of row) {
-            if (!compactReader.includes(compact(cell))) {
+            if (
+              markdownTables
+                ? !lettersReader.includes(lettersOnly(cell))
+                : !compactReader.includes(compact(cell))
+            ) {
               problems.push("reader text is missing a table cell");
             }
           }
@@ -1557,6 +1604,15 @@ function decodeXml(value: string): string {
     .replaceAll("&apos;", "'");
 }
 
+/**
+ * Round 9: assistant Markdown becomes Word formatting, and the renderer makes
+ * provider citation markers readable, so assistant prose is compared on its
+ * letters and digits in order (punctuation and markers are formatting).
+ */
+function lettersOnly(value: string): string {
+  return value.replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
 function compact(value: string): string {
   return value.replace(/\s+/g, "");
 }
@@ -1598,4 +1654,171 @@ function pushGroup(
     return;
   }
   checks.push(check(id, "fail", problems.join("; ")));
+}
+
+
+// ---------------------------------------------------------------------------
+// Round 9: assistant text is provider Markdown. The verifier parses the
+// SOURCE text itself (remark + GFM, independent of the producer's micromark
+// walk) and expects the visible text of every block, every table cell and
+// every fenced code body in the DOCX. Math spans are masked before parsing so
+// TeX is not read as emphasis, and are expected as their TeX body.
+// ---------------------------------------------------------------------------
+
+interface MdNodeLite {
+  readonly type: string;
+  readonly value?: string;
+  readonly children?: MdNodeLite[];
+}
+
+function isMarkdownEntry(item: { readonly message?: NormalizedMessage }): boolean {
+  return item.message === undefined || item.message.role.role === "assistant";
+}
+
+function maskSourceMath(text: string): { readonly masked: string; readonly maths: string[] } {
+  const maths: string[] = [];
+  const maskProse = (prose: string): string => {
+    let masked = "";
+    let index = 0;
+    while (index < prose.length) {
+      const rest = prose.slice(index);
+      if (rest.startsWith("`")) {
+        const run = /^`+/.exec(rest)?.[0] ?? "`";
+        const close = prose.indexOf(run, index + run.length);
+        if (close !== -1) {
+          masked += prose.slice(index, close + run.length);
+          index = close + run.length;
+          continue;
+        }
+      }
+      if (rest.startsWith("\\") && !/^\\[[(]/.test(rest)) {
+        masked += rest.slice(0, 2);
+        index += 2;
+        continue;
+      }
+      const match =
+        /^\\\[([\s\S]*?)\\\]/.exec(rest) ??
+        /^\\\(([\s\S]*?)\\\)/.exec(rest) ??
+        /^\$\$([\s\S]+?)\$\$/.exec(rest) ??
+        /^\$(?![\s$])([^\n$]*?[^\s\\$])\$(?![0-9])/.exec(rest) ??
+        /^\$([^\s$\\])\$(?![0-9])/.exec(rest);
+      if (match !== null) {
+        maths.push((match[1] ?? "").trim());
+        masked += `QZMATH${String(maths.length - 1)}QZ`;
+        index += match[0].length;
+        continue;
+      }
+      masked += prose[index] ?? "";
+      index += 1;
+    }
+    return masked;
+  };
+  const out: string[] = [];
+  let prose: string[] = [];
+  let fence: string | null = null;
+  for (const line of text.split("\n")) {
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? null;
+    if (fence !== null) {
+      out.push(line);
+      if (marker !== null && marker[0] === fence[0] && marker.length >= fence.length && /^\s*[`~]+\s*$/.test(line)) {
+        fence = null;
+      }
+      continue;
+    }
+    if (marker !== null) {
+      if (prose.length > 0) {
+        out.push(maskProse(prose.join("\n")));
+        prose = [];
+      }
+      fence = marker;
+      out.push(line);
+      continue;
+    }
+    prose.push(line);
+  }
+  if (prose.length > 0) {
+    out.push(maskProse(prose.join("\n")));
+  }
+  return { masked: out.join("\n"), maths };
+}
+
+function restoreMath(text: string, maths: readonly string[]): string {
+  return text.replace(/QZMATH(\d+)QZ/g, (_m, n: string) => maths[Number(n)] ?? "");
+}
+
+function liteParse(text: string): MdNodeLite {
+  return unified().use(remarkParse).use(remarkGfm).parse(text) as unknown as MdNodeLite;
+}
+
+function litePlain(node: MdNodeLite): string {
+  if (node.type === "text" || node.type === "inlineCode" || node.type === "html") {
+    // Inline HTML is shown as literal text by the renderer.
+    return node.value ?? "";
+  }
+  if (node.type === "footnoteReference") {
+    return `[${String((node as { label?: unknown }).label ?? "")}]`;
+  }
+  if (node.type === "break") {
+    return "\n";
+  }
+  return (node.children ?? []).map(litePlain).join("");
+}
+
+function markdownVisibleTokens(text: string): string[] {
+  const { masked, maths } = maskSourceMath(text);
+  const tokens: string[] = [];
+  const visit = (node: MdNodeLite): void => {
+    if (node.type === "paragraph" || node.type === "heading") {
+      for (const line of restoreMath(litePlain(node), maths).split("\n")) {
+        if (line.trim().length > 0) {
+          tokens.push(line.trim());
+        }
+      }
+      return;
+    }
+    if (node.type === "code" || node.type === "table" || node.type === "html") {
+      return;
+    }
+    for (const child of node.children ?? []) {
+      visit(child);
+    }
+  };
+  visit(liteParse(masked));
+  return tokens;
+}
+
+function markdownSourceTables(text: string): ExpectedTable[] {
+  const { masked, maths } = maskSourceMath(text);
+  const tables: ExpectedTable[] = [];
+  const visit = (node: MdNodeLite): void => {
+    if (node.type === "table") {
+      const rows = (node.children ?? []).map((row) =>
+        (row.children ?? []).map((cell) => restoreMath(litePlain(cell), maths)),
+      );
+      // GFM: the header row fixes the column count; excess cells are ignored.
+      const width = rows[0]?.length ?? 0;
+      tables.push({ rows: rows.map((row) => { const padded = row.slice(0, width); while (padded.length < width) padded.push(""); return padded; }) });
+      return;
+    }
+    for (const child of node.children ?? []) {
+      visit(child);
+    }
+  };
+  visit(liteParse(masked));
+  return tables;
+}
+
+function markdownSourceCodes(text: string): string[] {
+  const codes: string[] = [];
+  const visit = (node: MdNodeLite): void => {
+    if (node.type === "code") {
+      codes.push(node.value ?? "");
+      return;
+    }
+    for (const child of node.children ?? []) {
+      visit(child);
+    }
+  };
+  visit(liteParse(text));
+  return codes;
 }

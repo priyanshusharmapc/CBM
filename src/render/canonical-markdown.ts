@@ -30,6 +30,30 @@ import {
   type HumanReadableProjection,
   type PromptIndexEntry,
 } from "./human-readable-path.js";
+import {
+  escapePlainLine,
+  escapePlainText,
+  prepareProviderMarkdown,
+} from "./provider-markdown.js";
+import {
+  assetEvidenceFor,
+  conversationStatus,
+  stampText,
+  statusLabel,
+  type RenderPresentation,
+} from "./presentation.js";
+import { artifactDocumentBody } from "./artifact-document.js";
+import type { SourceTimestamp } from "./human-readable-path.js";
+
+/** How a text block is interpreted: assistant Markdown or literal typed text. */
+export type TextMode = "markdown" | "plain";
+
+export function textModeForRole(role: NormalizedMessageRole): TextMode {
+  return role === "assistant" ? "markdown" : "plain";
+}
+
+export const EMPTY_MESSAGE_NOTE =
+  "This message has no visible content in this profile (the provider sent empty text).";
 
 export const CANONICAL_MARKDOWN_VERSION = "t032-1" as const;
 export const STANDARD_MARKDOWN_FILENAME = "Conversation.md" as const;
@@ -51,6 +75,7 @@ export interface CanonicalMarkdownInput {
   readonly profile: CanonicalMarkdownProfile;
   readonly title: string | null;
   readonly citationPresentation?: CitationPresentation;
+  readonly presentation?: RenderPresentation;
 }
 
 interface CitationDefinition {
@@ -162,7 +187,7 @@ function renderTitle(input: CanonicalMarkdownInput): string {
     input.title === null
       ? input.conversation.conversationId
       : singleLine(input.title);
-  return `# ${escapeProseLine(heading)}`;
+  return `# ${escapePlainLine(heading)}`;
 }
 
 function renderMetadata(
@@ -184,9 +209,32 @@ function renderMetadata(
     `- Fidelity events: ${FIDELITY_EVENTS_VERSION}`,
     `- ${activePathStatement(projection)}`,
     `- ${omissionStatement(projection)}`,
-    `- ${timestampStatement("Created", projection.conversationCreated)}`,
-    `- ${timestampStatement("Updated", projection.conversationUpdated)}`,
+    `- ${stampLine("Created", projection.conversationCreated, input.presentation)}`,
+    `- ${stampLine("Updated", projection.conversationUpdated, input.presentation)}`,
+    ...statusLines(input),
   ].join("\n");
+}
+
+function statusLines(input: CanonicalMarkdownInput): string[] {
+  const status = conversationStatus(input.conversation);
+  const lines = [
+    `- Archived: ${statusLabel(status.archived)}`,
+    `- Starred: ${statusLabel(status.starred)}`,
+    `- Pinned: ${statusLabel(status.pinned)}`,
+  ];
+  const buildId = input.presentation?.buildId;
+  if (buildId !== undefined) {
+    lines.push(`- Product build: ${codeSpan(buildId)}`);
+  }
+  return lines;
+}
+
+export function stampLine(
+  label: string,
+  stamp: SourceTimestamp,
+  presentation: RenderPresentation | undefined,
+): string {
+  return stampText(label, stamp, presentation);
 }
 
 function renderPromptIndex(
@@ -243,6 +291,7 @@ function renderTranscript(
       input.profile,
       citationPresentation,
       citations,
+      input.presentation,
     ),
   );
   return ["## Transcript", ...messages].join("\n\n");
@@ -253,8 +302,10 @@ function renderMessage(
   profile: CanonicalMarkdownProfile,
   citationPresentation: CitationPresentation,
   citations: CitationDefinition[],
+  presentation?: RenderPresentation,
 ): string {
   const message = entry.message;
+  const mode = textModeForRole(message.role.role);
   const parts = [
     `### Message ${String(entry.messageNumber)}`,
     [
@@ -262,8 +313,8 @@ function renderMessage(
       `- Exchange Number: ${String(entry.exchangeNumber)}`,
       `- Role: ${roleLabel(message.role)}`,
       `- Message ID: ${codeSpan(message.messageId)}`,
-      `- ${timestampStatement("Created", entry.created)}`,
-      `- ${timestampStatement("Updated", entry.updated)}`,
+      `- ${stampLine("Created", entry.created, presentation)}`,
+      `- ${stampLine("Updated", entry.updated, presentation)}`,
     ].join("\n"),
   ];
   let omittedAuxiliary = 0;
@@ -277,6 +328,9 @@ function renderMessage(
       profile,
       citationPresentation,
       citations,
+      mode,
+      presentation,
+      `m${String(entry.messageNumber)}`,
     );
     if (rendered.length > 0) {
       parts.push(rendered);
@@ -284,6 +338,9 @@ function renderMessage(
   }
   if (omittedAuxiliary > 0 && profile === "standard") {
     parts.push(AUXILIARY_PRESERVATION_NOTE);
+  }
+  if (parts.length === 2) {
+    parts.push(EMPTY_MESSAGE_NOTE);
   }
   return parts.join("\n\n");
 }
@@ -300,7 +357,7 @@ function roleLabel(role: NormalizedRole): string {
   if (role.sourceRole === role.role) {
     return label;
   }
-  return `${label} (${escapeProseLine(role.sourceRole)})`;
+  return `${label} (${escapePlainLine(role.sourceRole)})`;
 }
 
 function renderBlock(
@@ -308,16 +365,19 @@ function renderBlock(
   profile: CanonicalMarkdownProfile,
   citationPresentation: CitationPresentation,
   citations: CitationDefinition[],
+  mode: TextMode = "markdown",
+  presentation?: RenderPresentation,
+  footnoteScope?: string,
 ): string {
   switch (block.kind) {
     case "text":
-      return renderText(block.text);
+      return renderText(block.text, mode, footnoteScope);
     case "code":
       return renderCode(block.code, block.language);
     case "execution-output":
       return renderExecution(block);
     case "file-attachment":
-      return renderAsset("Attachment", block.asset, null, null, null);
+      return renderAsset("Attachment", block.asset, null, null, null, presentation);
     case "image":
       return renderAsset(
         "Image",
@@ -325,9 +385,10 @@ function renderBlock(
         block.altText,
         block.caption,
         null,
+        presentation,
       );
     case "audio-transcription":
-      return renderAudio(block);
+      return renderAudio(block, presentation);
     case "video-realtime-media-reference":
       return renderAsset(
         "Video or realtime media",
@@ -335,6 +396,7 @@ function renderBlock(
         null,
         null,
         block.description,
+        presentation,
       );
     case "citation-reference":
       return renderCitation(
@@ -368,129 +430,22 @@ function renderBlock(
   }
 }
 
-function renderText(text: string): string {
-  // Parse block/table structure before preserving inline math. Splitting the
-  // entire text by math first can bisect a GFM table row when a cell contains
-  // math, which changes the table shape and loses fidelity.
-  return renderProse(text);
-}
-
-function renderProse(text: string): string {
+function renderText(
+  text: string,
+  mode: TextMode = "markdown",
+  footnoteScope?: string,
+): string {
   if (text.length === 0) {
     return "";
   }
-
-  const protectedMath =
-    protectMultilineMath(text);
-  const lines =
-    protectedMath.text.split("\n");
-  const rendered: string[] = [];
-  for (
-    let index = 0;
-    index < lines.length;
-    index += 1
-  ) {
-    const line =
-      lines[index] ?? "";
-    const delimiter =
-      lines[index + 1];
-    if (
-      delimiter !== undefined &&
-      isTableStart(
-        line,
-        delimiter,
+  // BUG-R9-02: assistant text is Markdown and is passed through with
+  // containment only; typed text is escaped as literal text.
+  return mode === "markdown"
+    ? prepareProviderMarkdown(
+        text,
+        footnoteScope === undefined ? {} : { footnoteScope },
       )
-    ) {
-      const table =
-        consumeTable(
-          lines,
-          index,
-        );
-      rendered.push(
-        table.markdown,
-      );
-      index =
-        table.nextIndex - 1;
-      continue;
-    }
-    rendered.push(
-      escapeProseLinePreservingMath(
-        line,
-      ),
-    );
-  }
-
-  let output =
-    rendered.join("\n");
-  for (
-    const replacement
-    of protectedMath.replacements
-  ) {
-    output =
-      output.replaceAll(
-        replacement.token,
-        replacement.math,
-      );
-  }
-  return output;
-}
-
-function protectMultilineMath(
-  text: string,
-): {
-  readonly text: string;
-  readonly replacements:
-    readonly {
-      readonly token: string;
-      readonly math: string;
-    }[];
-} {
-  const replacements: {
-    readonly token: string;
-    readonly math: string;
-  }[] = [];
-  let output = "";
-  let tokenIndex = 0;
-
-  for (
-    const segment
-    of segmentText(text)
-  ) {
-    if (
-      segment.kind !== "math" ||
-      !segment.text.includes(
-        "\n",
-      )
-    ) {
-      output +=
-        segment.text;
-      continue;
-    }
-
-    let token =
-      "CBMMULTILINEMATHBLOCK" +
-      String(tokenIndex) +
-      "TOKEN";
-    while (
-      text.includes(token)
-    ) {
-      token += "X";
-    }
-    tokenIndex += 1;
-    replacements.push({
-      token,
-      math: segment.text,
-    });
-    output += token;
-  }
-
-  return Object.freeze({
-    text: output,
-    replacements:
-      Object.freeze(
-        replacements,
-      ),
-  });
+    : escapePlainText(text);
 }
 
 function isTableStart(header: string, delimiter: string): boolean {
@@ -639,13 +594,16 @@ function renderCode(
   code: string,
   language: string | null,
 ): string {
+  // BUG-R9-07: the provider's placeholder language "unknown" is not a
+  // language; it is not emitted as a fence label.
+  const label = isPlaceholderLanguage(language) ? null : language;
   const note =
-    language !== null && !isSafeInfoString(language)
-      ? `Language: ${codeSpan(language)}`
+    label !== null && !isSafeInfoString(label)
+      ? `Language: ${codeSpan(label)}`
       : null;
   const info =
-    language !== null && isSafeInfoString(language)
-      ? language
+    label !== null && isSafeInfoString(label)
+      ? label
       : "";
   const fence = fenced(code, info);
   return note === null ? fence : `${note}\n\n${fence}`;
@@ -667,14 +625,36 @@ function renderExecution(block: {
   ].join("\n");
 }
 
+export function isPlaceholderLanguage(language: string | null): boolean {
+  return language !== null && language.trim().toLowerCase() === "unknown";
+}
+
+/** Percent-encodes each path segment so a relative link survives spaces. */
+export function relativeLinkDestination(relpath: string): string {
+  return relpath
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+}
+
 function renderAsset(
   label: string,
   asset: NormalizedAssetReference,
   altText: string | null,
   caption: string | null,
   description: string | null,
+  presentation?: RenderPresentation,
 ): string {
+  const evidence = assetEvidenceFor(presentation, asset);
   const lines = [`**${label}**`, ""];
+  if (evidence !== null) {
+    const shown = evidence.originalName ?? asset.originalName ?? evidence.relpath;
+    const destination = relativeLinkDestination(evidence.relpath);
+    if (label === "Image" && (evidence.mimeType ?? asset.mimeType ?? "").startsWith("image/")) {
+      lines.push(`![${escapeLinkLabel(altText ?? shown)}](${destination})`, "");
+    }
+    lines.push(`- Stored file: [${escapeLinkLabel(shown)}](${destination})`);
+  }
   for (const line of optionalExactLine("Alt text", altText)) {
     lines.push(line);
   }
@@ -685,10 +665,10 @@ function renderAsset(
     lines.push(line);
   }
   lines.push(
-    `- Original name: ${exactOrUnavailable(asset.originalName)}`,
-    `- MIME type: ${exactOrUnavailable(asset.mimeType)}`,
-    `- Byte size: ${asset.byteSize === null ? "unavailable" : String(asset.byteSize)}`,
-    `- SHA-256: ${exactOrUnavailable(asset.sha256)}`,
+    `- Original name: ${exactOrUnavailable(asset.originalName ?? evidence?.originalName ?? null)}`,
+    `- MIME type: ${exactOrUnavailable(asset.mimeType ?? evidence?.mimeType ?? null)}`,
+    `- Byte size: ${asset.byteSize !== null ? String(asset.byteSize) : evidence !== null ? String(evidence.byteSize) : "unavailable"}`,
+    `- SHA-256: ${exactOrUnavailable(asset.sha256 ?? evidence?.sha256 ?? null)}`,
     `- Source ID: ${exactOrUnavailable(asset.sourceId)}`,
     `- Provider ID: ${exactOrUnavailable(asset.providerId)}`,
     `- Category: ${codeSpan(asset.category.kind)}`,
@@ -701,10 +681,12 @@ function renderAudio(block: {
   readonly asset: NormalizedAssetReference | null;
   readonly transcript: string | null;
   readonly durationMs: number | null;
-}): string {
+}, presentation?: RenderPresentation): string {
   const parts = ["**Audio transcription**"];
   if (block.asset !== null) {
-    parts.push(renderAsset("Audio asset", block.asset, null, null, null));
+    // BUG-R9-21: the asset heading needs its own paragraph, otherwise the two
+    // bold labels merge into one line ("Audio transcription Audio asset").
+    parts.push("", renderAsset("Audio asset", block.asset, null, null, null, presentation));
   } else {
     parts.push("- Asset: unavailable");
   }
@@ -712,7 +694,7 @@ function renderAudio(block: {
     `- Duration milliseconds: ${block.durationMs === null ? "unavailable" : String(block.durationMs)}`,
   );
   if (block.transcript !== null) {
-    parts.push("", renderText(block.transcript));
+    parts.push("", renderText(block.transcript, "plain"));
   }
   return parts.join("\n");
 }
@@ -880,7 +862,7 @@ function renderResearchSegment(
   segment: ReturnType<typeof segmentResearchReport>[number],
 ): string {
   if (segment.kind === "heading") {
-    return `${"#".repeat(segment.level)} ${escapeInline(segment.text)}`;
+    return `${"#".repeat(segment.level)} ${prepareProviderMarkdown(segment.text.replaceAll("\n", " "))}`;
   }
   if (segment.kind === "code") {
     return renderCode(segment.code, segment.language);
@@ -895,7 +877,7 @@ function renderReasoning(block: {
   const parts = [
     "**Provider-exposed reasoning summary**",
     "",
-    renderText(block.summary),
+    renderText(block.summary, "markdown"),
   ];
   if (block.metadata !== null) {
     parts.push(
@@ -925,6 +907,30 @@ function renderNonMessageObjects(
   objects: readonly NormalizedNonMessageObject[],
 ): string {
   const rendered = objects.map((object) => {
+    const documentBody = artifactDocumentBody(object);
+    if (documentBody !== null) {
+      const title =
+        object.title === null ? "Canvas document" : object.title;
+      const body =
+        documentBody.language === null
+          ? renderText(documentBody.content, "markdown")
+          : renderCode(
+              documentBody.content,
+              documentBody.language,
+            );
+      return [
+        `### ${escapeProseLine(title)}`,
+        "",
+        `- Canvas source type: ${codeSpan(object.sourceType)}`,
+        `- Canvas source ID: ${exactOrUnavailable(object.sourceId)}`,
+        "",
+        body,
+        "",
+        "Technical structure:",
+        "",
+        fenced(serializeCanonicalJson(object.rawPayload), "json"),
+      ].join("\n");
+    }
     const lines = [
       `### ${escapeProseLine(object.objectKind)}`,
       "",

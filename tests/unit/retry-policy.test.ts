@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   RETRY_POLICY_VERSION,
   RetryCoordinator,
+  isTransientTransportFailure,
   retryAfterDelayMs,
   type RetryPolicy,
   type RetryableHttpFailure,
@@ -94,6 +95,76 @@ describe("T025 retry, cooldown, and deferred work policy", () => {
       outcome: "HTTP_429",
       retryAfterMs: 3_000,
     });
+  });
+
+  it("shares Retry-After cooldown across coordinator instances using the same timing port", async () => {
+    const timing = new AdvancingTiming();
+    await new RetryCoordinator(
+      policy({ immediateRetryCount: 0, lateRetryRounds: 0 }),
+      timing,
+    ).runBatch([
+      {
+        id: "rate-limited",
+        execute: async () => {
+          throw httpFailure(429, "3");
+        },
+      },
+    ]);
+
+    const starts: number[] = [];
+    await new RetryCoordinator(
+      policy({ immediateRetryCount: 0, lateRetryRounds: 0 }),
+      timing,
+    ).runBatch([
+      {
+        id: "next-run",
+        execute: async () => {
+          starts.push(timing.nowMs());
+          return "ok";
+        },
+      },
+    ]);
+
+    expect(starts).toEqual([3_000]);
+    expect(timing.waits).toContain(3_000);
+  });
+
+  it("aborts a late retry wait promptly when the run is stopped", async () => {
+    const timing: RequestTimingPort = {
+      nowMs: () => Date.now(),
+      nowIso: () => new Date().toISOString(),
+      setTimeout: (callback, delayMs) =>
+        globalThis.setTimeout(callback, delayMs),
+      clearTimeout: (handle) =>
+        globalThis.clearTimeout(
+          handle as ReturnType<typeof setTimeout>,
+        ),
+    };
+    const controller = new AbortController();
+    const run = new RetryCoordinator(
+      policy({
+        immediateRetryCount: 0,
+        lateRetryRounds: 1,
+        lateRetryDelayMs: 10_000,
+      }),
+      timing,
+    ).runBatch(
+      [
+        {
+          id: "stoppable",
+          execute: async () => {
+            throw httpFailure(503);
+          },
+        },
+      ],
+      { signal: controller.signal },
+    );
+    globalThis.setTimeout(
+      () => controller.abort(new Error("operator stopped")),
+      10,
+    );
+
+    await expect(run).rejects.toThrow("operator stopped");
   });
 
   it("bounds 5xx retries, defers the failing object, and lets unrelated work progress", async () => {
@@ -205,5 +276,31 @@ describe("T025 retry, cooldown, and deferred work policy", () => {
     ).toBe(4_000);
     expect(retryAfterDelayMs("not-a-date", 1_000, 9_000)).toBe(9_000);
     expect(retryAfterDelayMs(null, 1_000, 9_000)).toBe(9_000);
+  });
+
+  it("defers an offline fetch TypeError for a late round instead of failing it (round 4 live regression)", async () => {
+    const timing = new AdvancingTiming();
+    let attempts = 0;
+    const offline = await new RetryCoordinator(policy({ immediateRetryCount: 2, lateRetryRounds: 0 }), timing).runBatch([
+      { id: "offline", execute: async () => { attempts += 1; throw new TypeError("Failed to fetch"); } },
+    ]);
+    expect(attempts).toBe(1);
+    expect(offline.results[0]).toMatchObject({ state: "DEFERRED" });
+    expect(offline.evidence[0]).toMatchObject({ outcome: "NETWORK" });
+
+    let flaky = 0;
+    const recovered = await new RetryCoordinator(policy({ immediateRetryCount: 0, lateRetryRounds: 1 }), timing).runBatch([
+      { id: "back-online", execute: async () => { flaky += 1; if (flaky === 1) throw new TypeError("Failed to fetch"); return "ok"; } },
+    ]);
+    expect(recovered.results[0]).toMatchObject({ state: "SUCCEEDED", attempts: 2 });
+
+    const aborted = new Error("aborted"); aborted.name = "AbortError";
+    expect(isTransientTransportFailure(aborted)).toBe(false);
+    expect(isTransientTransportFailure(new TypeError("x is not a function"))).toBe(false);
+    expect(isTransientTransportFailure(new TypeError("NetworkError when attempting to fetch resource."))).toBe(true);
+    const programming = await new RetryCoordinator(policy(), timing).runBatch([
+      { id: "bug", execute: async () => { throw new TypeError("x is not a function"); } },
+    ]);
+    expect(programming.results[0]).toMatchObject({ state: "FAILED" });
   });
 });

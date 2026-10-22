@@ -660,6 +660,11 @@ export function renderWorkflowRunState(
     readonly rejected?: number;
     readonly unavailable?: number;
     readonly failed?: number;
+    readonly skipped?: number;
+    /** Round 5: items stopped by the operator before or during their attempt. */
+    readonly cancelled?: number;
+    readonly retryWaiting?: number;
+    readonly blocked?: number;
     readonly completed?: number;
     readonly currentObject?: string | null;
     readonly currentOrdinal?: number;
@@ -679,6 +684,7 @@ export function renderWorkflowRunState(
       readonly pacingDelayMs: number | null;
       readonly adaptiveSlowdownLevel: number;
     };
+    readonly lanes?: readonly (readonly [string, string])[];
     readonly processing?: {
       readonly configuredConcurrency: number;
       readonly configuredBufferItems: number;
@@ -859,6 +865,28 @@ export function renderWorkflowRunState(
     focusCopy,
     focusPercent,
   );
+  if (input.lanes !== undefined) {
+    const lanes =
+      documentValue.createElement("dl");
+    lanes.className = "run-lanes";
+    lanes.style.cssText =
+      "display:grid;grid-template-columns:max-content 1fr;gap:2px 8px;margin:8px 0 0;max-height:140px;overflow:auto;width:100%;";
+    for (const [label, value] of input.lanes) {
+      const term =
+        documentValue.createElement("dt");
+      term.textContent = label;
+      const detail =
+        documentValue.createElement("dd");
+      detail.textContent = value;
+      if (label === "HTTP status") {
+        detail.dataset.cbmLane = "http-status";
+      } else if (label === "Retry countdown") {
+        detail.dataset.cbmLane = "retry-countdown";
+      }
+      lanes.append(term, detail);
+    }
+    focus.append(lanes);
+  }
 
   const kpis =
     documentValue.createElement("div");
@@ -894,6 +922,15 @@ export function renderWorkflowRunState(
         ? "0"
         : String(input.failed),
     ],
+    ["Skipped", String(input.skipped ?? 0)],
+    ...(input.cancelled === undefined
+      ? []
+      : [["Cancelled / not attempted", String(input.cancelled)] as [string, string]]),
+    [
+      "Retry waiting",
+      String(input.retryWaiting ?? 0),
+    ],
+    ["Blocked", String(input.blocked ?? 0)],
   ];
   for (const [label, value] of kpiRows) {
     const card =
@@ -921,6 +958,12 @@ export function renderWorkflowRunState(
     ["Rejected", input.rejected ?? 0],
     ["Unavailable", input.unavailable ?? 0],
     ["Failed", input.failed ?? 0],
+    ["Skipped", input.skipped ?? 0],
+    ...(input.cancelled === undefined
+      ? []
+      : [["Cancelled", input.cancelled] as [string, number]]),
+    ["Retry waiting", input.retryWaiting ?? 0],
+    ["Blocked", input.blocked ?? 0],
   ];
   for (const [label, value] of outcomeRows) {
     const chip =
@@ -930,7 +973,12 @@ export function renderWorkflowRunState(
     if (
       label === "Failed" ||
       label === "Rejected" ||
-      label === "Unavailable"
+      label === "Unavailable" ||
+      label === "Skipped" ||
+      // BUG-R8-16: an operator-cancelled item is not a success.
+      label === "Cancelled" ||
+      label === "Retry waiting" ||
+      label === "Blocked"
     ) {
       chip.dataset.tone =
         value > 0 ? "attention" : "neutral";

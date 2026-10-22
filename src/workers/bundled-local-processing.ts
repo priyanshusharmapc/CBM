@@ -5,7 +5,7 @@ import {
   type LocalProcessingWorkerTransport,
 } from "./local-processing-pool.js";
 
-declare const __CBM_LOCAL_PROCESSING_WORKER_BASE64__: string;
+declare const __CBM_LOCAL_PROCESSING_WORKER_SOURCE__: string;
 
 export const BUNDLED_LOCAL_PROCESSING_VERSION =
   "bundled-local-processing-1" as const;
@@ -15,22 +15,6 @@ export interface BundledLocalProcessingPool {
     typeof BUNDLED_LOCAL_PROCESSING_VERSION;
   readonly pool: LocalProcessingPool;
   dispose(): void;
-}
-
-function decodeWorkerSource(
-  value: string,
-): string {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (
-    let index = 0;
-    index < binary.length;
-    index += 1
-  ) {
-    bytes[index] =
-      binary.charCodeAt(index);
-  }
-  return new TextDecoder().decode(bytes);
 }
 
 export function createBundledLocalProcessingPool(
@@ -53,13 +37,10 @@ export function createBundledLocalProcessingPool(
     );
   }
 
-  const workerSource = decodeWorkerSource(
-    __CBM_LOCAL_PROCESSING_WORKER_BASE64__,
-  );
   const blobUrl =
     host.URL.createObjectURL(
       new host.Blob(
-        [workerSource],
+        [__CBM_LOCAL_PROCESSING_WORKER_SOURCE__],
         { type: "text/javascript" },
       ),
     );

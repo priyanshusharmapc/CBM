@@ -248,3 +248,51 @@ describe("T013 external harness bootstrap", () => {
     );
   });
 });
+
+describe("R8 protocol neutrality flags (mutation gap)", () => {
+  const artifacts = new Map(buildArchiveSystemArtifacts().map((a) => [a.path, a.content]));
+  const contract = JSON.parse(artifacts.get("Archive System/archive-contract.json") ?? "{}") as { externalHarness: { protocolPath: string } };
+  const protocolPath = contract.externalHarness.protocolPath;
+  const flags: [string, string, unknown][] = [
+    ["producerNeutrality", "browserAndHarnessEqualParticipants", false],
+    ["producerNeutrality", "acceptedAuthorityDependsOnProducerIdentity", true],
+    ["producerNeutrality", "specialForeignRecordNamespaceRequired", true],
+    ["producerNeutrality", "browserSpecialImportRequired", true],
+    ["producerNeutrality", "producerIdentityIsProvenanceOnly", false],
+    ["recognition", "harnessProducedAcceptedStateUsesOrdinarySchema", false],
+    ["recognition", "harnessProducedAcceptedStateUsesOrdinaryPaths", false],
+    ["recognition", "browserMustRecognizeWithoutForeignRecordBranch", false],
+  ];
+  it("the unmodified protocol bootstraps", async () => {
+    await expect(bootstrapExternalHarness(artifactReader())).resolves.toBeDefined();
+  });
+  it.each(flags)("flipping %s.%s is INVALID_PROTOCOL", async (section, key, bad) => {
+    const parsed = JSON.parse(artifacts.get(protocolPath) ?? "{}") as Record<string, Record<string, unknown>>;
+    expect(parsed[section]![key]).toBe(!bad);
+    parsed[section]![key] = bad;
+    await expect(bootstrapExternalHarness(artifactReader({ [protocolPath]: JSON.stringify(parsed) }))).rejects.toMatchObject({ code: "INVALID_PROTOCOL" });
+  });
+});
+
+import { readFileSync } from "node:fs";
+describe("R8 external harness exact view and error messages", () => {
+  it("bootstraps to exactly the pinned view (all operations, artifacts and authority paths)", async () => {
+    const view = await bootstrapExternalHarness(artifactReader());
+    const pinned = JSON.parse(readFileSync(new URL("../fixtures/round8/external-harness-view.json", import.meta.url), "utf8"));
+    expect(JSON.parse(JSON.stringify(view))).toEqual(pinned);
+    expect(view.requiredBootstrapArtifacts).toEqual([
+      "Archive System/archive-contract.json", "Archive System/archive-schema.json", "Archive System/external-harness-protocol.json",
+      "Archive System/source-lineage.json", "Archive System/source-register.json", "Archive System/sql/archive-index-schema.sql",
+    ]);
+    expect(view.dynamicAuthorityPaths).toEqual(["Index/Archive Index.sqlite", "Archive System/locks/archive-write.lock.json"]);
+    expect(Object.isFrozen(view)).toBe(true);
+  });
+  it("names the artifact in INVALID_JSON and MISSING_ARTIFACT errors", async () => {
+    await expect(bootstrapExternalHarness(artifactReader({ "Archive System/archive-contract.json": "{not json" }))).rejects.toMatchObject({
+      code: "INVALID_JSON", message: "harness bootstrap artifact is not valid JSON: Archive System/archive-contract.json",
+    });
+    const missing = bootstrapExternalHarness(artifactReader({ "Archive System/source-register.json": null }));
+    await expect(missing).rejects.toBeInstanceOf(ExternalHarnessBootstrapError);
+    await expect(bootstrapExternalHarness(artifactReader({ "Archive System/source-register.json": null }))).rejects.toThrow("Archive System/source-register.json");
+  });
+});

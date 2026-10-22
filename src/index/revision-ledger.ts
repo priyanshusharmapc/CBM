@@ -17,6 +17,12 @@ export interface ConversationStructuralCounts {
   readonly assetCount: number;
 }
 
+export interface ConversationArchiveFlags {
+  readonly isStarred: boolean | null;
+  readonly isArchived: boolean | null;
+  readonly isPinned: boolean | null;
+}
+
 export interface ConversationLedgerMetrics {
   readonly syncCheckCount: number;
   readonly acceptedRevisionNumber: number;
@@ -113,6 +119,10 @@ export interface RecordInitialAcceptedRevisionInput {
   readonly sourceFingerprint: string;
   readonly sourceClass: string;
   readonly completenessState: string;
+  readonly isStarred?: boolean | null;
+  readonly isArchived?: boolean | null;
+  readonly isPinned?: boolean | null;
+  readonly diagnosticCodes?: readonly string[];
   readonly counts: ConversationStructuralCounts;
   readonly baseIndexSha256: string | null;
 }
@@ -150,6 +160,10 @@ export interface RecordAcceptedRevisionLedgerInput {
   readonly sourceFingerprint: string;
   readonly sourceClass: string;
   readonly completenessState: string;
+  readonly isStarred?: boolean | null;
+  readonly isArchived?: boolean | null;
+  readonly isPinned?: boolean | null;
+  readonly diagnosticCodes?: readonly string[];
   readonly counts: ConversationStructuralCounts;
   readonly baseIndexSha256: string | null;
   readonly location?: AcceptedRevisionLocation;
@@ -161,6 +175,9 @@ export interface RecordUnchangedConversationCheckInput {
   readonly checkedAt: string;
   readonly classification: string;
   readonly candidateRawSha256: string;
+  readonly isStarred?: boolean | null;
+  readonly isArchived?: boolean | null;
+  readonly isPinned?: boolean | null;
 }
 
 export interface RecordRejectedCandidateInput {
@@ -256,6 +273,17 @@ function assertCounts(counts: ConversationStructuralCounts): void {
       );
     }
   }
+}
+
+function persistedAcceptanceReason(
+  reason: string,
+  diagnosticCodes: readonly string[] | undefined,
+): string {
+  return diagnosticCodes?.includes(
+    "PRIVATE_REASONING_OMITTED",
+  ) === true
+    ? reason + "; PRIVATE_REASONING_OMITTED"
+    : reason;
 }
 
 function assertAcceptedRevisionLocation(
@@ -576,13 +604,35 @@ export function recordUnchangedConversationCheck(
   }
 
   return withImmediateTransaction(database, () => {
+    const assignments = [
+      "last_checked_at = ?1",
+      "sync_check_count = sync_check_count + 1",
+    ];
+    const bindings: Array<string | number | null> = [
+      input.checkedAt,
+    ];
+    for (const [column, value] of [
+      ["is_starred", input.isStarred],
+      ["is_archived", input.isArchived],
+      ["is_pinned", input.isPinned],
+    ] as const) {
+      if (value === undefined) {
+        continue;
+      }
+      assignments.push(`${column} = ?${bindings.length + 1}`);
+      bindings.push(
+        value === null ? null : value ? 1 : 0,
+      );
+    }
+    assignments.push(
+      `WHERE conversation_id = ?${bindings.length + 1}`,
+    );
+    bindings.push(input.conversationId);
+    const where = assignments.pop()!;
     execute(
       database,
-      `UPDATE conversations
-       SET last_checked_at = ?1,
-           sync_check_count = sync_check_count + 1
-       WHERE conversation_id = ?2`,
-      [input.checkedAt, input.conversationId],
+      `UPDATE conversations SET ${assignments.join(", ")} ${where}`,
+      bindings,
     );
 
     upsertRunItem(database, {
@@ -745,6 +795,9 @@ export function recordInitialAcceptedRevisionLedger(
          current_normalized_sha256,
          completeness_state,
          status,
+         is_starred,
+         is_archived,
+         is_pinned,
          first_archived_at,
          last_checked_at,
          last_accepted_at,
@@ -754,7 +807,7 @@ export function recordInitialAcceptedRevisionLedger(
          rejected_candidate_count
        ) VALUES(
          ?1, ?2, ?3, ?4, ?5, 1, ?6, NULL, ?7,
-         'ACCEPTED', ?8, ?9, ?8, 1, 0, 0, 0
+         'ACCEPTED', ?8, ?9, ?10, ?11, ?12, ?13, 1, 0, 0, 0
        )`,
       [
         input.conversationId,
@@ -764,8 +817,20 @@ export function recordInitialAcceptedRevisionLedger(
         input.sourceScope,
         input.currentRawSha256,
         input.completenessState,
+        input.isStarred === undefined || input.isStarred === null
+          ? null
+          : input.isStarred ? 1 : 0,
+        input.isArchived === undefined || input.isArchived === null
+          ? null
+          : input.isArchived ? 1 : 0,
+        input.isPinned === undefined || input.isPinned === null
+          ? null
+          : input.isPinned ? 1 : 0,
         input.acceptedAt,
-        input.observedAt ?? input.acceptedAt,
+        // BUG-R9-12: last_checked_at is when CBM checked the conversation,
+        // not the provider's update time (that is source_observed_at).
+        input.acceptedAt,
+        input.acceptedAt,
       ],
     );
 
@@ -792,7 +857,7 @@ export function recordInitialAcceptedRevisionLedger(
        ) VALUES(
          ?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
          ?9, ?10, ?11, NULL, 'initial',
-         'initial archive', ?12, 1
+         ?13, ?12, 1
        )`,
       [
         input.conversationId,
@@ -807,6 +872,10 @@ export function recordInitialAcceptedRevisionLedger(
         input.counts.exchangeCount,
         input.counts.assetCount,
         input.runId,
+        persistedAcceptanceReason(
+          "initial archive",
+          input.diagnosticCodes,
+        ),
       ],
     );
 
@@ -995,6 +1064,11 @@ export function recordAcceptedRevisionLedger(
     input.kind === "repair"
       ? "ACCEPTED_REPAIR"
       : "ACCEPTED_INCREMENT";
+  const acceptanceReason =
+    persistedAcceptanceReason(
+      input.acceptanceReason,
+      input.diagnosticCodes,
+    );
   const details: AcceptedRevisionLedgerDetails = Object.freeze({
     schemaVersion: REVISION_LEDGER_SCHEMA_VERSION,
     outcome:
@@ -1003,7 +1077,7 @@ export function recordAcceptedRevisionLedger(
         : "accepted-increment",
     runId: input.runId,
     classification: input.classification,
-    reason: input.acceptanceReason,
+    reason: acceptanceReason,
     acceptedAt: input.acceptedAt,
     observedAt: input.observedAt,
     completenessState: input.completenessState,
@@ -1122,32 +1196,52 @@ export function recordAcceptedRevisionLedger(
         input.counts.assetCount,
         acceptedBaseRawSha256,
         input.classification,
-        input.acceptanceReason,
+        acceptanceReason,
         input.runId,
       ],
     );
 
+    const assignments = [
+      "current_revision = ?1",
+      "current_raw_sha256 = ?2",
+      "completeness_state = ?3",
+      "last_checked_at = ?4",
+      "last_accepted_at = ?5",
+      "sync_check_count = sync_check_count + 1",
+      "increment_count = increment_count + 1",
+      "repair_count = repair_count + ?6",
+    ];
+    const bindings: Array<string | number | null> = [
+      currentRevision + 1,
+      input.currentRawSha256,
+      input.completenessState,
+      // BUG-R9-12: check time, not provider update time.
+      input.acceptedAt,
+      input.acceptedAt,
+      input.kind === "repair" ? 1 : 0,
+    ];
+    for (const [column, value] of [
+      ["is_starred", input.isStarred],
+      ["is_archived", input.isArchived],
+      ["is_pinned", input.isPinned],
+    ] as const) {
+      if (value === undefined) {
+        continue;
+      }
+      assignments.push(`${column} = ?${bindings.length + 1}`);
+      bindings.push(
+        value === null ? null : value ? 1 : 0,
+      );
+    }
+    assignments.push(
+      `WHERE conversation_id = ?${bindings.length + 1}`,
+    );
+    bindings.push(input.conversationId);
+    const where = assignments.pop()!;
     execute(
       database,
-      `UPDATE conversations
-       SET current_revision = ?1,
-           current_raw_sha256 = ?2,
-           completeness_state = ?3,
-           last_checked_at = ?4,
-           last_accepted_at = ?5,
-           sync_check_count = sync_check_count + 1,
-           increment_count = increment_count + 1,
-           repair_count = repair_count + ?6
-       WHERE conversation_id = ?7`,
-      [
-        currentRevision + 1,
-        input.currentRawSha256,
-        input.completenessState,
-        input.observedAt ?? input.acceptedAt,
-        input.acceptedAt,
-        input.kind === "repair" ? 1 : 0,
-        input.conversationId,
-      ],
+      `UPDATE conversations SET ${assignments.join(", ")} ${where}`,
+      bindings,
     );
 
     execute(

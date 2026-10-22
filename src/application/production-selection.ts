@@ -51,6 +51,12 @@ export function resolveProductionSelection(input: {
     readonly string[];
   readonly explicitlySelectedProjectSourceIds:
     readonly string[];
+  /**
+   * BUG-R9-01: a Full Export with no explicit selection is the whole account,
+   * so every Project Source in the inventory is in scope. The
+   * `projectSourcesSelectedOnly` opt-in governs partial selections only.
+   */
+  readonly fullAccountExport?: boolean;
 }): ResolvedProductionSelection {
   const conversationIds =
     stable(
@@ -120,10 +126,13 @@ export function resolveProductionSelection(input: {
             explicitProjectSourceSet.has(
               String(record.identity.id),
             );
-          return projectSourceSelectedBySettings(
-            input.runtime,
-            projectSelected,
-            explicitlySelected,
+          return (
+            input.fullAccountExport === true ||
+            projectSourceSelectedBySettings(
+              input.runtime,
+              projectSelected,
+              explicitlySelected,
+            )
           );
         })
         .map(

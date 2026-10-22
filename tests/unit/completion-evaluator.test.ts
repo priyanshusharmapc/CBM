@@ -108,12 +108,12 @@ function validIndex(): {
       quickCheck: "ok",
       foreignKeyIssueCount: 0,
       foreignKeysEnabled: true,
-      schemaVersion: 1,
+      schemaVersion: 2,
       archiveStateCount: 1,
     },
     state: {
       archiveUuid: "archive-1",
-      schemaVersion: 1,
+      schemaVersion: 2,
       archiveContractVersion: "1.0.0",
       currentIndexGeneration: 3,
       currentIndexSha256: "abc123",
@@ -825,4 +825,23 @@ describe("T030 completion module boundary", () => {
     );
   });
 
+});
+
+describe("R8 workflow summary contradiction (mutation gap)", () => {
+  const claim = (o: Record<string, unknown> = {}) => ({
+    finalCompletionAuthority: "T030", finalCompletionClassified: false, runId: RUN_ID, mode: "full-export",
+    summary: { selected: 1 }, ...o,
+  }) as never;
+  it("a consistent workflow report keeps clean completion", () => {
+    const r = evaluateCompletion(baseInput({ workflowReport: claim() }));
+    expect([r.cleanComplete, r.blockingReasons.includes("workflow-summary-contradiction")]).toEqual([true, false]);
+  });
+  it.each([
+    ["runId", { runId: "run-other" }],
+    ["mode", { mode: "incremental" }],
+    ["selected", { summary: { selected: 2 } }],
+  ])("a %s mismatch is a workflow-summary-contradiction", (_n, o) => {
+    const r = evaluateCompletion(baseInput({ workflowReport: claim(o) }));
+    expect([r.cleanComplete, r.blockingReasons.includes("workflow-summary-contradiction")]).toEqual([false, true]);
+  });
 });

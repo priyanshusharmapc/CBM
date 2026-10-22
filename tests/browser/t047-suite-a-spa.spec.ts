@@ -22,11 +22,14 @@ function syntheticHostHtml(): string {
   [data-testid="sidebar"] {
     border-right: 1px solid #aaa;
     bottom: 0;
+    contain: paint;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr) auto;
     left: 0;
+    overflow: hidden;
     position: fixed;
     top: 0;
+    transform: translateZ(0);
     width: 260px;
   }
   #history {
@@ -128,6 +131,11 @@ test("T047 Suite A direct-injection SPA survives virtualization, route changes, 
   ).toBe(1);
 
   await launcher.click();
+  await page
+    .getByRole("menuitem", {
+      name: "Open Backup Manager",
+    })
+    .click();
   const dialog = page.getByRole("dialog", {
     name: "ChatGPT Backup Manager",
   });
@@ -245,11 +253,13 @@ test("T047 Suite A direct-injection SPA survives virtualization, route changes, 
       "chatgpt-backup-manager-ui",
     );
     const parent = host?.parentElement;
+    const sidebar = document.querySelector(
+      '[data-testid="sidebar"]',
+    );
     return {
-      parentId: parent?.id ?? null,
-      parentTestId:
-        parent?.getAttribute("data-testid") ??
-        null,
+      parentTag: parent?.tagName ?? null,
+      insideSidebar: sidebar?.contains(host ?? null) ?? false,
+      surface: host?.dataset.cbmHostSurface ?? null,
       placement:
         host?.dataset.cbmPlacement ?? null,
     };
@@ -257,10 +267,9 @@ test("T047 Suite A direct-injection SPA survives virtualization, route changes, 
   expect(hostParent.placement).toBe(
     "before-control",
   );
-  expect(
-    hostParent.parentId === "profile-region" ||
-      hostParent.parentTestId === "sidebar",
-  ).toBe(true);
+  expect(hostParent.parentTag).toBe("BODY");
+  expect(hostParent.insideSidebar).toBe(false);
+  expect(hostParent.surface).toBe("viewport-portal");
 
   const virtualizedEvidence = await page.evaluate(
     () => ({

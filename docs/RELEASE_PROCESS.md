@@ -2,6 +2,19 @@
 
 No release is currently authorized.
 
+## Current release-program state — 2026-10-18
+
+The active release target is Chrome desktop with Violentmonkey. The current
+candidate is userscript version 3.0.0 with build id
+3.0.0+src.3c5705a33f45 and SHA-256
+CB6C8CDBA9631FF72A9A5E6BAB07AA15D43B8EE74F6A21818CAD5F1DFE45EB71.
+
+The isolated qualification run is green through Suite B. T049 cross-reader
+qualification is not complete because LibreOffice is unavailable on the build
+host. The owner exact-build/live checks remain deferred. The release program
+under RELEASE_PROGRAM is authoritative for the current gate, while the older
+sections below remain historical process context.
+
 ## Preconditions for an implementation release
 
 At minimum:

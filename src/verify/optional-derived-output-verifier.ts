@@ -144,6 +144,20 @@ function stableJson(value: NormalizedJsonValue): string {
     .join(",")}}`;
 }
 
+function containsExactTextToken(
+  text: string,
+  token: string,
+): boolean {
+  const escaped = token.replaceAll(
+    /[.*+?^${}()|[\]\\]/gu,
+    "\\$&",
+  );
+  return new RegExp(
+    `(?:^|[^A-Za-z0-9_])${escaped}(?=$|[^A-Za-z0-9_])`,
+    "u",
+  ).test(text);
+}
+
 function unknownExpectations(
   source: CanonicalOptionalSource,
 ): readonly UnknownExpectation[] {
@@ -183,8 +197,8 @@ function hasExplicitUnknownRepresentation(
   expectation: UnknownExpectation,
 ): boolean {
   return (
-    markdown.includes(expectation.sourceType) &&
-    markdown.includes(expectation.diagnostic) &&
+    containsExactTextToken(markdown, expectation.sourceType) &&
+    containsExactTextToken(markdown, expectation.diagnostic) &&
     markdown.includes(stableJson(expectation.raw))
   );
 }

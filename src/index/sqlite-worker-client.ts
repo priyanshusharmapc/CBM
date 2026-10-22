@@ -25,6 +25,7 @@ import type {
   ProductionProjectSourceIndexInput,
   ProductionRunItemAttemptSettlement,
   ProductionRunItemAttemptStart,
+  IdenticalRawAttachmentCompletionInput,
 } from "./production-operations.js";
 import type { ArchiveIndexRebuildSnapshot } from "./rebuild.js";
 
@@ -531,6 +532,20 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async productionRunFailureIds(
+    runId: string,
+  ): Promise<
+    SuccessOf<"production-run-failure-ids">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-run-failure-ids",
+        runId,
+      })
+    ).result;
+  }
+
   async productionResumableRuns(): Promise<
     SuccessOf<"production-resumable-runs">["result"]
   > {
@@ -642,6 +657,22 @@ export class ArchiveIndexWorkerClient {
         type: "production-problems",
         runId,
         conversationIds,
+      })
+    ).result;
+  }
+
+  async setProductionProblemState(
+    problemId: string,
+    state: "DEFERRED" | "USER_REVIEWED",
+  ): Promise<
+    SuccessOf<"production-set-problem-state">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-set-problem-state",
+        problemId,
+        state,
       })
     ).result;
   }
@@ -765,6 +796,23 @@ export class ArchiveIndexWorkerClient {
         id: this.#id(),
         type: "production-unchanged",
         input,
+      })
+    ).result;
+  }
+
+  async applyIdenticalRawAttachmentCompletion(
+    input: IdenticalRawAttachmentCompletionInput,
+    attachments:
+      readonly AcceptedAttachmentIndexBinding[],
+  ): Promise<
+    SuccessOf<"production-identical-raw-attachment-completion">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-identical-raw-attachment-completion",
+        input,
+        attachments,
       })
     ).result;
   }

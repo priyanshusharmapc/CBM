@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  inspectConversationTransactionRecoveryHealth,
   abortConversationTransaction,
   markConversationTransactionVerified,
   prepareConversationTransaction,
@@ -1447,4 +1448,19 @@ describe("T006 conversation transaction state machine", () => {
   });
 
 
+});
+
+describe("R8 committed cleanup detection", () => {
+  it("flags a COMMITTED transaction when only the index staged file, or only the index previous file, remains", async () => {
+    const root = "General/C";
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targetsFor(root)) memory.setFile(targetPath, bytes(1));
+    memory.setFile(CANONICAL_ARCHIVE_INDEX_PATH, bytes(7, 7));
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const guard = await advanceToIndexStaged(filesystem, preparation("tx-clean", "conversation-1", root, { baseRevision: 1 }), root, 2);
+    await promoteConversationTransaction(filesystem, "tx-clean", guard, "2026-10-03T18:14:00Z");
+    expect(await inspectConversationTransactionRecoveryHealth(filesystem)).toEqual({ ready: true, transactionCount: 1, pendingCommitIds: [], cleanupCommitIds: [] });
+    memory.setFile(`${CANONICAL_ARCHIVE_INDEX_PATH}.next`, bytes(9));
+    expect(await inspectConversationTransactionRecoveryHealth(filesystem)).toEqual({ ready: false, transactionCount: 1, pendingCommitIds: [], cleanupCommitIds: ["tx-clean"] });
+  });
 });

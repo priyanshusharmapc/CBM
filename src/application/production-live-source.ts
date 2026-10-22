@@ -1,3 +1,5 @@
+import { isTransientTransportFailure } from "../scheduler/retry-policy.js";
+import { recordOperationalActivity } from "../logging/operational-activity.js";
 import {
   type ChatGptLiveClient,
   type ChatGptLiveConversationSummary,
@@ -45,6 +47,9 @@ import {
 import type {
   PreparedImportSource,
 } from "../ui/selection-import.js";
+import type {
+  DeferredRetryController,
+} from "./archive-workflows.js";
 
 export const PRODUCTION_LIVE_SOURCE_VERSION =
   "production-live-source-1" as const;
@@ -552,6 +557,7 @@ export async function prepareProductionLiveSource(
       readonly string[];
     readonly retryPolicy?:
       RetryPolicy;
+    readonly signal?: AbortSignal | undefined;
   },
 ): Promise<PreparedImportSource> {
   const selectedAttachmentIds =
@@ -665,6 +671,11 @@ export async function prepareProductionLiveSource(
                 ),
           });
         }),
+      input.signal === undefined
+        ? {}
+        : {
+            signal: input.signal,
+          },
     );
 
   for (const item of retry.results) {
@@ -677,10 +688,15 @@ export async function prepareProductionLiveSource(
         failureHttpStatus(
           item.lastFailure,
         );
+      // Round 6: transport failures (offline) carry an explicit code so the
+      // progressive source can grant connectivity-recovery late rounds.
       const errorCode =
-        failureErrorCode(
-          item.lastFailure,
-        );
+        item.state === "DEFERRED" &&
+        isTransientTransportFailure(item.lastFailure)
+          ? NETWORK_UNAVAILABLE_ERROR_CODE
+          : failureErrorCode(
+              item.lastFailure,
+            );
       const lastMessage =
         failureMessage(
           item.lastFailure,
@@ -1113,6 +1129,8 @@ export interface ProgressiveProductionLiveSourceLease {
 export interface ProgressiveProductionLiveSource {
   readonly sourceRef: "chatgpt-web:signed-in-session";
   readonly conversationIds: readonly string[];
+  readonly deferredRetryController:
+    DeferredRetryController;
   acquireConversation(
     conversationId: string,
   ): Promise<ProgressiveProductionLiveSourceLease>;
@@ -1131,6 +1149,52 @@ type ProgressiveConversationSourcePreparer = (
   conversationId: string,
 ) => Promise<PreparedImportSource>;
 
+export const NETWORK_UNAVAILABLE_ERROR_CODE = "NETWORK_UNAVAILABLE";
+/** Extra late rounds allowed only for network/offline deferrals. */
+export const MAX_NETWORK_RECOVERY_ROUNDS = 3;
+
+export interface LateRetryConnectivityPort {
+  isOnline(): boolean;
+  /** Resolves true when online, false on timeout or abort. */
+  waitForOnline(
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+  ): Promise<boolean>;
+  readonly maxWaitMs: number;
+}
+
+export function createWindowConnectivityPort(
+  windowValue: Pick<Window, "addEventListener" | "removeEventListener" | "setTimeout" | "clearTimeout"> & {
+    readonly navigator: { readonly onLine?: boolean };
+  },
+  maxWaitMs = 120_000,
+): LateRetryConnectivityPort {
+  return Object.freeze({
+    maxWaitMs,
+    isOnline: () => windowValue.navigator.onLine !== false,
+    waitForOnline(signal: AbortSignal | undefined, timeoutMs: number): Promise<boolean> {
+      if (windowValue.navigator.onLine !== false) return Promise.resolve(true);
+      if (signal?.aborted) return Promise.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        let done = false;
+        const finish = (value: boolean) => {
+          if (done) return;
+          done = true;
+          windowValue.removeEventListener("online", onOnline);
+          signal?.removeEventListener("abort", onAbort);
+          windowValue.clearTimeout(timer);
+          resolve(value);
+        };
+        const onOnline = () => finish(true);
+        const onAbort = () => finish(false);
+        const timer = windowValue.setTimeout(() => finish(windowValue.navigator.onLine !== false), timeoutMs);
+        windowValue.addEventListener("online", onOnline);
+        signal?.addEventListener("abort", onAbort, { once: true });
+      });
+    },
+  });
+}
+
 export function createProgressiveProductionLiveSource(
   input: {
     readonly client:
@@ -1143,8 +1207,16 @@ export function createProgressiveProductionLiveSource(
       readonly string[];
     readonly retryPolicy?:
       RetryPolicy;
+    readonly signal?: AbortSignal | undefined;
     readonly prepareConversationSource?:
       ProgressiveConversationSourcePreparer;
+    /**
+     * Round 5 (AUD-007 + offline): before a late retry round, wait (bounded,
+     * abort-aware) for connectivity to return so deferred network failures
+     * are retried once the browser is back online instead of burning the
+     * round while still offline.
+     */
+    readonly connectivity?: LateRetryConnectivityPort;
   },
 ): ProgressiveProductionLiveSource {
   const conversationIds =
@@ -1175,6 +1247,10 @@ export function createProgressiveProductionLiveSource(
     new Set(conversationIds);
   const settled =
     new Set<string>();
+  const deferred =
+    new Set<string>();
+  const networkDeferred =
+    new Set<string>();
   let active:
     | {
         readonly conversationId: string;
@@ -1185,13 +1261,149 @@ export function createProgressiveProductionLiveSource(
   let failedAcquisitionCount = 0;
   let peakRetainedCandidateCount = 0;
   let degraded = false;
+  const baseRetryPolicy =
+    input.retryPolicy ??
+    DEFAULT_RETRY_POLICY;
+  const lateRetryCoordinator =
+    new RetryCoordinator(
+      baseRetryPolicy,
+      SYSTEM_REQUEST_TIMING_PORT,
+    );
+  let networkRecoveryRoundsGranted = 0;
+  const deferredRetryController:
+    DeferredRetryController = Object.freeze({
+      maxRounds:
+        baseRetryPolicy.lateRetryRounds,
+      canRetry(): boolean {
+        return !input.signal?.aborted;
+      },
+      grantNetworkRecoveryRound(): boolean {
+        if (
+          input.signal?.aborted === true ||
+          networkRecoveryRoundsGranted >= MAX_NETWORK_RECOVERY_ROUNDS
+        ) {
+          return false;
+        }
+        const pendingNetwork = [...deferred].some((id) =>
+          networkDeferred.has(id),
+        );
+        if (!pendingNetwork) {
+          return false;
+        }
+        networkRecoveryRoundsGranted += 1;
+        recordOperationalActivity({
+          category: "api",
+          eventType: "retry.network-recovery-round-granted",
+          severity: "warn",
+          message:
+            "Deferred work remains because of network/offline failures; one more bounded late round is granted after connectivity returns.",
+          data: Object.freeze({
+            networkRecoveryRound: networkRecoveryRoundsGranted,
+            maxNetworkRecoveryRounds: MAX_NETWORK_RECOVERY_ROUNDS,
+          }),
+        });
+        return true;
+      },
+      async beforeRound(
+        round: number,
+      ): Promise<void> {
+        if (
+          round < 1 ||
+          round >
+            baseRetryPolicy.lateRetryRounds +
+              networkRecoveryRoundsGranted
+        ) {
+          throw new RangeError(
+            "late retry round is outside the configured policy",
+          );
+        }
+        const connectivity = input.connectivity;
+        const onlineAtRoundStart =
+          connectivity === undefined
+            ? null
+            : connectivity.isOnline();
+        // Round 7: always record the connectivity check so Activity shows
+        // why a late/network-recovery round did or did not wait.
+        recordOperationalActivity({
+          category: "api",
+          eventType:
+            "retry.late-round-connectivity-check",
+          severity: "info",
+          message:
+            onlineAtRoundStart === false
+              ? "Late retry round: browser reports offline; waiting for connectivity."
+              : "Late retry round: browser reports online; retrying deferred conversations after the late-retry delay.",
+          data: Object.freeze({
+            round,
+            online: onlineAtRoundStart,
+            networkDeferred:
+              networkDeferred.size,
+            networkRecoveryRoundsGranted,
+          }),
+        });
+        if (
+          connectivity !== undefined &&
+          onlineAtRoundStart === false
+        ) {
+          recordOperationalActivity({
+            category: "api",
+            eventType: "retry.waiting-for-connectivity",
+            severity: "warn",
+            message:
+              "Browser is offline; the late retry round waits for connectivity (bounded) before retrying deferred conversations.",
+            data: Object.freeze({
+              round,
+              maxWaitMs: connectivity.maxWaitMs,
+            }),
+          });
+          const online = await connectivity.waitForOnline(
+            input.signal,
+            connectivity.maxWaitMs,
+          );
+          recordOperationalActivity({
+            category: "api",
+            eventType: online
+              ? "retry.connectivity-restored"
+              : "retry.connectivity-wait-expired",
+            severity: online ? "info" : "warn",
+            message: online
+              ? "Connectivity restored; running the late retry round."
+              : "Still offline after the bounded wait; the late retry round runs and unresolved items stay deferred (use Retry now later).",
+            data: Object.freeze({ round }),
+          });
+        }
+        await lateRetryCoordinator
+          .waitBeforeLateRound(
+            input.signal,
+          );
+      },
+    });
+
+  const sourceRetryEligible = (
+    source: PreparedImportSource,
+    conversationId: string,
+  ): boolean =>
+    source.result.diagnostics.some(
+      (diagnostic) =>
+        diagnostic.sourcePath ===
+          conversationId &&
+        diagnostic.retryEligible === true,
+    );
 
   const prepareConversation =
-    input.prepareConversationSource ??
-    (async (
-      conversationId: string,
-    ): Promise<PreparedImportSource> =>
-      prepareProductionLiveSource({
+    input.prepareConversationSource !== undefined
+      ? async (
+          conversationId: string,
+          _lateRetry: boolean,
+        ): Promise<PreparedImportSource> =>
+          input.prepareConversationSource!(
+            conversationId,
+          )
+      : async (
+          conversationId: string,
+          lateRetry: boolean,
+        ): Promise<PreparedImportSource> =>
+          prepareProductionLiveSource({
         client: input.client,
         inventory: input.inventory,
         conversationIds:
@@ -1205,19 +1417,25 @@ export function createProgressiveProductionLiveSource(
               selectedAttachmentIds:
                 input.selectedAttachmentIds,
             }),
-        ...(input.retryPolicy ===
-        undefined
+        retryPolicy: Object.freeze({
+          ...baseRetryPolicy,
+          immediateRetryCount: lateRetry
+            ? 0
+            : baseRetryPolicy.immediateRetryCount,
+          lateRetryRounds: 0,
+        }),
+        ...(input.signal === undefined
           ? {}
           : {
-              retryPolicy:
-                input.retryPolicy,
+              signal: input.signal,
             }),
-      }));
+          });
 
   return Object.freeze({
     sourceRef:
       "chatgpt-web:signed-in-session" as const,
     conversationIds,
+    deferredRetryController,
     async acquireConversation(
       rawConversationId: string,
     ): Promise<ProgressiveProductionLiveSourceLease> {
@@ -1233,11 +1451,19 @@ export function createProgressiveProductionLiveSource(
             conversationId,
         );
       }
-      if (settled.has(conversationId)) {
+      const lateRetry =
+        deferred.has(conversationId);
+      if (
+        settled.has(conversationId) &&
+        !lateRetry
+      ) {
         throw new Error(
           "progressive live source cannot reacquire an already settled conversation: " +
             conversationId,
         );
+      }
+      if (lateRetry) {
+        deferred.delete(conversationId);
       }
       if (active !== null) {
         throw new Error(
@@ -1252,10 +1478,29 @@ export function createProgressiveProductionLiveSource(
         source =
           await prepareConversation(
             conversationId,
+            lateRetry,
           );
       } catch (error) {
-        failedAcquisitionCount += 1;
-        degraded = true;
+        const retryEligible =
+          typeof error === "object" &&
+          error !== null &&
+          "retryEligible" in error &&
+          (error as {
+            readonly retryEligible?: unknown;
+          }).retryEligible === true;
+        if (
+          lateRetry &&
+          retryEligible &&
+          !input.signal?.aborted
+        ) {
+          deferred.add(conversationId);
+        } else if (lateRetry) {
+          failedAcquisitionCount += 1;
+          degraded = true;
+          settled.add(conversationId);
+        } else {
+          deferred.add(conversationId);
+        }
         throw error;
       }
 
@@ -1263,6 +1508,22 @@ export function createProgressiveProductionLiveSource(
         source.result.candidates.length;
       const candidate =
         source.result.candidates[0];
+      const retryEligible =
+        sourceRetryEligible(
+          source,
+          conversationId,
+        );
+      if (
+        source.result.diagnostics.some(
+          (diagnostic) =>
+            diagnostic.sourcePath === conversationId &&
+            diagnostic.errorCode === NETWORK_UNAVAILABLE_ERROR_CODE,
+        )
+      ) {
+        networkDeferred.add(conversationId);
+      } else {
+        networkDeferred.delete(conversationId);
+      }
       if (
         candidateCount > 1 ||
         (
@@ -1272,9 +1533,20 @@ export function createProgressiveProductionLiveSource(
           ) !== conversationId
         )
       ) {
-        failedAcquisitionCount += 1;
-        degraded = true;
         await source.close();
+        if (
+          lateRetry &&
+          retryEligible &&
+          !input.signal?.aborted
+        ) {
+          deferred.add(conversationId);
+        } else if (lateRetry) {
+          failedAcquisitionCount += 1;
+          degraded = true;
+          settled.add(conversationId);
+        } else {
+          deferred.add(conversationId);
+        }
         throw new Error(
           "progressive live source preparer violated the one-conversation working-set contract",
         );
@@ -1303,19 +1575,32 @@ export function createProgressiveProductionLiveSource(
           try {
             await source.close();
           } finally {
-            if (
+            const completeSource =
               source.assessment
-                .trustClass !==
-                "structured-complete" ||
+                .trustClass ===
+                "structured-complete" &&
               source.assessment
-                .completenessState !==
-                "COMPLETE"
+                .completenessState ===
+                "COMPLETE";
+            if (completeSource) {
+              settled.add(conversationId);
+            } else if (
+              lateRetry &&
+              retryEligible &&
+              !input.signal?.aborted
             ) {
+              deferred.add(conversationId);
+            } else if (lateRetry) {
+              failedAcquisitionCount += 1;
               degraded = true;
+              settled.add(conversationId);
+            } else if (retryEligible) {
+              deferred.add(conversationId);
+            } else {
+              failedAcquisitionCount += 1;
+              degraded = true;
+              settled.add(conversationId);
             }
-            settled.add(
-              conversationId,
-            );
             active = null;
           }
         },

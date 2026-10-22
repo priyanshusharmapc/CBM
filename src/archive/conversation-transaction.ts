@@ -1890,6 +1890,43 @@ async function writeCommitEvidence(
   );
 }
 
+/**
+ * BUG-R9-16: after the staged files are cleaned up, the now-empty
+ * `stage/` directory tree of the transaction is removed (deepest first,
+ * empty directories only), so committed transactions do not leave empty
+ * folder trees behind.
+ */
+async function removeEmptyStageDirectories(
+  filesystem: ArchiveFileSystem,
+  manifest: ConversationTransactionManifest,
+): Promise<void> {
+  if (filesystem.removeEmptyDirectory === undefined) {
+    return;
+  }
+  const stageRoot = `${transactionDirectory(manifest.commitId)}/stage`;
+  const directories = new Set<string>([stageRoot]);
+  for (const artifact of manifest.artifacts) {
+    if (!artifact.stagedPath.startsWith(`${stageRoot}/`)) {
+      continue;
+    }
+    let directory = artifact.stagedPath.slice(0, artifact.stagedPath.lastIndexOf("/"));
+    while (directory.length > stageRoot.length) {
+      directories.add(directory);
+      directory = directory.slice(0, directory.lastIndexOf("/"));
+    }
+  }
+  const ordered = [...directories].sort(
+    (left, right) => right.split("/").length - left.split("/").length || right.localeCompare(left),
+  );
+  for (const directory of ordered) {
+    try {
+      await filesystem.removeEmptyDirectory(directory);
+    } catch {
+      // Best effort: a leftover empty directory is cosmetic.
+    }
+  }
+}
+
 async function cleanupCommittedStages(
   filesystem: ArchiveFileSystem,
   manifest: ConversationTransactionManifest,
@@ -1918,6 +1955,9 @@ async function cleanupCommittedStages(
     pending.push(indexPaths.stagedPath);
   }
 
+  if (pending.length === 0) {
+    await removeEmptyStageDirectories(filesystem, manifest);
+  }
   return Object.freeze(pending);
 }
 

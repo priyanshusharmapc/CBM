@@ -157,6 +157,21 @@ export function createProductionCollisionDecisionUi(
           );
         overlay.className =
           "cbm-collision-overlay";
+        const overlayStyle = (
+          overlay as unknown as {
+            style?: CSSStyleDeclaration;
+          }
+        ).style;
+        if (overlayStyle !== undefined) {
+          overlayStyle.position = "fixed";
+          overlayStyle.inset = "0";
+          overlayStyle.zIndex = "2147483647";
+          overlayStyle.pointerEvents = "auto";
+          overlayStyle.display = "flex";
+          overlayStyle.alignItems = "center";
+          overlayStyle.justifyContent = "center";
+          overlayStyle.padding = "20px";
+        }
         overlay.dataset.cbmCollisionWindow =
           "active";
 

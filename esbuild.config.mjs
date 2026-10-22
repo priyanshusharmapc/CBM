@@ -4,6 +4,7 @@ import {
   readdir,
 } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import { build } from "esbuild";
 
 const packageJson = JSON.parse(
@@ -12,6 +13,25 @@ const packageJson = JSON.parse(
     "utf8",
   ),
 );
+
+// BUG-R9-14: a deterministic build id (package version + a fingerprint of
+// every src/ file) is stamped into transcripts, run reports and the archive.
+async function sourceFingerprint() {
+  const root = fileURLToPath(new URL("./src/", import.meta.url));
+  const entries = (await readdir(root, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => `${entry.parentPath ?? entry.path}/${entry.name}`.slice(root.length).replaceAll("\\", "/"))
+    .sort();
+  const hash = createHash("sha256");
+  for (const relative of entries) {
+    hash.update(relative);
+    hash.update("\0");
+    hash.update(await readFile(`${root}${relative}`));
+    hash.update("\0");
+  }
+  return hash.digest("hex").slice(0, 12);
+}
+const productBuildId = `${packageJson.version}+src.${await sourceFingerprint()}`;
 
 const sqliteWasmUrl = import.meta.resolve(
   "@sqlite.org/sqlite-wasm/sqlite3.wasm",
@@ -70,12 +90,6 @@ if (
     "SQLite worker bundle retained an unpatched import.meta.url",
   );
 }
-const sqliteWorkerBase64 =
-  Buffer.from(
-    sqliteWorkerSource,
-    "utf8",
-  ).toString("base64");
-
 await build({
   entryPoints: [
     "src/workers/local-processing-worker-entry.ts",
@@ -102,12 +116,6 @@ const localProcessingWorkerSource =
     ),
     "utf8",
   );
-const localProcessingWorkerBase64 =
-  Buffer.from(
-    localProcessingWorkerSource,
-    "utf8",
-  ).toString("base64");
-
 const dompurifyJavaScript =
   await readFile(
     new URL(
@@ -171,7 +179,7 @@ const userscriptBanner = `// ==UserScript==
 // @name         ChatGPT Backup Manager
 // @namespace    https://github.com/priyanshusharmapc/ChatGPT-Backup-Manager-Script
 // @version      ${packageJson.version}
-// @description  Private live-first ChatGPT backup/archive manager. Signed-in backup is implemented; owner exact-build qualification remains pending before READY.
+// @description  Back up your ChatGPT chats and projects to a local folder as Raw JSON, Markdown, DOCX, and a SQLite index.
 // @match        https://chatgpt.com/*
 // @grant        none
 // ==/UserScript==`;
@@ -193,10 +201,12 @@ await build({
   define: {
     __CHATGPT_BACKUP_MANAGER_VERSION__:
       JSON.stringify(packageJson.version),
-    __CBM_SQLITE_INDEX_WORKER_BASE64__:
-      JSON.stringify(sqliteWorkerBase64),
-    __CBM_LOCAL_PROCESSING_WORKER_BASE64__:
-      JSON.stringify(localProcessingWorkerBase64),
+    __CBM_BUILD_ID__:
+      JSON.stringify(productBuildId),
+    __CBM_SQLITE_INDEX_WORKER_SOURCE__:
+      JSON.stringify(sqliteWorkerSource),
+    __CBM_LOCAL_PROCESSING_WORKER_SOURCE__:
+      JSON.stringify(localProcessingWorkerSource),
     __CBM_DOMPURIFY_JS__:
       JSON.stringify(
         dompurifyJavaScript,

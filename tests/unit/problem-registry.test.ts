@@ -604,3 +604,26 @@ describe("T020 durable HTTP-500 problem registry", () => {
     }
   });
 });
+
+describe("R8 recurrence context merge (mutation gap)", () => {
+  it("same explicit scope keeps the prior archive path; a missing scope keeps the prior context", async () => {
+    const sqlite = await runtime();
+    const db = open(sqlite);
+    try {
+      seedCanonicalContext(db, "run-r8-merge");
+      const occur = (n: number, context: Record<string, unknown>) => recordHttp5xxProblemOccurrence(db, {
+        severity: "ERROR", retryEligible: true, occurredAt: `2026-10-09T00:00:0${n}.000Z`, runId: "run-r8-merge", attemptNumber: n,
+        httpStatus: 500, errorCode: "HTTP_500", errorMessage: "Synthetic failure", retryState: "retry-exhausted", context: context as never,
+      });
+      const rel = "Projects/Project Five Hundred/Conversations/Problematic Conversation/";
+      occur(1, projectContext(rel));
+      const second = occur(2, projectContext(null));
+      expect(second.detail.context.archiveRelpath).toBe(rel);
+      expect(second.detail.context.scope).toBe("project");
+      const third = occur(3, { ...projectContext(null), scope: null, projectId: null, projectName: null });
+      expect([third.detail.context.scope, third.detail.context.archiveRelpath]).toEqual(["project", rel]);
+    } finally {
+      db.close();
+    }
+  });
+});

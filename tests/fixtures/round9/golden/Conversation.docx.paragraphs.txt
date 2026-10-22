@@ -1,0 +1,288 @@
+[Heading1] R9 corpus: *every* &lt;type&gt; &amp; feature
+[Heading2] Conversation metadata
+[] Title: R9 corpus: *every* &lt;type&gt; &amp; feature
+[] Conversation ID: conv-r9-corpus
+[] DOCX profile: standard
+[] Active path: provider-designated current node last.
+[] Off-path or unlinked messages omitted from this transcript: 2 (u2a, a2a). Full content remains in Normalized Conversation.json and was not truncated.
+[] Created: 1790000000; UTC derived from source seconds: 2026-09-21T14:13:20.000Z; local time: 2026-09-21 19:43:20 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000052; UTC derived from source seconds: 2026-09-21T14:14:12.000Z; local time: 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30)
+[] Archived: yes
+[] Starred: no
+[] Pinned: no
+[] Product build: r9-corpus-build
+[] Generator: dolanmiu/docx 9.8.1 (MIT), direct structural OOXML t033-1. Human-readable path t034-1. Fidelity events t035-1. HTML is not emitted and HTML is not converted into this document.
+[Heading2] Prompt Index
+[] Active path: provider-designated current node last.
+[] Off-path or unlinked messages omitted from this transcript: 2 (u2a, a2a). Full content remains in Normalized Conversation.json and was not truncated.
+[Heading3] Prompt for message 1
+[] Message Number: 1
+[] Exchange Number: 1
+[link] Jump to message 1
+[b] Verbatim text block 1 of 1
+[mono] Please format this:
+[mono]   - two leading spaces keep
+[mono] **not bold** _not italic_ # not heading
+[mono] 1. not a list
+[mono] | not | a table |
+[mono] &lt;b&gt;not html&lt;/b&gt; &amp; entities &amp;amp; stay
+[mono] \(x\) and $y$ are typed text
+[mono] ---
+[mono] line after rule
+[Heading3] Prompt for message 4
+[] Message Number: 4
+[] Exchange Number: 2
+[link] Jump to message 4
+[b] Verbatim text block 1 of 1
+[mono] Edited question with an image attached.
+[Heading3] Prompt for message 13
+[] Message Number: 13
+[] Exchange Number: 3
+[link] Jump to message 13
+[b] Verbatim text block 1 of 1
+[mono] This is a voice message transcript.
+[] 
+[Heading2] Transcript
+[Heading3] Message 1
+[] Message Number: 1
+[] Exchange Number: 1
+[] Role: User
+[] Message ID: u1
+[] Created: 1790000001; UTC derived from source seconds: 2026-09-21T14:13:21.000Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000001; UTC derived from source seconds: 2026-09-21T14:13:21.000Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
+[] Please format this:  - two leading spaces keep**not bold** _not italic_ # not heading1. not a list| not | a table |&lt;b&gt;not html&lt;/b&gt; &amp; entities &amp;amp; stay\(x\) and $y$ are typed text---line after rule
+[Heading3] Message 2
+[] Message Number: 2
+[] Exchange Number: 1
+[] Role: System
+[] Message ID: sys
+[] Created: 1790000001.5; UTC derived from source seconds: 2026-09-21T14:13:21.500Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000001.5; UTC derived from source seconds: 2026-09-21T14:13:21.500Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
+[b] Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.
+[Heading3] Message 3
+[] Message Number: 3
+[] Exchange Number: 1
+[] Role: Assistant
+[] Message ID: a1
+[] Created: 1790000002; UTC derived from source seconds: 2026-09-21T14:13:22.000Z; local time: 2026-09-21 19:43:22 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000002; UTC derived from source seconds: 2026-09-21T14:13:22.000Z; local time: 2026-09-21 19:43:22 Asia/Kolkata (UTC+05:30)
+[Heading4] Heading level one
+[Heading5] Heading level two
+[Heading6,b,mono] Heading three with code and bold
+[Heading6] Four
+[Heading6] Five
+[Heading6] Six
+[Heading4] Setext heading
+[b,i,s,mono,math,link] A paragraph with bold, italic, both, strike, inline code, code with ` backtick, and a link.Autolink https://example.org/path and bare www.example.net and https://bare.example.com/x.Escapes stay literal: *not bold*, _not italic_, 1. not a list, # not a heading, \backslash.Currency: it costs $5 and $10 (not math). Inline math a_i^2 + b_{j} and e^{i\pi}+1=0.
+[i,math] \int_0^1 x^2\,dx = \frac{1}{3}
+[i,math] \sum_{k=1}^{n} k = \frac{n(n+1)}{2}
+[b,i] A blockquote with bold
+[i] and a nested quote
+[ListParagraph,list0,i] list inside quote
+[ListParagraph,list0] First ordered
+[ListParagraph,list0] Second ordered
+[ListParagraph,list1] nested bullet
+[ListParagraph,list2] deeper bullet
+[ListParagraph,list3] deepest ordered
+[ListParagraph,list0] Third ordered
+[ListParagraph,list0] starts at seven
+[ListParagraph,list0] eight
+[ListParagraph,list0] ☐ task open
+[ListParagraph,list0] ☑ task done
+[ListParagraph,list0] star bullet
+[ListParagraph,list0,cell] plus bullet
+[b,cell] Left
+[b,cell] Center
+[b,cell] Right
+[b,cell] Code
+[cell] a | pipe
+[b,cell] b
+[cell] 3.14
+[cell] `x
+[cell] é ü 中文
+[i,math,cell] x^2
+[cell] 😀
+[mono] a|b
+[b] Code · python
+[mono] def f(x: int) -&gt; int:    # comment with $dollar and \(not math\)    return x ** 2
+[b] Code · typescript
+[mono] const x: Array&lt;string&gt; = [&quot;&lt;b&gt;&quot;, &quot;*&quot;];
+[b] Code · bash
+[mono] echo &quot;$HOME&quot; | grep -E &apos;^/home&apos;
+[b] Code · json
+[mono] {&quot;k&quot;: [1, 2, {&quot;n&quot;: null}]}
+[b] Code · diff
+[mono] - old+ new
+[b] Code · markdown
+[mono] ```nested fence```
+[b] Code
+[mono] tilde fence, no language
+[b] Code
+[mono] indented code block line
+[] HTML-looking text: &lt;div class=&quot;x&quot;&gt;not html&lt;/div&gt;, &lt;script&gt;alert(1)&lt;/script&gt;, a &lt; b &gt; c, x&lt;y.
+[] Footnote reference[1].
+[] [1] The footnote text.
+[] 
+[i,link] [Image: Diagram alt] https://example.com/img.png
+[] Citation marker: see the source [cite: turn0search0, turn0news3] for details.
+[] :::writing{variant=&quot;document&quot; id=&quot;1&quot; title=&quot;Doc&quot;}Directive body stays.:::
+[] RTL: مرحبا بالعالم and עברית mixed with English.Emoji ZWJ: 👩‍👩‍👧‍👦 flags 🇮🇳 skin 👍🏽.Very long line: lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum
+[b] Code · js
+[mono] // unterminated fence at end of messageconsole.log(&quot;still code&quot;);
+[Heading3] Message 4
+[] Message Number: 4
+[] Exchange Number: 2
+[] Role: User
+[] Message ID: u2b
+[] Created: 1790000020; UTC derived from source seconds: 2026-09-21T14:13:40.000Z; local time: 2026-09-21 19:43:40 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000020; UTC derived from source seconds: 2026-09-21T14:13:40.000Z; local time: 2026-09-21 19:43:40 Asia/Kolkata (UTC+05:30)
+[b] Image
+[image] 
+[link] Stored file: Attachments/fake-diagram.png
+[] Original name: fake-diagram.png
+[] MIME type: image/png
+[] Byte size: 70
+[] SHA-256: 73afd8e9cd5ed3158436c17196d5526747ec3509ce80c45c9a67c9da43a7f2f2
+[] Source ID: sediment://file_00000000aaaa
+[] Provider ID: file_00000000aaaa
+[] Category: other
+[] Source category: image_asset_pointer
+[] Edited question with an image attached.
+[b] Attachment
+[] Original name: fake-notes.txt
+[] MIME type: text/plain
+[] Byte size: unavailable
+[] SHA-256: unavailable
+[] Source ID: file-service://file_00000000bbbb
+[] Provider ID: file_00000000bbbb
+[] Category: other
+[] Source category: metadata.attachments
+[Heading3] Message 5
+[] Message Number: 5
+[] Exchange Number: 2
+[] Role: Assistant
+[] Message ID: th
+[] Created: 1790000021; UTC derived from source seconds: 2026-09-21T14:13:41.000Z; local time: 2026-09-21 19:43:41 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000021; UTC derived from source seconds: 2026-09-21T14:13:41.000Z; local time: 2026-09-21 19:43:41 Asia/Kolkata (UTC+05:30)
+[b] Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.
+[Heading3] Message 6
+[] Message Number: 6
+[] Exchange Number: 2
+[] Role: Assistant
+[] Message ID: rr
+[] Created: 1790000022; UTC derived from source seconds: 2026-09-21T14:13:42.000Z; local time: 2026-09-21 19:43:42 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000022; UTC derived from source seconds: 2026-09-21T14:13:42.000Z; local time: 2026-09-21 19:43:42 Asia/Kolkata (UTC+05:30)
+[b] Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.
+[Heading3] Message 7
+[] Message Number: 7
+[] Exchange Number: 2
+[] Role: Assistant
+[] Message ID: code
+[] Created: 1790000023; UTC derived from source seconds: 2026-09-21T14:13:43.000Z; local time: 2026-09-21 19:43:43 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000023; UTC derived from source seconds: 2026-09-21T14:13:43.000Z; local time: 2026-09-21 19:43:43 Asia/Kolkata (UTC+05:30)
+[b] Code
+[mono] import mathprint(math.pi)
+[Heading3] Message 8
+[] Message Number: 8
+[] Exchange Number: 2
+[] Role: Tool
+[] Message ID: ex
+[] Created: 1790000024; UTC derived from source seconds: 2026-09-21T14:13:44.000Z; local time: 2026-09-21 19:43:44 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000024; UTC derived from source seconds: 2026-09-21T14:13:44.000Z; local time: 2026-09-21 19:43:44 Asia/Kolkata (UTC+05:30)
+[b] Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.
+[Heading3] Message 9
+[] Message Number: 9
+[] Exchange Number: 2
+[] Role: Assistant
+[] Message ID: canvas
+[] Created: 1790000025; UTC derived from source seconds: 2026-09-21T14:13:45.000Z; local time: 2026-09-21 19:43:45 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000025; UTC derived from source seconds: 2026-09-21T14:13:45.000Z; local time: 2026-09-21 19:43:45 Asia/Kolkata (UTC+05:30)
+[b] Code · json
+[mono] {&quot;name&quot;: &quot;Fake Doc&quot;, &quot;type&quot;: &quot;document&quot;, &quot;content&quot;: &quot;# Canvas title\n\nCanvas body with **bold**.&quot;}
+[Heading3] Message 10
+[] Message Number: 10
+[] Exchange Number: 2
+[] Role: Assistant
+[] Message ID: search
+[] Created: 1790000026; UTC derived from source seconds: 2026-09-21T14:13:46.000Z; local time: 2026-09-21 19:43:46 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000026; UTC derived from source seconds: 2026-09-21T14:13:46.000Z; local time: 2026-09-21 19:43:46 Asia/Kolkata (UTC+05:30)
+[b] Code
+[mono] search(&quot;fake query&quot;)
+[Heading3] Message 11
+[] Message Number: 11
+[] Exchange Number: 2
+[] Role: Tool
+[] Message ID: quote
+[] Created: 1790000027; UTC derived from source seconds: 2026-09-21T14:13:47.000Z; local time: 2026-09-21 19:43:47 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000027; UTC derived from source seconds: 2026-09-21T14:13:47.000Z; local time: 2026-09-21 19:43:47 Asia/Kolkata (UTC+05:30)
+[b] Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.
+[Heading3] Message 12
+[] Message Number: 12
+[] Exchange Number: 2
+[] Role: Assistant
+[] Message ID: a3
+[] Created: 1790000028; UTC derived from source seconds: 2026-09-21T14:13:48.000Z; local time: 2026-09-21 19:43:48 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000028; UTC derived from source seconds: 2026-09-21T14:13:48.000Z; local time: 2026-09-21 19:43:48 Asia/Kolkata (UTC+05:30)
+[cell] Final answer with a citation [cite: turn0search0] and a table:
+[b,cell] k
+[b,cell] v
+[cell] a
+[] 1
+[Heading3] Message 13
+[] Message Number: 13
+[] Exchange Number: 3
+[] Role: User
+[] Message ID: voice
+[] Created: 1790000040; UTC derived from source seconds: 2026-09-21T14:14:00.000Z; local time: 2026-09-21 19:44:00 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000040; UTC derived from source seconds: 2026-09-21T14:14:00.000Z; local time: 2026-09-21 19:44:00 Asia/Kolkata (UTC+05:30)
+[] This is a voice message transcript.
+[b] Audio transcription
+[b] Audio asset
+[] Original name: unavailable
+[] MIME type: unavailable
+[] Byte size: unavailable
+[] SHA-256: unavailable
+[] Source ID: sediment://file_00000000cccc
+[] Provider ID: file_00000000cccc
+[] Category: other
+[] Source category: audio_asset_pointer
+[] Duration milliseconds: unavailable
+[Heading3] Message 14
+[] Message Number: 14
+[] Exchange Number: 3
+[] Role: Assistant
+[] Message ID: avoice
+[] Created: 1790000041; UTC derived from source seconds: 2026-09-21T14:14:01.000Z; local time: 2026-09-21 19:44:01 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000041; UTC derived from source seconds: 2026-09-21T14:14:01.000Z; local time: 2026-09-21 19:44:01 Asia/Kolkata (UTC+05:30)
+[i] Voice reply transcript with markdown-looking text.
+[Heading3] Message 15
+[] Message Number: 15
+[] Exchange Number: 3
+[] Role: Assistant
+[] Message ID: dr
+[] Created: 1790000050; UTC derived from source seconds: 2026-09-21T14:14:10.000Z; local time: 2026-09-21 19:44:10 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000050; UTC derived from source seconds: 2026-09-21T14:14:10.000Z; local time: 2026-09-21 19:44:10 Asia/Kolkata (UTC+05:30)
+[Heading5] Deep research report
+[b,cell] Findings paragraph with bold.
+[b,cell] Metric
+[b,cell] Value
+[cell] m
+[] 1
+[b] Code · python
+[mono] print(&apos;dr&apos;)
+[Heading3] Message 16
+[] Message Number: 16
+[] Exchange Number: 3
+[] Role: Tool
+[] Message ID: empty
+[] Created: 1790000051; UTC derived from source seconds: 2026-09-21T14:14:11.000Z; local time: 2026-09-21 19:44:11 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000051; UTC derived from source seconds: 2026-09-21T14:14:11.000Z; local time: 2026-09-21 19:44:11 Asia/Kolkata (UTC+05:30)
+[] No content blocks are present in this message.
+[Heading3] Message 17
+[] Message Number: 17
+[] Exchange Number: 3
+[] Role: Assistant
+[] Message ID: last
+[] Created: 1790000052; UTC derived from source seconds: 2026-09-21T14:14:12.000Z; local time: 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30)
+[] Updated: 1790000052; UTC derived from source seconds: 2026-09-21T14:14:12.000Z; local time: 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30)
+[] Last message.

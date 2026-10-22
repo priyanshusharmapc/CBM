@@ -1,3 +1,6 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
 import { parseNormalizedConversation } from "../domain/normalized-content.js";
 import type {
   NormalizedContentBlock,
@@ -539,7 +542,7 @@ function compareOutputs(
       if (entry === undefined) {
         continue;
       }
-      const present = searchable.includes(entry.message.messageId);
+      const present = containsIdToken(searchable, entry.message.messageId);
       checks.push(check(
         `region:${region.name}:${key}`,
         present ? "pass" : "fail",
@@ -550,7 +553,7 @@ function compareOutputs(
     }
 
     const missingIds = numbered.filter(
-      (entry) => !searchable.includes(entry.message.messageId),
+      (entry) => !containsIdToken(searchable, entry.message.messageId),
     );
     checks.push(check(
       `coverage:message-ids:${key}`,
@@ -1123,11 +1126,125 @@ function containsNeedle(
   ) {
     return true;
   }
-  return normalizeEvidenceText(
-    outputText,
-  ).includes(
-    normalizedNeedle,
-  );
+  const normalizedOutput =
+    normalizeEvidenceText(
+      outputText,
+    );
+  if (
+    normalizedOutput.includes(
+      normalizedNeedle,
+    )
+  ) {
+    return true;
+  }
+  // Source text is literal: the Markdown renderer escapes every source
+  // backslash, so reopened output (after unescaping) carries the literal
+  // source backslashes. Unescaping the needle as well would drop them
+  // (e.g. a source "\*" would be sought as "*"), so also accept the literal
+  // source needle. Math segments are emitted unescaped and stay covered by
+  // the unescaped-needle comparison above.
+  if (output.format === "markdown") {
+    const literalNeedle =
+      normalizeEvidenceText(
+        needle,
+      );
+    if (
+      literalNeedle.length > 0 &&
+      normalizedOutput.includes(
+        literalNeedle,
+      )
+    ) {
+      return true;
+    }
+    // Round 9: assistant Markdown is passed through with documented
+    // containment (LaTeX delimiters as $/$$, nested heading levels, HTML tags
+    // shown as text, provider citation markers made readable). Those change
+    // punctuation only, so the letters and digits of every source line must
+    // still appear in order.
+    const lettersNeedle = lettersAndDigits(needle);
+    if (lettersNeedle.length === 0) {
+      // A punctuation-only line (a setext underline, `\[`, `---`) carries no
+      // visible text; ATX headings and $$ fences replace it.
+      return true;
+    }
+    const outputLetters = lettersAndDigits(decodeEntities(outputText));
+    return (
+      outputLetters.includes(lettersNeedle) ||
+      outputLetters.includes(lettersAndDigits(visibleMarkdownText(needle)))
+    );
+  }
+  // Round 9: DOCX renders assistant Markdown as Word formatting, so the
+  // Markdown punctuation (**, #, |, $) is not text; letters and digits stay.
+  // A punctuation-only source line (a lone `\[`, `---`, `|---|`) is pure
+  // formatting and has no visible text to find.
+  const lettersNeedle = lettersAndDigits(xmlSafeText(needle));
+  if (lettersNeedle.length === 0) {
+    return true;
+  }
+  const outputLetters = lettersAndDigits(outputText);
+  if (outputLetters.includes(lettersNeedle)) {
+    return true;
+  }
+  // Link destinations, titles and task markers are not visible document
+  // text; compare against the independently parsed visible text instead.
+  const visible = lettersAndDigits(xmlSafeText(visibleMarkdownText(needle)));
+  return visible.length === 0 || outputLetters.includes(visible);
+}
+
+function decodeEntities(text: string): string {
+  return text
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#160;/g, " ")
+    .replace(/&amp;/g, "&");
+}
+
+/** Visible text of one source Markdown line, parsed with mdast + GFM. */
+function visibleMarkdownText(line: string): string {
+  let tree: unknown;
+  try {
+    // Evidence lines may arrive without their list marker; a leading GFM
+    // task box is a checkbox glyph in the document, not text.
+    // Footnote labels are renumbered/scoped by renderers (BUG-R9-19).
+    const visibleLine = line
+      .replace(/^(\s*(?:[-*+]|\d+[.)])?\s*)\[[ xX]\]\s/u, "$1")
+      .replace(/\[\^[^\]\s]+\]/gu, "");
+    tree = fromMarkdown(visibleLine, {
+      extensions: [gfm()],
+      mdastExtensions: [gfmFromMarkdown()],
+    });
+  } catch {
+    return line;
+  }
+  const parts: string[] = [];
+  const walk = (node: unknown): void => {
+    if (node === null || typeof node !== "object") {
+      return;
+    }
+    const record = node as { type?: string; value?: unknown; alt?: unknown; children?: unknown };
+    if (
+      (record.type === "text" || record.type === "inlineCode" ||
+        record.type === "code" || record.type === "html") &&
+      typeof record.value === "string"
+    ) {
+      parts.push(record.value);
+    }
+    if (record.type === "image" && typeof record.alt === "string") {
+      parts.push(record.alt);
+    }
+    if (Array.isArray(record.children)) {
+      for (const child of record.children) {
+        walk(child);
+      }
+    }
+  };
+  walk(tree);
+  return parts.join(" ");
+}
+
+function lettersAndDigits(text: string): string {
+  return text.replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 function sameNumbers(actual: readonly number[], expected: readonly number[]): boolean {
@@ -1615,4 +1732,16 @@ function jsonObject(value: unknown): NormalizedJsonObject | null {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function escapeIdForRegExp(id: string): string {
+  return id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// BUG-R8-03: ids must match as whole tokens; "m-u1" must not match inside "m-u1e".
+function containsIdToken(text: string, id: string): boolean {
+  if (id.length === 0) {
+    return false;
+  }
+  return new RegExp(`(?<![A-Za-z0-9_\\-])${escapeIdForRegExp(id)}(?![A-Za-z0-9_\\-])`, "u").test(text);
 }

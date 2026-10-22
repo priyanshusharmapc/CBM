@@ -27,7 +27,12 @@ export interface RetryWorkItem<T> {
 export interface RetryAttemptEvidence {
   readonly id: string;
   readonly attemptNumber: number;
-  readonly outcome: "SUCCESS" | "HTTP_429" | "HTTP_5XX" | "FAILED";
+  readonly outcome:
+    | "SUCCESS"
+    | "HTTP_429"
+    | "HTTP_5XX"
+    | "NETWORK"
+    | "FAILED";
   readonly retryAfterMs: number | null;
   readonly lateRound: number;
 }
@@ -126,6 +131,35 @@ export function isRetryableHttpFailure(
   );
 }
 
+/**
+ * Round 4: a fetch() that rejects before any HTTP response (offline, DNS,
+ * connection reset) is a transient transport failure, not a provider verdict
+ * about the object. It is deferred for a late retry round and surfaced as
+ * retry-eligible instead of failing the object as missing.
+ */
+export function isTransientTransportFailure(
+  value: unknown,
+): boolean {
+  if (!(value instanceof Error)) {
+    return false;
+  }
+  if (value.name === "AbortError") {
+    return false;
+  }
+  if (value.name === "NetworkError") {
+    return true;
+  }
+  return (
+    value.name === "TypeError" &&
+    /failed to fetch|networkerror|network error|load failed|network request failed|err_internet_disconnected|err_network/iu.test(
+      value.message,
+    )
+  );
+}
+
+const SHARED_COOLDOWN_BY_TIMING =
+  new WeakMap<object, number>();
+
 interface MutableWork<T> {
   readonly item: RetryWorkItem<T>;
   attempts: number;
@@ -147,11 +181,55 @@ export class RetryCoordinator {
     this.#timing = timing;
   }
 
-  get globalCooldownUntilMs(): number | null {
-    return this.#globalCooldownUntilMs;
+  #sharedCooldownUntilMs(): number | null {
+    const shared =
+      SHARED_COOLDOWN_BY_TIMING.get(
+        this.#timing as object,
+      ) ?? null;
+    if (
+      this.#globalCooldownUntilMs === null
+    ) {
+      return shared;
+    }
+    if (shared === null) {
+      return this.#globalCooldownUntilMs;
+    }
+    return Math.max(
+      this.#globalCooldownUntilMs,
+      shared,
+    );
   }
 
-  async #wait(delayMs: number): Promise<void> {
+  #setCooldown(untilMs: number): void {
+    this.#globalCooldownUntilMs = Math.max(
+      this.#globalCooldownUntilMs ?? 0,
+      untilMs,
+    );
+    const shared =
+      SHARED_COOLDOWN_BY_TIMING.get(
+        this.#timing as object,
+      ) ?? 0;
+    SHARED_COOLDOWN_BY_TIMING.set(
+      this.#timing as object,
+      Math.max(shared, untilMs),
+    );
+  }
+
+  get globalCooldownUntilMs(): number | null {
+    return this.#sharedCooldownUntilMs();
+  }
+
+  async #wait(
+    delayMs: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (signal?.aborted) {
+      throw (
+        signal.reason instanceof Error
+          ? signal.reason
+          : new Error("retry wait aborted")
+      );
+    }
     if (delayMs <= 0) return;
     recordOperationalActivity({
       category: "api",
@@ -164,8 +242,32 @@ export class RetryCoordinator {
         delayMs,
       }),
     });
-    await new Promise<void>((resolve) => {
-      this.#timing.setTimeout(resolve, delayMs);
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        if (signal !== undefined) {
+          signal.removeEventListener("abort", abort);
+        }
+        resolve();
+      };
+      const abort = (): void => {
+        if (settled) return;
+        settled = true;
+        this.#timing.clearTimeout(handle);
+        signal?.removeEventListener("abort", abort);
+        reject(
+          signal?.reason instanceof Error
+            ? signal.reason
+            : new Error("retry wait aborted"),
+        );
+      };
+      const handle = this.#timing.setTimeout(
+        finish,
+        delayMs,
+      );
+      signal?.addEventListener("abort", abort, { once: true });
     });
     recordOperationalActivity({
       category: "api",
@@ -180,21 +282,67 @@ export class RetryCoordinator {
     });
   }
 
-  async #honorGlobalCooldown(): Promise<void> {
-    if (this.#globalCooldownUntilMs === null) return;
-    const remaining = this.#globalCooldownUntilMs - this.#timing.nowMs();
-    if (remaining > 0) await this.#wait(remaining);
+  async #honorGlobalCooldown(
+    signal?: AbortSignal,
+  ): Promise<void> {
+    if (signal?.aborted) {
+      throw (
+        signal.reason instanceof Error
+          ? signal.reason
+          : new Error("retry cooldown wait aborted")
+      );
+    }
+    const cooldownUntil =
+      this.#sharedCooldownUntilMs();
+    if (cooldownUntil === null) return;
+    const remaining =
+      cooldownUntil - this.#timing.nowMs();
+    if (remaining > 0) {
+      await this.#wait(remaining, signal);
+    }
     if (
-      this.#globalCooldownUntilMs !== null &&
-      this.#timing.nowMs() >= this.#globalCooldownUntilMs
+      this.#timing.nowMs() >= cooldownUntil
     ) {
       this.#globalCooldownUntilMs = null;
+      const shared =
+        SHARED_COOLDOWN_BY_TIMING.get(
+          this.#timing as object,
+        );
+      if (
+        shared !== undefined &&
+        shared <= this.#timing.nowMs()
+      ) {
+        SHARED_COOLDOWN_BY_TIMING.delete(
+          this.#timing as object,
+        );
+      }
     }
+  }
+
+  async waitBeforeLateRound(
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.#honorGlobalCooldown(signal);
+    await this.#wait(
+      this.#policy.lateRetryDelayMs,
+      signal,
+    );
   }
 
   async runBatch<T>(
     items: readonly RetryWorkItem<T>[],
+    options: {
+      readonly signal?: AbortSignal;
+    } = {},
   ): Promise<RetryBatchResult<T>> {
+    const signal = options.signal;
+    if (signal?.aborted) {
+      throw (
+        signal.reason instanceof Error
+          ? signal.reason
+          : new Error("retry batch aborted")
+      );
+    }
     recordOperationalActivity({
       category: "api",
       eventType:
@@ -237,7 +385,7 @@ export class RetryCoordinator {
     const evidence: RetryAttemptEvidence[] = [];
 
     const attempt = async (entry: MutableWork<T>): Promise<void> => {
-      await this.#honorGlobalCooldown();
+      await this.#honorGlobalCooldown(signal);
       entry.attempts += 1;
       recordOperationalActivity({
         category: "api",
@@ -290,6 +438,41 @@ export class RetryCoordinator {
             : new Error(String(error));
         entry.lastFailure = failure;
 
+        if (
+          !isRetryableHttpFailure(failure) &&
+          isTransientTransportFailure(failure)
+        ) {
+          entry.state = "DEFERRED";
+          evidence.push(Object.freeze({
+            id: entry.item.id,
+            attemptNumber: entry.attempts,
+            outcome: "NETWORK",
+            retryAfterMs: null,
+            lateRound: entry.lateRound,
+          }));
+          recordOperationalActivity({
+            category: "api",
+            eventType:
+              "retry.network-deferred",
+            severity: "warn",
+            message:
+              "Network/transport failure before any HTTP response; work deferred for a late retry round.",
+            data: Object.freeze({
+              workId:
+                entry.item.id,
+              attemptNumber:
+                entry.attempts,
+              lateRound:
+                entry.lateRound,
+              errorName:
+                failure.name,
+              errorMessage:
+                failure.message,
+            }),
+          });
+          return;
+        }
+
         if (!isRetryableHttpFailure(failure)) {
           entry.state = "FAILED";
           evidence.push(Object.freeze({
@@ -329,10 +512,7 @@ export class RetryCoordinator {
             this.#policy.default429CooldownMs,
           );
           const until = this.#timing.nowMs() + delay;
-          this.#globalCooldownUntilMs = Math.max(
-            this.#globalCooldownUntilMs ?? 0,
-            until,
-          );
+          this.#setCooldown(until);
           entry.state = "DEFERRED";
           evidence.push(Object.freeze({
             id: entry.item.id,
@@ -426,8 +606,11 @@ export class RetryCoordinator {
             deferred.length,
         }),
       });
-      await this.#honorGlobalCooldown();
-      await this.#wait(this.#policy.lateRetryDelayMs);
+      await this.#honorGlobalCooldown(signal);
+      await this.#wait(
+        this.#policy.lateRetryDelayMs,
+        signal,
+      );
       for (const entry of deferred) {
         entry.lateRound = round;
         entry.state = "PENDING";

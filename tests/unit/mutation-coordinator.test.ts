@@ -1193,3 +1193,29 @@ describe("T052 archive mutation coordination", () => {
   });
 
 });
+
+describe("R8 lease field validation (mutation gap)", () => {
+  const seed = (extra: Record<string, unknown>) => ({
+    schemaVersion: 1, coordinatorVersion: "t052-1", archiveUuid: "archive-t052", leaseId: "external-live", nonce: "nonce-external",
+    ownerKind: "external-harness", ownerId: "external-writer", runOrCommitId: "commit-external", state: "RELEASED",
+    acquiredAt: "2026-10-04T16:59:00.000Z", renewedAt: "2026-10-04T16:59:30.000Z", expiresAt: "2026-10-04T17:01:00.000Z",
+    releasedAt: "2026-10-04T16:59:40.000Z", expectedBase: OLD_BASE, ...extra,
+  });
+  async function attempt(extra: Record<string, unknown>) {
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    await filesystem.ensureDirectory("_coordination");
+    await filesystem.writeChunks(ARCHIVE_MUTATION_LEASE_PATH, [new TextEncoder().encode(JSON.stringify(seed(extra)) + "\n")]);
+    const coordinator = createArchiveMutationCoordinator({
+      filesystem, archiveUuid: "archive-t052", ownerKind: "browser", ownerId: "w", runOrCommitId: "r", lockPort: new ImmediateLockPort(),
+      observeAcceptedBase: async () => OLD_BASE, now: () => "2026-10-04T17:05:00.000Z", leaseDurationMs: 60_000,
+      leaseIdFactory: () => "lease-new", nonceFactory: () => "nonce-new",
+    });
+    return coordinator.runExclusive(OLD_BASE, async () => "ran");
+  }
+  it("a released lease with well-formed optional fields can be taken; a non-string staleTakeoverAt is corrupt", async () => {
+    await expect(attempt({ staleTakeoverAt: null, previousLeaseId: "p", previousOwnerId: null })).resolves.toBe("ran");
+    await expect(attempt({ staleTakeoverAt: 5, previousLeaseId: "p" })).rejects.toMatchObject({ code: "CORRUPT_LEASE" });
+    await expect(attempt({ previousLeaseId: 5 })).rejects.toMatchObject({ code: "CORRUPT_LEASE" });
+  });
+});

@@ -1,3 +1,11 @@
+import type {
+  RenderAssetEvidence,
+  RenderPresentation,
+} from "../render/presentation.js";
+import { PRODUCT_BUILD_ID } from "../shared/build-info.js";
+import {
+  resolveAttachmentMediaNaming,
+} from "../archive/media-type-sniff.js";
 import {
   CANONICAL_ARCHIVE_AUTHORITY,
   type CanonicalArchiveObjectEnginePort,
@@ -198,7 +206,8 @@ export class ProductionCanonicalEngineError
     | "TRUE_COLLISION"
     | "ASSET_SOURCE_UNRESOLVED"
     | "ASSET_TOO_LARGE"
-    | "ASSET_HASH_DRIFT";
+    | "ASSET_HASH_DRIFT"
+    | "IDENTICAL_RAW_LOCATION_MISMATCH";
 
   constructor(
     code: ProductionCanonicalEngineError["code"],
@@ -228,12 +237,77 @@ interface PreparedProductionAttachmentArtifact {
 }
 
 interface PreparedProductionAttachments {
+  /**
+   * BUG-R9-07/08: stored-file evidence for the transcripts, keyed by provider
+   * id and by source pointer; relpaths are relative to the conversation
+   * folder (where Conversation.md lives).
+   */
+  readonly evidence?: ReadonlyMap<string, RenderAssetEvidence>;
   readonly bindings:
     readonly AcceptedAttachmentIndexBinding[];
   readonly artifacts:
     readonly PreparedProductionAttachmentArtifact[];
   readonly newAssetIds:
     readonly string[];
+}
+
+
+/**
+ * Identical Raw SHA with attachment identities absent from the accepted
+ * attachment index is incomplete prior ingest (e.g. harvest gap that wrote
+ * Raw while skipping binaries), not index corruption. Complete the missing
+ * binaries via enrichment/repair (REQ-DATA-014 eventually-complete assets).
+ */
+export function identicalRawAttachmentGapAction(
+  newAssetIds: readonly string[],
+): "skip-unchanged" | "complete-missing-attachments" {
+  return newAssetIds.length > 0
+    ? "complete-missing-attachments"
+    : "skip-unchanged";
+}
+
+/**
+ * BUG-R8-11: after T018 comparison, decide how an identical-Raw candidate
+ * with attachment identities missing from the accepted index is committed.
+ *
+ * T007 forbids an accepted *changed* revision whose Raw hash is unchanged
+ * ("accepted changed revision must change the Raw hash"), so the R8-10
+ * fall-through must never reach changed-revision acceptance. Completing the
+ * missing binaries is safe enrichment of the EXISTING current revision:
+ * attachment rows + files are added; Raw, revision number and ledger are kept.
+ * A T018 reject/hold still wins (accepted state preserved).
+ */
+export type IdenticalRawAttachmentRoute =
+  | "not-identical-raw"
+  | "skip-unchanged"
+  | "complete-attachments-current-revision"
+  | "preserve-accepted";
+
+export function identicalRawAttachmentRoute(input: {
+  readonly rawUnchanged: boolean;
+  readonly newAssetIds: readonly string[];
+  readonly comparisonDisposition:
+    CandidateComparisonResult["disposition"];
+}): IdenticalRawAttachmentRoute {
+  if (!input.rawUnchanged) {
+    return "not-identical-raw";
+  }
+  if (
+    identicalRawAttachmentGapAction(
+      input.newAssetIds,
+    ) === "skip-unchanged"
+  ) {
+    return "skip-unchanged";
+  }
+  if (
+    input.comparisonDisposition ===
+      "REJECT_PRESERVE_ACCEPTED" ||
+    input.comparisonDisposition ===
+      "HOLD_UNCERTAIN"
+  ) {
+    return "preserve-accepted";
+  }
+  return "complete-attachments-current-revision";
 }
 
 function rawRecord(
@@ -258,6 +332,49 @@ function optionalSourceString(
     value.trim().length > 0
     ? value
     : null;
+}
+
+function optionalSourceBoolean(
+  value: unknown,
+): boolean | null {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (value === 0 || value === 1) {
+    return value === 1;
+  }
+  return null;
+}
+
+function candidateArchiveFlags(
+  candidate: CanonicalIngestionCandidate,
+): {
+  readonly isStarred: boolean | null;
+  readonly isArchived: boolean | null;
+  readonly isPinned: boolean | null;
+} {
+  const raw = rawRecord(candidate);
+  const pinned =
+    Object.prototype.hasOwnProperty.call(
+      raw,
+      "is_pinned",
+    )
+      ? optionalSourceBoolean(raw.is_pinned)
+      : Object.prototype.hasOwnProperty.call(
+            raw,
+            "pinned_time",
+          )
+        ? raw.pinned_time !== null
+        : null;
+  return Object.freeze({
+    isStarred: Object.prototype.hasOwnProperty.call(raw, "is_starred")
+      ? optionalSourceBoolean(raw.is_starred)
+      : null,
+    isArchived: Object.prototype.hasOwnProperty.call(raw, "is_archived")
+      ? optionalSourceBoolean(raw.is_archived)
+      : null,
+    isPinned: pinned,
+  });
 }
 
 function candidateProject(
@@ -872,6 +989,43 @@ async function verifyExistingAttachment(
   }
 }
 
+/** POSIX relative path from one archive folder to an archive file. */
+export function relativeArchivePath(
+  fromFolder: string,
+  toFile: string,
+): string {
+  const from = fromFolder.split("/").filter((piece) => piece.length > 0);
+  const to = toFile.split("/").filter((piece) => piece.length > 0);
+  let common = 0;
+  while (
+    common < from.length &&
+    common < to.length - 1 &&
+    from[common] === to[common]
+  ) {
+    common += 1;
+  }
+  return [
+    ...Array.from({ length: from.length - common }, () => ".."),
+    ...to.slice(common),
+  ].join("/");
+}
+
+/** BUG-R9-11/14: time zone and build id stamped into every transcript. */
+function basePresentation(): RenderPresentation {
+  let timeZone: string | undefined;
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    timeZone = undefined;
+  }
+  return Object.freeze({
+    ...(timeZone === undefined || timeZone.length === 0
+      ? {}
+      : { timeZone }),
+    buildId: PRODUCT_BUILD_ID,
+  });
+}
+
 async function prepareCandidateAttachments(
   input: {
     readonly runtime:
@@ -912,6 +1066,8 @@ async function prepareCandidateAttachments(
     new Set<string>();
   const newAssetIds =
     new Set<string>();
+  const evidence =
+    new Map<string, RenderAssetEvidence>();
 
   for (
     let occurrenceOrdinal = 0;
@@ -958,14 +1114,19 @@ async function prepareCandidateAttachments(
         bytes,
         input.localProcessingPool,
       );
-    const originalFilename =
-      reference.displayName ??
-      sourceBasename(
-        reference.sourceEntryPath,
-      );
-    const mimeType =
-      reference.mimeType ??
-      "application/octet-stream";
+    // BUG-R8-15: nameless generated images / tool outputs get the
+    // extension and MIME of their sniffed bytes.
+    const { originalFilename, mimeType } =
+      resolveAttachmentMediaNaming({
+        originalFilename:
+          reference.displayName ??
+          sourceBasename(
+            reference.sourceEntryPath,
+          ),
+        declaredMimeType:
+          reference.mimeType,
+        bytes,
+      });
 
     const provisional =
       planConversationAttachmentPath({
@@ -1102,6 +1263,32 @@ async function prepareCandidateAttachments(
     }
 
     bindings.push(binding);
+    const assetEvidence: RenderAssetEvidence = Object.freeze({
+      relpath: relativeArchivePath(
+        input.conversationRoot,
+        acceptedRelpath,
+      ),
+      originalName: originalFilename,
+      mimeType,
+      byteSize: bytes.byteLength,
+      sha256,
+      // Only raster images are embedded in the DOCX transcript.
+      ...(mimeType.toLowerCase().startsWith("image/")
+        ? { bytes }
+        : {}),
+    });
+    for (const key of [
+      reference.providerId,
+      reference.sourcePointer,
+    ]) {
+      if (
+        typeof key === "string" &&
+        key.length > 0 &&
+        !evidence.has(key)
+      ) {
+        evidence.set(key, assetEvidence);
+      }
+    }
     if (requiresArtifact) {
       artifactByPath.set(
         acceptedRelpath,
@@ -1116,6 +1303,7 @@ async function prepareCandidateAttachments(
   }
 
   return Object.freeze({
+    evidence,
     bindings:
       Object.freeze(bindings),
     artifacts:
@@ -1827,6 +2015,9 @@ async function commitAcceptedCandidate(input: {
     CandidateComparisonResult | null;
   readonly now: () => string;
 }): Promise<CanonicalArchiveObjectResult> {
+  const archiveFlags = candidateArchiveFlags(
+    input.candidate,
+  );
   const candidateRevision =
     (input.current?.currentRevision ?? 0) +
     1;
@@ -2061,6 +2252,11 @@ async function commitAcceptedCandidate(input: {
                   completenessState:
                     input.sourceAssessment
                       .completenessState,
+                  ...archiveFlags,
+                  diagnosticCodes:
+                    input.candidate.diagnostics.map(
+                      (diagnostic) => diagnostic.code,
+                    ),
                   counts:
                     structuralCounts(
                       input.baseline,
@@ -2127,6 +2323,11 @@ async function commitAcceptedCandidate(input: {
                   completenessState:
                     input.sourceAssessment
                       .completenessState,
+                  ...archiveFlags,
+                  diagnosticCodes:
+                    input.candidate.diagnostics.map(
+                      (diagnostic) => diagnostic.code,
+                    ),
                   counts:
                     structuralCounts(
                       input.baseline,
@@ -2402,6 +2603,277 @@ async function commitAcceptedCandidate(input: {
     }
     throw error;
   }
+}
+
+/**
+ * BUG-R8-11: identical Raw + attachment identities missing from the accepted
+ * index. Write only the missing attachment binaries, bind them to the CURRENT
+ * revision, and record an unchanged sync check — all under the writer lease,
+ * with the canonical index replaced only after the bytes were read back and
+ * verified. No T006 transaction / T007 revision is created because the Raw
+ * (the revision authority) did not change.
+ */
+async function completeIdenticalRawAttachments(input: {
+  readonly request:
+    CanonicalArchiveObjectRequest;
+  readonly runtime:
+    ProductionArchiveRuntime;
+  readonly candidate:
+    CanonicalIngestionCandidate;
+  readonly location:
+    CandidateLocation;
+  readonly attachments:
+    PreparedProductionAttachments;
+  readonly current: NonNullable<
+    Awaited<
+      ReturnType<
+        ProductionArchiveRuntime["worker"]["client"]["productionConversationState"]
+      >
+    >
+  >;
+  readonly comparison:
+    CandidateComparisonResult;
+  readonly now: () => string;
+}): Promise<CanonicalArchiveObjectResult> {
+  const currentRoot =
+    input.current.canonicalRelpath.replace(
+      /\/+$/,
+      "",
+    );
+  const targetRoot =
+    input.location.conversationRoot.replace(
+      /\/+$/,
+      "",
+    );
+  if (
+    archivePathEquivalenceKey(
+      currentRoot,
+    ) !==
+    archivePathEquivalenceKey(
+      targetRoot,
+    )
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "IDENTICAL_RAW_LOCATION_MISMATCH",
+      "identical Raw attachment completion requires the accepted conversation root",
+    );
+  }
+  if (
+    input.current.currentRawSha256 ===
+    null
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "identical Raw attachment completion requires an accepted Raw hash",
+    );
+  }
+  const acceptedRawSha256 =
+    input.current.currentRawSha256;
+  const revisionNumber =
+    input.current.currentRevision;
+  const missing = new Set(
+    input.attachments.newAssetIds,
+  );
+  const bindings = Object.freeze(
+    input.attachments.bindings
+      .filter((binding) =>
+        missing.has(
+          binding.logicalIdentity.assetId,
+        ),
+      )
+      .map((binding) =>
+        Object.freeze({
+          ...binding,
+          revisionNumber,
+        }),
+      ),
+  );
+  const completionId = identifier(
+    "attachment-completion",
+    [
+      input.request.runId,
+      input.candidate.identity.id,
+      acceptedRawSha256,
+    ],
+  );
+  const indexSha =
+    await input.runtime
+      .currentIndexSha256();
+  const written: string[] = [];
+  let applied:
+    | Awaited<
+        ReturnType<
+          ProductionArchiveRuntime["worker"]["client"]["applyIdenticalRawAttachmentCompletion"]
+        >
+      >
+    | null = null;
+  try {
+    await persistIndexOnly(
+      input.runtime,
+      completionId,
+      indexSha,
+      async () => {
+        for (const artifact of input
+          .attachments.artifacts) {
+          if (
+            await input.runtime.filesystem.fileExists(
+              artifact.targetPath,
+            )
+          ) {
+            const occupant =
+              await input.runtime.filesystem.readAllBytes(
+                artifact.targetPath,
+                {
+                  maxBytes:
+                    MAX_PRODUCTION_ATTACHMENT_BYTES,
+                },
+              );
+            if (
+              occupant.byteLength !==
+                artifact.bytes.byteLength ||
+              sha256Bytes(occupant) !==
+                artifact.sha256
+            ) {
+              throw new ProductionCanonicalEngineError(
+                "TRUE_COLLISION",
+                "attachment completion path is occupied by different bytes: " +
+                  artifact.targetPath,
+              );
+            }
+          } else {
+            await input.runtime.filesystem.writeChunks(
+              artifact.targetPath,
+              [artifact.bytes],
+            );
+            written.push(
+              artifact.targetPath,
+            );
+          }
+          const readBack =
+            await input.runtime.filesystem.readAllBytes(
+              artifact.targetPath,
+              {
+                maxBytes:
+                  MAX_PRODUCTION_ATTACHMENT_BYTES,
+              },
+            );
+          if (
+            readBack.byteLength !==
+              artifact.bytes.byteLength ||
+            sha256Bytes(readBack) !==
+              artifact.sha256
+          ) {
+            throw new ProductionCanonicalEngineError(
+              "ASSET_HASH_DRIFT",
+              "attachment completion read-back verification failed: " +
+                artifact.targetPath,
+            );
+          }
+        }
+        applied =
+          await input.runtime.worker.client
+            .applyIdenticalRawAttachmentCompletion(
+              {
+                conversationId:
+                  String(
+                    input.candidate.identity.id,
+                  ),
+                runId:
+                  input.request.runId,
+                checkedAt:
+                  input.now(),
+                candidateRawSha256:
+                  acceptedRawSha256,
+                revisionNumber,
+                classification:
+                  "identical-raw-attachment-completion",
+                ...candidateArchiveFlags(
+                  input.candidate,
+                ),
+              },
+              bindings,
+            );
+      },
+    );
+  } catch (error) {
+    for (const path of written) {
+      try {
+        await input.runtime.filesystem.removeFile(
+          path,
+        );
+      } catch {
+        // Unindexed bytes are inert; preserve the primary failure.
+      }
+    }
+    throw error;
+  }
+  const completed =
+    applied as
+      | {
+          readonly revisionNumber: number;
+          readonly rawSha256: string;
+          readonly assetsCreated: number;
+        }
+      | null;
+  if (
+    completed === null ||
+    completed.revisionNumber !==
+      revisionNumber ||
+    completed.rawSha256 !==
+      acceptedRawSha256
+  ) {
+    throw new ProductionCanonicalEngineError(
+      "ACCEPTED_STATE_CORRUPT",
+      "identical Raw attachment completion did not bind to the accepted current revision",
+    );
+  }
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType:
+      "attachments.identical-raw-completed",
+    message:
+      "Missing attachment binaries for an unchanged Raw were completed on the current accepted revision.",
+    data: Object.freeze({
+      runId:
+        input.request.runId,
+      conversationId:
+        String(
+          input.candidate.identity.id,
+        ),
+      revisionNumber,
+      completedAssetCount:
+        missing.size,
+      writtenFileCount:
+        written.length,
+      comparisonClassification:
+        input.comparison.classification,
+    }),
+  });
+  return Object.freeze({
+    conversationId:
+      input.candidate.identity.id,
+    terminalDisposition:
+      "UNCHANGED" as const,
+    comparisonDisposition:
+      "SKIP_IDENTICAL" as const,
+    transactionState: null,
+    outputState:
+      "PRESERVED" as const,
+    indexState:
+      "UPDATED" as const,
+    verificationState:
+      "PASS" as const,
+    archiveAuthority:
+      CANONICAL_ARCHIVE_AUTHORITY,
+    commitId: null,
+    evidenceIds:
+      Object.freeze([
+        "IDENTICAL_RAW_ATTACHMENT_COMPLETION",
+        "DETERMINISTIC_CANONICAL_RAW_HASH_MATCH",
+        "ATTACHMENTS_COMPLETED:" +
+          String(missing.size),
+      ]),
+  });
 }
 
 async function persistIndexOnly(
@@ -2746,7 +3218,9 @@ export function createProductionCanonicalEngine(
           },
         );
 
-      const baseline =
+      const presentation =
+        basePresentation();
+      let baseline =
         await buildRawNormalizedBaseline({
           raw: {
             authority:
@@ -2756,6 +3230,7 @@ export function createProductionCanonicalEngine(
           },
           normalized:
             candidate.normalized,
+          presentation,
         });
       const preliminaryAssessment =
         constrainStructuredSourceDiscovery(
@@ -2802,7 +3277,7 @@ export function createProductionCanonicalEngine(
               .completenessState,
         }),
       });
-      const preliminaryVerification =
+      let preliminaryVerification =
         await verifyCandidateDerivatives(
           baseline,
           sourceCompleteness,
@@ -2958,15 +3433,21 @@ export function createProductionCanonicalEngine(
               Object.freeze(
                 failedDocxChecks,
               ),
+            source:
+              acceptanceBlockedSourceDetail(
+                preliminaryAssessment,
+                candidate,
+              ),
           }),
         });
         return Object.freeze({
           conversationId:
             candidate.identity.id,
+          // Round 4: a candidate blocked by mandatory verification is a
+          // verifier rejection whether or not an accepted revision exists;
+          // it was never "unavailable" from the provider.
           terminalDisposition:
-            current === null
-              ? "UNAVAILABLE" as const
-              : "REJECTED" as const,
+            "REJECTED" as const,
           comparisonDisposition:
             "HOLD_UNCERTAIN" as const,
           transactionState: null,
@@ -3043,6 +3524,63 @@ export function createProductionCanonicalEngine(
             null,
         });
 
+      // BUG-R9-07/08: the transcripts are rendered again with the stored
+      // attachment evidence (relative link, size, SHA-256, embedded image)
+      // and independently re-verified. If the evidence-bearing outputs do
+      // not verify, the already-verified outputs are kept.
+      if (
+        attachments.evidence !== undefined &&
+        attachments.evidence.size > 0
+      ) {
+        const enriched =
+          await buildRawNormalizedBaseline({
+            raw: {
+              authority:
+                "canonical-object",
+              value:
+                candidate.rawSource,
+            },
+            normalized:
+              candidate.normalized,
+            presentation: Object.freeze({
+              ...presentation,
+              assets:
+                attachments.evidence,
+            }),
+          });
+        const enrichedVerification =
+          await verifyCandidateDerivatives(
+            enriched,
+            sourceCompleteness,
+          );
+        if (
+          allRequiredVerificationPassed(
+            enrichedVerification,
+          )
+        ) {
+          baseline = enriched;
+          preliminaryVerification =
+            enrichedVerification;
+        } else {
+          recordOperationalActivity({
+            category: "verification",
+            eventType:
+              "verification.asset-evidence-rejected",
+            severity: "warn",
+            message:
+              "Transcripts with stored attachment evidence did not verify; the verified transcripts without it were kept.",
+            data: Object.freeze({
+              runId:
+                request.runId,
+              conversationId:
+                String(
+                  candidate.identity.id,
+                ),
+            }),
+          });
+        }
+      }
+
       if (current === null) {
         return commitAcceptedCandidate({
           request,
@@ -3071,67 +3609,68 @@ export function createProductionCanonicalEngine(
           candidate.rawSha256
       ) {
         if (
-          attachments.newAssetIds
-            .length > 0
+          identicalRawAttachmentGapAction(
+            attachments.newAssetIds,
+          ) === "skip-unchanged"
         ) {
-          throw new ProductionCanonicalEngineError(
-            "ACCEPTED_STATE_CORRUPT",
-            "an identical Raw conversation references attachment identities that are missing from the accepted attachment index",
+          const indexSha =
+            await options.runtime
+              .currentIndexSha256();
+          await persistIndexOnly(
+            options.runtime,
+            identifier(
+              "unchanged",
+              [
+                request.runId,
+                candidate.identity.id,
+              ],
+            ),
+            indexSha,
+            async () => {
+              await options.runtime.worker.client
+                .applyUnchangedProductionCheck(
+                  {
+                    conversationId:
+                      candidate.identity.id,
+                    runId:
+                      request.runId,
+                    checkedAt:
+                      options.now(),
+                    classification:
+                      "identical",
+                    candidateRawSha256:
+                      candidate.rawSha256,
+                    ...candidateArchiveFlags(candidate),
+                  },
+                );
+            },
           );
-        }
-        const indexSha =
-          await options.runtime
-            .currentIndexSha256();
-        await persistIndexOnly(
-          options.runtime,
-          identifier(
-            "unchanged",
-            [
-              request.runId,
+          return Object.freeze({
+            conversationId:
               candidate.identity.id,
-            ],
-          ),
-          indexSha,
-          async () => {
-            await options.runtime.worker.client
-              .applyUnchangedProductionCheck(
-                {
-                  conversationId:
-                    candidate.identity.id,
-                  runId:
-                    request.runId,
-                  checkedAt:
-                    options.now(),
-                  classification:
-                    "identical",
-                  candidateRawSha256:
-                    candidate.rawSha256,
-                },
-              );
-          },
-        );
-        return Object.freeze({
-          conversationId:
-            candidate.identity.id,
-          terminalDisposition:
-            "UNCHANGED" as const,
-          comparisonDisposition:
-            "SKIP_IDENTICAL" as const,
-          transactionState: null,
-          outputState:
-            "PRESERVED" as const,
-          indexState:
-            "UPDATED" as const,
-          verificationState:
-            "PASS" as const,
-          archiveAuthority:
-            CANONICAL_ARCHIVE_AUTHORITY,
-          commitId: null,
-          evidenceIds:
-            Object.freeze([
-              "DETERMINISTIC_CANONICAL_RAW_HASH_MATCH",
-            ]),
-        });
+            terminalDisposition:
+              "UNCHANGED" as const,
+            comparisonDisposition:
+              "SKIP_IDENTICAL" as const,
+            transactionState: null,
+            outputState:
+              "PRESERVED" as const,
+            indexState:
+              "UPDATED" as const,
+            verificationState:
+              "PASS" as const,
+            archiveAuthority:
+              CANONICAL_ARCHIVE_AUTHORITY,
+            commitId: null,
+            evidenceIds:
+              Object.freeze([
+                "DETERMINISTIC_CANONICAL_RAW_HASH_MATCH",
+              ]),
+          });
+        }
+        // Identical Raw with newAssetIds: incomplete prior attachment
+        // ingest. Fall through to comparison so missing binaries can
+        // commit as enrichment/repair (do not fail-closed as corrupt).
       }
 
 
@@ -3157,10 +3696,93 @@ export function createProductionCanonicalEngine(
           },
         });
 
+      const rawUnchanged =
+        current.currentRawSha256 ===
+          candidate.rawSha256 ||
+        current.currentRawSha256 ===
+          baselineArtifact(
+            baseline,
+            "raw",
+          ).sha256;
+      if (
+        identicalRawAttachmentRoute({
+          rawUnchanged,
+          newAssetIds:
+            attachments.newAssetIds,
+          comparisonDisposition:
+            comparison.disposition,
+        }) ===
+        "complete-attachments-current-revision"
+      ) {
+        // BUG-R8-11: never accept a changed revision for an unchanged Raw
+        // (T007 ACCEPTED_HASH_UNCHANGED). Complete binaries in place.
+        return completeIdenticalRawAttachments({
+          request,
+          runtime:
+            options.runtime,
+          candidate,
+          location,
+          attachments,
+          current,
+          comparison,
+          now: options.now,
+        });
+      }
+
       if (
         comparison.disposition ===
         "SKIP_IDENTICAL"
       ) {
+        if (
+          identicalRawAttachmentGapAction(
+            attachments.newAssetIds,
+          ) ===
+          "complete-missing-attachments"
+        ) {
+          // Defense: comparison skipped but prepare found
+          // attachment ids absent from the index. Force
+          // enrichment commit of the prepared binaries.
+          return commitAcceptedCandidate({
+            request,
+            runtime:
+              options.runtime,
+            candidate,
+            location,
+            baseline,
+            sourceAssessment,
+            verification:
+              preliminaryVerification,
+            attachments,
+            current,
+            comparison:
+              Object.freeze({
+                schemaVersion:
+                  comparison.schemaVersion,
+                classification:
+                  "safe-enrichment" as const,
+                disposition:
+                  "PROCEED_INCREMENT" as const,
+                safeForReplacement:
+                  true as const,
+                createsAcceptedRevision:
+                  true as const,
+                ledgerKind:
+                  "increment" as const,
+                acceptedStatePreservedOnReject:
+                  true as const,
+                remoteDeletionAllowed:
+                  false as const,
+                reasonCodes:
+                  Object.freeze([
+                    "IDENTICAL_RAW_MISSING_ATTACHMENT_BINARIES",
+                    "DETERMINISTIC_ENRICHMENT_PRESENT",
+                  ]),
+                evidence:
+                  comparison.evidence,
+              }),
+            now: options.now,
+          });
+        }
         const indexSha =
           await options.runtime
             .currentIndexSha256();
@@ -3188,6 +3810,7 @@ export function createProductionCanonicalEngine(
                     comparison.classification,
                   candidateRawSha256:
                     candidate.rawSha256,
+                  ...candidateArchiveFlags(candidate),
                 },
               );
           },
@@ -3309,5 +3932,37 @@ export function createProductionCanonicalEngine(
         now: options.now,
       });
     },
+  });
+}
+
+/**
+ * BUG-R8-08: names why a candidate's source is not eligible for ordinary
+ * acceptance, using diagnostic codes and provider content-type names only
+ * (never message content), for the verification.acceptance-blocked event.
+ */
+export function acceptanceBlockedSourceDetail(
+  assessment: SourceTrustAssessment,
+  candidate: { readonly normalized: { readonly messages: readonly { readonly content: readonly { readonly kind: string; readonly sourceType?: unknown }[] }[] } },
+): {
+  readonly trustClass: string;
+  readonly completenessState: string;
+  readonly sourceDiagnosticCodes: readonly string[];
+  readonly unknownContentTypes: readonly string[];
+} {
+  const unknownTypes = new Set<string>();
+  for (const message of candidate.normalized.messages) {
+    for (const block of message.content) {
+      if (block.kind === "unknown" && typeof block.sourceType === "string") {
+        unknownTypes.add(block.sourceType);
+      }
+    }
+  }
+  return Object.freeze({
+    trustClass: assessment.trustClass,
+    completenessState: assessment.completenessState,
+    sourceDiagnosticCodes: Object.freeze(
+      [...new Set(assessment.diagnostics.map((d) => d.code))].sort(),
+    ),
+    unknownContentTypes: Object.freeze([...unknownTypes].sort()),
   });
 }
