@@ -7,7 +7,15 @@ Canonical root:
 `Z:\ChatGPT_Workspace\TempWork\Latest_ChatGPT_Backup_Manager_Development`
 
 Kilo base model:
-**Grok 4.7 Medium**
+**`xai/grok-4.7` at Medium reasoning**
+
+## Mandatory provider binding
+Use exact provider-qualified model IDs throughout this execution plan:
+- Grok 4.7: `xai/grok-4.7` only.
+- Luna 6: `openai/gpt-6-luna` only.
+- Luna 5.6 fallback: `openai/gpt-5.6-luna` only.
+- SOL 6.1: `openai/gpt-6.1-sol` only.
+- Never use `openrouter/*` for Grok, Luna, or SOL unless the owner explicitly changes this policy. If an approved provider/model is unavailable, follow provider failover instead of selecting an OpenRouter alias.
 
 Read Prompt 1 first. Prompt 1 defines methodology; this file defines the ordered work.
 
@@ -93,10 +101,10 @@ Working/current projections belong in CONTROL and observer state. Do not modify 
 Follow `CONTROL\QUOTA_AND_PHASES.md`. Use IST.
 
 ### PHASE 1 - foundation, now to about 15:30
-Parent: Grok 4.7 Medium.
-Default worker: Luna High.
-Use Luna Extra High for source reconstruction, Git/provenance ambiguity, or non-trivial setup defect.
-Use SOL High only if a genuine architecture/provenance decision cannot be resolved from evidence.
+Parent: `xai/grok-4.7` Medium.
+Default worker: `openai/gpt-6-luna` High.
+Use `openai/gpt-6-luna` Extra High for source reconstruction, Git/provenance ambiguity, or non-trivial setup defect.
+Use `openai/gpt-6.1-sol` High only if a genuine architecture/provenance decision cannot be resolved from evidence.
 
 Required Phase 1 outcomes:
 1. exact source baseline confirmed;
@@ -112,7 +120,7 @@ Required Phase 1 outcomes:
 Do not spend Phase 1 rewriting product UI based only on old screenshots.
 
 ### PHASE 2 - functional E2E, about 15:30 to 20:30
-Default worker: Luna High for navigation/execution and Luna Extra High for implementation/debug.
+Default worker: `openai/gpt-6-luna` High for navigation/execution and `openai/gpt-6-luna` Extra High for implementation/debug.
 
 Real user path:
 1. exact script installation/identity in Violentmonkey;
@@ -149,7 +157,7 @@ Fill the QUESTION completely and leave SUGGESTION pending. Append the index. Con
 Do not wait for the owner to invoke ChatGPT web.
 
 ### PHASE 3 - resilience/completeness, about 20:30 to 01:30
-Default worker: Luna Extra High for difficult runtime/browser work.
+Default worker: `openai/gpt-6-luna` Extra High for difficult runtime/browser work.
 
 Priority scenarios:
 - Stop during a real run;
@@ -186,12 +194,12 @@ For data-integrity scenarios verify multiple surfaces:
 - forensic/activity logs;
 - BACKUP_COMPLETE / execution-report consistency.
 
-Escalate state-machine, writer coordination, race, SQLite, or corruption-risk ambiguity to SOL High/Extra High according to MODEL_ROUTING. Do not use SOL just because a test is slow.
+Escalate state-machine, writer coordination, race, SQLite, or corruption-risk ambiguity to `openai/gpt-6.1-sol` High/Extra High according to MODEL_ROUTING. Do not use SOL just because a test is slow.
 
 ### PHASE 4 - SOL deep detailed work, 01:30 to 02:35 IST on 2026-10-23
 This phase is explicit and mandatory unless safety or a critical unfinished transaction requires short closure first.
 
-Stop launching long browser/export cycles. Persist live state and hand model-compute-heavy tasks to **SOL 6.1**, primarily Extra High.
+Stop launching long browser/export cycles. Persist live state and hand model-compute-heavy tasks to **`openai/gpt-6.1-sol`**, primarily Extra High.
 
 Run fresh SOL contexts for:
 1. whole-codebase architecture audit;
@@ -316,12 +324,12 @@ For each accepted coherent sprint:
 At phase boundaries create a durable checkpoint/tag only after the working tree and candidate identity are understood.
 
 ## Provider failure and continuity
-The parent is Grok precisely so OpenAI quota exhaustion does not stop orchestration.
+The parent is `xai/grok-4.7` precisely so OpenAI-provider quota exhaustion does not stop orchestration. Never substitute `openrouter/*` for the approved xAI/OpenAI routes.
 
-If Luna/SOL fail due quota:
+If `openai/gpt-6-luna` or `openai/gpt-6.1-sol` fail due quota:
 - record unavailable state;
 - preserve the current task;
-- reroute executable work to Grok High/Medium as appropriate;
+- reroute executable work to `xai/grok-4.7` High/Medium as appropriate;
 - continue independent work;
 - do not repeatedly hammer the unavailable provider;
 - probe after reset and restore routing only on success.
