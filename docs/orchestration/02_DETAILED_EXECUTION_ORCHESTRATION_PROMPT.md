@@ -46,8 +46,8 @@ The copied source must be treated as the starting product, not older `cbm-final-
 5. Verify project toolchain. Prefer the existing portable Node at:
    `C:\Users\ajaxy\cbm-node-20261018\node-v24.22.0-win-x64`
    if it still reports compatible Node 24.x and npm 11.x. Do not alter the global Node installation unnecessarily.
-6. Verify Kilo sees `playwright-real-chrome` and the target remains Abhi / Chrome Profile 1.
-7. Do not mutate browser/account content until source/build identity is reconciled.
+6. Verify Kilo globally sees `playwright-real-chrome` and the target remains Abhi / Chrome Profile 1. Then separately require the exact browser worker to pass the worker-level capability handshake in `CONTROL\MODEL_ROUTING.md`; global MCP connectivity is not enough.
+7. Do not mutate browser/account content until source/build identity is reconciled and the exact browser worker has passed its capability handshake.
 
 ## Git canonicalization
 The new workspace must have one active development branch only.
@@ -97,14 +97,16 @@ Important files:
 
 Working/current projections belong in CONTROL and observer state. Do not modify the frozen snapshot.
 
-## Four-phase clock
-Follow `CONTROL\QUOTA_AND_PHASES.md`. Use IST.
+## Completion-driven execution sequence
+Follow `CONTROL\QUOTA_AND_PHASES.md` and `CONTROL\MODEL_ROUTING.md`.
 
-### PHASE 1 - foundation, now to about 15:30
+Normal development is completion-driven. Do not pace foundation, functional E2E, defect repair, or resilience work around intermediate clock targets. Advance according to dependency, severity, blocker impact, evidence value, risk reduction, and downstream unblock value.
+
+### PHASE 1 - foundation/readiness
 Parent: `xai/grok-4.7` Medium.
 Default worker: `openai/gpt-6-luna` High.
 Use `openai/gpt-6-luna` Extra High for source reconstruction, Git/provenance ambiguity, or non-trivial setup defect.
-Use `openai/gpt-6.1-sol` High only if a genuine architecture/provenance decision cannot be resolved from evidence.
+Use `openai/gpt-6.1-sol` High for genuine architecture/provenance decisions and immediately after one meaningful orchestration/tooling/MCP/worker-capability failure as required by `CONTROL\MODEL_ROUTING.md`.
 
 Required Phase 1 outcomes:
 1. exact source baseline confirmed;
@@ -119,7 +121,7 @@ Required Phase 1 outcomes:
 
 Do not spend Phase 1 rewriting product UI based only on old screenshots.
 
-### PHASE 2 - functional E2E, about 15:30 to 20:30
+### PHASE 2 - functional E2E
 Default worker: `openai/gpt-6-luna` High for navigation/execution and `openai/gpt-6-luna` Extra High for implementation/debug.
 
 Real user path:
@@ -137,7 +139,7 @@ Real user path:
 12. Current Thread;
 13. Recovery.
 
-Every confirmed failure becomes its own fresh-context sprint unless multiple failures clearly share one root cause.
+Every persistent failure receives a stable blocker ID. A new theory does not reset the blocker. Every confirmed product failure becomes its own fresh-context sprint unless multiple failures clearly share one root cause. Same-blocker retries must obey `CONTROL\MODEL_ROUTING.md`.
 
 Defect loop:
 reproduce -> bind evidence -> failing/falsifiable regression -> root cause -> smallest fix -> focused tests -> build -> live Playwright/native verification -> broader regression -> persist -> commit/push -> resume E2E.
@@ -156,7 +158,7 @@ Fill the QUESTION completely and leave SUGGESTION pending. Append the index. Con
 
 Do not wait for the owner to invoke ChatGPT web.
 
-### PHASE 3 - resilience/completeness, about 20:30 to 01:30
+### PHASE 3 - resilience/completeness
 Default worker: `openai/gpt-6-luna` Extra High for difficult runtime/browser work.
 
 Priority scenarios:
@@ -194,7 +196,43 @@ For data-integrity scenarios verify multiple surfaces:
 - forensic/activity logs;
 - BACKUP_COMPLETE / execution-report consistency.
 
-Escalate state-machine, writer coordination, race, SQLite, or corruption-risk ambiguity to `openai/gpt-6.1-sol` High/Extra High according to MODEL_ROUTING. Do not use SOL just because a test is slow.
+Escalate state-machine, writer coordination, race, SQLite, or corruption-risk ambiguity to `openai/gpt-6.1-sol` High/Extra High according to MODEL_ROUTING. Do not use SOL just because a test is slow. Separately, orchestration/tooling/MCP/worker-capability blockers go to `openai/gpt-6.1-sol` High after one meaningful worker failure; do not consume multiple Luna retries first.
+
+## Browser capability and execution surface
+
+Browser-critical work should run in a fresh top-level Kilo worker session so that worker performs normal Kilo/MCP initialization.
+
+Do not assume a Kilo `task` child inherits custom MCP tools. A `task` child may use the browser only if that exact child proves `playwright-real-chrome` exists in its own tool surface and passes a harmless target/attachment smoke test.
+
+Before substantive browser work the exact worker must prove:
+1. exact approved provider/model/reasoning;
+2. `playwright-real-chrome` tools in that worker's tool surface;
+3. Abhi / Profile 1 target;
+4. browser ownership safely claimable;
+5. one harmless browser operation succeeds;
+6. intended ChatGPT target can be identified/attached without mutating account/chat content.
+
+A global `kilo mcp list` showing connected proves environment configuration only. It does not prove worker-level capability.
+
+If the capability gate fails, record `ORCHESTRATION_CAPABILITY_FAILURE`, release ownership, persist/reuse the stable blocker ID, and exit without browser/product mutation.
+
+`runtime\e2e-001\mcp-stdio.js` and similar manual stdio/JSON-RPC bridges are diagnostic artifacts only. Do not extend them into another retry unless a fresh higher-level diagnostic explicitly approves that changed condition and defines a smoke test.
+
+## Blocker retry and escalation
+
+A persistent observable blocker keeps the same blocker ID across new theories and fresh contexts.
+
+One substantive Luna attempt per blocker is the default maximum before higher-level diagnosis.
+
+For ordinary product blockers:
+`Luna -> fresh xai/grok-4.7 High -> openai/gpt-6.1-sol High if unresolved/architectural`.
+
+For orchestration/tooling/MCP/worker-capability blockers:
+**after one meaningful worker failure -> fresh openai/gpt-6.1-sol High immediately**.
+
+Do not dispatch another Luna simply because the theory changed. A second Luna attempt requires a higher-level diagnostic to persist a materially changed condition and a falsifiable smoke test, and that smoke test must pass first.
+
+The Grok Medium parent classifies and delegates. It must not spend a long sequence reverse-engineering the same integration blocker itself.
 
 ### PHASE 4 - SOL deep detailed work, 01:30 to 02:35 IST on 2026-10-23
 This phase is explicit and mandatory unless safety or a critical unfinished transaction requires short closure first.
@@ -321,7 +359,7 @@ For each accepted coherent sprint:
 - never force-push;
 - do not merge historical PR 139 unless separately and explicitly authorized by the owner.
 
-At phase boundaries create a durable checkpoint/tag only after the working tree and candidate identity are understood.
+At coherent release/checkpoint boundaries create a durable checkpoint/tag only after the working tree and candidate identity are understood.
 
 ## Provider failure and continuity
 The parent is `xai/grok-4.7` precisely so OpenAI-provider quota exhaustion does not stop orchestration. Never substitute `openrouter/*` for the approved xAI/OpenAI routes.
