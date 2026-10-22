@@ -35,9 +35,10 @@ Use exact provider-qualified IDs.
 
 - Grok parent: `xai/grok-4.7` Medium.
 - Grok escalation: `xai/grok-4.7` High.
-- Luna primary: `openai/gpt-6-luna` High/Extra High.
-- Luna fallback only if GPT-6 Luna is unavailable: `openai/gpt-5.6-luna` High/Extra High.
-- SOL: `openai/gpt-6.1-sol` High/Extra High.
+- Luna primary: `openai/gpt-5.6-luna-fast` High/Extra High.
+- SOL: `openai/gpt-5.6-sol` High/Extra High.
+
+Kilo 7.8.8 currently exposes Luna 5.6 as `openai/gpt-5.6-luna-fast`; High and Extra High are live-verified. `openai/gpt-5.6-sol` High and Extra High are also live-verified.
 
 Never use `openrouter/*` for these roles unless the owner explicitly changes policy.
 
@@ -98,23 +99,29 @@ The active browser/tooling example is:
 
 ## Retry budget
 
-One substantive Luna attempt per blocker is the default maximum before higher-level diagnosis.
+Luna may fail at most **two bounded attempts per stable blocker** before escalation becomes mandatory when objective major progress has not occurred.
 
-A second Luna attempt on the same blocker is allowed only after a higher-level diagnostic has:
-1. identified a materially changed condition;
-2. persisted that changed condition;
-3. specified a falsifiable smoke test;
-4. and that smoke test passes before the retry begins.
+After Luna attempt 1 fails:
+1. persist the exact failure and blocker ID;
+2. increment the Luna failure count to 1;
+3. record what condition will materially change for attempt 2;
+4. do not repeat attempt 1 unchanged.
 
-Changing prompt wording or inventing another hypothesis does not count.
+Luna attempt 2 must be a bounded changed-condition retry with an explicit falsification/smoke criterion.
+
+If attempt 2 fails and the old blocking gate is still not cleared, escalation is mandatory. The parent may not dispatch Luna attempt 3 on the same unresolved blocker.
+
+**Major progress** requires at least one objective result: the old blocking gate is cleared, the previously failing smoke/test now passes, or execution reaches a genuinely new downstream blocker. More logs, a new theory/prompt/bridge/error, extra reasoning, or partial setup without clearing the gate is not major progress.
+
+If the old blocker is genuinely cleared and a new downstream blocker appears, create a new blocker ID and reset its attempt count. A new theory alone never resets the budget.
 
 ## Escalation classes
 
 ### Ordinary product/implementation blocker
 
-1. Luna High/Extra High gets one meaningful attempt.
-2. If the blocker persists, dispatch fresh `xai/grok-4.7` High for independent diagnosis/falsification.
-3. If unresolved, architectural, or cross-module, dispatch fresh `openai/gpt-6.1-sol` High.
+1. `openai/gpt-5.6-luna-fast` High/Extra High may make at most two bounded attempts on the stable blocker.
+2. If attempt 2 fails without objective major progress, dispatch fresh `xai/grok-4.7` High for independent diagnosis/falsification.
+3. If unresolved, architectural, cross-module, or Grok High does not establish a verified changed condition, dispatch fresh `openai/gpt-5.6-sol` High.
 4. Use SOL Extra High only when the remaining problem truly requires the deeper integrity/architecture tier.
 
 ### Orchestration/tooling/MCP/worker-capability blocker
@@ -127,11 +134,11 @@ Examples:
 - provider/session plumbing problem;
 - a capability gate cannot reach the intended browser target.
 
-After one meaningful worker failure, route directly to a fresh:
+After **two Luna failures on the same stable blocker without objective major progress**, route directly to a fresh:
 
-**`openai/gpt-6.1-sol` High**
+**`openai/gpt-5.6-sol` High**
 
-Do not dispatch another Luna merely because the theory changed.
+There is no Luna attempt 3 on that unresolved blocker. A changed theory does not count as major progress.
 
 Do not force an intermediate Grok High step solely to preserve a generic ladder. The persistent parent is already Grok Medium; its responsibility is to classify and delegate this cross-system diagnosis.
 
@@ -185,8 +192,7 @@ If the handshake fails:
 
 ### Luna
 
-Use `openai/gpt-6-luna` by default.
-Use `openai/gpt-5.6-luna` only if GPT-6 Luna is unavailable.
+Use only `openai/gpt-5.6-luna-fast` for Luna work. Kilo 7.8.8 exposes the requested Luna 5.6 route under this exact ID.
 
 Never below High.
 
@@ -212,14 +218,14 @@ Luna is not the default worker for reverse-engineering orchestration infrastruct
 ### Grok High
 
 Use fresh `xai/grok-4.7` High for:
-- independent diagnosis after one meaningful ordinary Luna product failure;
+- independent diagnosis after two bounded ordinary Luna failures on the same blocker without objective major progress;
 - theory falsification;
 - difficult product/root-cause work;
 - continuity when OpenAI is unavailable.
 
 ### SOL
 
-Use `openai/gpt-6.1-sol`.
+Use only `openai/gpt-5.6-sol`.
 
 High:
 - orchestration/tooling/MCP integration diagnosis;
@@ -384,7 +390,7 @@ Select work by dependency, severity, evidence value, risk reduction, and downstr
 
 ## Only mandatory time transition
 
-At **01:30 IST on 2026-10-23**, safely persist/close the smallest active transaction and switch premium reasoning to `openai/gpt-6.1-sol` High/Extra High for dense whole-system analysis.
+At **01:30 IST on 2026-10-23**, safely persist/close the smallest active transaction and switch premium reasoning to `openai/gpt-5.6-sol` High/Extra High for dense whole-system analysis.
 
 Continue fresh SOL contexts through the remaining window when useful.
 

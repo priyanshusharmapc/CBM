@@ -23,9 +23,9 @@ If a stage needs longer, continue it. If it finishes early, immediately move to 
 ## Normal execution before the SOL boundary
 
 - Persistent parent: `xai/grok-4.7` Medium.
-- Primary execution: `openai/gpt-6-luna` High/Extra High.
-- Ordinary product escalation: fresh `xai/grok-4.7` High, then `openai/gpt-6.1-sol` High when unresolved/architectural.
-- Orchestration/tooling/MCP/capability failure: after one meaningful worker failure, route directly to fresh `openai/gpt-6.1-sol` High as defined in `CONTROL\MODEL_ROUTING.md`.
+- Primary execution: `openai/gpt-5.6-luna-fast` High/Extra High.
+- Ordinary product escalation: fresh `xai/grok-4.7` High, then `openai/gpt-5.6-sol` High when unresolved/architectural.
+- Orchestration/tooling/MCP/capability failure: after two bounded Luna failures on the same blocker without objective major progress, route directly to fresh `openai/gpt-5.6-sol` High as defined in `CONTROL\MODEL_ROUTING.md`.
 - Browser work may begin only after the exact worker passes the browser capability handshake.
 - Same-blocker retries are governed by the blocker retry budget in `CONTROL\MODEL_ROUTING.md`.
 
@@ -36,7 +36,7 @@ At **01:30 IST on 2026-10-23**:
 - do not begin another long browser/export/feedback-bound task;
 - finish only the smallest safe closure/persistence for any active transaction;
 - release browser ownership where appropriate;
-- switch premium reasoning work deliberately to `openai/gpt-6.1-sol`;
+- switch premium reasoning work deliberately to `openai/gpt-5.6-sol`;
 - prefer Extra High where useful for dense whole-system reasoning;
 - use the remaining SOL window productively rather than waiting on external execution.
 

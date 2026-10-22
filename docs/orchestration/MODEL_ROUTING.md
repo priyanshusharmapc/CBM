@@ -2,160 +2,142 @@
 
 ## Authority and provider binding
 
-Model labels are never sufficient. Use the exact provider-qualified Kilo IDs below.
+Use exact provider-qualified Kilo model IDs. Display names are not sufficient.
 
 | Role | Provider | Exact Kilo model ID | Reasoning |
 | --- | --- | --- | --- |
 | persistent parent / normal orchestration | xAI | `xai/grok-4.7` | Medium |
 | independent Grok escalation / OpenAI continuity | xAI | `xai/grok-4.7` | High |
-| primary execution worker | OpenAI | `openai/gpt-6-luna` | High or Extra High |
-| Luna fallback only if GPT-6 Luna is unavailable | OpenAI | `openai/gpt-5.6-luna` | High or Extra High |
-| difficult integration / architecture / integrity specialist | OpenAI | `openai/gpt-6.1-sol` | High or Extra High |
+| primary Luna execution worker | OpenAI | `openai/gpt-5.6-luna-fast` | High or Extra High |
+| SOL specialist | OpenAI | `openai/gpt-5.6-sol` | High or Extra High |
 
-**Provider lock:** never select `openrouter/*` for Grok, Luna, or SOL in this program unless the owner explicitly changes this policy. A similarly named OpenRouter model is not an approved substitute.
+The Kilo 7.8.8 runtime currently exposes Luna 5.6 as `openai/gpt-5.6-luna-fast`; this exact ID has been live-tested at High and Extra High. `openai/gpt-5.6-sol` has also been live-tested at High and Extra High.
+
+Never select `openrouter/*` for Grok, Luna, or SOL unless the owner explicitly changes this policy.
 
 ## Persistent parent contract
 
 `xai/grok-4.7` Medium is the long-lived orchestrator.
 
-The parent is intentionally context-light. It may:
-- read current control/state;
-- classify the current blocker;
-- select one bounded task;
-- choose the exact provider/model/reasoning;
+The parent should:
+- read concise persisted state;
+- identify the stable blocker ID;
+- choose one bounded next action;
+- select exact provider/model/reasoning;
 - dispatch a fresh worker;
-- inspect returned evidence;
-- update persistent state;
-- accept, revert, or escalate.
+- evaluate evidence;
+- update attempt/progress state;
+- accept, revert, escalate, or advance.
 
-The parent must **not** become the specialist debugger for a repeated blocker. On one blocker, after the minimum evidence needed to classify it, the parent should delegate rather than spending a long sequence reverse-engineering browser internals, MCP transport, LevelDB, provider/session plumbing, or other specialist subsystems.
+The parent must remain context-light. It must not become the specialist debugger for a repeated blocker. Two bounded parent-side probes on one blocker are the practical ceiling before delegation/escalation.
 
-As a practical guardrail, after roughly two bounded parent-side diagnostic probes on the same blocker without resolution, route the diagnosis according to the escalation rules below.
+## Stable blocker identity
 
-## Worker launch policy
+Every persistent failure receives one stable blocker ID.
 
-Fresh isolated workers remain mandatory for substantive work.
+A different theory, prompt, worker context, bridge, selector, error wording, or implementation idea does not reset the blocker when the same observable gate remains blocked.
 
-### Browser/MCP-critical workers
+## Two-Luna failure rule
 
-A browser-critical task should be launched as a **fresh top-level Kilo worker session** so it performs normal Kilo/MCP initialization under the canonical workspace.
+The normal maximum is **two failed Luna attempts per stable blocker** before escalation becomes mandatory.
 
-Do **not** assume a Kilo `task` child inherits custom MCP tools.
+### Attempt 1
+A fresh `openai/gpt-5.6-luna-fast` High/Extra High worker makes one bounded attempt.
 
-A `task` child may operate the browser only if that exact child first passes the capability handshake below. Otherwise it is non-browser-capable and must stop before browser interaction.
+If it fails:
+- persist the exact failure;
+- increment the blocker Luna failure count to 1;
+- state what will materially change before attempt 2;
+- do not repeat the same action unchanged.
 
-Ad-hoc stdio/JSON-RPC bridges such as `runtime/e2e-001/mcp-stdio.js` are diagnostic artifacts, not the canonical browser execution path. Do not extend or rely on them for another retry unless a higher-level diagnostic explicitly approves that changed condition.
+### Attempt 2
+A second Luna attempt is allowed only as a bounded changed-condition retry.
 
-## Mandatory browser capability handshake
+Before dispatch, the parent must record:
+- what condition changed;
+- what new hypothesis is being tested;
+- the exact falsification/smoke criterion.
 
-Before any substantive Playwright E2E task, the exact worker that will perform the task must prove all of the following:
+If attempt 2 fails and **major progress was not objectively achieved**, escalation is mandatory. The parent has no discretion to launch Luna attempt 3.
 
-1. its provider-qualified model ID and reasoning level are the intended ones;
-2. `playwright-real-chrome` browser tools are actually exposed to **that worker's own tool surface**;
-3. the target remains Abhi / Chrome Profile 1;
-4. `CONTROL\BROWSER_OWNERSHIP.json` is unclaimed or safely reconcilable;
-5. after claiming ownership, one harmless browser operation succeeds against the intended browser context;
-6. the worker can identify or attach to the intended ChatGPT target without mutating account/chat content.
+### Major progress definition
 
-A global `kilo mcp list` result of “connected” is useful environment evidence but is **not sufficient proof** that a specific worker received the MCP tools.
+Major progress is objective, not rhetorical. It requires at least one of:
+1. the previously blocking gate is actually cleared;
+2. the previously failing smoke/test now passes;
+3. execution has moved beyond the old blocker into a genuinely new downstream invariant/blocker.
 
-If the worker cannot prove the required browser capability, it must:
-- make no product/browser mutation;
-- release ownership if claimed;
-- persist `ORCHESTRATION_CAPABILITY_FAILURE`;
-- assign/reuse a stable blocker ID;
-- exit.
+The following are **not** major progress:
+- more logs;
+- a different theory;
+- a different prompt;
+- a new bridge/workaround;
+- a different error from the same blocked gate;
+- partial setup without clearing the gate;
+- spending more reasoning tokens;
+- reaching the same failure through another route.
 
-## Blocker identity and retry budget
-
-Every failed bounded task must receive a stable blocker ID.
-
-A different theory, prompt wording, worker context, or implementation idea does **not** reset the blocker ID when the observable blocking condition is the same.
-
-Examples:
-- `MCP-BROWSER-CAPABILITY-001`
-- `ARCHIVE-SQLITE-INTEGRITY-001`
-- `SELECTOR-MANAGER-CLOSE-001`
-
-The same model family gets **one substantive attempt per blocker before higher-level diagnosis**.
-
-A second Luna attempt against the same blocker is prohibited unless a higher-level diagnostic has:
-1. identified a materially changed condition;
-2. written that changed condition to persistent state; and
-3. defined a falsifiable smoke test that passes before the second Luna attempt begins.
-
-Simply inventing a new hypothesis does not satisfy this rule.
+If the old blocker is genuinely cleared and a new downstream blocker appears, create the new blocker ID and reset its attempt count. Otherwise, after two Luna failures, escalation is mandatory.
 
 ## Escalation classes
 
-### A. Ordinary product / implementation blocker
+### Ordinary product / implementation blocker
 
-1. `openai/gpt-6-luna` High or Extra High makes one meaningful attempt.
-2. If the blocker persists, dispatch a fresh `xai/grok-4.7` High context for independent diagnosis/falsification.
-3. If still unresolved, architectural, or cross-module, dispatch `openai/gpt-6.1-sol` High.
-4. Use SOL Extra High only for the highest-integrity categories or when SOL High establishes that additional depth is justified.
+After two Luna failures on the same blocker without major progress:
 
-### B. Orchestration / tooling / MCP / worker-capability blocker
+1. dispatch fresh `xai/grok-4.7` High for independent diagnosis/falsification;
+2. if unresolved, architectural, cross-module, or the Grok High diagnosis itself does not produce a verified changed condition, dispatch `openai/gpt-5.6-sol` High;
+3. use SOL Extra High only for the highest-integrity categories.
+
+### Orchestration / tooling / MCP / worker-capability blocker
 
 Examples:
-- required MCP tool absent from worker tool surface;
-- parent and child disagree about tool availability;
+- required MCP tools absent from the exact worker;
+- parent/child tool-surface mismatch;
 - worker-spawn/tool-inheritance failure;
-- browser transport/session architecture failure;
-- provider/session plumbing failure;
+- browser transport/session architecture;
+- provider/session plumbing;
 - capability gate cannot reach the intended browser target.
 
-After **one meaningful worker failure**, bypass same-family retry and dispatch **`openai/gpt-6.1-sol` High immediately** for a fresh diagnostic context.
+After two Luna failures on the same blocker without major progress, dispatch **`openai/gpt-5.6-sol` High directly**.
 
-The Grok Medium parent classifies and delegates; it does not personally perform a long integration reverse-engineering session.
-
-SOL High must return:
-- root-cause hypothesis ranked by evidence;
-- exact execution-surface recommendation;
-- any configuration/code change required;
-- a changed-condition statement;
-- a minimal capability smoke test;
-- a rollback path.
-
-If a bounded implementation is required, use `openai/gpt-6-luna` Extra High to implement it, then run the capability smoke test before normal E2E resumes.
-
-If the same orchestration blocker persists after the SOL-directed changed condition and smoke test, return to a **fresh SOL context**. Use Extra High only when the remaining issue is genuinely architectural/high-integrity rather than routine configuration.
+Do not insert another Luna attempt. Do not let the Grok Medium parent perform a long reverse-engineering loop. Grok High is optional only if a genuinely independent product-level hypothesis needs testing; it is not a ritual step for MCP/tool-surface architecture.
 
 ## Luna policy
 
-Use `openai/gpt-6-luna` as primary.
-Use `openai/gpt-5.6-luna` only if GPT-6 Luna is unavailable.
+Use only `openai/gpt-5.6-luna-fast` for Luna work.
 
-Luna never runs below High.
+High:
+- source/file inspection;
+- build/lint/typecheck;
+- routine tests;
+- ordinary browser navigation after capability preflight;
+- evidence and traceability work.
 
-| Work type | Reasoning |
-| --- | --- |
-| source/file inspection, build, lint, typecheck, routine tests | High |
-| ordinary browser navigation after capability handshake | High |
-| systematic evidence / requirement work | High |
-| product implementation | Extra High |
-| non-trivial debugging | Extra High |
-| selector/UI repair | Extra High |
-| regression design | Extra High |
-| bounded implementation of a SOL/Grok diagnosis | Extra High |
+Extra High:
+- product implementation;
+- multi-file changes;
+- non-trivial debugging;
+- selector/UI repair;
+- E2E repair;
+- regression design;
+- bounded implementation of a higher-level diagnosis.
 
-Luna is an execution/implementation worker, not the default place to reverse-engineer the orchestration runtime.
+Luna is not the default worker for reverse-engineering orchestration infrastructure after the two-attempt ceiling is reached.
 
 ## Grok High policy
 
 Use fresh `xai/grok-4.7` High for:
-- independent diagnosis after one meaningful ordinary Luna failure;
-- falsification of a Luna product theory;
+- independent diagnosis after two ordinary Luna failures;
+- falsification of a product theory;
 - fallback execution when OpenAI is unavailable;
-- difficult product/root-cause work that is not primarily orchestration/tooling architecture.
+- difficult product/root-cause work not primarily about orchestration infrastructure.
 
-Do not insert Grok High between a confirmed orchestration-capability failure and SOL High merely to preserve a ritual ladder.
+## SOL 5.6 policy
 
-## SOL 6.1 policy
+Use only `openai/gpt-5.6-sol`.
 
-Use only `openai/gpt-6.1-sol`.
-
-Use High for:
+High:
 - orchestration/tooling/MCP integration diagnosis;
 - architecture and major design decisions;
 - difficult cross-module root cause;
@@ -164,36 +146,87 @@ Use High for:
 - security/privacy;
 - large requirement reconciliation.
 
-Use Extra High for:
-- concurrency/race analysis;
+Extra High:
+- concurrency/races;
 - durable recovery/state-machine correctness;
 - SQLite/archive transaction integrity;
-- data-loss/corruption risk;
-- whole-codebase final audit;
+- corruption/data-loss risk;
+- whole-codebase audit;
 - final requirement/test/evidence reconciliation.
 
-Do not use SOL for ordinary clicks, routine browser navigation, file copying, repetitive test loops, simple selectors, or mechanical fixes.
+Do not use SOL for ordinary clicks, routine browser navigation, repetitive build loops, file copying, simple selectors, or mechanical fixes.
+
+## Browser/MCP-critical worker launch policy
+
+Browser-critical work should use a **fresh standalone top-level Kilo CLI primary-agent session** so normal MCP initialization occurs for that worker.
+
+Do not assume a Kilo `task` child inherits custom MCP tools.
+
+For the current Kilo 7.8.8 setup, the preferred primary agent is `code` for capability preflight.
+
+A `task` child may operate the browser only if that exact child independently proves the required native MCP tools are in its own callable surface.
+
+Manual stdio/JSON-RPC bridges are diagnostic artifacts only, not the canonical browser execution path.
+
+## Mandatory browser capability handshake
+
+Before substantive Playwright E2E, the exact worker must prove:
+1. exact approved provider/model/reasoning;
+2. native `playwright-real-chrome` callable tools exist in that worker's own surface;
+3. target is Abhi / Profile 1;
+4. browser ownership is unclaimed or safely reconcilable;
+5. one harmless native browser operation succeeds;
+6. the intended ChatGPT target can be identified/attached without account/chat mutation.
+
+A global `kilo mcp list` “connected” result is environment evidence only; it does not prove worker-level capability.
+
+If the gate fails:
+- make no product/browser mutation;
+- release ownership if claimed;
+- persist `ORCHESTRATION_CAPABILITY_FAILURE`;
+- increment the stable blocker attempt state;
+- exit.
+
+## Current MCP capability prescription
+
+For `MCP-BROWSER-CAPABILITY-001`, use the diagnosis in:
+
+`analysis/MCP-BROWSER-CAPABILITY-001-sol-high.md`
+
+The changed condition is a fresh standalone top-level Kilo CLI primary-agent session, not a `task` child or manual bridge.
+
+Run the bounded capability gate:
+
+`NATIVE-PROFILE1-CHATGPT-ATTACH-001`
+
+For the metadata-only preflight, use process-scoped:
+
+`PLAYWRIGHT_MCP_SNAPSHOT_MODE=none`
+
+Do not persist that environment change globally.
+
+The first current-generation capability diagnostic should be `openai/gpt-5.6-sol` High. If it passes, the next `openai/gpt-5.6-luna-fast` High browser worker must repeat the same capability gate in its own top-level session before E2E resumes.
 
 ## Provider/quota failure
 
 A quota/rate-limit/auth/provider failure is not retried blindly.
-- persist the exact failure in `CONTROL\PROVIDER_STATE.json`;
+- persist the exact failure;
 - mark the exact provider/model unavailable;
-- preserve the blocked task and blocker ID;
+- preserve blocker/attempt state;
 - reroute only through approved provider-qualified workers;
-- `xai/grok-4.7` Medium remains the continuity parent;
+- `xai/grok-4.7` Medium remains continuity parent;
 - probe an unavailable provider only after a meaningful reset/change;
-- restore it only after a successful bounded probe;
+- restore only after a successful bounded probe;
 - never use `openrouter/*` as silent fallback.
 
 ## Completion-driven execution
 
-There are no intermediate clock deadlines for foundation, functional E2E, defect repair, or resilience work. Work selection is driven by dependency, severity, evidence value, risk reduction, and downstream unblock value.
+There are no intermediate clock deadlines for ordinary development.
 
 ## The only mandatory time transition
 
-At **01:30 IST on 2026-10-23**, safely close/persist the smallest active transaction and switch the premium reasoning lane to `openai/gpt-6.1-sol` High/Extra High for dense whole-system analysis.
+At **01:30 IST on 2026-10-23**, safely close/persist the smallest active transaction and switch premium reasoning to `openai/gpt-5.6-sol` High/Extra High for dense whole-system analysis.
 
-From 01:30 to **02:35 IST**, avoid long browser/export waits and deliberately use SOL capacity for architecture, concurrency/state-machine, SQLite/archive integrity, security/privacy, browser fragility, performance/scaling, test-quality, technical-debt, and exact 197-requirement reconciliation.
+From 01:30 to **02:35 IST**, avoid long browser/export waits and deliberately use SOL capacity for architecture, concurrency/state-machine, SQLite/archive integrity, security/privacy, browser fragility, performance/scaling, test quality, technical debt, and exact 197-requirement reconciliation.
 
 At **02:35 IST**, stop starting substantive work and persist a clean resumable handoff.

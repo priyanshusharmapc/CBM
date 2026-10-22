@@ -12,9 +12,10 @@ Kilo base model:
 ## Mandatory provider binding
 Use exact provider-qualified model IDs throughout this execution plan:
 - Grok 4.7: `xai/grok-4.7` only.
-- Luna 6: `openai/gpt-6-luna` only.
-- Luna 5.6 fallback: `openai/gpt-5.6-luna` only.
-- SOL 6.1: `openai/gpt-6.1-sol` only.
+- Luna 5.6: `openai/gpt-5.6-luna-fast` only.
+- SOL 5.6: `openai/gpt-5.6-sol` only.
+
+Kilo 7.8.8 exposes Luna 5.6 under the exact ID `openai/gpt-5.6-luna-fast`; High and Extra High have both been live-tested. `openai/gpt-5.6-sol` High and Extra High are also live-tested.
 - Never use `openrouter/*` for Grok, Luna, or SOL unless the owner explicitly changes this policy. If an approved provider/model is unavailable, follow provider failover instead of selecting an OpenRouter alias.
 
 Read Prompt 1 first. Prompt 1 defines methodology; this file defines the ordered work.
@@ -104,9 +105,9 @@ Normal development is completion-driven. Do not pace foundation, functional E2E,
 
 ### PHASE 1 - foundation/readiness
 Parent: `xai/grok-4.7` Medium.
-Default worker: `openai/gpt-6-luna` High.
-Use `openai/gpt-6-luna` Extra High for source reconstruction, Git/provenance ambiguity, or non-trivial setup defect.
-Use `openai/gpt-6.1-sol` High for genuine architecture/provenance decisions and immediately after one meaningful orchestration/tooling/MCP/worker-capability failure as required by `CONTROL\MODEL_ROUTING.md`.
+Default worker: `openai/gpt-5.6-luna-fast` High.
+Use `openai/gpt-5.6-luna-fast` Extra High for source reconstruction, Git/provenance ambiguity, or non-trivial setup defect.
+Use `openai/gpt-5.6-sol` High for genuine architecture/provenance decisions and for escalation according to the two-Luna blocker rule in `CONTROL\MODEL_ROUTING.md`.
 
 Required Phase 1 outcomes:
 1. exact source baseline confirmed;
@@ -122,7 +123,7 @@ Required Phase 1 outcomes:
 Do not spend Phase 1 rewriting product UI based only on old screenshots.
 
 ### PHASE 2 - functional E2E
-Default worker: `openai/gpt-6-luna` High for navigation/execution and `openai/gpt-6-luna` Extra High for implementation/debug.
+Default worker: `openai/gpt-5.6-luna-fast` High for navigation/execution and `openai/gpt-5.6-luna-fast` Extra High for implementation/debug.
 
 Real user path:
 1. exact script installation/identity in Violentmonkey;
@@ -159,7 +160,7 @@ Fill the QUESTION completely and leave SUGGESTION pending. Append the index. Con
 Do not wait for the owner to invoke ChatGPT web.
 
 ### PHASE 3 - resilience/completeness
-Default worker: `openai/gpt-6-luna` Extra High for difficult runtime/browser work.
+Default worker: `openai/gpt-5.6-luna-fast` Extra High for difficult runtime/browser work.
 
 Priority scenarios:
 - Stop during a real run;
@@ -196,7 +197,7 @@ For data-integrity scenarios verify multiple surfaces:
 - forensic/activity logs;
 - BACKUP_COMPLETE / execution-report consistency.
 
-Escalate state-machine, writer coordination, race, SQLite, or corruption-risk ambiguity to `openai/gpt-6.1-sol` High/Extra High according to MODEL_ROUTING. Do not use SOL just because a test is slow. Separately, orchestration/tooling/MCP/worker-capability blockers go to `openai/gpt-6.1-sol` High after one meaningful worker failure; do not consume multiple Luna retries first.
+Escalate state-machine, writer coordination, race, SQLite, or corruption-risk ambiguity to `openai/gpt-5.6-sol` High/Extra High according to MODEL_ROUTING. Do not use SOL just because a test is slow. Separately, after two Luna failures on an orchestration/tooling/MCP/worker-capability blocker without objective major progress, escalation to `openai/gpt-5.6-sol` High is mandatory.
 
 ## Browser capability and execution surface
 
@@ -222,22 +223,26 @@ If the capability gate fails, record `ORCHESTRATION_CAPABILITY_FAILURE`, release
 
 A persistent observable blocker keeps the same blocker ID across new theories and fresh contexts.
 
-One substantive Luna attempt per blocker is the default maximum before higher-level diagnosis.
+Luna may fail at most **two bounded attempts per stable blocker** before escalation becomes mandatory when objective major progress has not occurred.
 
-For ordinary product blockers:
-`Luna -> fresh xai/grok-4.7 High -> openai/gpt-6.1-sol High if unresolved/architectural`.
+Attempt 2 must test a documented changed condition with an explicit falsification/smoke criterion. It must not repeat attempt 1 unchanged.
 
-For orchestration/tooling/MCP/worker-capability blockers:
-**after one meaningful worker failure -> fresh openai/gpt-6.1-sol High immediately**.
+Major progress requires the old blocking gate to be cleared, the previously failing smoke/test to pass, or execution to reach a genuinely new downstream blocker. More logs, a different theory/prompt/bridge/error, extra reasoning, or partial setup without clearing the gate is not major progress.
 
-Do not dispatch another Luna simply because the theory changed. A second Luna attempt requires a higher-level diagnostic to persist a materially changed condition and a falsifiable smoke test, and that smoke test must pass first.
+For ordinary product blockers after Luna failure 2 without major progress:
+`fresh xai/grok-4.7 High -> openai/gpt-5.6-sol High if unresolved/architectural`.
+
+For orchestration/tooling/MCP/worker-capability blockers after Luna failure 2 without major progress:
+**fresh openai/gpt-5.6-sol High immediately**.
+
+There is no Luna attempt 3 on the same unresolved blocker. If the old blocker is genuinely cleared and a new downstream blocker appears, assign the new blocker its own ID and retry budget.
 
 The Grok Medium parent classifies and delegates. It must not spend a long sequence reverse-engineering the same integration blocker itself.
 
 ### PHASE 4 - SOL deep detailed work, 01:30 to 02:35 IST on 2026-10-23
 This phase is explicit and mandatory unless safety or a critical unfinished transaction requires short closure first.
 
-Stop launching long browser/export cycles. Persist live state and hand model-compute-heavy tasks to **`openai/gpt-6.1-sol`**, primarily Extra High.
+Stop launching long browser/export cycles. Persist live state and hand model-compute-heavy tasks to **`openai/gpt-5.6-sol`**, primarily Extra High.
 
 Run fresh SOL contexts for:
 1. whole-codebase architecture audit;
@@ -364,7 +369,7 @@ At coherent release/checkpoint boundaries create a durable checkpoint/tag only a
 ## Provider failure and continuity
 The parent is `xai/grok-4.7` precisely so OpenAI-provider quota exhaustion does not stop orchestration. Never substitute `openrouter/*` for the approved xAI/OpenAI routes.
 
-If `openai/gpt-6-luna` or `openai/gpt-6.1-sol` fail due quota:
+If `openai/gpt-5.6-luna-fast` or `openai/gpt-5.6-sol` fail due quota:
 - record unavailable state;
 - preserve the current task;
 - reroute executable work to `xai/grok-4.7` High/Medium as appropriate;
