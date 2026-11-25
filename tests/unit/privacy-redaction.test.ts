@@ -13,6 +13,7 @@ import {
   pseudonymizeIdentifier,
   redactSecretsInText,
   sanitizeForensicJson,
+  sanitizeStrictDiagnosticJson,
   sanitizeUrlCredentials,
 } from "../../src/security/privacy-redaction.js";
 
@@ -52,6 +53,48 @@ describe("T029 privacy redaction core", () => {
     expect(result.value).not.toContain("password");
     expect(result.value).not.toContain("abc123456789");
     expect(result.findings).toHaveLength(2);
+  });
+
+  it("REQ-SEC-001 redacts relative signed-query values without changing workId inputs", () => {
+    const workId =
+      "signed-file:/backend-api/estuary/content?id=file_x" +
+      "&X-Amz-Credential=FAKEPUBLICCREDENTIALSCOPE" +
+      "&X-Amz-Signature=fakesignaturevalue0123456789abcdef" +
+      "&sig=fakesigvalue0123456789";
+    const source = Object.freeze({ workId, count: 2 });
+    const text = redactSecretsInText(workId);
+    const forensic = sanitizeForensicJson(source);
+
+    for (const output of [text.value, JSON.stringify(forensic.value)]) {
+      expect(output).not.toContain("FAKEPUBLICCREDENTIALSCOPE");
+      expect(output).not.toContain("fakesignaturevalue0123456789abcdef");
+      expect(output).not.toContain("fakesigvalue0123456789");
+      expect(output).toContain("signed-file:/backend-api/estuary/content?id=file_x");
+      expect(output).toContain("X-Amz-Credential=[REDACTED]");
+    }
+    expect(source.workId).toBe(workId);
+    expect(JSON.stringify(forensic.value)).toContain('"count":2');
+    expect(text.findings.some((item) => item.classification === "SIGNED_URL_CREDENTIAL")).toBe(true);
+
+    const encoded = redactSecretsInText(
+      "/backend-api/estuary/content?id=file_x&sig=one&SIG=two" +
+        "&X%2DAmz%2DSignature=encodedquerysecret&sig%3Dnotkey=keep",
+    );
+    expect(encoded.value).toBe(
+      "/backend-api/estuary/content?id=file_x&sig=[REDACTED]&SIG=[REDACTED]" +
+        "&X%2DAmz%2DSignature=[REDACTED]&sig%3Dnotkey=keep",
+    );
+    expect(redactSecretsInText("file:/backend-api/files/x?sig=filequerysecret&offset=0").value).toBe(
+      "file:/backend-api/files/x?sig=[REDACTED]&offset=0",
+    );
+    expect(redactSecretsInText("file:/backend-api/files/x").value).toBe("file:/backend-api/files/x");
+    expect(redactSecretsInText("listing:?offset=0").value).toBe("listing:?offset=0");
+
+    const absolute = redactSecretsInText(
+      "https://example.com/file?X-Amz-Signature=absolutesignature&safe=visible",
+    );
+    expect(absolute.value).not.toContain("absolutesignature");
+    expect(absolute.value).toContain("safe=visible");
   });
 
   it("summarizes diagnostic bodies while preserving safe structural data and leaves the source untouched", () => {
@@ -264,6 +307,72 @@ describe("T029 privacy redaction core", () => {
       '"retainedMetric":9',
     );
     expect(serialized).toContain("content-summary");
+  });
+
+  it("redacts fragment access tokens and bare secure-cookie assignments", () => {
+    const fragmentUrl =
+      "https://app.example/cb#access_token=supersecretvalue";
+    const idTokenUrl =
+      "https://app.example/cb#id_token=idtokensecretvalue&state=keep-visible";
+    const refreshTokenUrl =
+      "https://app.example/cb#refresh_token=refreshtokensecretvalue";
+    const secureCookie =
+      "__Secure-next-auth.session-token=opaquesessionsecret";
+    const hostCookie = "__Host-csrf=hostcookiesecret";
+    const input = [
+      fragmentUrl,
+      idTokenUrl,
+      refreshTokenUrl,
+      secureCookie,
+      hostCookie,
+    ].join("\n");
+    const secrets = [
+      "supersecretvalue",
+      "idtokensecretvalue",
+      "refreshtokensecretvalue",
+      "opaquesessionsecret",
+      "hostcookiesecret",
+    ];
+
+    const text = redactSecretsInText(input);
+    const forensic = sanitizeForensicJson({
+      note: input,
+      nested: { message: input },
+    });
+    const strict = sanitizeStrictDiagnosticJson({
+      note: input,
+    });
+    const share = createDerivedShareCopy(input);
+    const url = sanitizeUrlCredentials(fragmentUrl);
+    const mixed = sanitizeUrlCredentials(idTokenUrl);
+
+    for (const secret of secrets) {
+      expect(text.value).not.toContain(secret);
+      expect(JSON.stringify(forensic.value)).not.toContain(
+        secret,
+      );
+      expect(JSON.stringify(strict.value)).not.toContain(
+        secret,
+      );
+      expect(share.redactedText).not.toContain(secret);
+    }
+    expect(text.value).not.toContain("__Secure-");
+    expect(text.value).not.toContain("__Host-");
+    expect(JSON.stringify(forensic.value)).not.toContain(
+      "__Secure-",
+    );
+    expect(JSON.stringify(strict.value)).not.toContain(
+      "__Host-",
+    );
+    expect(url.value).not.toContain("supersecretvalue");
+    expect(url.value).toContain("https://app.example/cb");
+    expect(mixed.value).not.toContain("idtokensecretvalue");
+    expect(mixed.value).toContain("state=keep-visible");
+    expect(share.redactedText).not.toContain("__Secure-");
+    expect(share.redactedText).not.toContain("__Host-");
+    expect(text.findings.length).toBeGreaterThan(0);
+    expect(forensic.findings.length).toBeGreaterThan(0);
+    expect(strict.findings.length).toBeGreaterThan(0);
   });
 
   it("creates stable keyed pseudonyms without exposing the raw identifier", () => {

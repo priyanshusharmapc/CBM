@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import { readFileSync } from "node:fs";
+
 import {
   DEFAULT_ARCHIVE_IO_CHUNK_SIZE,
   FileSystemAccessArchiveAdapter,
   VolatileDirectoryHandleCache,
+  archiveAttachmentFailureStatus,
   detectFileSystemAccessCapability,
+  isArchiveDirectoryPickerCancellation,
   qualifyWritableDirectory,
   selectArchiveDirectory,
 } from "../../src/filesystem/file-system-access.js";
@@ -59,6 +63,72 @@ describe("T056 File System Access adapter", () => {
     expect(observed).toMatchObject({ mode: "readwrite" });
   });
 
+  it("classifies a directory-picker AbortError as cancellation, not attachment failure", async () => {
+    const abort = new DOMException(
+      "The user aborted a request.",
+      "AbortError",
+    );
+    await expect(
+      selectArchiveDirectory({
+        showDirectoryPicker: async () => {
+          throw abort;
+        },
+      }),
+    ).rejects.toMatchObject({
+      name: "ArchiveFileSystemError",
+      code: "PICKER_CANCELLED",
+    });
+
+    let classified: unknown;
+    try {
+      await selectArchiveDirectory({
+        showDirectoryPicker: async () => {
+          throw abort;
+        },
+      });
+    } catch (error) {
+      classified = error;
+    }
+    expect(isArchiveDirectoryPickerCancellation(classified)).toBe(true);
+    expect(archiveAttachmentFailureStatus(classified)).toBeNull();
+
+    const denied = new DOMException(
+      "picker permission denied",
+      "NotAllowedError",
+    );
+    await expect(
+      selectArchiveDirectory({
+        showDirectoryPicker: async () => {
+          throw denied;
+        },
+      }),
+    ).rejects.toBe(denied);
+    expect(isArchiveDirectoryPickerCancellation(denied)).toBe(false);
+    expect(archiveAttachmentFailureStatus(denied)).toBe(
+      "Archive attachment failed: picker permission denied",
+    );
+
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const attachStart = source.lastIndexOf('"attach-archive"');
+    const attachEnd = source.indexOf(
+      "for (const button of actionButtons(",
+      attachStart + 1,
+    );
+    const handler = source.slice(attachStart, attachEnd);
+    expect(handler).toContain("archiveAttachmentFailureStatus(");
+    expect(handler).toContain(
+      "Archive directory selection was cancelled. No archive was attached.",
+    );
+    expect(handler).not.toContain("Archive attachment failed:");
+    expect(handler).toContain("Archive Recovery failed:");
+  });
+
   it("performs bounded chunk writes and reads under the selected root", async () => {
     const memory = new MemoryFileSystemAccess();
     const adapter = new FileSystemAccessArchiveAdapter(
@@ -88,6 +158,80 @@ describe("T056 File System Access adapter", () => {
     }
 
     expect(chunks).toEqual([[1, 2], [3, 4], [5]]);
+  });
+
+  it("compare-and-swap replaces only the exact observed bytes", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const adapter = new FileSystemAccessArchiveAdapter(
+      memory.root,
+    );
+    const path = "Archive System/locks/archive-run.lock.json";
+
+    await expect(
+      adapter.compareAndSwapBytes(
+        path,
+        null,
+        bytes(1, 2, 3),
+      ),
+    ).resolves.toBe(true);
+    expect(memory.getFile(path)).toEqual(bytes(1, 2, 3));
+
+    await expect(
+      adapter.compareAndSwapBytes(
+        path,
+        bytes(9, 9, 9),
+        bytes(4, 5, 6),
+      ),
+    ).resolves.toBe(false);
+    expect(memory.getFile(path)).toEqual(bytes(1, 2, 3));
+
+    await expect(
+      adapter.compareAndSwapBytes(
+        path,
+        bytes(1, 2, 3),
+        bytes(4, 5, 6),
+      ),
+    ).resolves.toBe(true);
+    expect(memory.getFile(path)).toEqual(bytes(4, 5, 6));
+  });
+
+  it("compare-and-swap refuses a target with another exclusive writer", async () => {
+    const memory = new MemoryFileSystemAccess();
+    const adapter = new FileSystemAccessArchiveAdapter(
+      memory.root,
+    );
+    const path = "Archive System/locks/archive-run.lock.json";
+    memory.setFile(path, bytes(1, 2, 3));
+
+    const archiveSystem =
+      await memory.root.getDirectoryHandle(
+        "Archive System",
+        { create: false },
+      );
+    const locks =
+      await archiveSystem.getDirectoryHandle(
+        "locks",
+        { create: false },
+      );
+    const handle =
+      await locks.getFileHandle(
+        "archive-run.lock.json",
+        { create: false },
+      );
+    const heldWriter = await handle.createWritable({
+      mode: "exclusive",
+    });
+
+    await expect(
+      adapter.compareAndSwapBytes(
+        path,
+        bytes(1, 2, 3),
+        bytes(4, 5, 6),
+      ),
+    ).resolves.toBe(false);
+    expect(memory.getFile(path)).toEqual(bytes(1, 2, 3));
+
+    await heldWriter.abort?.();
   });
 
   it("enumerates only immediate directory entries deterministically", async () => {

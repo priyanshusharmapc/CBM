@@ -198,7 +198,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 describe("BUG-R8-09 against sanitized live Raw Conversation shape (archive 83)", () => {
-  it("finds exactly the five live file ids (3 uploads + tool png + generated image)", () => {
+  it("downloads uploads and exposed images while preserving tool scratch metadata", () => {
     const dir = dirname(fileURLToPath(import.meta.url));
     const raw = JSON.parse(
       readFileSync(
@@ -219,7 +219,21 @@ describe("BUG-R8-09 against sanitized live Raw Conversation shape (archive 83)",
       "file_000000009cb081f99fadfc47889df261",
       "file_00000000abac820ea98d6f3294fb585c",
       "file_00000000f0a881f9aff7c5238a6538bb",
-      "file_00000000f270822fb2f2e05767c6db13",
     ]);
+    const scratchId = "file_00000000f270822fb2f2e05767c6db13";
+    const execution = candidate.normalized.messages.find((message) =>
+      message.sourceExtras?.providerExecutionAttachments !== undefined &&
+      message.content.some((block) => block.kind === "execution-output"));
+    expect(execution?.sourceExtras?.providerExecutionAttachments).toEqual([
+      expect.objectContaining({ id: scratchId, mime_type: "image/png" }),
+    ]);
+    expect(JSON.stringify(candidate.rawSource)).toContain(scratchId);
+
+    const imported = normalizeProviderConversationRecord(raw, {
+      ...NORMALIZE_INPUT,
+      sourceFormat: "official-export",
+      unresolvedAssetSource: "leave-null",
+    });
+    expect(imported.assetReferences.some((reference) => reference.providerId === scratchId)).toBe(true);
   });
 });

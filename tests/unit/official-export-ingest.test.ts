@@ -15,6 +15,7 @@ import {
   createOfficialExportFileMapSource,
   createOfficialExportZipSource,
   ingestOfficialOpenAiExport,
+  normalizeProviderConversationRecord,
   OfficialExportIngestError,
 } from "../../src/ingest/official-export.js";
 import {
@@ -840,4 +841,140 @@ describe("T016 official OpenAI export ingestion", () => {
     await source.close();
   });
 
+});
+
+describe("AP-002 sandbox provider identity", () => {
+  function sandboxConversation(
+    id: string,
+    pointers: readonly {
+      readonly messageId: string;
+      readonly pointer: string;
+    }[],
+  ): Record<string, unknown> {
+    const mapping: Record<string, unknown> = {};
+    for (const file of pointers) {
+      mapping[file.messageId] = {
+        id: file.messageId,
+        parent: null,
+        children: [],
+        message: {
+          id: file.messageId,
+          author: { role: "assistant" },
+          content: {
+            content_type: "multimodal_text",
+            parts: [
+              {
+                content_type: "computer_file",
+                asset_pointer: file.pointer,
+                name: "generated.csv",
+              },
+            ],
+          },
+        },
+      };
+    }
+    return {
+      id,
+      conversation_id: id,
+      title: "Sandbox " + id,
+      current_node: pointers[0]?.messageId ?? "missing",
+      mapping,
+    };
+  }
+
+  function normalizeSandbox(
+    id: string,
+    pointers: readonly {
+      readonly messageId: string;
+      readonly pointer: string;
+    }[],
+  ) {
+    return normalizeProviderConversationRecord(
+      sandboxConversation(id, pointers),
+      {
+        sourcePath: "conversation/" + id,
+        sourceRef: "chatgpt-web",
+        sourceFormat: "chatgpt-live-web",
+        producerType: "chatgpt-live-web",
+        producerId: "ap-002",
+        unresolvedAssetSource: "provider-id",
+      },
+    );
+  }
+
+  it("keeps distinct sandbox paths and conversations from collapsing to the filename leaf", () => {
+    const firstPath = "sandbox:/mnt/data/a/generated.csv";
+    const secondPath = "sandbox:/mnt/data/b/generated.csv";
+    const first = normalizeSandbox("conv-sandbox", [
+      { messageId: "m1", pointer: firstPath },
+      { messageId: "m2", pointer: secondPath },
+    ]);
+    const second = normalizeSandbox("conv-sandbox-b", [
+      { messageId: "m3", pointer: firstPath },
+    ]);
+    const fileService = normalizeProviderConversationRecord(
+      {
+        id: "conv-file",
+        conversation_id: "conv-file",
+        title: "File",
+        current_node: "m-file",
+        mapping: {
+          "m-file": {
+            id: "m-file",
+            parent: null,
+            children: [],
+            message: {
+              id: "m-file",
+              author: { role: "user" },
+              content: {
+                content_type: "multimodal_text",
+                parts: [
+                  {
+                    content_type: "file",
+                    asset_pointer: "file-service://file-asset-1",
+                    name: "generated.csv",
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        sourcePath: "conversation/conv-file",
+        sourceRef: "chatgpt-web",
+        sourceFormat: "chatgpt-live-web",
+        producerType: "chatgpt-live-web",
+        producerId: "ap-002",
+        unresolvedAssetSource: "provider-id",
+      },
+    );
+
+    const ids = first.assetReferences.map(
+      (reference) => reference.providerId,
+    );
+    expect(ids).toEqual([
+      "sandbox:conv-sandbox:" + firstPath,
+      "sandbox:conv-sandbox:" + secondPath,
+    ]);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids).not.toContain("generated.csv");
+    expect(
+      first.assetReferences.map(
+        (reference) => reference.sourceEntryPath,
+      ),
+    ).toEqual([firstPath, secondPath]);
+    expect(second.assetReferences[0]?.providerId).toBe(
+      "sandbox:conv-sandbox-b:" + firstPath,
+    );
+    expect(second.assetReferences[0]?.providerId).not.toBe(
+      first.assetReferences[0]?.providerId,
+    );
+    expect(fileService.assetReferences[0]?.providerId).toBe(
+      "file-asset-1",
+    );
+    expect(fileService.assetReferences[0]?.sourceEntryPath).toBe(
+      "file-asset-1",
+    );
+  });
 });

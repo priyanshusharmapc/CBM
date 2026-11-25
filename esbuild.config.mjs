@@ -2,6 +2,7 @@ import {
   copyFile,
   readFile,
   readdir,
+  writeFile,
 } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -181,13 +182,16 @@ const userscriptBanner = `// ==UserScript==
 // @version      ${packageJson.version}
 // @description  Back up your ChatGPT chats and projects to a local folder as Raw JSON, Markdown, DOCX, and a SQLite index.
 // @match        https://chatgpt.com/*
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @connect      127.0.0.1
 // ==/UserScript==`;
 
-await build({
+const { outputFiles: [userscript] } = await build({
   entryPoints: ["src/bootstrap/index.ts"],
+  inject: [fileURLToPath(new URL("./src/shared/browser-immediate.ts", import.meta.url))],
   outfile:
     "dist/chatgpt-backup-manager.user.js",
+  write: false,
   bundle: true,
   platform: "browser",
   format: "iife",
@@ -227,6 +231,10 @@ await build({
   logLevel: "info",
 });
 
+// Chrome's extension loader rejects literal U+FFFF in the bundled string
+// literals. Escape the sentinel before installation and preserve its value.
+await writeFile(userscript.path, userscript.text.replaceAll("\uffff", "\\uffff"));
+
 await copyFile(
   sqliteWasmPath,
   new URL(
@@ -234,3 +242,5 @@ await copyFile(
     import.meta.url,
   ),
 );
+
+console.log(`Built ${productBuildId}`);

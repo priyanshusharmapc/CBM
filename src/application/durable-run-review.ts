@@ -164,6 +164,7 @@ export function projectDurableRunReview(
   let unavailable = 0;
   let skipped = 0;
   let failed = 0;
+  let contradictoryConversation = false;
   for (const item of terminalPartition.objects) {
     const entry = objectValue(
       item,
@@ -171,6 +172,13 @@ export function projectDurableRunReview(
     );
     if (entry.kind !== "conversation") {
       continue;
+    }
+    if (
+      entry.terminalClass === "failed" ||
+      entry.terminalClass === "partial" ||
+      entry.terminalClass === "interrupted"
+    ) {
+      contradictoryConversation = true;
     }
     if (entry.terminalClass === "unavailable") {
       unavailable += 1;
@@ -215,6 +223,27 @@ export function projectDurableRunReview(
       "execution report terminal accounting exceeds selected conversations",
     );
   }
+  const blockingReasons = stringArray(
+    report.blockingReasons,
+    "execution report blockingReasons",
+  );
+  if (headline === "clean-complete") {
+    if (blockingReasons.length > 0) {
+      throw new TypeError(
+        "execution report clean-complete cannot include blocking reasons",
+      );
+    }
+    if (contradictoryConversation) {
+      throw new TypeError(
+        "execution report clean-complete cannot include a failed, partial, or interrupted conversation",
+      );
+    }
+    if (terminalCount !== selected) {
+      throw new TypeError(
+        "execution report clean-complete terminal accounting must equal selected conversations",
+      );
+    }
+  }
 
   return Object.freeze({
     runId,
@@ -222,10 +251,7 @@ export function projectDurableRunReview(
     headline,
     artifactPath,
     conversationIds,
-    blockingReasons: stringArray(
-      report.blockingReasons,
-      "execution report blockingReasons",
-    ),
+    blockingReasons,
     ...(reviewNotes === undefined
       ? {}
       : { reviewNotes }),

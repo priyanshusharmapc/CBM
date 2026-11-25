@@ -192,5 +192,112 @@ describe(
         ).toBe(false);
       },
     );
+
+    it(
+      "retains overlapping sets of different keys from two stores sharing one port",
+      async () => {
+        const persistence =
+          new GatedFirstWritePersistence();
+        const first =
+          new SettingsStore(persistence);
+        const second =
+          new SettingsStore(persistence);
+        await first.load();
+        await second.load();
+
+        const density = first.set(
+          "ui.density",
+          "compact",
+        );
+        await persistence
+          .firstWriteStarted.promise;
+        const autoScroll = second.set(
+          "ui.autoScroll",
+          false,
+        );
+
+        persistence
+          .releaseFirstWrite.resolve();
+        await Promise.all([
+          density,
+          autoScroll,
+        ]);
+
+        const reloaded =
+          new SettingsStore(persistence);
+        await reloaded.load();
+        expect(
+          reloaded.snapshot().values[
+            "ui.density"
+          ],
+        ).toBe("compact");
+        expect(
+          reloaded.snapshot().values[
+            "ui.autoScroll"
+          ],
+        ).toBe(false);
+        expect(
+          JSON.parse(
+            persistence.value ?? "{}",
+          ),
+        ).toEqual({
+          schemaVersion: 1,
+          overrides: {
+            "ui.autoScroll": false,
+            "ui.density": "compact",
+          },
+        });
+      },
+    );
+
+    it(
+      "retains a yielded v0 migration and an overlapping set of a different key",
+      async () => {
+        const persistence =
+          new GatedFirstWritePersistence();
+        persistence.value = JSON.stringify({
+          schemaVersion: 0,
+          values: {
+            "ui.density": "compact",
+          },
+        });
+        const migrator =
+          new SettingsStore(persistence);
+        const writer =
+          new SettingsStore(persistence);
+
+        const migrated = migrator.load();
+        await persistence
+          .firstWriteStarted.promise;
+        const autoScroll = writer.set(
+          "ui.autoScroll",
+          false,
+        );
+
+        persistence
+          .releaseFirstWrite.resolve();
+        await Promise.all([
+          migrated,
+          autoScroll,
+        ]);
+
+        expect(migrator.loadStatus).toBe(
+          "MIGRATED",
+        );
+        const reloaded =
+          new SettingsStore(persistence);
+        await reloaded.load();
+        expect(
+          reloaded.snapshot().values[
+            "ui.density"
+          ],
+        ).toBe("compact");
+        expect(
+          reloaded.snapshot().values[
+            "ui.autoScroll"
+          ],
+        ).toBe(false);
+      },
+    );
   },
 );

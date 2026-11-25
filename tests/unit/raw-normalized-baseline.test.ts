@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { extractRawText } from "mammoth";
 
 import {
   prepareConversationTransaction,
@@ -477,22 +478,27 @@ describe("T031 raw/normalized output baseline", () => {
     expect(artifact(first, "standard-markdown").mediaType).toBe(
       "text/markdown",
     );
-    const transcript = standard.slice(standard.indexOf("## Transcript"));
-    const promptIndex = standard.slice(0, standard.indexOf("## Transcript"));
+    // REQ-OUT-027: Standard is the reading copy; Full Fidelity keeps the
+    // Prompt Index, path notes, timestamps and profile marker.
+    expect(standard.indexOf("## Conversation")).toBeGreaterThan(0);
+    const transcript = standard.slice(standard.indexOf("## Conversation"));
     expect(transcript).toContain("root");
     expect(transcript).toContain("main");
     expect(transcript).toContain("leaf \\<html\\> mention");
+    expect(transcript).not.toContain("notes.txt");
+    expect(transcript).not.toContain("side branch");
+    expect(transcript).not.toMatch(/(^|[^\\])<html>/);
+    for (const absent of ["## Prompt Index", "Created:", "Markdown profile:", "m-file", "1970-"]) {
+      expect(standard, absent).not.toContain(absent);
+    }
+    const promptIndex = fullFidelity.slice(0, fullFidelity.indexOf("## Transcript"));
     expect(promptIndex).toContain("leaf <html> mention");
     expect(promptIndex).toContain("## Prompt Index");
     expect(promptIndex).toContain("provider-designated current node c");
     expect(promptIndex).toContain("m-file");
-    expect(transcript).not.toContain("notes.txt");
-    expect(transcript).not.toContain("side branch");
-    expect(standard).toContain("Created: unknown");
-    expect(standard).not.toContain("1970-");
-    expect(transcript).not.toMatch(/(^|[^\\])<html>/);
+    expect(fullFidelity).toContain("Created: unknown");
+    expect(fullFidelity).not.toContain("1970-");
     expect(fullFidelity).toContain("Markdown profile: full-fidelity");
-    expect(standard).toContain("Markdown profile: standard");
     expect(first.markdownTranscriptsEmitted).toBe(true);
     expect(first.docxTranscriptsEmitted).toBe(true);
 
@@ -732,5 +738,79 @@ describe("T031 raw/normalized output baseline", () => {
       '"__proto__":{"provider":"kept-through-baseline"}',
     );
   });
+
+  it(
+    "completes a large synthetic formatting-stress baseline with every transcript artifact",
+    async () => {
+      const mathLine = `$$${"x".repeat(12 * 1024)}`;
+      const emphasisRun = `__${"x".repeat(8 * 1024)}__`;
+      const unclosedCodeFence =
+        `\`\`\`typescript\n${"const synthetic = 1;\n".repeat(650)}`;
+      const stressText = [
+        mathLine,
+        emphasisRun,
+        unclosedCodeFence,
+      ].join("\n");
+      const stressByteLength = new TextEncoder().encode(stressText).byteLength;
+      expect(stressByteLength).toBeGreaterThanOrEqual(30 * 1024);
+      expect(stressByteLength).toBeLessThanOrEqual(40 * 1024);
+
+      const raw = mappingFixture();
+      const currentNode = raw.mapping.c;
+      if (currentNode?.message === null || currentNode?.message === undefined) {
+        throw new Error("synthetic current-node message is required");
+      }
+      currentNode.message.content.parts = [stressText];
+
+      const normalized = normalizeProviderExposedConversation({
+        conversationId: raw.conversation_id,
+        messages: [
+          {
+            messageId: currentNode.message.id,
+            sourceRole: currentNode.message.author.role,
+            content: [{ type: "text", text: stressText }],
+            sourceExtras: { sourceNodeId: currentNode.id },
+          },
+        ],
+      });
+      const baseline = await buildRawNormalizedBaseline({
+        raw: { authority: "canonical-object", value: asJson(raw) },
+        normalized,
+      });
+
+      const requiredRoles = [
+        "raw",
+        "normalized",
+        "standard-markdown",
+        "full-fidelity-markdown",
+        "standard-docx",
+        "full-fidelity-docx",
+      ] as const;
+      expect(baseline.artifacts.map((item) => item.role)).toEqual(
+        expect.arrayContaining([...requiredRoles]),
+      );
+      for (const role of requiredRoles) {
+        expect(artifact(baseline, role).bytes.byteLength, role).toBeGreaterThan(0);
+      }
+      for (const role of ["standard-markdown", "full-fidelity-markdown"] as const) {
+        expect(new TextDecoder().decode(artifact(baseline, role).bytes)).toContain("const synthetic = 1;");
+      }
+      for (const role of ["standard-docx", "full-fidelity-docx"] as const) {
+        const text = await extractRawText({ buffer: Buffer.from(artifact(baseline, role).bytes) });
+        expect(text.value).toContain("const synthetic = 1;");
+      }
+      expect(
+        reopenNormalizedBaseline(artifact(baseline, "normalized").bytes)
+          .messages[0]?.content[0],
+      ).toMatchObject({ kind: "text", text: stressText });
+      expect(artifact(baseline, "standard-docx").mediaType).toBe(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      );
+      expect(artifact(baseline, "full-fidelity-docx").mediaType).toBe(
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      );
+    },
+    5_000,
+  );
 
 });

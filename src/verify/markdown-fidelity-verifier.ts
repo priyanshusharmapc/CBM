@@ -296,8 +296,14 @@ function compareProfile(
   }));
 
   checkIdentity(profile, input, parsed, checks);
-  checkMessages(profile, included.map((item) => item.message), transcript, parsed, checks);
-  checkPrompts(profile, selected.messages, prompt, checks);
+  if (profile === "standard") {
+    // REQ-OUT-027: reading copy - speaker labels, no ids, no Prompt Index.
+    checkReadingMessages(included, transcript, checks);
+    pushGroup(checks, "prompts:standard", [], "reading copy carries no Prompt Index");
+  } else {
+    checkMessages(profile, included.map((item) => item.message), transcript, parsed, checks);
+    checkPrompts(profile, selected.messages, prompt, checks);
+  }
   checkOmitted(profile, selected.omittedMessageIds, parsed, checks);
   checkFences(profile, included, transcript, checks);
   checkTables(profile, included, transcript, checks);
@@ -308,7 +314,11 @@ function compareProfile(
   checkArtifacts(profile, included, transcript, checks);
   checkAuxiliary(profile, selected.messages, included, transcript, checks);
   checkObjects(profile, input.conversation, objects, checks);
-  checkCoverage(profile, selected.messages, parsed, checks);
+  if (profile === "standard") {
+    checkReadingCoverage(included, transcript, checks);
+  } else {
+    checkCoverage(profile, selected.messages, parsed, checks);
+  }
   checks.push(check(
     `round-trip:${profile}`,
     checks.some((item) =>
@@ -342,18 +352,60 @@ function checkIdentity(
   if (heading === undefined || heading.text !== expectedTitle) {
     problems.push("title heading does not match source title");
   }
-  if (!parsed.inlineCodes.includes(input.conversation.conversationId)) {
+  if (profile === "full-fidelity" && !parsed.inlineCodes.includes(input.conversation.conversationId)) {
     problems.push("conversation id is missing from parsed inline code");
   }
   const profileItem = parsed.listItems.find((item) =>
     item.startsWith("Markdown profile:"),
   );
-  if (profileItem !== `Markdown profile: ${profile}`) {
+  if (profile === "full-fidelity" && profileItem !== `Markdown profile: ${profile}`) {
     problems.push("markdown profile marker does not match the document profile");
   }
   pushGroup(checks, `identity:${profile}`, problems, "title, id, and profile marker match");
 }
 
+const READING_LABEL = /^(You|ChatGPT|System|Tool|Other) · #(\d+)$/u;
+const READING_SPEAKERS: Readonly<Record<string, string>> = {
+  user: "You",
+  assistant: "ChatGPT",
+  system: "System",
+  tool: "Tool",
+  other: "Other",
+};
+
+/** REQ-OUT-027: expected reading-copy labels for messages with visible content. */
+function expectedReadingLabels(
+  included: readonly { readonly message: NormalizedMessage; readonly blocks: readonly NormalizedContentBlock[] }[],
+): string[] {
+  return included.flatMap((item, index) =>
+    !item.blocks.some(shownInReadingCopy)
+      ? []
+      : [`${READING_SPEAKERS[item.message.role.role] ?? "Other"} · #${String(index + 1)}`],
+  );
+}
+/**
+ * REQ-OUT-027 (verifier copy, independent of the renderer): whitespace-only
+ * text is not reading content, so a message made only of it has no label.
+ */
+function shownInReadingCopy(block: NormalizedContentBlock): boolean {
+  return block.kind !== "text" || block.text.trim().length > 0;
+}
+function checkReadingMessages(
+  included: readonly { readonly message: NormalizedMessage; readonly blocks: readonly NormalizedContentBlock[] }[],
+  transcript: SectionFacts,
+  checks: MarkdownFidelityCheck[],
+): void {
+  const labels = transcript.headings.filter((text) => READING_LABEL.test(text));
+  const expected = expectedReadingLabels(included);
+  pushGroup(
+    checks,
+    "messages:standard",
+    labels.join("\n") === expected.join("\n")
+      ? []
+      : [`reading-copy labels ${JSON.stringify(labels)} do not match ${JSON.stringify(expected)}`],
+    "reading-copy speakers and message numbers match",
+  );
+}
 function checkMessages(
   profile: MarkdownFidelityProfile,
   messages: readonly NormalizedMessage[],
@@ -636,7 +688,8 @@ function checkLinks(
       !parsed.text.includes(citation.title)) {
       problems.push("citation title is missing");
     }
-    if (citation.sourceId !== null && !parsed.inlineCodes.includes(citation.sourceId)) {
+    // REQ-OUT-027: provider source ids are Full Fidelity detail.
+    if (profile === "full-fidelity" && citation.sourceId !== null && !parsed.inlineCodes.includes(citation.sourceId)) {
       problems.push("citation source id is missing");
     }
   }
@@ -653,7 +706,8 @@ function checkMath(
   checks: MarkdownFidelityCheck[],
 ): void {
   const problems: string[] = [];
-  const transcriptMarker = "## Transcript";
+  // REQ-OUT-027: the reading copy's transcript section is "## Conversation".
+  const transcriptMarker = profile === "standard" ? "## Conversation" : "## Transcript";
   const transcriptStart = markdown.indexOf(transcriptMarker);
   const transcriptTail =
     transcriptStart < 0
@@ -721,13 +775,12 @@ function checkAssets(
       if (asset === null) {
         continue;
       }
-      for (const value of [
-        asset.originalName,
-        asset.mimeType,
-        asset.sha256,
-        asset.sourceId,
-        asset.providerId,
-      ]) {
+      // REQ-OUT-027: the reading copy names the file and its type; hashes and
+      // provider identifiers belong to Full Fidelity.
+      const identities = profile === "standard"
+        ? [asset.originalName, asset.mimeType]
+        : [asset.originalName, asset.mimeType, asset.sha256, asset.sourceId, asset.providerId];
+      for (const value of identities) {
         if (value !== null && !transcript.inlineCodes.includes(value)) {
           problems.push(`asset identity ${value} is missing`);
         }
@@ -796,8 +849,9 @@ function checkAuxiliary(
   ).length;
   const noteCount = countOccurrences(transcript.text, AUXILIARY_NOTE);
   if (profile === "standard") {
-    if (omittedMessages > 0 && noteCount < omittedMessages) {
-      problems.push("standard markdown omits auxiliary content without the preservation note");
+    // REQ-OUT-027: the reading copy omits auxiliary content without notices.
+    if (omittedMessages > 0 && noteCount > 0) {
+      problems.push("reading copy still carries auxiliary-content notices");
     }
   } else if (noteCount > 0) {
     problems.push("full fidelity still claims auxiliary content was omitted");
@@ -991,6 +1045,41 @@ function checkCoverage(
     }
   }
   pushGroup(checks, `coverage:${profile}`, problems, "opening, middle, and trailing messages are present");
+}
+
+/**
+ * REQ-OUT-027: the reading copy has no message ids, so the opening, middle
+ * and trailing messages with visible content are found by their "#N" label.
+ */
+function checkReadingCoverage(
+  included: readonly { readonly message: NormalizedMessage; readonly blocks: readonly NormalizedContentBlock[] }[],
+  transcript: SectionFacts,
+  checks: MarkdownFidelityCheck[],
+): void {
+  const problems: string[] = [];
+  const rendered = new Set(
+    transcript.headings
+      .map((text) => READING_LABEL.exec(text)?.[2])
+      .filter((value): value is string => value !== undefined),
+  );
+  const visible = included
+    .map((item, index) => ({ blocks: item.blocks, number: index + 1 }))
+    .filter((entry) => entry.blocks.some(shownInReadingCopy));
+  if (visible.length === 0) {
+    pushGroup(checks, "coverage:standard", problems, "no messages to sample");
+    return;
+  }
+  const picks = new Set<number>([0, visible.length - 1]);
+  if (visible.length >= 3) {
+    picks.add(Math.floor((visible.length - 1) / 2));
+  }
+  for (const index of picks) {
+    const entry = visible[index];
+    if (entry !== undefined && !rendered.has(String(entry.number))) {
+      problems.push(`representative message #${String(entry.number)} is missing`);
+    }
+  }
+  pushGroup(checks, "coverage:standard", problems, "opening, middle, and trailing messages are present");
 }
 
 function collectCitations(
@@ -1276,7 +1365,7 @@ function sectionForHeading(text: string, current: string): string {
   if (text === "Prompt Index") {
     return "prompt";
   }
-  if (text === "Transcript") {
+  if (text === "Transcript" || text === "Conversation") {
     return "transcript";
   }
   if (text === "Non-message objects") {

@@ -275,6 +275,7 @@ export interface ProductionArchiveRuntime {
 }
 
 export interface OpenProductionArchiveRuntimeInput {
+  readonly filesystem?: FileSystemAccessArchiveAdapter;
   readonly rootHandle:
     ArchiveDirectoryHandleLike;
   readonly windowValue: Window;
@@ -523,7 +524,7 @@ export async function openProductionArchiveRuntime(
       "Production archive runtime open started.",
   });
   const filesystem =
-    new FileSystemAccessArchiveAdapter(
+    input.filesystem ?? new FileSystemAccessArchiveAdapter(
       input.rootHandle,
     );
   const pathBudget =

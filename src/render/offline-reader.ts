@@ -1,6 +1,6 @@
 import { micromark } from "micromark";
 import { gfm, gfmHtml } from "micromark-extension-gfm";
-import { maskMath } from "./provider-markdown.js";
+import { maskMath, splitFences } from "./provider-markdown.js";
 import {
   conversationIdentity,
   projectIdentity,
@@ -284,6 +284,190 @@ export function rebuildOfflineReaderCache(
   );
 }
 
+function readerRelativeAssetHref(archiveRelativePath: string): string {
+  return (
+    "../../" +
+    archiveRelativePath
+      .split("/")
+      .map((segment) => encodeURIComponent(segment))
+      .join("/")
+  );
+}
+
+function conversationRelativeDestination(
+  archiveRelativePath: string,
+): string | null {
+  const parts = archiveRelativePath.split("/");
+  const index = parts.lastIndexOf("Attachments");
+  if (index < 0 || index >= parts.length - 1) {
+    return null;
+  }
+  return parts.slice(index).join("/");
+}
+
+function decodeHtmlAttribute(value: string): string {
+  return value
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", "\"")
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&");
+}
+
+function decodePathSegments(value: string): string {
+  try {
+    return value
+      .split("/")
+      .map((segment) => decodeURIComponent(segment))
+      .join("/");
+  } catch {
+    return value;
+  }
+}
+
+function rebaseReaderAssetDestinations(
+  html: string,
+  archivePaths: readonly string[],
+): string {
+  const byDestination = new Map<string, string>();
+  for (const archivePath of archivePaths) {
+    const relative = conversationRelativeDestination(archivePath);
+    if (relative === null) {
+      continue;
+    }
+    const href = readerRelativeAssetHref(archivePath);
+    byDestination.set(relative, href);
+    byDestination.set(
+      relative
+        .split("/")
+        .map((segment) => encodeURIComponent(segment))
+        .join("/"),
+      href,
+    );
+  }
+  if (byDestination.size === 0) {
+    return html;
+  }
+  return html.replace(
+    /(\s)(href|src)="([^"]*)"/g,
+    (match, space: string, attr: string, destination: string) => {
+      const htmlDecoded = decodeHtmlAttribute(destination);
+      const href =
+        byDestination.get(destination) ??
+        byDestination.get(htmlDecoded) ??
+        byDestination.get(decodePathSegments(htmlDecoded));
+      if (href === undefined) {
+        return match;
+      }
+      return `${space}${attr}="${href}"`;
+    },
+  );
+}
+
+function indentedCodePlaceholder(
+  markdown: string,
+  open: string,
+  close: string,
+): string {
+  const candidates = ["\uE000", "\uE000\uE013", "\uE014\uE015"];
+  for (const candidate of candidates) {
+    if (
+      !markdown.includes(candidate) &&
+      !open.includes(candidate) &&
+      !close.includes(candidate)
+    ) {
+      return candidate;
+    }
+  }
+  return "\uE016\uE017";
+}
+
+function indentWidth(line: string): number {
+  let width = 0;
+  for (const character of line) {
+    if (character === " ") {
+      width += 1;
+      continue;
+    }
+    if (character === "\t") {
+      width += 4 - (width % 4);
+      continue;
+    }
+    break;
+  }
+  return width;
+}
+
+function isAtxHeading(line: string): boolean {
+  return /^ {0,3}#{1,6}(?:[ \t]|$)/.test(line);
+}
+
+function isThematicBreak(line: string): boolean {
+  return /^ {0,3}(?:(?:-[ \t]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})$/.test(
+    line,
+  );
+}
+
+function listMarker(
+  line: string,
+): { readonly contentColumn: number } | null {
+  const match = /^( {0,3})([-+*]|\d{1,9}[.)])([ \t]|$)/.exec(line);
+  if (match === null) {
+    return null;
+  }
+  const markerColumn = (match[1] ?? "").length;
+  const marker = match[2] ?? "";
+  const gap = match[3] ?? "";
+  let contentColumn = markerColumn + marker.length;
+  if (gap === "\t") {
+    contentColumn += 4 - (contentColumn % 4);
+  } else {
+    contentColumn += 1;
+  }
+  return { contentColumn };
+}
+
+function protectIndentedCodeDollars(text: string, token: string): string {
+  const lines = text.split("\n");
+  const lists: number[] = [];
+  let inParagraph = false;
+  const output: string[] = [];
+  for (const line of lines) {
+    if (line.trim().length === 0) {
+      inParagraph = false;
+      output.push(line);
+      continue;
+    }
+    const width = indentWidth(line);
+    while (lists.length > 0 && width < (lists[lists.length - 1] ?? 0)) {
+      lists.pop();
+    }
+    const floor =
+      (lists.length === 0 ? 0 : (lists[lists.length - 1] ?? 0)) + 4;
+    if (!inParagraph && width >= floor) {
+      output.push(line.replaceAll("$", token));
+      continue;
+    }
+    const marker = listMarker(line);
+    if (marker !== null) {
+      lists.push(marker.contentColumn);
+    }
+    output.push(line);
+    inParagraph = !isAtxHeading(line) && !isThematicBreak(line);
+  }
+  return output.join("\n");
+}
+
+function protectIndentedCodeRegions(markdown: string, token: string): string {
+  return splitFences(markdown)
+    .map((chunk) =>
+      chunk.kind === "fence"
+        ? chunk.lines.join("\n")
+        : protectIndentedCodeDollars(chunk.lines.join("\n"), token),
+    )
+    .join("\n");
+}
+
 /**
  * BUG-R9-15: the reader used a line-based Markdown approximation that showed
  * backslash escapes literally, ignored lists, blockquotes, emphasis and
@@ -298,10 +482,14 @@ export function renderReaderDisplayHtml(markdown: string): string {
     open = "\uE012\uE010";
     close = "\uE011\uE012";
   }
-  const masked = maskMath(markdown, (tex, display) => {
-    maths.push({ tex, display });
-    return `${open}${String(maths.length - 1)}${close}`;
-  });
+  const indentedToken = indentedCodePlaceholder(markdown, open, close);
+  const masked = maskMath(
+    protectIndentedCodeRegions(markdown, indentedToken),
+    (tex, display) => {
+      maths.push({ tex, display });
+      return `${open}${String(maths.length - 1)}${close}`;
+    },
+  ).replaceAll(indentedToken, "$");
   let html = micromark(masked, {
     allowDangerousHtml: false,
     allowDangerousProtocol: false,
@@ -309,9 +497,15 @@ export function renderReaderDisplayHtml(markdown: string): string {
     htmlExtensions: [gfmHtml()],
   });
   html = html.replace(
-    /<h([1-6])>Message (\d+)<\/h\1>/g,
-    (_match, level: string, number: string) =>
-      `<h${level} id="message-${number}">Message ${number}</h${level}>`,
+    /<h3>Message (\d+)<\/h3>/g,
+    (_match, number: string) =>
+      `<h3 id="message-${number}">Message ${number}</h3>`,
+  );
+  // REQ-OUT-027: reading-copy labels ("You · #2") keep the same anchors.
+  html = html.replace(
+    /<h3>(You|ChatGPT|System|Tool|Other) · #(\d+)<\/h3>/gu,
+    (_match, speaker: string, number: string) =>
+      `<h3 id="message-${number}">${speaker} · #${number}</h3>`,
   );
   const pattern = new RegExp(`${open}(\\d+)${close}`, "g");
   html = html.replace(pattern, (_match, index: string) => {
@@ -386,6 +580,7 @@ function prepareConversations(
       assertArchiveRelative(link.archiveRelativePath);
       links.set(link.sourceId, link.archiveRelativePath);
     }
+    const archivePaths = [...links.values()];
     const projection = projectHumanReadablePath(input.conversation);
     prepared.push({
       canonicalConversationId: canonicalId,
@@ -409,9 +604,13 @@ function prepareConversations(
         links,
       ),
       branch: branchView(input.conversation, projection),
-      standardHtml: renderReaderDisplayHtml(input.standardMarkdown),
-      fullFidelityHtml: renderReaderDisplayHtml(
-        input.fullFidelityMarkdown,
+      standardHtml: rebaseReaderAssetDestinations(
+        renderReaderDisplayHtml(input.standardMarkdown),
+        archivePaths,
+      ),
+      fullFidelityHtml: rebaseReaderAssetDestinations(
+        renderReaderDisplayHtml(input.fullFidelityMarkdown),
+        archivePaths,
       ),
     });
   }
@@ -1066,26 +1265,91 @@ const READER_SCRIPT = `"use strict";
     return null;
   }
 
+  function contains(value, needle) {
+    return String(value === null || value === undefined ? "" : value).toLowerCase().indexOf(needle) !== -1;
+  }
+
+  function decodeEntities(value) {
+    return String(value === null || value === undefined ? "" : value)
+      .replace(/&#x([0-9a-f]+);/gi, function (entity, hex) {
+        var code = parseInt(hex, 16);
+        if (code < 0 || code > 1114111 || (code >= 55296 && code <= 57343)) {
+          return entity;
+        }
+        return String.fromCodePoint(code);
+      })
+      .replace(/&#([0-9]+);/g, function (entity, dec) {
+        var code = parseInt(dec, 10);
+        if (code < 0 || code > 1114111 || (code >= 55296 && code <= 57343)) {
+          return entity;
+        }
+        return String.fromCodePoint(code);
+      })
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, "\\"")
+      .replace(/&apos;/gi, "'")
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/gi, "&");
+  }
+
+  function visibleHtmlText(html) {
+    return decodeEntities(String(html === null || html === undefined ? "" : html).replace(/<[^>]+>/g, " "));
+  }
+
+  function readerAssetHref(archivePath) {
+    return "../../" + String(archivePath).split("/").map(function (segment) {
+      return encodeURIComponent(segment);
+    }).join("/");
+  }
+
   function matches(conversation, query) {
     if (query.length === 0) {
       return true;
     }
     var needle = query.toLowerCase();
-    if (String(conversation.title).toLowerCase().indexOf(needle) !== -1) {
+    if (contains(conversation.title, needle) || contains(conversation.projectTitle, needle)) {
       return true;
     }
-    if (String(conversation.standardMarkdown).toLowerCase().indexOf(needle) !== -1) {
+    if (contains(conversation.standardMarkdown, needle) || contains(decodeEntities(conversation.standardMarkdown), needle)) {
       return true;
     }
-    if (String(conversation.fullFidelityMarkdown).toLowerCase().indexOf(needle) !== -1) {
+    if (contains(conversation.fullFidelityMarkdown, needle) || contains(decodeEntities(conversation.fullFidelityMarkdown), needle)) {
       return true;
     }
-    for (var index = 0; index < conversation.prompts.length; index += 1) {
-      if (String(conversation.prompts[index].text).toLowerCase().indexOf(needle) !== -1) {
+    var display = conversation.display || {};
+    if (contains(visibleHtmlText(display.standardHtml), needle) || contains(visibleHtmlText(display.fullFidelityHtml), needle)) {
+      return true;
+    }
+    var prompts = conversation.prompts || [];
+    for (var index = 0; index < prompts.length; index += 1) {
+      if (contains(prompts[index].text, needle) || contains(decodeEntities(prompts[index].text), needle)) {
+        return true;
+      }
+    }
+    var attachments = conversation.attachments || [];
+    for (var attachmentIndex = 0; attachmentIndex < attachments.length; attachmentIndex += 1) {
+      var attachment = attachments[attachmentIndex];
+      if (contains(attachment.name, needle) || contains(attachment.archiveRelativePath, needle)) {
+        return true;
+      }
+    }
+    var offPathMessages = conversation.branch && conversation.branch.offPathMessages ? conversation.branch.offPathMessages : [];
+    for (var offIndex = 0; offIndex < offPathMessages.length; offIndex += 1) {
+      if (contains(offPathMessages[offIndex].text, needle)) {
         return true;
       }
     }
     return false;
+  }
+
+  function firstMatchingId(query) {
+    for (var matchIndex = 0; matchIndex < data.conversations.length; matchIndex += 1) {
+      if (matches(data.conversations[matchIndex], query)) {
+        return data.conversations[matchIndex].canonicalConversationId;
+      }
+    }
+    return null;
   }
 
   function render(query) {
@@ -1106,6 +1370,10 @@ const READER_SCRIPT = `"use strict";
     }
     setHtml("projects", groups);
     var current = conversationById(selected);
+    if (current === null || !matches(current, query)) {
+      selected = firstMatchingId(query);
+      current = conversationById(selected);
+    }
     if (current === null) {
       setHtml("outline", "");
       setHtml("attachments", "");
@@ -1125,7 +1393,7 @@ const READER_SCRIPT = `"use strict";
       var attachment = current.attachments[attachmentIndex];
       attachments += "<p>" + escapeHtml(attachment.contentType) + " " + escapeHtml(attachment.name === null ? "unnamed" : attachment.name);
       if (attachment.archiveRelativePath !== null) {
-        attachments += " " + escapeHtml(attachment.archiveRelativePath);
+        attachments += " <a href=\\"" + escapeHtml(readerAssetHref(attachment.archiveRelativePath)) + "\\">" + escapeHtml(attachment.archiveRelativePath) + "</a>";
       }
       attachments += "</p>";
     }

@@ -122,8 +122,12 @@ describe("T048 Suite B support-matrix contract", () => {
     expect(buildSource).toContain(
       "// @name         ChatGPT Backup Manager",
     );
-    expect(buildSource).toContain(
-      "// @grant        none",
-    );
+    expect([...buildSource.matchAll(/^\s*\/\/ @grant\s+(\S+)\s*$/gm)].map((match) => match[1])).toEqual([
+      "GM_xmlhttpRequest",
+    ]);
+    expect([...buildSource.matchAll(/^\s*\/\/ @connect\s+(\S+)\s*$/gm)].map((match) => match[1])).toEqual([
+      "127.0.0.1",
+    ]);
+    expect(buildSource).not.toMatch(/^\s*\/\/ @connect\s+\*/m);
   });
 });

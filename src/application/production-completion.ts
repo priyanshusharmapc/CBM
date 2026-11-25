@@ -2725,8 +2725,7 @@ export async function finalizeProductionCompletion(
     });
     if (!durableVerified) {
       completionEvidenceIssues.add(
-        "project-source-unverified:" +
-          sourceId,
+        "project-source-unverified",
       );
     }
   }

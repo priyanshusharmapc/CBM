@@ -25,6 +25,9 @@ import {
   renderReaderDisplayHtml,
 } from "../../src/render/offline-reader.js";
 import {
+  projectHumanReadablePath,
+} from "../../src/render/human-readable-path.js";
+import {
   renderStructuralDocx,
 } from "../../src/render/structural-docx.js";
 import {
@@ -306,6 +309,7 @@ function representativeMarkers(
       text: string;
     }[];
   },
+  conversation: NormalizedConversation,
 ): readonly string[] {
   if (
     raw.messages !== undefined &&
@@ -324,10 +328,24 @@ function representativeMarkers(
       ),
     ];
   }
-  return Object.freeze([
-    raw.title,
-    raw.fixtureId,
-  ]);
+  // REQ-OUT-027: the reading copy carries no conversation id, so a raw
+  // fixture is marked by its title and the opening words of the last
+  // visible text message on the rendered path.
+  const lastText = projectHumanReadablePath(conversation)
+    .messages.flatMap((entry) => entry.message.content)
+    .filter(
+      (block): block is Extract<typeof block, { kind: "text" }> =>
+        block.kind === "text" && block.text.trim().length > 0,
+    )
+    .at(-1);
+  return Object.freeze(
+    lastText === undefined
+      ? [raw.title]
+      : [
+          raw.title,
+          lastText.text.trim().replace(/^#{1,6}[ \t]+/, "").slice(0, 24),
+        ],
+  );
 }
 
 async function renderMarkdownSurface(
@@ -747,7 +765,7 @@ for (const file of [
       ).toBe("pass");
 
       const markers =
-        representativeMarkers(raw);
+        representativeMarkers(raw, conversation);
 
       const readerEvidence =
         path.join(

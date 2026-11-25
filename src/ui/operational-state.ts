@@ -92,6 +92,31 @@ export interface OperationalCountSet {
   readonly failed: number;
 }
 
+export function projectSourceCompletionCounts(
+  report: Pick<ExecutionReport, "scope" | "terminalPartition">,
+): OperationalCountSet {
+  const states = new Map<string, string>();
+  for (const item of report.terminalPartition.objects) {
+    if (item.kind === "project-source") states.set(item.objectId, item.observedState);
+  }
+  const counts = {
+    selected: report.scope.projectSourceIds.length,
+    complete: 0, pending: 0, retryWait: 0, partial: 0, unavailable: 0, failed: 0,
+  };
+  for (const id of report.scope.projectSourceIds) {
+    switch (states.get(id)) {
+      case "complete": counts.complete += 1; break;
+      case "pending": counts.pending += 1; break;
+      case "retry-wait": counts.retryWait += 1; break;
+      case "unavailable": counts.unavailable += 1; break;
+      case "missing":
+      case "failed": counts.failed += 1; break;
+      default: counts.partial += 1;
+    }
+  }
+  return Object.freeze(counts);
+}
+
 export interface OperationalRuntimeState {
   readonly runId: string;
   readonly acquisition: {

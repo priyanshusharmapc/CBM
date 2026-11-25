@@ -12,8 +12,8 @@ describe("R8 troubleshooting-export (verified output)", () => {
     ["jwt eyJabcdefghij.klmnopqrst.uvwxyzABCD end", "jwt [REDACTED] end"],
     ["key sk-ABCDEFGHIJKLMNOPQRST", "key [REDACTED]"],
     ["u?token=SECRET123&x=1", "u?[REDACTED]&x=1"],
-    // generic token= pattern runs first; the secret value is still removed
-    ["c __Secure-next-auth.session-token=abc; p", "c __Secure-next-auth.session-[REDACTED] p"],
+    ["c __Secure-next-auth.session-token=abc; p", "c [REDACTED]; p"],
+    ["c __Host-csrf=abc; p", "c [REDACTED]; p"],
     ["c __Secure-fake=abc; p", "c [REDACTED]; p"],
     ["mail fake.person@example.test now", "mail [REDACTED] now"],
     ["sk-short stays", "sk-short stays"],

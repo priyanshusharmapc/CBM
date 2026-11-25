@@ -26,6 +26,19 @@ function fakeLocks(): ArchiveRunLeaseLocks & { held: Set<string> } {
   };
 }
 
+function sameBytes(
+  left: Uint8Array | undefined,
+  right: Uint8Array | null,
+): boolean {
+  if (right === null) return left === undefined;
+  if (left === undefined || left.byteLength !== right.byteLength) {
+    return false;
+  }
+  return left.every(
+    (value, index) => value === right[index],
+  );
+}
+
 function fakeFs(): ArchiveRunLeaseFileSystem & { files: Map<string, Uint8Array> } {
   const files = new Map<string, Uint8Array>();
   return {
@@ -37,6 +50,13 @@ function fakeFs(): ArchiveRunLeaseFileSystem & { files: Map<string, Uint8Array> 
       const parts: Uint8Array[] = [];
       for await (const chunk of chunks as AsyncIterable<Uint8Array>) parts.push(chunk);
       files.set(path, parts[0] ?? new Uint8Array());
+    },
+    async compareAndSwapBytes(path, expected, replacement) {
+      if (!sameBytes(files.get(path), expected)) {
+        return false;
+      }
+      files.set(path, replacement);
+      return true;
     },
   };
 }
@@ -52,6 +72,59 @@ function manualTimers() {
     set(callback: () => void) { const id = next++; callbacks.set(id, callback); return id; },
     clear(handle: unknown) { callbacks.delete(handle as number); },
     tick() { for (const callback of callbacks.values()) callback(); },
+  };
+}
+
+function delayingRenewalWriteFs(): ArchiveRunLeaseFileSystem & {
+  files: Map<string, Uint8Array>;
+  renewalWriteStarted: Promise<void>;
+  allowRenewalWrite: () => void;
+} {
+  const files = new Map<string, Uint8Array>();
+  let started!: () => void;
+  const renewalWriteStarted = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  let allow!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    allow = resolve;
+  });
+  return {
+    files,
+    renewalWriteStarted,
+    allowRenewalWrite() { allow(); },
+    async fileExists(path) { return files.has(path); },
+    async ensureDirectory() { /* flat map */ },
+    async *readChunks(path) { const bytes = files.get(path); if (bytes) yield bytes; },
+    async writeChunks(path, chunks) {
+      const parts: Uint8Array[] = [];
+      for await (const chunk of chunks as AsyncIterable<Uint8Array>) parts.push(chunk);
+      files.set(path, parts[0] ?? new Uint8Array());
+    },
+    async compareAndSwapBytes(path, expected, replacement) {
+      let renewal = false;
+      try {
+        const parsed = JSON.parse(new TextDecoder().decode(replacement)) as {
+          state?: string;
+          acquiredAt?: string;
+          renewedAt?: string;
+        };
+        renewal =
+          parsed.state === "ACTIVE" &&
+          parsed.acquiredAt !== parsed.renewedAt;
+      } catch {
+        renewal = false;
+      }
+      if (renewal) {
+        started();
+        await gate;
+      }
+      if (!sameBytes(files.get(path), expected)) {
+        return false;
+      }
+      files.set(path, replacement);
+      return true;
+    },
   };
 }
 
@@ -98,6 +171,10 @@ describe("archive run lease (single active run per archive)", () => {
     timers.tick();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(Date.parse(String(read(fs).expiresAt))).toBe(clock + 60_000);
+    clock += 30_000;
+    timers.tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(Date.parse(String(read(fs).expiresAt))).toBe(clock + 60_000);
 
     clock += 61_000; // holder died without renewing
     const takeover = await acquireArchiveRunLease({ locks: fakeLocks(), filesystem: fs, archiveUuid: "a1", ownerId: "profile-2", operation: "recovery", now, timers: manualTimers() });
@@ -117,6 +194,94 @@ describe("archive run lease (single active run per archive)", () => {
     expect(result.acquired).toBe(true);
     if (result.acquired) await result.handle.release();
   });
+  it("fails closed when the filesystem cannot provide durable compare-and-swap", async () => {
+    const fs = fakeFs();
+    const filesystemWithoutCas: ArchiveRunLeaseFileSystem = {
+      fileExists: fs.fileExists.bind(fs),
+      readChunks: fs.readChunks.bind(fs),
+      writeChunks: fs.writeChunks.bind(fs),
+      ensureDirectory: fs.ensureDirectory.bind(fs),
+    };
+    const result = await acquireArchiveRunLease({
+      locks: fakeLocks(),
+      filesystem: filesystemWithoutCas,
+      archiveUuid: "a1",
+      ownerId: "owner-A",
+      operation: "full-export",
+      timers: manualTimers(),
+    });
+    expect(result).toMatchObject({
+      acquired: false,
+      reason: "DURABLE_CAS_UNAVAILABLE",
+    });
+    expect(fs.files.has(ARCHIVE_RUN_LEASE_PATH)).toBe(false);
+  });
+
+  it("refuses acquisition when the durable snapshot changes before compare-and-swap", async () => {
+    const fs = fakeFs();
+    const originalCas =
+      fs.compareAndSwapBytes!.bind(fs);
+    let injected = false;
+    fs.compareAndSwapBytes = async (
+      path,
+      expected,
+      replacement,
+    ) => {
+      if (!injected) {
+        injected = true;
+        fs.files.set(
+          path,
+          new TextEncoder().encode(
+            JSON.stringify(
+              {
+                schemaVersion: 1,
+                archiveUuid: "a1",
+                leaseId: "run-lease-winner",
+                ownerId: "owner-B",
+                operation: "recovery",
+                state: "ACTIVE",
+                acquiredAt: "2026-10-14T00:00:01.000Z",
+                renewedAt: "2026-10-14T00:00:01.000Z",
+                expiresAt: "2026-10-14T00:02:01.000Z",
+                releasedAt: null,
+                staleTakeoverOf: null,
+                profileId: "profile-B",
+              },
+              null,
+              2,
+            ) + "\n",
+          ),
+        );
+      }
+      return originalCas(path, expected, replacement);
+    };
+
+    const result = await acquireArchiveRunLease({
+      locks: fakeLocks(),
+      filesystem: fs,
+      archiveUuid: "a1",
+      ownerId: "owner-A",
+      operation: "full-export",
+      profileId: "profile-A",
+      timers: manualTimers(),
+      idFactory: () => "lease-A",
+    });
+
+    expect(result).toMatchObject({
+      acquired: false,
+      reason: "HELD_DURABLE",
+      holder: {
+        ownerId: "owner-B",
+        leaseId: "run-lease-winner",
+      },
+    });
+    expect(read(fs)).toMatchObject({
+      ownerId: "owner-B",
+      leaseId: "run-lease-winner",
+      state: "ACTIVE",
+    });
+  });
+
   it("takes over a same-profile orphaned ACTIVE lease immediately (reload/crash), but not another profile's", async () => {
     const fs = fakeFs();
     const orphan = {
@@ -148,5 +313,128 @@ describe("archive run lease (single active run per archive)", () => {
     expect(same.acquired).toBe(true);
     expect(read(fs)).toMatchObject({ state: "ACTIVE", staleTakeoverOf: "run-lease-orphan", profileId: "profile-P" });
     if (same.acquired) await same.handle.release();
+  });
+
+  it("does not let a delayed renewal replace a newer cross-profile lease", async () => {
+    let clock = Date.parse("2026-10-14T00:00:00.000Z");
+    const now = () => clock;
+    const locksA = fakeLocks();
+    const fs = delayingRenewalWriteFs();
+    const timers = manualTimers();
+    const first = await acquireArchiveRunLease({
+      locks: locksA,
+      filesystem: fs,
+      archiveUuid: "archive-1",
+      ownerId: "owner-A",
+      operation: "full-export",
+      profileId: "profile-A",
+      now,
+      timers,
+      durationMs: 60_000,
+      idFactory: () => "lease-A",
+    });
+    expect(first.acquired).toBe(true);
+    if (!first.acquired) return;
+
+    clock += 30_000;
+    timers.tick();
+    await fs.renewalWriteStarted;
+
+    const newerLease = {
+      schemaVersion: 1,
+      archiveUuid: "archive-1",
+      leaseId: "run-lease-lease-B",
+      ownerId: "owner-B",
+      operation: "recovery",
+      state: "ACTIVE",
+      acquiredAt: "2026-10-14T00:00:31.000Z",
+      renewedAt: "2026-10-14T00:00:31.000Z",
+      expiresAt: "2026-10-14T00:02:31.000Z",
+      releasedAt: null,
+      staleTakeoverOf: "run-lease-lease-A",
+      profileId: "profile-B",
+    };
+    fs.files.set(
+      ARCHIVE_RUN_LEASE_PATH,
+      new TextEncoder().encode(
+        JSON.stringify(newerLease, null, 2) + "\n",
+      ),
+    );
+
+    const releasePromise = first.handle.release();
+    const releaseSettled = releasePromise.then(
+      () => "settled",
+      () => "settled",
+    );
+    await expect(Promise.race([
+      releaseSettled,
+      new Promise((resolve) =>
+        setTimeout(() => resolve("pending"), 0),
+      ),
+    ])).resolves.toBe("pending");
+
+    fs.allowRenewalWrite();
+    await releasePromise;
+    await Promise.resolve();
+
+    expect(read(fs)).toMatchObject({
+      state: "ACTIVE",
+      ownerId: "owner-B",
+      leaseId: "run-lease-lease-B",
+      profileId: "profile-B",
+    });
+    expect(
+      locksA.held.has(archiveRunLockName("archive-1")),
+    ).toBe(false);
+  });
+
+  it("skips a renewal and release write when a newer lease id is already durable", async () => {
+    const fs = fakeFs();
+    const timers = manualTimers();
+    const locks = fakeLocks();
+    let clock = Date.parse("2026-10-14T00:00:00.000Z");
+    const first = await acquireArchiveRunLease({
+      locks,
+      filesystem: fs,
+      archiveUuid: "archive-1",
+      ownerId: "owner-A",
+      operation: "full-export",
+      profileId: "profile-A",
+      now: () => clock,
+      timers,
+      durationMs: 60_000,
+      idFactory: () => "lease-A",
+    });
+    expect(first.acquired).toBe(true);
+    fs.files.set(ARCHIVE_RUN_LEASE_PATH, new TextEncoder().encode(JSON.stringify({
+      schemaVersion: 1,
+      archiveUuid: "archive-1",
+      leaseId: "run-lease-lease-B",
+      ownerId: "owner-B",
+      operation: "full-export",
+      state: "ACTIVE",
+      acquiredAt: "2026-10-14T00:00:10.000Z",
+      renewedAt: "2026-10-14T00:00:10.000Z",
+      expiresAt: "2026-10-14T00:02:10.000Z",
+      releasedAt: null,
+      staleTakeoverOf: null,
+      profileId: "profile-B",
+    })));
+    clock += 30_000;
+    timers.tick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(read(fs)).toMatchObject({
+      state: "ACTIVE",
+      ownerId: "owner-B",
+      leaseId: "run-lease-lease-B",
+    });
+    if (first.acquired) await first.handle.release();
+    await Promise.resolve();
+    expect(read(fs)).toMatchObject({
+      state: "ACTIVE",
+      ownerId: "owner-B",
+      leaseId: "run-lease-lease-B",
+    });
+    expect(locks.held.has(archiveRunLockName("archive-1"))).toBe(false);
   });
 });

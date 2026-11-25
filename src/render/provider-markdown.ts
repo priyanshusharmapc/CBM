@@ -31,6 +31,12 @@ export interface PrepareOptions {
    * label outside code is prefixed with this scope (`[^m3-1]`).
    */
   readonly footnoteScope?: string;
+  /**
+   * Levels added to ATX/setext headings so they nest below the enclosing
+   * CBM heading. Message bodies use HEADING_LEVEL_OFFSET; a Canvas document
+   * body sits one level deeper, below its own title heading.
+   */
+  readonly headingOffset?: number;
 }
 
 const FENCE_OPEN = /^(\s*)(`{3,}|~{3,})(.*)$/;
@@ -105,7 +111,10 @@ export function splitFences(text: string): FenceChunk[] {
 const LIST_OR_BLOCK =
   /^\s*([-+*]|\d{1,9}[.)])(\s|$)|^\s*>|^\s*\||^\s*#{1,6}(\s|$)/;
 
-function demoteHeadings(lines: readonly string[]): string[] {
+function demoteHeadings(
+  lines: readonly string[],
+  offset: number = HEADING_LEVEL_OFFSET,
+): string[] {
   const output: string[] = [];
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index] ?? "";
@@ -113,7 +122,7 @@ function demoteHeadings(lines: readonly string[]): string[] {
     if (atx !== null) {
       const level = Math.min(
         6,
-        (atx[2] ?? "#").length + HEADING_LEVEL_OFFSET,
+        (atx[2] ?? "#").length + offset,
       );
       output.push(`${atx[1] ?? ""}${"#".repeat(level)}${atx[3] ?? ""}`);
       continue;
@@ -128,8 +137,10 @@ function demoteHeadings(lines: readonly string[]): string[] {
       !LIST_OR_BLOCK.test(line) &&
       previousBlank
     ) {
-      const level =
-        (next.trim().startsWith("=") ? 1 : 2) + HEADING_LEVEL_OFFSET;
+      const level = Math.min(
+        6,
+        (next.trim().startsWith("=") ? 1 : 2) + offset,
+      );
       output.push(`${"#".repeat(level)} ${line.trim()}`);
       index += 1;
       continue;
@@ -355,7 +366,10 @@ export function prepareProviderMarkdown(
       pieces.push(lines.join("\n"));
       continue;
     }
-    const prose = demoteHeadings(chunk.lines).join("\n");
+    const prose = demoteHeadings(
+      chunk.lines,
+      options.headingOffset ?? HEADING_LEVEL_OFFSET,
+    ).join("\n");
     pieces.push(
       transformProse(
         options.footnoteScope === undefined

@@ -306,7 +306,739 @@ async function removeIfExists(
   }
 }
 
+function transactionCommitIdFromControlPath(
+  relativePath: string,
+): string | null {
+  const prefix = `${TRANSACTION_ROOT}/`;
+  const suffix = "/transaction.json";
+  if (
+    !relativePath.startsWith(prefix) ||
+    !relativePath.endsWith(suffix)
+  ) {
+    return null;
+  }
+  const commitId = relativePath.slice(
+    prefix.length,
+    -suffix.length,
+  );
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(commitId)) {
+    return null;
+  }
+  return commitId;
+}
+
+type ControlCandidate =
+  | { readonly status: "absent" }
+  | { readonly status: "unreadable" }
+  | { readonly status: "invalid-json" }
+  | { readonly status: "schema-invalid" }
+  | {
+      readonly status: "manifest";
+      readonly manifest: ConversationTransactionManifest;
+    };
+
+async function classifyControlCandidate(
+  filesystem: ArchiveFileSystem,
+  relativePath: string,
+  commitId: string,
+): Promise<ControlCandidate> {
+  if (!(await filesystem.fileExists(relativePath))) {
+    return { status: "absent" };
+  }
+  let bytes: Uint8Array;
+  try {
+    bytes = await readAllBytes(filesystem, relativePath);
+  } catch (error) {
+    if (error instanceof ConversationTransactionError) {
+      return { status: "unreadable" };
+    }
+    throw error;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return { status: "invalid-json" };
+  }
+  try {
+    assertManifest(parsed, commitId);
+  } catch (error) {
+    if (
+      error instanceof ConversationTransactionError &&
+      error.code === "DURABLE_MANIFEST_CORRUPT"
+    ) {
+      return { status: "schema-invalid" };
+    }
+    throw error;
+  }
+  return {
+    status: "manifest",
+    manifest: parsed,
+  };
+}
+
+function canonicalControlValue(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalControlValue(item)).join(",")}]`;
+  }
+  if (isJsonRecord(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${canonicalControlValue(value[key])}`,
+      )
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function manifestIdentityRecord(
+  manifest: ConversationTransactionManifest,
+): Record<string, unknown> {
+  const record: Record<string, unknown> = {
+    ...manifest,
+  };
+  delete record.state;
+  delete record.updatedAt;
+  return record;
+}
+
+function sameManifestIdentity(
+  left: ConversationTransactionManifest,
+  right: ConversationTransactionManifest,
+): boolean {
+  return (
+    canonicalControlValue(manifestIdentityRecord(left)) ===
+    canonicalControlValue(manifestIdentityRecord(right))
+  );
+}
+
+function changedControlFields(
+  previous: ConversationTransactionManifest,
+  target: ConversationTransactionManifest,
+): ReadonlySet<string> {
+  const left = previous as unknown as Record<string, unknown>;
+  const right = target as unknown as Record<string, unknown>;
+  const leftKeys = new Set(Object.keys(left));
+  const rightKeys = new Set(Object.keys(right));
+  const changed = new Set<string>();
+  for (const key of new Set([...leftKeys, ...rightKeys])) {
+    const leftPresent = leftKeys.has(key);
+    const rightPresent = rightKeys.has(key);
+    if (
+      leftPresent !== rightPresent ||
+      canonicalControlValue(left[key]) !==
+        canonicalControlValue(right[key])
+    ) {
+      changed.add(key);
+    }
+  }
+  return changed;
+}
+
+function semanticControlDiff(
+  previous: ConversationTransactionManifest,
+  target: ConversationTransactionManifest,
+): ReadonlySet<string> {
+  const diff = new Set(changedControlFields(previous, target));
+  // updatedAt may accompany a writer edge. It is never ordered or used as a selector.
+  diff.delete("updatedAt");
+  return diff;
+}
+
+function diffIs(
+  diff: ReadonlySet<string>,
+  fields: readonly string[],
+): boolean {
+  return (
+    diff.size === fields.length &&
+    fields.every((field) => diff.has(field))
+  );
+}
+
+function diffWithin(
+  diff: ReadonlySet<string>,
+  allowed: readonly string[],
+  required: readonly string[],
+): boolean {
+  for (const field of diff) {
+    if (!allowed.includes(field)) {
+      return false;
+    }
+  }
+  return required.every((field) => diff.has(field));
+}
+
+function appendedTarget(
+  previous: readonly string[],
+  target: readonly string[],
+): string | undefined {
+  if (target.length !== previous.length + 1) {
+    return undefined;
+  }
+  for (let index = 0; index < previous.length; index += 1) {
+    if (previous[index] !== target[index]) {
+      return undefined;
+    }
+  }
+  const added = target[previous.length];
+  if (added === undefined || previous.includes(added)) {
+    return undefined;
+  }
+  return added;
+}
+
+function promotionProgressIsClear(
+  manifest: ConversationTransactionManifest,
+): boolean {
+  return (
+    manifest.recoveryPreparedTargets.length === 0 &&
+    manifest.promotedTargets.length === 0 &&
+    manifest.indexRecoveryEvidencePrepared === false &&
+    manifest.indexPromoted === false
+  );
+}
+
+function recoveryProvenanceAbsent(
+  manifest: ConversationTransactionManifest,
+): boolean {
+  return (
+    manifest.recoveredAt === undefined &&
+    manifest.recoveryAction === undefined
+  );
+}
+
+function isPrePromotionState(
+  state: ConversationTransactionState,
+): boolean {
+  return (
+    state === "PREPARED" ||
+    state === "STAGED" ||
+    state === "VERIFIED" ||
+    state === "INDEX_STAGED"
+  );
+}
+
+function isOnePromotionProgressEdge(
+  previous: ConversationTransactionManifest,
+  target: ConversationTransactionManifest,
+  diff: ReadonlySet<string>,
+): boolean {
+  if (diff.size !== 1) {
+    return false;
+  }
+  if (diff.has("recoveryPreparedTargets")) {
+    return (
+      appendedTarget(
+        previous.recoveryPreparedTargets,
+        target.recoveryPreparedTargets,
+      ) !== undefined
+    );
+  }
+  if (diff.has("promotedTargets")) {
+    const added = appendedTarget(
+      previous.promotedTargets,
+      target.promotedTargets,
+    );
+    return (
+      added !== undefined &&
+      previous.recoveryPreparedTargets.includes(added)
+    );
+  }
+  if (diff.has("indexRecoveryEvidencePrepared")) {
+    return (
+      previous.indexRecoveryEvidencePrepared === false &&
+      target.indexRecoveryEvidencePrepared === true
+    );
+  }
+  if (diff.has("indexPromoted")) {
+    return (
+      previous.indexPromoted === false &&
+      target.indexPromoted === true &&
+      previous.indexRecoveryEvidencePrepared === true &&
+      target.indexRecoveryEvidencePrepared === true
+    );
+  }
+  return false;
+}
+
+function isClosedVerificationEdge(
+  previous: ConversationTransactionManifest,
+  target: ConversationTransactionManifest,
+  diff: ReadonlySet<string>,
+): boolean {
+  return (
+    previous.verification === undefined &&
+    target.verification !== undefined &&
+    verificationGatePasses(target.verification) &&
+    diffIs(diff, ["state", "verification"])
+  );
+}
+
+function isPromotingRecoveryRequiredEdge(
+  previous: ConversationTransactionManifest,
+  target: ConversationTransactionManifest,
+  diff: ReadonlySet<string>,
+): boolean {
+  if (!recoveryProvenanceAbsent(previous)) {
+    return false;
+  }
+  if (
+    target.recoveryAction === "promotion-interrupted" &&
+    target.recoveredAt === undefined &&
+    diffIs(diff, ["state", "recoveryAction"])
+  ) {
+    return true;
+  }
+  return (
+    target.recoveryAction ===
+      "reconciling-interrupted-promotion" &&
+    target.recoveredAt !== undefined &&
+    diffIs(diff, [
+      "state",
+      "recoveredAt",
+      "recoveryAction",
+    ])
+  );
+}
+
+function isPrePromotionAbortEdge(
+  previous: ConversationTransactionManifest,
+  target: ConversationTransactionManifest,
+  diff: ReadonlySet<string>,
+): boolean {
+  return (
+    recoveryProvenanceAbsent(previous) &&
+    target.recoveredAt !== undefined &&
+    (
+      target.recoveryAction === "explicit-abort" ||
+      target.recoveryAction === "discarded-uncommitted-stage"
+    ) &&
+    diffIs(diff, [
+      "state",
+      "recoveredAt",
+      "recoveryAction",
+    ])
+  );
+}
+
+function isFinishedVerifiedPromotionEdge(
+  previous: ConversationTransactionManifest,
+  target: ConversationTransactionManifest,
+  diff: ReadonlySet<string>,
+): boolean {
+  return (
+    target.recoveryAction === "finished-verified-promotion" &&
+    previous.committedAt === undefined &&
+    target.committedAt !== undefined &&
+    target.recoveredAt !== undefined &&
+    diffWithin(
+      diff,
+      [
+        "state",
+        "committedAt",
+        "recoveredAt",
+        "recoveryAction",
+      ],
+      ["state", "committedAt"],
+    )
+  );
+}
+
+function isRestoredPriorAcceptedStateEdge(
+  previous: ConversationTransactionManifest,
+  target: ConversationTransactionManifest,
+  diff: ReadonlySet<string>,
+): boolean {
+  return (
+    target.recoveryAction === "restored-prior-accepted-state" &&
+    previous.committedAt === undefined &&
+    target.committedAt === undefined &&
+    target.recoveredAt !== undefined &&
+    diffWithin(
+      diff,
+      ["state", "recoveredAt", "recoveryAction"],
+      ["state"],
+    )
+  );
+}
+
+function isRecoveryFailedEdge(
+  target: ConversationTransactionManifest,
+  diff: ReadonlySet<string>,
+): boolean {
+  return (
+    target.recoveryAction === "recovery-failed" &&
+    target.recoveredAt !== undefined &&
+    diffWithin(
+      diff,
+      ["recoveredAt", "recoveryAction"],
+      [],
+    ) &&
+    (
+      diff.has("recoveredAt") ||
+      diff.has("recoveryAction")
+    )
+  );
+}
+
+// Exact persistManifest field diffs only. State names are not ranked.
+function isLegalManifestEdge(
+  previous: ConversationTransactionManifest,
+  target: ConversationTransactionManifest,
+): boolean {
+  const diff = semanticControlDiff(previous, target);
+  if (diff.size === 0) {
+    return false;
+  }
+  if (
+    previous.state === "PREPARED" &&
+    target.state === "STAGED"
+  ) {
+    return diffIs(diff, ["state"]);
+  }
+  if (
+    previous.state === "STAGED" &&
+    target.state === "VERIFIED"
+  ) {
+    return isClosedVerificationEdge(previous, target, diff);
+  }
+  if (
+    previous.state === "VERIFIED" &&
+    target.state === "INDEX_STAGED"
+  ) {
+    return diffIs(diff, ["state"]);
+  }
+  if (
+    previous.state === "INDEX_STAGED" &&
+    target.state === "PROMOTING"
+  ) {
+    return (
+      diffIs(diff, ["state"]) &&
+      promotionProgressIsClear(previous) &&
+      promotionProgressIsClear(target)
+    );
+  }
+  if (
+    previous.state === "PROMOTING" &&
+    target.state === "PROMOTING"
+  ) {
+    return isOnePromotionProgressEdge(previous, target, diff);
+  }
+  if (
+    previous.state === "PROMOTING" &&
+    target.state === "COMMITTED"
+  ) {
+    return (
+      recoveryProvenanceAbsent(previous) &&
+      recoveryProvenanceAbsent(target) &&
+      previous.committedAt === undefined &&
+      target.committedAt !== undefined &&
+      diffIs(diff, ["state", "committedAt"])
+    );
+  }
+  if (
+    previous.state === "PROMOTING" &&
+    target.state === "RECOVERY_REQUIRED"
+  ) {
+    return isPromotingRecoveryRequiredEdge(
+      previous,
+      target,
+      diff,
+    );
+  }
+  if (
+    isPrePromotionState(previous.state) &&
+    target.state === "ABORTED"
+  ) {
+    return isPrePromotionAbortEdge(previous, target, diff);
+  }
+  if (
+    previous.state === "RECOVERY_REQUIRED" &&
+    target.state === "COMMITTED"
+  ) {
+    return isFinishedVerifiedPromotionEdge(
+      previous,
+      target,
+      diff,
+    );
+  }
+  if (
+    previous.state === "RECOVERY_REQUIRED" &&
+    target.state === "ABORTED"
+  ) {
+    return isRestoredPriorAcceptedStateEdge(
+      previous,
+      target,
+      diff,
+    );
+  }
+  if (
+    previous.state === "RECOVERY_REQUIRED" &&
+    target.state === "RECOVERY_REQUIRED"
+  ) {
+    return isRecoveryFailedEdge(target, diff);
+  }
+  return false;
+}
+
+type ValidatedControlFinish =
+  | "none"
+  | "remove-previous"
+  | "remove-next"
+  | "remove-both-suffixes"
+  | "reapply-next"
+  | "restore-previous";
+
+interface ValidatedManifestSelection {
+  readonly manifest: ConversationTransactionManifest;
+  readonly finish: ValidatedControlFinish;
+}
+
+async function selectValidatedLogicalManifest(
+  filesystem: ArchiveFileSystem,
+  commitId: string,
+): Promise<ValidatedManifestSelection> {
+  const relativePath = transactionManifestPath(commitId);
+  const paths = safeReplacePaths(relativePath);
+  const inspection = await inspectSafeReplace(filesystem, paths);
+  if (!inspection.targetExists) {
+    durableManifestCorrupt(
+      "transaction directory is missing transaction.json: " +
+        commitId,
+    );
+  }
+  const [target, next, previous] = await Promise.all([
+    classifyControlCandidate(
+      filesystem,
+      paths.targetPath,
+      commitId,
+    ),
+    classifyControlCandidate(
+      filesystem,
+      paths.stagedPath,
+      commitId,
+    ),
+    classifyControlCandidate(
+      filesystem,
+      paths.previousPath,
+      commitId,
+    ),
+  ]);
+
+  if (inspection.state === "stable-target") {
+    if (target.status === "manifest") {
+      return { manifest: target.manifest, finish: "none" };
+    }
+    durableManifestCorrupt(
+      `transaction control JSON is invalid: ${relativePath}`,
+    );
+  }
+
+  if (inspection.state === "ambiguous-residue") {
+    if (
+      target.status === "manifest" &&
+      previous.status === "manifest" &&
+      next.status === "absent" &&
+      isLegalManifestEdge(
+        previous.manifest,
+        target.manifest,
+      )
+    ) {
+      return {
+        manifest: target.manifest,
+        finish: "remove-previous",
+      };
+    }
+    durableManifestCorrupt(
+      `ambiguous safe-replace residue for ${relativePath}`,
+    );
+  }
+
+  if (inspection.state === "staged-existing-target") {
+    if (
+      target.status !== "manifest" &&
+      next.status === "manifest" &&
+      previous.status === "absent"
+    ) {
+      return {
+        manifest: next.manifest,
+        finish: "reapply-next",
+      };
+    }
+    if (
+      target.status === "manifest" &&
+      next.status === "manifest" &&
+      previous.status === "absent" &&
+      sameManifestIdentity(target.manifest, next.manifest)
+    ) {
+      return {
+        manifest: target.manifest,
+        finish: "remove-next",
+      };
+    }
+    if (
+      target.status === "manifest" &&
+      next.status !== "manifest" &&
+      previous.status === "absent"
+    ) {
+      return {
+        manifest: target.manifest,
+        finish: "remove-next",
+      };
+    }
+    durableManifestCorrupt(
+      `ambiguous safe-replace residue for ${relativePath}`,
+    );
+  }
+
+  if (inspection.state === "recoverable-promotion") {
+    if (
+      target.status === "manifest" &&
+      previous.status === "invalid-json"
+    ) {
+      // Partial .prev creation never made the target eligible for
+      // overwrite. Keep that manifest and do not adopt .next.
+      return {
+        manifest: target.manifest,
+        finish: "remove-both-suffixes",
+      };
+    }
+    if (
+      target.status === "manifest" &&
+      (
+        await filesystem.filesEqual(
+          paths.targetPath,
+          paths.stagedPath,
+        ) ||
+        await filesystem.filesEqual(
+          paths.targetPath,
+          paths.previousPath,
+        )
+      )
+    ) {
+      return {
+        manifest: target.manifest,
+        finish: "remove-both-suffixes",
+      };
+    }
+    if (
+      target.status === "invalid-json" &&
+      previous.status === "manifest"
+    ) {
+      return {
+        manifest: previous.manifest,
+        finish: "restore-previous",
+      };
+    }
+    durableManifestCorrupt(
+      `transaction control safe-replace residue is ambiguous for ${relativePath}`,
+    );
+  }
+
+  durableManifestCorrupt(
+    `ambiguous safe-replace residue for ${relativePath}`,
+  );
+}
+
+async function applyValidatedControlFinish(
+  filesystem: ArchiveFileSystem,
+  paths: SafeReplacePaths,
+  finish: ValidatedControlFinish,
+): Promise<void> {
+  if (finish === "none") {
+    return;
+  }
+  if (finish === "remove-previous") {
+    await removeIfExists(filesystem, paths.previousPath);
+    return;
+  }
+  if (finish === "remove-next") {
+    await removeIfExists(filesystem, paths.stagedPath);
+    return;
+  }
+  if (finish === "remove-both-suffixes") {
+    await removeIfExists(filesystem, paths.stagedPath);
+    await removeIfExists(filesystem, paths.previousPath);
+    return;
+  }
+  if (finish === "reapply-next") {
+    await recoverSafeReplace(
+      filesystem,
+      paths,
+      "reapply-staged",
+    );
+    if (
+      !(await filesystem.filesEqual(
+        paths.targetPath,
+        paths.stagedPath,
+      ))
+    ) {
+      durableManifestCorrupt(
+        "reapplied transaction manifest did not verify",
+      );
+    }
+    await removeIfExists(filesystem, paths.stagedPath);
+    return;
+  }
+  await recoverSafeReplace(
+    filesystem,
+    paths,
+    "restore-previous",
+  );
+  if (
+    !(await filesystem.filesEqual(
+      paths.targetPath,
+      paths.previousPath,
+    ))
+  ) {
+    durableManifestCorrupt(
+      "restored transaction manifest did not verify",
+    );
+  }
+  await removeIfExists(filesystem, paths.stagedPath);
+  await removeIfExists(filesystem, paths.previousPath);
+}
+
 async function reconcileDurableJsonResidue(
+  filesystem: ArchiveFileSystem,
+  relativePath: string,
+): Promise<void> {
+  const commitId = transactionCommitIdFromControlPath(
+    relativePath,
+  );
+  if (commitId === null) {
+    await reconcileLegacyDurableJsonResidue(
+      filesystem,
+      relativePath,
+    );
+    return;
+  }
+  const paths = safeReplacePaths(relativePath);
+  const inspection = await inspectSafeReplace(
+    filesystem,
+    paths,
+  );
+  if (!inspection.targetExists) {
+    await reconcileLegacyDurableJsonResidue(
+      filesystem,
+      relativePath,
+    );
+    return;
+  }
+  const selection = await selectValidatedLogicalManifest(
+    filesystem,
+    commitId,
+  );
+  await applyValidatedControlFinish(
+    filesystem,
+    paths,
+    selection.finish,
+  );
+}
+
+async function reconcileLegacyDurableJsonResidue(
   filesystem: ArchiveFileSystem,
   relativePath: string,
 ): Promise<void> {
@@ -1239,11 +1971,12 @@ export async function inspectConversationTransactionRecoveryHealth(
           commitId,
       );
     }
-    const manifest =
-      await readConversationTransactionManifest(
+    const manifest = (
+      await selectValidatedLogicalManifest(
         filesystem,
         commitId,
-      );
+      )
+    ).manifest;
     if (
       manifest.state !== "COMMITTED" &&
       manifest.state !== "ABORTED"

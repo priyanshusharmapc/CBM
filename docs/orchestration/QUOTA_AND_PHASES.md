@@ -1,85 +1,32 @@
-# Completion-driven execution and SOL boundary
+# Completion-Driven Execution and Quota Policy
 
-This development program is **completion-driven**, not paced by intermediate clock targets.
+## Program principle
+The CBM program is completion-driven, not clock-phase driven.
 
-There are no scheduled time boxes for:
-- canonical foundation/reconciliation;
-- functional E2E;
-- defect repair;
-- resilience/completeness work;
-- ordinary regression/validation.
+The owner intends to use available model quota productively across long unattended runs, but quota consumption is subordinate to durable release progress.
 
-Work moves according to:
-1. dependency;
-2. severity;
-3. blocker impact;
-4. evidence value;
-5. risk reduction;
-6. ability to unlock downstream E2E;
-7. efficient use of the currently available approved provider/model.
+There are no artificial time boxes for foundation, implementation, E2E, resilience, regression, or release reconciliation.
 
-If a stage needs longer, continue it. If it finishes early, immediately move to the next highest-value work. Do not rush or idle to satisfy an intermediate clock.
+Work is prioritized by dependency, severity, blocker impact, evidence value, risk reduction, downstream unlock value, and efficient use of currently available approved models.
 
-## Normal execution before the SOL boundary
+## Routing
+The only model-routing authority is `CONTROL/MODEL_ROUTING.md`.
 
-- Persistent parent: `xai/grok-4.7` Medium.
-- Primary execution: `openai/gpt-5.6-luna-fast` High/Extra High.
-- Ordinary product escalation: fresh `xai/grok-4.7` High, then `openai/gpt-5.6-sol` High when unresolved/architectural.
-- Orchestration/tooling/MCP/capability failure: after two bounded Luna failures on the same blocker without objective major progress, route directly to fresh `openai/gpt-5.6-sol` High as defined in `CONTROL\MODEL_ROUTING.md`.
-- Browser work may begin only after the exact worker passes the browser capability handshake.
-- Same-blocker retries are governed by the blocker retry budget in `CONTROL\MODEL_ROUTING.md`.
+The persistent parent is SOL 6.1 Medium (`openai/gpt-6.1`); normal bounded execution is delegated to up to four Luna 6 Max (`openai/gpt-6-luna`) grunt workers.
 
-## Mandatory SOL transition
+Specialist models are used only when the current stable blocker justifies escalation under that file.
 
-At **01:30 IST on 2026-10-23**:
+There is no uncontrolled worker fan-out and no wall-clock model switch.
 
-- do not begin another long browser/export/feedback-bound task;
-- finish only the smallest safe closure/persistence for any active transaction;
-- release browser ownership where appropriate;
-- switch premium reasoning work deliberately to `openai/gpt-5.6-sol`;
-- prefer Extra High where useful for dense whole-system reasoning;
-- use the remaining SOL window productively rather than waiting on external execution.
+## Quota efficiency
+The long-lived SOL 6.1 Medium parent owns orchestration and integration while up to four Luna 6 Max child workers absorb bounded execution, analysis, testing, evidence review, requirement reconciliation, and other independent work. The parent should avoid serializing safe independent tasks through itself when worker capacity is available.
 
-Priority:
-- architecture/invariants;
-- concurrency/races;
-- Stop/Resume/retry/recovery state machines;
-- SQLite/archive transaction integrity;
-- revision/current-pointer/anti-downgrade correctness;
-- corruption/data-loss risk;
-- browser/ChatGPT DOM fragility;
-- privacy/security/data retention;
-- large-history/performance/memory behavior;
-- test quality / false greens / weak assertions / stale fixtures;
-- dead code / duplicated logic / technical debt;
-- exact 197-requirement -> implementation -> test -> current evidence reconciliation.
+A stable blocker that survives one Luna 6 Max attempt advances through the approved specialist ladder in `CONTROL/MODEL_ROUTING.md`.
 
-Persist each audit under `analysis\` with findings separated into:
-- confirmed defect;
-- plausible defect requiring runtime falsification;
-- missing evidence;
-- architecture improvement;
-- test improvement;
-- cleanup/debt;
-- adequately proven behavior.
 
-## Hard stop
+Provider quota exhaustion, rate limiting, or authentication failure is recorded as provider state rather than treated as release completion.
 
-At **02:35 IST on 2026-10-23**:
+## Continuity
+The release goal persists across quota resets, fresh contexts, provider changes, and context compaction.
 
-- do not start another substantive task;
-- persist the smallest safe completion/cleanup for the active bounded task;
-- release owned browser/writer resources where appropriate;
-- record Git/candidate/provider/sprint/requirement state;
-- persist all SOL analysis;
-- write a ranked continuation backlog;
-- reconcile `.development-observer\CURRENT_STATE.json` and human-readable projections;
-- leave the project resumable without chat history.
-
-## Quota principle
-
-Work completion outranks raw quota consumption.
-
-Before 01:30, use SOL only where routing policy justifies it.
-
-From 01:30 to 02:35, deliberately convert available SOL capacity into durable high-value analysis.
+Authority recovery after compaction or a blocker begins with `PROMPTS/00_AUTONOMOUS_SDLC_MASTER.md` and `CONTROL/EDGE_CASE_AND_BLOCKER_RECOVERY.md`.

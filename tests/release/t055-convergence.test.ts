@@ -12,6 +12,10 @@ import {
   it,
 } from "vitest";
 
+import {
+  collectConvergenceHashGateFailures,
+} from "../../scripts/t055-convergence.mjs";
+
 const root = process.cwd();
 
 async function readJson(relativePath: string) {
@@ -24,7 +28,7 @@ async function readJson(relativePath: string) {
 }
 
 describe("T055 final convergence report", () => {
-  it("closes all 197 requirements against 57 tasks with no failed convergence check", async () => {
+  it("closes all 198 requirements against 57 tasks with no failed convergence check", async () => {
     const report =
       await readJson(
         "test-results/convergence/t055/t055-convergence.json",
@@ -37,7 +41,7 @@ describe("T055 final convergence report", () => {
     expect(
       report.publicReleaseAuthorized,
     ).toBe(false);
-    expect(report.requirementCount).toBe(197);
+    expect(report.requirementCount).toBe(198);
     expect(report.taskCount).toBe(57);
     expect(
       report.prerequisiteTaskCount,
@@ -228,5 +232,143 @@ describe("T055 final convergence report", () => {
     expect(
       sources.taskGraph.revisionId.length,
     ).toBeGreaterThan(20);
+  });
+});
+
+const userscriptSha256 =
+  "455be99a0146219897e4736ab715f37508aa3db56ac9b127cffa2fe93fc3858f";
+const fingerprintDigest = "a".repeat(64);
+const head =
+  "5f51d0ad3ac9a65e3b3733b8d5d058264e1ec56f";
+
+function boundInput(
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    suiteB: {
+      supportClaimAllowed: true,
+      candidateSha256: userscriptSha256,
+      matrix: [
+        {
+          id: "chromium+violentmonkey",
+          status: "pass",
+          candidateSha256: userscriptSha256,
+        },
+      ],
+    },
+    claimedCombinations: [
+      "chromium+violentmonkey",
+    ],
+    currentUserscriptSha256: userscriptSha256,
+    evidenceUserscriptSha256: userscriptSha256,
+    recomputedFingerprintDigest:
+      fingerprintDigest,
+    storedFingerprintDigest:
+      fingerprintDigest,
+    evidenceFingerprintDigest:
+      fingerprintDigest,
+    blockers: {
+      openP0P1Issues: [],
+      openCorrectnessBlockers: [],
+      observedAgainstMainCommit: head,
+    },
+    head,
+    ...overrides,
+  };
+}
+
+describe("T055 hash-bound convergence predicates", () => {
+  it("rejects a Suite B flag without a hash-bound pass row", () => {
+    const failures =
+      collectConvergenceHashGateFailures(
+        boundInput({
+          suiteB: {
+            supportClaimAllowed: true,
+            candidateSha256: "0".repeat(64),
+            matrix: [],
+          },
+        }),
+      );
+    expect(
+      failures.map((entry) => entry.id),
+    ).toContain("suite-b-hash-bound");
+  });
+
+  it("rejects a userscript hash differing from exactSource.userscript.sha256", () => {
+    const failures =
+      collectConvergenceHashGateFailures(
+        boundInput({
+          currentUserscriptSha256:
+            "b".repeat(64),
+        }),
+      );
+    expect(
+      failures.map((entry) => entry.id),
+    ).toContain("userscript-hash-current");
+  });
+
+  it("rejects a recomputed fingerprint differing from the stored T054 digest", () => {
+    const failures =
+      collectConvergenceHashGateFailures(
+        boundInput({
+          recomputedFingerprintDigest:
+            "c".repeat(64),
+        }),
+      );
+    expect(
+      failures.map((entry) => entry.id),
+    ).toContain(
+      "t054-fingerprint-recomputed",
+    );
+  });
+
+  it("rejects a blocker ledger commit differing from HEAD", () => {
+    const failures =
+      collectConvergenceHashGateFailures(
+        boundInput({
+          blockers: {
+            openP0P1Issues: [],
+            openCorrectnessBlockers: [],
+            observedAgainstMainCommit:
+              "58bd519d3c4a016fbd856437aebf6c63e6ff78f7",
+          },
+        }),
+      );
+    expect(
+      failures.map((entry) => entry.id),
+    ).toContain(
+      "blocker-ledger-observed-at-head",
+    );
+  });
+
+  it("accepts hash-bound fixtures and does not treat owner-pending qualification as an input", async () => {
+    const source =
+      await readFile(
+        path.join(
+          root,
+          "scripts/t055-convergence.mjs",
+        ),
+        "utf8",
+      );
+    expect(source).toContain(
+      "computeQualificationFingerprint",
+    );
+    expect(source).toContain(
+      "collectConvergenceHashGateFailures",
+    );
+    expect(source).toContain(
+      "dist/chatgpt-backup-manager.user.js",
+    );
+    expect(
+      collectConvergenceHashGateFailures(
+        boundInput(),
+      ),
+    ).toEqual([]);
+    expect(source).toContain(
+      "PENDING_OWNER_QUALIFICATION",
+    );
+    expect(source).not.toContain(
+      "ownerLiveQualification.status !==",
+    );
   });
 });

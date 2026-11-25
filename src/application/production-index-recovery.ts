@@ -61,6 +61,74 @@ function finiteNumber(value: unknown, fallback: number): number {
     : fallback;
 }
 
+function sourceBoolean(value: unknown): boolean | null {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  if (value === 0 || value === 1) {
+    return value === 1;
+  }
+  return null;
+}
+
+function recoveredArchiveFlags(
+  record: JsonObject,
+  raw: JsonObject,
+  rawSha256: string,
+  rawByteLength: number,
+): {
+  readonly isStarred: boolean | null;
+  readonly isArchived: boolean | null;
+  readonly isPinned: boolean | null;
+} {
+  const rawMetadata = isObject(record.raw)
+    ? record.raw
+    : null;
+  if (
+    record.schemaVersion !== 1 ||
+    record.kind !== "conversation-record" ||
+    rawMetadata === null ||
+    rawMetadata.path !== RAW_CONVERSATION ||
+    rawMetadata.sha256 !== rawSha256 ||
+    rawMetadata.byteLength !== rawByteLength
+  ) {
+    return Object.freeze({
+      isStarred: null,
+      isArchived: null,
+      isPinned: null,
+    });
+  }
+
+  const hasPinned = Object.prototype.hasOwnProperty.call(
+    raw,
+    "is_pinned",
+  );
+  const hasPinnedTime = Object.prototype.hasOwnProperty.call(
+    raw,
+    "pinned_time",
+  );
+  const isPinned = hasPinned
+    ? sourceBoolean(raw.is_pinned)
+    : !hasPinnedTime
+      ? null
+      : raw.pinned_time === null
+        ? false
+        : typeof raw.pinned_time === "number" &&
+            Number.isFinite(raw.pinned_time)
+          ? true
+          : null;
+
+  return Object.freeze({
+    isStarred: sourceBoolean(raw.is_starred),
+    isArchived: sourceBoolean(raw.is_archived),
+    isPinned,
+  });
+}
+
+function archiveFlagScalar(value: boolean | null): 0 | 1 | null {
+  return value === null ? null : value ? 1 : 0;
+}
+
 function decodeJson(bytes: Uint8Array, path: string): unknown {
   try {
     return JSON.parse(
@@ -190,6 +258,11 @@ function conversationRow(
     readonly rawSha256: string;
     readonly normalizedSha256: string;
     readonly completenessState: string;
+    readonly archiveFlags: {
+      readonly isStarred: boolean | null;
+      readonly isArchived: boolean | null;
+      readonly isPinned: boolean | null;
+    };
     readonly now: string;
   },
 ): ArchiveIndexRow {
@@ -207,9 +280,9 @@ function conversationRow(
       input.completenessState === "COMPLETE"
         ? "ACCEPTED"
         : "RECOVERY_REQUIRED",
-    is_starred: null,
-    is_archived: null,
-    is_pinned: null,
+    is_starred: archiveFlagScalar(input.archiveFlags.isStarred),
+    is_archived: archiveFlagScalar(input.archiveFlags.isArchived),
+    is_pinned: archiveFlagScalar(input.archiveFlags.isPinned),
     first_archived_at: input.now,
     last_checked_at: input.now,
     last_accepted_at: input.now,
@@ -392,6 +465,13 @@ async function recoverOneConversation(
     return null;
   }
 
+  const archiveFlags = recoveredArchiveFlags(
+    recordValue,
+    rawValue,
+    rawSha256,
+    rawBytes.byteLength,
+  );
+
   const complete = REQUIRED_OUTPUTS.every(
     (filename) => paths.has(filename),
   );
@@ -448,6 +528,7 @@ async function recoverOneConversation(
       rawSha256,
       normalizedSha256,
       completenessState,
+      archiveFlags,
       now,
     }),
     revision: revisionRow({

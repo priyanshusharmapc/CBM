@@ -44,6 +44,8 @@ describe("round 4 troubleshooting bundle export (SF-4)", () => {
       "sk-proj-ABCDEFGHIJKLMNOPQRSTUV",
       "https://files.example/x?X-Amz-Signature=deadbeefcafe&ok=1",
       "__Secure-next-auth.session-token=abc.def.ghi",
+      "__Secure-next-auth.session-token=opaquesessionsecret",
+      "__Host-csrf=hostcookiesecret",
       "owner@example.com",
       "access_token=zzzzzzzz",
     ];
@@ -54,11 +56,34 @@ describe("round 4 troubleshooting bundle export (SF-4)", () => {
       "sk-proj-ABCDEFGHIJKLMNOPQRSTUV",
       "deadbeefcafe",
       "abc.def.ghi",
+      "opaquesessionsecret",
+      "hostcookiesecret",
+      "__Secure-",
+      "__Host-",
       "owner@example.com",
       "zzzzzzzz",
     ]) {
       expect(scrubbed).not.toContain(fragment);
     }
     expect(scrubbed).toContain("ok=1");
+  });
+
+  it("removes secure-cookie names before generic token consumption", () => {
+    const input =
+      "__Secure-next-auth.session-token=opaquesessionsecret";
+    const scrubbed = scrubTroubleshootingText(input);
+    expect(scrubbed).not.toContain("__Secure-");
+    expect(scrubbed).not.toContain("session-token");
+    expect(scrubbed).not.toContain("opaquesessionsecret");
+    const host = scrubTroubleshootingText(
+      "__Host-csrf=hostcookiesecret",
+    );
+    expect(host).not.toContain("__Host-");
+    expect(host).not.toContain("hostcookiesecret");
+    const bundled = scrubTroubleshootingText(
+      '{"note":"__Secure-next-auth.session-token=opaquesessionsecret","credentialsIncluded":false}',
+    );
+    expect(bundled).not.toContain("__Secure-");
+    expect(bundled).not.toContain("opaquesessionsecret");
   });
 });

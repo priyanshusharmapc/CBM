@@ -6,6 +6,7 @@ import type {
   ChatGptLiveProjectSummary,
 } from "../acquisition/chatgpt-live-client.js";
 import {
+  archivePathEquivalenceKey,
   planArchiveLayout,
 } from "../archive/path-planner.js";
 import {
@@ -235,7 +236,7 @@ export async function persistSelectedProductionProjectSources(
       state.relpath.trim().length > 0
     ) {
       existingProjectSourcePaths.set(
-        state.relpath,
+        archivePathEquivalenceKey(state.relpath),
         row.canonical_id,
       );
     }
@@ -365,11 +366,11 @@ export async function persistSelectedProductionProjectSources(
 
     const reserved =
       reservedPaths.get(
-        planned.relativePath,
+        archivePathEquivalenceKey(planned.relativePath),
       );
     const existingOwner =
       existingProjectSourcePaths.get(
-        planned.relativePath,
+        archivePathEquivalenceKey(planned.relativePath),
       );
     if (
       (reserved !== undefined &&
@@ -417,6 +418,88 @@ export async function persistSelectedProductionProjectSources(
         );
       }
       planned = alternate;
+      const suffixKey =
+        archivePathEquivalenceKey(
+          planned.relativePath,
+        );
+      const suffixReserved =
+        reservedPaths.get(suffixKey);
+      const suffixOwner =
+        existingProjectSourcePaths.get(
+          suffixKey,
+        );
+      if (
+        (suffixReserved !== undefined &&
+          suffixReserved.sourceId !==
+            sourceId) ||
+        (suffixOwner !== undefined &&
+          suffixOwner !== sourceId)
+      ) {
+        const hashLayout =
+          planArchiveLayout({
+            projects: [
+              {
+                identity:
+                  projectIdentityValue,
+                originalTitle:
+                  remote.project.name,
+                projectSources: [
+                  {
+                    identity:
+                      sourceIdentity,
+                    originalFilename:
+                      safeMutationSuffix(
+                        sourceId,
+                      ) +
+                      "-" +
+                      sha256.slice(0, 12) +
+                      "-" +
+                      remote.file.name,
+                  },
+                ],
+              },
+            ],
+            budget:
+              input.runtime.pathBudget,
+          });
+        const hashSource =
+          rebase(
+            hashLayout.projects[0]
+              ?.projectSources[0],
+          );
+        const hashKey =
+          hashSource === undefined
+            ? undefined
+            : archivePathEquivalenceKey(
+                hashSource.relativePath,
+              );
+        const hashReserved =
+          hashKey === undefined
+            ? undefined
+            : reservedPaths.get(hashKey);
+        const hashOwner =
+          hashKey === undefined
+            ? undefined
+            : existingProjectSourcePaths.get(
+                hashKey,
+              );
+        if (
+          hashLayout.collisionCandidates
+            .length > 0 ||
+          hashSource === undefined ||
+          (hashReserved !== undefined &&
+            hashReserved.sourceId !==
+              sourceId) ||
+          (hashOwner !== undefined &&
+            hashOwner !== sourceId)
+        ) {
+          throw new Error(
+            "Project Source selection contains an unresolved identity collision: " +
+              sourceId,
+          );
+        }
+        planned = hashSource;
+      }
     }
 
     const indexed =
@@ -479,6 +562,25 @@ export async function persistSelectedProductionProjectSources(
           if (
             alternateLayout.collisionCandidates.length > 0 ||
             alternate === undefined
+          ) {
+            continue;
+          }
+          const decorationKey =
+            archivePathEquivalenceKey(
+              alternate.relativePath,
+            );
+          const decorationReserved =
+            reservedPaths.get(decorationKey);
+          const decorationOwner =
+            existingProjectSourcePaths.get(
+              decorationKey,
+            );
+          if (
+            (decorationReserved !== undefined &&
+              decorationReserved.sourceId !==
+                sourceId) ||
+            (decorationOwner !== undefined &&
+              decorationOwner !== sourceId)
           ) {
             continue;
           }
@@ -600,7 +702,7 @@ export async function persistSelectedProductionProjectSources(
     }
 
     reservedPaths.set(
-      planned.relativePath,
+      archivePathEquivalenceKey(planned.relativePath),
       Object.freeze({
         sourceId,
         sha256,

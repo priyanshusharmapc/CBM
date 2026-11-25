@@ -163,8 +163,15 @@ describe("T050 semantic completeness before visual acceptance", () => {
       docxVerification.cleanFidelityAllowed,
     ).toBe(true);
 
+    // REQ-OUT-027: the reading copy labels prompts in place; the Prompt
+    // Index lives in Full Fidelity.
     expect(
       standardMarkdown.match(
+        /^### You · #\d+$/gmu,
+      )?.length ?? 0,
+    ).toBeGreaterThanOrEqual(25);
+    expect(
+      fullMarkdown.match(
         /^### Prompt for message \d+$/gm,
       )?.length ?? 0,
     ).toBeGreaterThanOrEqual(25);

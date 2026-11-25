@@ -2,7 +2,7 @@
 
 ## Stable requirement identity
 
-The canonical product baseline contains 197 unique stable `REQ-*` definitions.
+The canonical product baseline contains 198 unique stable `REQ-*` definitions.
 
 The registry is maintained in Google Drive.
 
@@ -1195,3 +1195,38 @@ Implementation/qualification evidence:
 - PR #126 merge `f2dcedc9e9062b3b378b6ce9510f5cf2ab939c74`, exact-main CI `37252169155`.
 
 Final exact-main evidence: 68 unit/contract files / 423 tests, Suite A 13/13, semantic visual 3/3, rendered Chromium 17/17, real-manager Chromium + Violentmonkey Suite B PASS, LibreOffice cross-reader PASS, T054 support+release FRESH, T049 exact-source verification PASS, scaffold/no-network PASS, T055 convergence PASS, 4/4 independent T055 report tests. Stable requirement state remains 197/197 and task state remains 57/57.
+
+
+### Owner amendment 2026-10-31: Standard reading copy
+
+Owner decision: the Standard Markdown/DOCX transcript is a reading copy.
+Full Fidelity keeps every identifier, timestamp, index and technical
+structure. Decision record: `docs/adr/0042-standard-reading-copy.md`.
+
+Requirements:
+- REQ-OUT-027 (new, owner-accepted; primary task T034): reading-copy content
+  and the provenance it leaves out.
+- REQ-OUT-019 (scope clarified): Exchange Numbers in Full Fidelity; Message
+  Numbers in both profiles, identical between them.
+- REQ-OUT-020 (scope clarified): the Prompt Index is generated for Full
+  Fidelity; the reading copy shows each prompt verbatim in place.
+- REQ-OUT-022 (scope clarified): timestamps preserved in normalized data and
+  Full Fidelity; the reading copy shows one short conversation date at most.
+
+Implementation/evidence paths:
+- `src/render/canonical-markdown.ts`, `src/render/structural-docx.ts`,
+  `src/render/presentation.ts`, `src/render/docx-markdown.ts`,
+  `src/render/code-highlight.ts`, `src/render/offline-reader.ts`;
+- independent checks in `src/verify/markdown-fidelity-verifier.ts`,
+  `src/verify/docx-package-verifier.ts`,
+  `src/verify/core-source-output-verifier.ts`;
+- tests: canonical-markdown, structural-docx, human-readable-path,
+  raw-normalized-baseline, fidelity-events, markdown/docx/core verifier
+  suites, redacted-share-reader, round8 pipeline, round9 corpus goldens,
+  round10 docx-formatting, T050 semantic visual.
+
+The Google Drive registry and task graph contain 198 stable requirements with
+one primary task per requirement. The graph assigns REQ-OUT-027 to T034, and
+`qualification/t055-requirement-closure-snapshot.json` records the verified
+canonical revisions. T055 convergence and requirement evidence for the final
+candidate remain pending.

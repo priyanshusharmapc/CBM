@@ -9,6 +9,10 @@ import {
   it,
 } from "vitest";
 
+import {
+  suiteBSupportClaimFailure,
+} from "../../scripts/t049-release-evidence.mjs";
+
 const root = process.cwd();
 
 async function readJson(relativePath: string) {
@@ -308,5 +312,93 @@ describe("T049 release evidence verification", () => {
       expected +
         "  release-evidence.json",
     );
+  });
+});
+
+const currentUserscriptSha256 =
+  "455be99a0146219897e4736ab715f37508aa3db56ac9b127cffa2fe93fc3858f";
+
+function hashBoundSuiteB(hash: string) {
+  return {
+    supportClaimAllowed: true,
+    candidateSha256: hash,
+    matrix: [
+      {
+        id: "chromium+violentmonkey",
+        status: "pass",
+        candidateSha256: hash,
+      },
+    ],
+  };
+}
+
+describe("T049 Suite B support-claim predicate", () => {
+  it("rejects a support-claim flag without a hash-bound pass row", () => {
+    expect(
+      suiteBSupportClaimFailure(
+        {
+          supportClaimAllowed: true,
+          candidateSha256: "0".repeat(64),
+          matrix: [
+            {
+              id: "chromium+tampermonkey",
+              status: "not-supported",
+              claimed: false,
+            },
+          ],
+        },
+        ["chromium+violentmonkey"],
+        currentUserscriptSha256,
+      ),
+    ).toEqual(expect.any(String));
+    expect(
+      suiteBSupportClaimFailure(
+        {
+          supportClaimAllowed: true,
+          candidateSha256:
+            currentUserscriptSha256,
+          matrix: [
+            {
+              id: "chromium+violentmonkey",
+              status: "not-supported",
+              candidateSha256:
+                currentUserscriptSha256,
+            },
+          ],
+        },
+        ["chromium+violentmonkey"],
+        currentUserscriptSha256,
+      ),
+    ).toMatch(/did not pass/);
+    expect(
+      suiteBSupportClaimFailure(
+        hashBoundSuiteB("0".repeat(64)),
+        ["chromium+violentmonkey"],
+        currentUserscriptSha256,
+      ),
+    ).toMatch(/not bound|not hash-bound/);
+  });
+
+  it("accepts only a claimed pass row bound to the current userscript hash", async () => {
+    const source =
+      await readFile(
+        path.join(
+          root,
+          "scripts/t049-release-evidence.mjs",
+        ),
+        "utf8",
+      );
+    expect(source).toMatch(
+      /suiteBSupportClaimFailure\(\s*suiteB,/,
+    );
+    expect(
+      suiteBSupportClaimFailure(
+        hashBoundSuiteB(
+          currentUserscriptSha256.toUpperCase(),
+        ),
+        ["chromium+violentmonkey"],
+        currentUserscriptSha256,
+      ),
+    ).toBeNull();
   });
 });

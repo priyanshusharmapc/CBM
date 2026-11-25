@@ -27,6 +27,115 @@ function stringField(
   return typeof value === "string" ? value : null;
 }
 
+export interface CanmoreTextdocRender {
+  readonly title: string;
+  readonly content: string;
+  readonly language: string | null;
+}
+
+const CANMORE_TEXTDOC_RECIPIENTS = new Set([
+  "canmore.create_textdoc",
+  "canmore.update_textdoc",
+]);
+
+function parsedObject(code: string): NormalizedJsonObject | null {
+  try {
+    const value: unknown = JSON.parse(code);
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return null;
+    }
+    return value as NormalizedJsonObject;
+  } catch {
+    return null;
+  }
+}
+
+function headingTitle(object: NormalizedJsonObject): string | null {
+  for (const key of ["name", "title"]) {
+    const value = (
+      stringField(object, key)?.replace(/[\r\n]+/g, " ") ?? ""
+    ).trim();
+    if (value.length > 0) {
+      return value;
+    }
+  }
+  return null;
+}
+
+function nestedDocument(
+  object: NormalizedJsonObject,
+): NormalizedJsonObject | null {
+  const nested = object.document;
+  if (nested === undefined) {
+    return null;
+  }
+  return jsonObject(nested);
+}
+
+function textdocTitle(object: NormalizedJsonObject): string {
+  const direct = headingTitle(object);
+  if (direct !== null) {
+    return direct;
+  }
+  const nested = nestedDocument(object);
+  if (nested !== null) {
+    const nestedTitle = headingTitle(nested);
+    if (nestedTitle !== null) {
+      return nestedTitle;
+    }
+  }
+  return "Canvas document";
+}
+
+function canmoreLanguage(
+  object: NormalizedJsonObject,
+  fallback: string | null,
+): string | null {
+  const type = stringField(object, "type")?.trim().toLowerCase() ?? "";
+  if (type === "document" || type === "text" || type === "markdown") {
+    return null;
+  }
+  if (type === "code" || type.startsWith("code/")) {
+    const explicit =
+      stringField(object, "language") ?? stringField(object, "lang");
+    if (explicit !== null && explicit.trim().length > 0) {
+      return explicit;
+    }
+    const suffix = type.startsWith("code/") ? type.slice("code/".length) : "";
+    if (suffix.length > 0) {
+      return suffix;
+    }
+    return fallback ?? "text";
+  }
+  const nested = nestedDocument(object);
+  if (nested !== null) {
+    return canmoreLanguage(nested, fallback);
+  }
+  return fallback;
+}
+
+export function canmoreTextdocBody(
+  recipient: string | null,
+  code: string,
+): CanmoreTextdocRender | null {
+  if (recipient === null || !CANMORE_TEXTDOC_RECIPIENTS.has(recipient)) {
+    return null;
+  }
+  const object = parsedObject(code);
+  if (object === null) {
+    return null;
+  }
+  const body = bodyFromObject(object);
+  if (body === null) {
+    return null;
+  }
+  return Object.freeze({
+    title: textdocTitle(object),
+    content: body.content,
+    language: canmoreLanguage(object, body.language),
+  });
+}
+
 function bodyFromObject(
   object: NormalizedJsonObject,
 ): ArtifactDocumentBody | null {

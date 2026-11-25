@@ -210,13 +210,15 @@ describe("T035 fidelity events", () => {
       expect(markdown).toContain("Body sentence stays whole.");
       expect(markdown).toContain("Research source");
       expect(markdown).toContain("https://example.com/research");
-      expect(markdown).toContain("src-research");
       expect(markdown).toContain("visible-search-query");
       expect(markdown).toContain("artifact-body-token");
       expect(markdown).toContain("diagram.png");
       expect(markdown).toContain("system event text stays available");
       expect(markdown).not.toContain("<html");
     }
+    // REQ-OUT-027: source ids are Full Fidelity detail.
+    expect(standard).not.toContain("src-research");
+    expect(full).toContain("src-research");
     expect(standard).not.toContain(ACTIVITY_TEXT);
     expect(standard).not.toContain("search-activity-token");
     expect(standard).not.toContain("tool-arg-token");
@@ -308,7 +310,8 @@ describe("T035 fidelity events", () => {
     expect(standard).toContain("cell-keep");
     expect(standard).toContain("still report code");
     expect(standard).toContain("Research source");
-    expect(standard).toContain("src-research");
+    expect(standard).not.toContain("src-research");
+    expect(full).toContain("src-research");
     expect(standard).toContain("visible-search-query");
     expect(standard).not.toContain(ACTIVITY_TEXT);
     expect(standard).not.toContain("tool-arg-token");

@@ -1,4 +1,5 @@
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -13,6 +14,13 @@ import {
   REMOTE_RESUME_STARTUP_POLICY,
   type ManualResumeAuthorization,
 } from "../../src/application/manual-resume.js";
+import {
+  INTERRUPTED_RUN_NO_LONGER_RESUMABLE,
+  resumeContinuationFromLiveProjection,
+} from "../../src/bootstrap/production-entrypoint.js";
+import {
+  startProductionRunItemAttempt,
+} from "../../src/index/production-operations.js";
 import {
   execute,
   initializeArchiveIndex,
@@ -895,5 +903,238 @@ describe("T022 manual Resume and startup remote gate", () => {
     } finally {
       reloaded.close();
     }
+  });
+
+  it("continues the post-reload projection and does not clear a completed commit id", async () => {
+    const db = await database();
+    try {
+      seedConversation(db, "conv-done", "General/Done");
+      seedConversation(db, "conv-left", "General/Left");
+      seedConversation(db, "conv-new", "General/New");
+      execute(
+        db,
+        `INSERT INTO runs(
+           run_id, mode, started_at, ended_at, status,
+           scope_json, settings_fingerprint,
+           archive_base_generation, archive_final_generation,
+           summary_relpath, forensic_manifest_relpath
+         ) VALUES(
+           'run-live', 'full-export',
+           '2026-10-23T17:00:00.000Z', NULL, 'RUNNING',
+           ?1, 'settings-live', 1, NULL, NULL, NULL
+         )`,
+        [
+          JSON.stringify({
+            mode: "full-export",
+            selectedConversationIds: ["conv-done", "conv-left"],
+            scopeResolution: "resolved",
+          }),
+        ],
+      );
+      execute(
+        db,
+        `INSERT INTO run_items(
+           run_id, conversation_id, status, candidate_class,
+           attempt_count, error_code, commit_id
+         ) VALUES
+           ('run-live', 'conv-done', 'PENDING', NULL, 1, NULL, NULL),
+           ('run-live', 'conv-left', 'PENDING', NULL, 1, NULL, NULL)`,
+      );
+
+      const stale = detectResumableRuns(db).find(
+        (run) => run.runId === "run-live",
+      );
+      if (stale === undefined) {
+        throw new Error("expected stale resumable snapshot");
+      }
+      expect(
+        stale.items
+          .filter((item) => item.classification !== "completed")
+          .map((item) => item.conversationId),
+      ).toEqual(["conv-done", "conv-left"]);
+
+      execute(
+        db,
+        `INSERT INTO transactions(
+           commit_id, conversation_id, run_id, base_revision,
+           candidate_revision, state, stage_relpath,
+           base_raw_sha256, candidate_raw_sha256,
+           base_index_sha256, candidate_index_sha256,
+           started_at, committed_at, recovered_at, recovery_action
+         ) VALUES(
+           'commit-done', 'conv-done', 'run-live', NULL, 1,
+           'COMMITTED', '_transactions/commit-done/',
+           NULL, 'raw-done', NULL, 'index-done',
+           '2026-10-23T17:01:00.000Z',
+           '2026-10-23T17:02:00.000Z',
+           NULL, NULL
+         )`,
+      );
+      execute(
+        db,
+        `UPDATE run_items
+         SET status = 'ACCEPTED_NEW',
+             candidate_class = 'NEW_OBJECT',
+             commit_id = 'commit-done'
+         WHERE run_id = 'run-live'
+           AND conversation_id = 'conv-done'`,
+      );
+      execute(
+        db,
+        `UPDATE runs
+         SET scope_json = ?1
+         WHERE run_id = 'run-live'`,
+        [
+          JSON.stringify({
+            mode: "full-export",
+            selectedConversationIds: [
+              "conv-done",
+              "conv-left",
+              "conv-new",
+            ],
+            scopeResolution: "resolved",
+          }),
+        ],
+      );
+
+      const live = detectResumableRuns(db).find(
+        (run) => run.runId === "run-live",
+      ) ?? null;
+      const decision = resumeContinuationFromLiveProjection(live, {
+        runId: "run-live",
+        mode: "full-export",
+        settingsFingerprint: stale.settingsFingerprint,
+      });
+
+      expect(decision.unfinishedConversationIds).toEqual([
+        "conv-left",
+        "conv-new",
+      ]);
+      expect(decision.needsLocalFinalization).toBe(false);
+      expect(
+        decision.run.items.find(
+          (item) => item.conversationId === "conv-done",
+        ),
+      ).toMatchObject({
+        classification: "completed",
+        commitId: "commit-done",
+      });
+
+      for (const conversationId of decision.unfinishedConversationIds) {
+        startProductionRunItemAttempt(db, {
+          runId: "run-live",
+          conversationId,
+        });
+      }
+
+      expect(
+        queryRows<{
+          status: string;
+          commit_id: string | null;
+          attempt_count: number;
+        }>(
+          db,
+          `SELECT status, commit_id, attempt_count
+           FROM run_items
+           WHERE run_id = 'run-live'
+             AND conversation_id = 'conv-done'`,
+        ),
+      ).toEqual([
+        {
+          status: "ACCEPTED_NEW",
+          commit_id: "commit-done",
+          attempt_count: 1,
+        },
+      ]);
+
+      expect(
+        startProductionRunItemAttempt(db, {
+          runId: "run-live",
+          conversationId: "conv-done",
+        }),
+      ).toMatchObject({
+        status: "RUNNING",
+        commitId: null,
+        attemptCount: 2,
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("fails closed when the reloaded run is no longer resumable", async () => {
+    const db = await database();
+    try {
+      seedRuns(db);
+      const open = findResumableRun(db, "run-open");
+      if (open === null) {
+        throw new Error("expected open resumable run");
+      }
+      expect(() =>
+        resumeContinuationFromLiveProjection(null, {
+          runId: open.runId,
+          mode: open.mode,
+          settingsFingerprint: open.settingsFingerprint,
+        }),
+      ).toThrow(INTERRUPTED_RUN_NO_LONGER_RESUMABLE);
+      expect(() =>
+        resumeContinuationFromLiveProjection(
+          {
+            ...open,
+            runStatus: "CANCELLED",
+          },
+          {
+            runId: open.runId,
+            mode: open.mode,
+            settingsFingerprint: open.settingsFingerprint,
+          },
+        ),
+      ).toThrow(INTERRUPTED_RUN_NO_LONGER_RESUMABLE);
+      expect(() =>
+        resumeContinuationFromLiveProjection(open, {
+          runId: open.runId,
+          mode: "incremental-sync",
+          settingsFingerprint: open.settingsFingerprint,
+        }),
+      ).toThrow(INTERRUPTED_RUN_NO_LONGER_RESUMABLE);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("binds entrypoint continuation to the post-lease live projection", () => {
+    const source = readFileSync(
+      new URL(
+        "../../src/bootstrap/production-entrypoint.ts",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const decisionAt = source.indexOf(
+      "resumeContinuationFromLiveProjection(\n            liveResume,",
+    );
+    const call = source.slice(decisionAt, decisionAt + 280);
+    const preservedAt = source.indexOf(
+      "const preservedResumeItems",
+    );
+    expect(decisionAt).toBeGreaterThan(
+      source.indexOf(".productionResumableRuns()"),
+    );
+    expect(call).toContain("liveResume");
+    expect(source).toContain(
+      "continuation.unfinishedConversationIds",
+    );
+    expect(preservedAt).toBeGreaterThan(decisionAt);
+    expect(
+      source.slice(preservedAt, preservedAt + 220),
+    ).toContain("continuationRun?.items");
+    expect(
+      source.slice(preservedAt, preservedAt + 220),
+    ).not.toContain("resumeContext");
+    expect(
+      source.indexOf("workflowSelectedConversationIds"),
+    ).toBeGreaterThan(
+      source.indexOf("continuation.unfinishedConversationIds"),
+    );
   });
 });

@@ -1,413 +1,232 @@
-# Prompt 2 - Detailed Execution Orchestration
+# Prompt 2 - Detailed Autonomous SDLC Execution
 
-## Authority
-This is the concrete execution plan for the canonical workspace. It is written by the current architect/orchestrator before Kilo begins the autonomous development cycle. Do not ask SOL to redesign the overall process at startup. Follow this plan unless new evidence proves a specific step unsafe or obsolete, then log the deviation and route only that decision for review.
+## Mission
+Execute ChatGPT Backup Manager as a continuous, resumable, requirements-driven SDLC until the agent-owned release definition is satisfied on one final candidate hash.
 
+This plan is subordinate to:
+1. `PROMPTS/00_AUTONOMOUS_SDLC_MASTER.md`
+2. `CONTROL/MODEL_ROUTING.md`
+3. the frozen release definition and SDLC snapshot.
+
+Historical model-routing or blocker prose is not authoritative when it conflicts with current control state.
+
+## Startup and resume
+At cold start, after context compaction, and on every blocker:
+- refresh the full authority chain from disk;
+- inspect live source, Git, processes, browser ownership, candidate identity, and relevant generated state before mutation;
+- reconcile stale persisted state against verified evidence;
+- continue from the highest-value unresolved release dependency.
+
+Do not ask the owner for state already available on disk.
+
+## Current release position
+The historical installed candidate is version 3.0.0, 8,707,611 bytes, SHA-256:
+`455BE99A0146219897E4736AB715F37508AA3DB56AC9B127CFFA2FE93FC3858F`
+
+That candidate has historical green qualification, including 159/159 test files, 1089/1089 tests, typecheck PASS, and lint PASS.
+
+The editable `source/` tree contains a substantial later hardening pass. Therefore:
+- 455BE99A is provenance and historical evidence;
+- current source requires consolidation and fresh qualification;
+- no final PASS claim may be silently carried across the new candidate hash.
+
+## Model routing and worker pool
+All provider/model/reasoning assignments are defined only in `CONTROL/MODEL_ROUTING.md` and `CONTROL/PROVIDER_STATE.json`.
+
+The persistent parent is SOL 6.1 Medium (`openai/gpt-6.1`) and owns orchestration, prioritization, integration, and release continuity. Normal bounded grunt workers are Luna 6 Max (`openai/gpt-6-luna`) and perform inspection, coding, testing, evidence review, requirement reconciliation, and other delegated work. Specialist models are invoked only through the stable-blocker escalation ladder.
+
+Up to four Luna 6 Max child workers may run concurrently in addition to the SOL 6.1 Medium parent.
+
+When two or more independent eligible tasks exist, the parent should dispatch workers and attempt to maintain 2-4 useful concurrent workers. Do not wait serially on a long test, download, render, or CI process when independent safe release work can proceed in another worker.
+
+No uncontrolled fan-out is allowed. Never duplicate the same heavy test chain or place multiple workers on the same unresolved stable blocker without a distinct falsification objective.
+
+One production source writer and one real-browser owner remain absolute.
+
+## Ralph iteration
+Use this loop continuously:
+
+`Observe -> Reconcile -> Select -> Hypothesize -> Reproduce/Falsify -> Change -> Interact -> Observe -> Verify -> Compare -> Keep/Revert -> Persist -> Continue`
+
+Each iteration must produce either measurable product improvement or materially reduced uncertainty.
+
+## Stable blockers and edge cases
+Every persistent failure receives one stable blocker ID.
+
+A new theory, prompt, selector, adapter, or worker does not reset the blocker.
+
+The recovery policy is `CONTROL/EDGE_CASE_AND_BLOCKER_RECOVERY.md`.
+
+A blocker is not itself a stopping condition. The execution line refreshes context, classifies the failure, gathers discriminating evidence, changes one relevant condition or adapter, verifies the changed state, persists the result, and continues or escalates.
+
+Routine user input is not a dependency.
+
+## Workspace sandbox
 Canonical root:
 `Z:\ChatGPT_Workspace\TempWork\Latest_ChatGPT_Backup_Manager_Development`
 
-Kilo base model:
-**`xai/grok-4.7` at Medium reasoning**
+Only editable product source:
+`source\`
 
-## Mandatory provider binding
-Use exact provider-qualified model IDs throughout this execution plan:
-- Grok 4.7: `xai/grok-4.7` only.
-- Luna 5.6: `openai/gpt-5.6-luna-fast` only.
-- SOL 5.6: `openai/gpt-5.6-sol` only.
+All newly created runtime material stays under this root.
 
-Kilo 7.8.8 exposes Luna 5.6 under the exact ID `openai/gpt-5.6-luna-fast`; High and Extra High have both been live-tested. `openai/gpt-5.6-sol` High and Extra High are also live-tested.
-- Never use `openrouter/*` for Grok, Luna, or SOL unless the owner explicitly changes this policy. If an approved provider/model is unavailable, follow provider failover instead of selecting an OpenRouter alias.
+Use:
+- disposable archives: `runtime/disposable-archives/`
+- downloads: `runtime/downloads/`
+- output QA: `runtime/output-qa/`
+- browser state: `runtime/browser-state-evidence/`
+- screenshots and evidence: `evidence/`
+- candidates: `releases/candidates/`
+- accepted release pointer/artifact: `releases/current/`
 
-Read Prompt 1 first. Prompt 1 defines methodology; this file defines the ordered work.
+Preserve unrelated user files and user-owned data. Broad destructive filesystem operations, force resets, profile wipes, and unbounded process termination are outside the operating model.
 
-## Immutable starting identity
-Historical best candidate:
-- version: 3.0.0
-- build ID: 3.0.0+src.5c4d098cfb36
-- userscript SHA-256: 455BE99A0146219897E4736AB715F37508AA3DB56AC9B127CFFA2FE93FC3858F
-- exact copied editable source: `source\`
-- original editable provenance: `C:\Users\ajaxy\cbm-copied-work-20261018`
-- immutable handoff snapshot: `baseline\CBM_CURRENT_snapshot\`
-- legacy release requirements: `requirements\release-program-snapshot\`
+## Browser and desktop scope
+Real-browser product testing is restricted to:
+- Chrome profile: Abhi
+- profile directory: Profile 1
+- MCP route: `playwright-real-chrome`
+- wrapper: `C:\Users\ajaxy\.config\kilo\playwright-abhi.ps1`
 
-The copied source must be treated as the starting product, not older `cbm-final-exact-worktree`, Round 8, or 7de480c-only builds.
+No other Chrome profile may be used as a CBM product target.
 
-## Startup sequence
-1. Read:
-   - `README.md`
-   - Prompt 1
-   - `CONTROL\MODEL_ROUTING.md`
-   - `CONTROL\QUOTA_AND_PHASES.md`
-   - `CONTROL\ACTIVE_SPRINT.md`
-   - `CONTROL\RELEASE_STATE.md`
-   - observer current state.
-2. Verify `source\dist\chatgpt-backup-manager.user.js` is still 455BE99A... before product mutation.
-3. Verify the copy-validation summaries under `baseline\copy-verification\`.
-4. Inspect Git HEAD, branch, remote, status, and unexplained changes in `source\`.
-5. Verify project toolchain. Prefer the existing portable Node at:
-   `C:\Users\ajaxy\cbm-node-20261018\node-v24.22.0-win-x64`
-   if it still reports compatible Node 24.x and npm 11.x. Do not alter the global Node installation unnecessarily.
-6. Verify Kilo globally sees `playwright-real-chrome` and the target remains Abhi / Chrome Profile 1. Then separately require the exact browser worker to pass the worker-level capability handshake in `CONTROL\MODEL_ROUTING.md`; global MCP connectivity is not enough.
-7. Do not mutate browser/account content until source/build identity is reconciled and the exact browser worker has passed its capability handshake.
+The Playwright Welcome/connect page is relay infrastructure, never the ChatGPT product target.
 
-## Git canonicalization
-The new workspace must have one active development branch only.
-Target branch name:
-`agile/latest-cbm-development-20261022`
+Before real browser mutation:
+- reconcile `CONTROL/BROWSER_OWNERSHIP.json` against live reality;
+- positively identify the intended Abhi/Profile 1 ChatGPT tab;
+- use one real-browser owner at a time.
 
-The copied source repository currently carries the final candidate as working-tree changes over historical Git ancestry. Preserve every copied change.
+Use Playwright for web/DOM/network/accessibility work.
 
-Procedure:
-1. inspect current Git status and remote;
-2. confirm excluded transient directories did not become part of the new canonical baseline;
-3. create/switch to the target branch without discarding working changes;
-4. stage only the intended canonical product/docs/tests/config state;
-5. create one baseline commit representing the imported 455BE99A source state;
-6. build and hash before or immediately after the commit to prove the committed content corresponds to the intended candidate;
-7. push the branch to the existing GitHub remote if authenticated access is available;
-8. never force-push;
-9. record commit SHA and remote result in RELEASE_STATE and observer state.
+For Windows native surfaces such as `showDirectoryPicker`, file dialogs, Word, or other desktop UI, use bounded desktop automation:
+`semantic/native control -> accessibility identity -> verified window bounds -> relative coordinate -> absolute coordinate`
 
-If commit/push would include suspicious credentials, profile data, raw account data, transient evidence, or generated disposable archives, stop that Git action and repair ignore/scope first.
+Target identity must be established before click/type actions.
 
-## Baseline validation
-Before feature mutation:
-- run typecheck;
-- run lint;
-- build;
-- verify resulting userscript hash.
+## Phase A - State and hardening integration
+- reconcile stale observer/control projections;
+- inspect the complete current source change set and Grok/Luna evidence;
+- verify every previously confirmed fix is present;
+- identify any unresolved verified bug or incomplete integration;
+- serialize source mutation through one writer;
+- run focused verification for each changed subsystem;
+- keep/revert based on evidence.
 
-The expected exact hash is 455BE99A... if source/toolchain/build inputs are unchanged.
+Exit when current source is coherent enough to become the next candidate.
 
-Because the previous release evidence passed 153 unit/contract files and 1,059 tests plus browser/release gates, do not waste the first hours blindly rerunning every historical test before the source is confirmed. Once exact reproduction is proven, run the broad baseline gate appropriate to time and environment and record it as fresh current-workspace evidence.
+## Phase B - Candidate build and automated qualification
+- run the appropriate clean dependency/toolchain checks;
+- typecheck and lint;
+- run focused and broad automated suites;
+- run release-chain gates and mutation/falsification evidence required by the release definition;
+- build the userscript;
+- record version, build ID, size, SHA-256, Git identity, and source fingerprint.
 
-A hash mismatch is a P0 provenance issue. Do not begin live repair work until explained.
+Any code change after candidate creation creates a new candidate identity.
 
-## Current requirement authority
-Use the frozen legacy release program as starting requirements, not as automatic current PASS evidence.
-Important files:
-- `requirements\release-program-snapshot\01_RELEASE_DEFINITION.md`
-- `02_SDLC_PROCESS.md`
-- `03_TRACEABILITY_MATRIX.csv`
-- `04_BACKLOG.csv`
-- `05_TEST_STRATEGY.md`
-- `06_OWNER_DECISIONS_AND_TASKS.md`
-- `07_RULES_AND_SAFETY.md`
-- `08_WORKING_METHOD.md`
-- tail of `09_STATUS_LOG.md`
+## Phase C - Exact candidate installation and functional E2E
+Install or update the exact candidate in Abhi/Profile 1 and positively prove its identity before relying on live evidence.
 
-Working/current projections belong in CONTROL and observer state. Do not modify the frozen snapshot.
+Functional path includes:
+1. launcher;
+2. Manager open/close/reopen;
+3. actual archive-directory selector;
+4. native Windows directory picker;
+5. destination acceptance;
+6. scan/inventory and selection;
+7. Projects, Instructions, Project Sources, attachments, archived/starred/pinned state as applicable;
+8. Full Export;
+9. archive inspection;
+10. Incremental Sync;
+11. Current Thread;
+12. recovery entrypoints.
 
-## Completion-driven execution sequence
-Follow `CONTROL\QUOTA_AND_PHASES.md` and `CONTROL\MODEL_ROUTING.md`.
+The current historical E2E frontier is the actual archive-directory control and native picker. Do not redo the old MCP connection diagnosis unless live capability regresses.
 
-Normal development is completion-driven. Do not pace foundation, functional E2E, defect repair, or resilience work around intermediate clock targets. Advance according to dependency, severity, blocker impact, evidence value, risk reduction, and downstream unblock value.
-
-### PHASE 1 - foundation/readiness
-Parent: `xai/grok-4.7` Medium.
-Default worker: `openai/gpt-5.6-luna-fast` High.
-Use `openai/gpt-5.6-luna-fast` Extra High for source reconstruction, Git/provenance ambiguity, or non-trivial setup defect.
-Use `openai/gpt-5.6-sol` High for genuine architecture/provenance decisions and for escalation according to the two-Luna blocker rule in `CONTROL\MODEL_ROUTING.md`.
-
-Required Phase 1 outcomes:
-1. exact source baseline confirmed;
-2. correct portable toolchain confirmed;
-3. canonical Git branch/checkpoint established and GitHub synchronized if possible;
-4. current working requirement/sprint state initialized;
-5. VS Code/Kilo operating from this root;
-6. Playwright MCP connectivity verified without changing chats;
-7. current installed userscript identity determined;
-8. first real E2E sprint defined from live current evidence;
-9. all outputs redirected inside this workspace.
-
-Do not spend Phase 1 rewriting product UI based only on old screenshots.
-
-### PHASE 2 - functional E2E
-Default worker: `openai/gpt-5.6-luna-fast` High for navigation/execution and `openai/gpt-5.6-luna-fast` Extra High for implementation/debug.
-
-Real user path:
-1. exact script installation/identity in Violentmonkey;
-2. ChatGPT load in Abhi profile;
-3. launcher interaction;
-4. Manager open/close/reopen;
-5. destination selection and native picker;
-6. scan/inventory;
-7. selection behavior;
-8. projects, instructions, Project Sources, attachments;
-9. Full Export;
-10. archive review;
-11. Incremental Sync;
-12. Current Thread;
-13. Recovery.
-
-Every persistent failure receives a stable blocker ID. A new theory does not reset the blocker. Every confirmed product failure becomes its own fresh-context sprint unless multiple failures clearly share one root cause. Same-blocker retries must obey `CONTROL\MODEL_ROUTING.md`.
-
-Defect loop:
-reproduce -> bind evidence -> failing/falsifiable regression -> root cause -> smallest fix -> focused tests -> build -> live Playwright/native verification -> broader regression -> persist -> commit/push -> resume E2E.
-
-Do not postpone a clear P0/P1 defect just to continue discovering more failures.
-
-## External-feedback logging during all phases
-Whenever a worker wants independent high-quality model feedback, it must create an outreach pair in:
-`ChatGPT web interface suggestions outreach\OPEN\`
-
-Example:
-- `OUTREACH-0001_QUESTION.md`
-- `OUTREACH-0001_SUGGESTION.md`
-
-Fill the QUESTION completely and leave SUGGESTION pending. Append the index. Continue safe work elsewhere unless truly blocked.
-
-Do not wait for the owner to invoke ChatGPT web.
-
-### PHASE 3 - resilience/completeness
-Default worker: `openai/gpt-5.6-luna-fast` Extra High for difficult runtime/browser work.
-
-Priority scenarios:
-- Stop during a real run;
-- KBUG-011 interruption/reload with at least one durable commit;
-- reconnect with zero automatic continuation;
-- explicit Resume of the same durable lineage;
-- one terminal status only;
-- no torn/temp artifacts;
+## Phase D - Resilience and integrity
+Qualify:
+- interruption after durable commits;
+- no automatic continuation after reload;
+- explicit Resume on the same durable lineage;
+- one terminal status;
+- transaction cleanup and no torn/temp artifacts;
 - transient and persistent network failures;
-- retry/deferred failure behavior;
-- browser/service-worker restart;
-- missing/corrupt index;
-- filesystem-first recovery;
-- attachment and attachment re-sync;
-- Project Source persistence;
-- renamed/project/title edge cases;
-- starred/archived/pinned state;
-- duplicate titles and canonical identity;
 - pagination and large histories;
-- branches and unusual message shapes;
-- images, files, Canvas, Markdown, DOCX, Unicode;
-- collision behavior;
-- transaction cleanup;
-- archive index integrity.
+- missing/corrupt index recovery;
+- SQLite integrity and foreign keys;
+- attachment identity and re-sync;
+- Project Source persistence;
+- canonical identity/collisions/renames;
+- revision retention and pruning;
+- completion truth and Problems/Review projections.
 
-For data-integrity scenarios verify multiple surfaces:
-- actual output bytes;
-- SHA-256 claims;
-- SQLite quick/integrity checks and foreign keys;
-- revision/current-pointer state;
-- run IDs and item counts;
-- transaction states;
-- Problems and Review projections;
-- forensic/activity logs;
-- BACKUP_COMPLETE / execution-report consistency.
+For data-integrity scenarios verify actual files, hashes, manifests, SQLite state, run IDs, item counts, revision pointers, transaction state, and visible UI status as appropriate.
 
-Escalate state-machine, writer coordination, race, SQLite, or corruption-risk ambiguity to `openai/gpt-5.6-sol` High/Extra High according to MODEL_ROUTING. Do not use SOL just because a test is slow. Separately, after two Luna failures on an orchestration/tooling/MCP/worker-capability blocker without objective major progress, escalation to `openai/gpt-5.6-sol` High is mandatory.
+## Phase E - Output fidelity and visual QA
+Generated outputs are release surfaces, not test side-effects.
 
-## Browser capability and execution surface
+For relevant Markdown, DOCX, HTML, archive, and other outputs:
+- inspect actual bytes/content;
+- open or render the produced file;
+- inspect screenshots/pages for visual quality;
+- verify long content, code, tables, lists, citations, equations, attachments, artifacts, links, and Unicode where applicable;
+- use Microsoft Word, Google Docs, LibreOffice, or local renderers when required by the frozen release definition;
+- preserve compact evidence;
+- close temporary viewers opened by automation;
+- remove only disposable QA/download copies inside bounded workspace runtime folders.
 
-Browser-critical work should run in a fresh top-level Kilo worker session so that worker performs normal Kilo/MCP initialization.
+Canonical accepted archives, source, release candidates, and user-owned files are never cleanup targets.
 
-Do not assume a Kilo `task` child inherits custom MCP tools. A `task` child may use the browser only if that exact child proves `playwright-real-chrome` exists in its own tool surface and passes a harmless target/attachment smoke test.
+## Phase F - 197 requirement convergence
+Use `CONTROL/REQUIREMENT_STATUS.csv` as the working projection derived from the frozen 197-row registry.
 
-Before substantive browser work the exact worker must prove:
-1. exact approved provider/model/reasoning;
-2. `playwright-real-chrome` tools in that worker's tool surface;
-3. Abhi / Profile 1 target;
-4. browser ownership safely claimable;
-5. one harmless browser operation succeeds;
-6. intended ChatGPT target can be identified/attached without mutating account/chat content.
+A requirement is current PASS only when its required evidence exists for the current candidate hash or is genuinely hash-independent under the frozen definition.
 
-A global `kilo mcp list` showing connected proves environment configuration only. It does not prove worker-level capability.
+Reconcile implementation, automated evidence, live evidence, output evidence, and candidate identity for every row.
 
-If the capability gate fails, record `ORCHESTRATION_CAPABILITY_FAILURE`, release ownership, persist/reuse the stable blocker ID, and exit without browser/product mutation.
+A FAIL becomes a defect and returns to the iteration loop.
 
-`runtime\e2e-001\mcp-stdio.js` and similar manual stdio/JSON-RPC bridges are diagnostic artifacts only. Do not extend them into another retry unless a fresh higher-level diagnostic explicitly approves that changed condition and defines a smoke test.
+No agent-owned NEEDS-LIVE, NEEDS-REVERIFY, PARTIAL, FAIL, or BLOCKED row is a completion state.
 
-### Current `MCP-BROWSER-CAPABILITY-001` route
-Read `analysis/MCP-BROWSER-CAPABILITY-001-sol-high.md` and `analysis/MCP-BROWSER-CAPABILITY-001-sol-high-2.md` before another capability experiment. The standalone top-level CLI preflight already failed and the contemporaneous Kilo log recorded `playwright-real-chrome` as `status=failed`, `server unavailable` before inference. Do not repeat that standalone launch.
+## Defect lifecycle
+For each confirmed defect:
+`reproduce -> bind evidence -> failing/falsifiable regression -> root cause -> smallest coherent fix -> focused verification -> build/runtime proof -> broader regression -> requirement update -> persist -> continue`
 
-The next materially different test is `VSCODE-PRIMARY-NATIVE-MCP-EXPOSURE-002` in the already-open canonical VS Code/Kilo window. First inspect that extension-managed server's native MCP status. If Playwright is failed, stop at `SERVER_INITIALIZATION_FAILED` and diagnose startup/transport. Only if connected, create one new top-level primary `code` task in that same window using `openai/gpt-5.6-sol` High and perform exposure-only native-tool inventory. No browser calls, ownership claim, account/product interaction, CLI worker, bridge, or configuration mutation is allowed in that smoke.
+Do not accumulate known P0/P1 defects merely to continue discovery when they invalidate downstream testing.
 
-## Blocker retry and escalation
+## Persistence
+After meaningful work reconcile, where applicable:
+- `.development-observer/CURRENT_STATE.json`
+- `.development-observer/PROJECT_STATE.md`
+- `.development-observer/NEXT_ACTIONS.md`
+- issues/validation/tooling/UI projections;
+- `CONTROL/ACTIVE_SPRINT.md`
+- `CONTROL/SPRINT_BOARD.csv`
+- `CONTROL/PROVIDER_STATE.json`
+- `CONTROL/BROWSER_OWNERSHIP.json`
+- requirement and release state;
+- a compact evidence/session record.
 
-A persistent observable blocker keeps the same blocker ID across new theories and fresh contexts.
+Current truth must survive a fresh thread with no chat history.
 
-Luna may fail at most **two bounded attempts per stable blocker** before escalation becomes mandatory when objective major progress has not occurred.
+## Git and safety
+Use one integrated development line with up to four bounded child workers coordinated by the parent.
+Only one production source writer may mutate that line at a time.
+No force push.
+No destructive reset of unexplained changes.
+No secrets, cookies, credentials, profile data, or personal account data in persisted evidence.
+Validated coherent changes are checkpointed with traceable evidence.
 
-Attempt 2 must test a documented changed condition with an explicit falsification/smoke criterion. It must not repeat attempt 1 unchanged.
+## Terminal condition
+The autonomous run reaches agent-complete release state only when:
+- current source and installed candidate are the same qualified object;
+- the required automated chain is green on the final hash;
+- required live browser and resilience qualification is green on that hash;
+- required output fidelity/cross-reader qualification is green;
+- all agent-owned 197-row requirements are closed;
+- zero agent-owned product bugs remain open;
+- release evidence is internally consistent and hash-bound;
+- only explicit owner-only actions from the frozen release definition remain.
 
-Major progress requires the old blocking gate to be cleared, the previously failing smoke/test to pass, or execution to reach a genuinely new downstream blocker. More logs, a different theory/prompt/bridge/error, extra reasoning, or partial setup without clearing the gate is not major progress.
-
-For ordinary product blockers after Luna failure 2 without major progress:
-`fresh xai/grok-4.7 High -> openai/gpt-5.6-sol High if unresolved/architectural`.
-
-For orchestration/tooling/MCP/worker-capability blockers after Luna failure 2 without major progress:
-**fresh openai/gpt-5.6-sol High immediately**.
-
-There is no Luna attempt 3 on the same unresolved blocker. If the old blocker is genuinely cleared and a new downstream blocker appears, assign the new blocker its own ID and retry budget.
-
-The Grok Medium parent classifies and delegates. It must not spend a long sequence reverse-engineering the same integration blocker itself.
-
-### PHASE 4 - SOL deep detailed work, 01:30 to 02:35 IST on 2026-10-23
-This phase is explicit and mandatory unless safety or a critical unfinished transaction requires short closure first.
-
-Stop launching long browser/export cycles. Persist live state and hand model-compute-heavy tasks to **`openai/gpt-5.6-sol`**, primarily Extra High.
-
-Run fresh SOL contexts for:
-1. whole-codebase architecture audit;
-2. state machine, retry, abort, resume, recovery and concurrency audit;
-3. SQLite/archive transaction, revision and anti-downgrade integrity audit;
-4. browser/ChatGPT DOM fragility audit;
-5. privacy/security/data-retention audit;
-6. performance, large-history and memory/streaming audit;
-7. test-quality audit: false greens, weak assertions, fixture blind spots, mutation gaps, stale evidence;
-8. dead code, duplicated logic, technical debt and maintainability audit;
-9. exact 197-requirement -> code -> test -> current-hash evidence reconciliation;
-10. ranked post-02:35 engineering backlog.
-
-Each audit writes to `analysis\` and must separate:
-- confirmed defect;
-- plausible defect requiring runtime falsification;
-- missing evidence;
-- architectural improvement;
-- test improvement;
-- cleanup/debt;
-- already adequately proven.
-
-Do not immediately implement every Phase 4 finding. Preserve a prioritized, falsifiable post-02:35 backlog so Grok can continue execution after the OpenAI boundary.
-
-## Browser operating discipline
-Real browser target:
-- Abhi Chrome profile;
-- Profile 1;
-- `playwright-real-chrome`.
-
-Before browser use:
-1. claim `CONTROL\BROWSER_OWNERSHIP.json`;
-2. observe available tabs and current app state;
-3. avoid coordinate clicking when semantic DOM/accessibility controls are available;
-4. capture pre-state when mutation matters.
-
-After browser use:
-1. capture post-state;
-2. verify semantic + rendered state;
-3. verify data/output state where applicable;
-4. persist evidence;
-5. release browser ownership.
-
-Throwaway account means product testing may mutate its test conversations when required, but never use browser convenience as an excuse to skip archive correctness or privacy validation.
-
-## Testing discipline
-Use the smallest gate that falsifies the current hypothesis first.
-
-Typical order:
-1. exact focused unit/contract regression;
-2. typecheck/lint when changed surfaces require it;
-3. build;
-4. targeted browser/runtime case;
-5. relevant subsystem suite;
-6. broader/full chain at coherent candidate boundaries.
-
-Do not rerun a large suite unchanged after an environmental/tool failure. Diagnose first.
-
-A code change after a live-qualified candidate creates a new candidate hash and invalidates hash-bound live evidence until retested.
-
-## Output organization
-All newly produced material must stay under this workspace:
-- disposable archive runs -> `runtime\disposable-archives\<case>\`
-- temporary downloads -> `runtime\downloads\`
-- browser runtime metadata -> `runtime\browser-state-evidence\`
-- screenshots -> `evidence\screenshots\`
-- Playwright traces/reports -> `evidence\playwright\`
-- unit logs -> `evidence\unit\`
-- browser qualification -> `evidence\browser\`
-- native UI/Word/Docs evidence -> `evidence\native\`
-- SQLite/integrity evidence -> `evidence\sqlite\`
-- Markdown/DOCX/output fidelity -> `evidence\output-fidelity\`
-- sprint summaries -> `evidence\sprint-records\`
-- candidate artifacts -> `releases\candidates\<hash-prefix>\`
-- latest accepted pointer/artifact -> `releases\current\`
-- deep audits -> `analysis\`
-
-Do not scatter new output into historical TempWork folders.
-
-## Requirement closure
-A requirement is current PASS only when the evidence appropriate to that requirement exists for the relevant current candidate or is genuinely hash-independent.
-
-Maintain a working copy derived from the legacy 197-row matrix.
-After each relevant test:
-- update status;
-- point to current evidence;
-- identify the build/hash;
-- mark stale historical evidence separately.
-
-Do not edit the immutable legacy snapshot.
-
-## External ChatGPT web review
-The outreach folder is an always-on audit channel.
-The parent should log:
-- bugs that remain ambiguous after a meaningful attempt;
-- integration failures involving Kilo/Playwright/Chrome/Violentmonkey;
-- architecture questions with multiple credible solutions;
-- data-integrity concerns;
-- test gaps where an independent reviewer may expose a blind spot;
-- repeated failures before SOL escalation if external review could help.
-
-When an adjacent SUGGESTION file becomes populated:
-1. parent reads it;
-2. never accept it as truth automatically;
-3. open a fresh worker context;
-4. falsify the suggestion against source/evidence;
-5. implement only supported parts;
-6. validate normally;
-7. move the pair to RESOLVED with evidence, or ARCHIVE with reason.
-
-## GitHub synchronization
-The new workspace is intended to become the canonical implementation line.
-
-For each accepted coherent sprint:
-- commit only validated intended changes;
-- use meaningful sprint/defect IDs in commit messages;
-- push the active development branch when authenticated access is available;
-- record commit and push result;
-- never force-push;
-- do not merge historical PR 139 unless separately and explicitly authorized by the owner.
-
-At coherent release/checkpoint boundaries create a durable checkpoint/tag only after the working tree and candidate identity are understood.
-
-## Provider failure and continuity
-The parent is `xai/grok-4.7` precisely so OpenAI-provider quota exhaustion does not stop orchestration. Never substitute `openrouter/*` for the approved xAI/OpenAI routes.
-
-If `openai/gpt-5.6-luna-fast` or `openai/gpt-5.6-sol` fail due quota:
-- record unavailable state;
-- preserve the current task;
-- reroute executable work to `xai/grok-4.7` High/Medium as appropriate;
-- continue independent work;
-- do not repeatedly hammer the unavailable provider;
-- probe after reset and restore routing only on success.
-
-If Grok worker capacity is constrained, keep the parent lightweight and prioritize persistence, scheduling, and small bounded work until capacity returns.
-
-## Completion target by 02:35
-Aim to leave:
-- one canonical editable source tree;
-- one active Git development line;
-- reproducible candidate/build identity;
-- functioning Kilo + Playwright real-Chrome loop;
-- live user paths either validated or represented by precise current defects;
-- each fixed defect backed by tests and realistic evidence;
-- current requirement/evidence state;
-- archive/SQLite/output fidelity checks as far as time permits;
-- no unexplained active source forks;
-- all unresolved high-value questions logged in outreach;
-- Phase 4 SOL deep-audit pack;
-- ranked continuation backlog.
-
-Work completion is the priority. Quota consumption is subordinate to durable product progress.
-
-## Reporting
-Do not constantly ask the owner for routine decisions. Persist progress continuously.
-Stop only for:
-- an owner-only attestation;
-- a credential/captcha/2FA barrier;
-- a safety-sensitive ambiguity;
-- genuinely impossible continuation after sanctioned alternatives;
-- explicit owner interruption.
-
-When interrupted, leave a complete disk handoff so a fresh Grok parent can resume without chat history.
+A precise list of remaining defects is a handoff state, not release completion.

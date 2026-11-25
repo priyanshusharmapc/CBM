@@ -1,6 +1,8 @@
 // BUG-R9-03: inline Markdown formatting becomes real Word run properties.
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
+import { normalizeProviderExposedConversation } from "../../../src/domain/normalized-content.js";
+import { renderStructuralDocx } from "../../../src/render/structural-docx.js";
 import { renderCorpus } from "../../fixtures/round9/corpus.js";
 
 function runsOf(xml: string): { text: string; b: boolean; i: boolean; strike: boolean; mono: boolean }[] {
@@ -30,5 +32,35 @@ describe("BUG-R9-03 DOCX inline formatting", () => {
     expect(pick("strike")).toMatchObject({ strike: true, b: false });
     expect(pick("inline code")).toMatchObject({ mono: true, b: false });
     expect(pick("A paragraph with ")).toMatchObject({ b: false, i: false, strike: false, mono: false });
+  });
+
+  it("keeps linked image identity and linked math TeX in document.xml", async () => {
+    const conversation = normalizeProviderExposedConversation({
+      conversationId: "exp-fid-002",
+      messages: [
+        {
+          messageId: "m-image",
+          sourceRole: "assistant",
+          content: [{ type: "text", text: "Click [![diagram alt](https://example.com/a.png)](https://example.com/page)." }],
+        },
+        {
+          messageId: "m-math",
+          sourceRole: "assistant",
+          content: [{ type: "text", text: "See [equation $x^2$](https://example.com/math)." }],
+        },
+      ],
+      nonMessageObjects: [],
+    });
+    const bytes = await renderStructuralDocx({
+      conversation,
+      profile: "standard",
+      title: "EXP-FID-002",
+    });
+    const xml = await (await JSZip.loadAsync(bytes)).file("word/document.xml")!.async("string");
+    expect(xml).toContain("x^2");
+    expect(xml).toContain("diagram alt");
+    expect(xml).toContain("https://example.com/a.png");
+    expect(xml).not.toContain("\uE010");
+    expect(xml).not.toContain("\uE011");
   });
 });

@@ -173,10 +173,10 @@ export const SOURCE_REGISTER_ENTRIES = [
     title: "DOMPurify",
     kind: "implementation-reference",
     stableIdentity: "github:cure53/DOMPurify",
-    sourceRevision: "npm:dompurify@3.4.16",
+    sourceRevision: "npm:dompurify@3.4.17",
     sourceFingerprint: {
       scheme: "npm-version",
-      value: "dompurify@3.4.16",
+      value: "dompurify@3.4.17",
     },
     originalLocator: "https://github.com/cure53/DOMPurify",
     bundledLocalPath: null,

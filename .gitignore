@@ -8,6 +8,10 @@ coverage/
 temp/
 .cache/
 
+# Generated qualification and Playwright outputs
+/test-results/
+/playwright-report/
+
 # Environment and secrets
 .env
 .env.*

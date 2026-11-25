@@ -283,7 +283,7 @@ describe("T039 independent markdown fidelity verifier", () => {
       conversation: conversation(),
       title: "Markdown fixture",
       documents: documents(conversation(), (markdown) =>
-        markdown.replace(/(- Role: Assistant[\s\S]*?)\| a\\\|b \| 1 \|/, "$1| a|b | 1 |"),
+        markdown.replace(/((?:- Role: Assistant|### ChatGPT · #\d+)[\s\S]*?)\| a\\\|b \| 1 \|/u, "$1| a|b | 1 |"),
       ),
     });
     expect(table.cleanFidelityAllowed).toBe(false);
@@ -439,7 +439,14 @@ describe("T039 independent markdown fidelity verifier", () => {
       title: "Markdown fixture",
       documents: documents(conversation(), (markdown) => markdown.replaceAll(SHA, "0".repeat(64))),
     });
-    expect(failed("assets:standard", asset)).toBe(true);
+    expect(failed("assets:full-fidelity", asset)).toBe(true);
+    // REQ-OUT-027: the reading copy names the file and its type, not its hash.
+    const assetType = verifyMarkdownFidelity({
+      conversation: conversation(),
+      title: "Markdown fixture",
+      documents: documents(conversation(), (markdown) => markdown.replaceAll("`text/plain`", "`text/html`")),
+    });
+    expect(failed("assets:standard", assetType)).toBe(true);
 
     const artifact = verifyMarkdownFidelity({
       conversation: conversation(),
@@ -483,7 +490,10 @@ describe("T039 independent markdown fidelity verifier", () => {
         markdown.replace("trailing prompt stays whole", "trailing prompt stays"),
       ),
     });
-    expect(failed("prompts:standard", truncated)).toBe(true);
+    expect(failed("prompts:full-fidelity", truncated)).toBe(true);
+    // REQ-OUT-027: the reading copy has no Prompt Index; the prompt itself
+    // must still be complete.
+    expect(failed("plain-text:standard", truncated)).toBe(true);
   });
 
   it("does not treat a self-identical mutated string as fidelity", () => {

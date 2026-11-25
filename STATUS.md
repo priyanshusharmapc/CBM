@@ -1,21 +1,71 @@
 # Project Status
 
-Last reconciled: 2026-10-06
+Last reconciled: 2026-11-14
 
-## Release-program reconciliation — 2026-10-18
+## Simplified Development Sprint
+
+Current execution follows `../PROMPTS/03_SIMPLIFIED_DEVELOPMENT_EXECUTION_MASTER.md`.
+The development harness passed static checks, 1163 unit/contract tests and all 14
+synthetic browser tests, with five slow-environment cases explicitly deferred.
+Real certification then exposed QA-BRIDGE-CSP-001. The CSP-safe, fixed-endpoint
+anonymous transport repair has passing focused security/filesystem tests and a
+full physical-output browser regression under `connect-src 'self'`.
+
+Working candidate `3.0.0+src.16a041468c85` is built from current source. The
+updated deterministic harness passes: 1,164 ordinary Vitest tests (16 documented
+slow tests skipped), 11 dedicated loopback filesystem tests, 3 SQLite-worker
+tests, and 15 synthetic browser tests, plus typecheck/lint/build. It covers
+CSP-safe bridge transport, wrapped-userscript ZIP scheduling, Project Source
+descriptor-to-byte download, independent source terminal counts, real DOCX/reader
+output, Stop, Resume, and reload. It is not yet installed or release-qualified.
+The prior real archive run used older builds and saved Project Source control
+envelopes, so those real claims are not transferred. Older sections are history.
+
+## Release-program reconciliation — 2026-10-28
 
 - Target: Google Chrome desktop with Violentmonkey; other browsers and
   userscript managers are outside this release scope.
-- Current metadata candidate: version 3.0.0, build id
-  3.0.0+src.3c5705a33f45, userscript SHA-256
-  CB6C8CDBA9631FF72A9A5E6BAB07AA15D43B8EE74F6A21818CAD5F1DFE45EB71.
-- Automated qualification is green through Suite B in the isolated copy.
-  LibreOffice cross-reader qualification is pending because the build host
-  does not currently expose a usable LibreOffice executable.
-- Exact-build live qualification and owner-only checks remain pending. No
-  release acceptance claim is made by this status section.
-- Earlier sections are historical status evidence; the release program under
-  RELEASE_PROGRAM is the current release gate.
+- Current candidate: version 3.0.0, build id
+  `3.0.0+src.b551d8563a70`, userscript SHA-256
+  `a5d554275be2ad39714cab502cfa10c12b41852036a1f100663814f3e9d87e28`,
+  8,760,723 bytes; full `src/` digest
+  `b551d8563a70fea33594052b1f4135097836c5aa7a51af690c820340c5251f13`.
+  The distinct T054 fingerprint is
+  `38c279cf10b2c41122780bb703e6cbc1f7340967e38bcdc7e60bdeaf882fb826`.
+- Candidate identity is recorded in
+  `releases/candidates/3.0.0+src.b551d8563a70/identity-only.json` as schema-v1
+  `IDENTITY_ONLY`. The candidate-bound automated result is separate:
+  `runtime/evidence/one-pass-ci-capture-001/full-automated-chain.json` records
+  `qualified: true`, original CI exit 86 preserved, one `npm run ci` invocation,
+  no rewrite of the original attempt result, and tail exit 0. Its continuation
+  ledger records all 14 tail stages PASS.
+- The preserved unit receipt records 156 canonical files, 388 Vitest suite
+  blocks, and 1,126/1,126 assertions passed with 0 failed and 0 pending;
+  G01 and G02 regressions passed. The original exit 86 was a report-inventory
+  collector mismatch, not a product-test failure. The repaired inventory
+  distinguishes 388 suite blocks from 156 canonical files and preserves the
+  original collector artifacts and exit status.
+- Source-stage G01 evidence covers the bounded refused-Project-Source issue
+  token and persisted `reviewNotes` contract; G02 evidence covers recovery of
+  archive flags from hash-bound canonical Raw and their SQLite scalar encoding.
+  See `evidence/sprint-records/G01-REPORT-PERSISTENCE-FIX-001.md` and
+  `evidence/sprint-records/G02-ARCHIVE-FLAG-REBUILD-FIX-001.md`; these source-stage
+  records do not replace candidate-bound qualification.
+- Candidate-bound T049 passed the automated LibreOffice cross-reader gate for
+  Standard and Full Fidelity DOCX; T054 support and release evidence are FRESH;
+  T055 automated convergence passed. T055 is not public-release authorization.
+- Persisted native identity evidence proves the enabled Abhi/Profile 1 script
+  remains historical `455BE99A` (`3.0.0+src.5c4d098cfb36`, 8,707,611 bytes;
+  `evidence/sprint-records/GROK-INSTALLED-CBM-IDENTITY-001.md`). Candidate A5 is
+  not installed. Exact-candidate installation, live E2E including the native
+  picker, resilience, and actual-current-candidate output review remain
+  pending; Google Docs has not been executed.
+- E4 remains NOT PROVEN; the current-candidate E4 mutation work is pending.
+  Owner qualification remains `PENDING_OWNER_QUALIFICATION`, and public release
+  is not authorized. Only AUD-016 and final governance/sign-off are owner-only
+  after the remaining agent-owned gates close.
+- Earlier sections remain historical evidence; the release program under
+  RELEASE_PROGRAM remains the governing release gate.
 
 ## Lifecycle
 
@@ -25,15 +75,15 @@ Last reconciled: 2026-10-06
 | Clarify | Complete |
 | Plan | Complete, independently audited |
 | Checklist | Complete / Pass, 40/40 |
-| Tasks | Complete, 57 tasks, 197/197 primary coverage |
+| Tasks | Complete, 57 tasks, 198/198 primary coverage |
 | Analyze | Complete / Pass |
 | Implement | **OWNER-DIRECTIVE IMPLEMENTATION PRESENT. Signed-in live client, live-first workflow wiring, PS-grade UI/UX, mocked acceptance, and exact-build readiness controls are implemented on the remediation stack.** |
 | Release | **NOT READY. READY is forbidden until signed-in chatgpt.com Full Export, Incremental Sync, and Current Thread work without a privacy-export ZIP and pass the restored acceptance gates.** |
 
 ## Stable requirement baseline
 
-- Requirement definitions: **197**
-- Unique stable `REQ-*` IDs: **197**
+- Requirement definitions: **198**
+- Unique stable `REQ-*` IDs: **198**
 - Duplicate stable definitions: **0**
 - Product requirement changes during Clarify: **0**
 - Product requirement changes during Plan: **0**
@@ -44,7 +94,7 @@ The independent post-convergence audit correctly identified a release-classifica
 
 The repaired PR merge candidate passed CI `37290863073`: 70 unit/contract files / 428 tests, Suite A 13/13, semantic visual 3/3, rendered browser qualification 18/18 including the built production entrypoint, real Chromium + Violentmonkey Suite B, LibreOffice cross-reader, T054 support + release FRESH, T049 exact-source evidence, T001 scaffold/no-network verification, T055 convergence, and 5/5 independent T055 report tests.
 
-The 197 stable `REQ-*` identities and the 57-task graph remain unchanged. The owner directive supersedes the old `IMPLEMENTATION_BLOCKED` interpretation. Current state is `LIVE_BACKUP_RESTORATION_IN_PROGRESS`; public release remains unauthorized.
+That qualification covered the 197 definitions active at the time. The current baseline includes REQ-OUT-027 under T034. The owner directive supersedes the old `IMPLEMENTATION_BLOCKED` interpretation. Current state is `LIVE_BACKUP_RESTORATION_IN_PROGRESS` and public release remains unauthorized.
 
 ## Completed reviewer gate
 
@@ -57,7 +107,7 @@ Checklist closure:
 - 40 unique items, `CHK001` through `CHK040`;
 - 40/40 reviewed and satisfied;
 - CHK008 and CHK037 initially exposed requirements-quality gaps and were repaired before closure;
-- stable requirement count remains 197 unique, 0 duplicates.
+- the checklist reviewed the 197 stable definitions active at closure, with 0 duplicates.
 
 ## Repository state
 
@@ -129,8 +179,11 @@ Drive directive `1R_rnF6CCURn0PyLH56UF63v5l_NZqLnLvcjRiTNHH0w` is the active pro
 - corrected code CI run 37131574706 passed;
 - historical checkpoint: live automated/programmatic acquisition was disabled at that time; the owner directive later superseded that implementation state.
 
-## Next action
-Finish exact-head green validation and sequential squash integration of the owner-directive PR stack, reconcile GitHub and Drive control surfaces to the resulting main SHA, and remove only verified merged stale branches. The owner-authorized personal signed-in exact-build qualification remains intentionally pending and is the final READY gate.
+## Historical next action (superseded)
+Preserve the exact-H automated evidence and resolve the persisted
+`E2E-001-VIOLENTMONKEY-RELAY-EXTENSION-PAGE-001` safety boundary only through a
+future policy-authorized browser-control surface. Once exact-H installation is
+proven, run the remaining live, resilience, output, and 197-row gates.
 
 ## T040 evidence
 

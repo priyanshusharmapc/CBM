@@ -9,7 +9,7 @@ T055 is the final implementation fixpoint and the only task allowed to convert t
 T055 consumes two different authorities without merging them:
 
 1. **Google Drive governance authority**
-   - 197 stable requirement registry:
+   - 198 stable requirement registry:
      `1K77RMFSPX4DFHLkWXGyMVvaPAUEb272xecio_tPAdu0`
    - 57-task graph:
      `1FKNdtRtV6eEcJV141JcVOBnLjvankvtHYwmCTBYaNUg`
@@ -28,7 +28,7 @@ T055 consumes two different authorities without merging them:
 
 The convergence script fails unless all of the following agree:
 
-- 197 unique stable requirements;
+- 198 unique stable requirements;
 - 57 unique implementation tasks;
 - exactly one primary task for every stable requirement;
 - zero uncovered or duplicate-primary requirements;

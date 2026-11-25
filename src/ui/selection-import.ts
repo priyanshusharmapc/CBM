@@ -1105,6 +1105,54 @@ export function formatInventoryScopeCounts(
   return `Scopes: General ${String(counts.general)} · Projects ${String(counts.projects)} · active ${String(counts.active)} · starred ${String(counts.starred)} · archived ${String(counts.archived)}`;
 }
 
+function emptySelectionIds(): readonly string[] {
+  return Object.freeze([]);
+}
+
+export function selectAllInventorySelection(
+  inventory: ReconciledArchiveInventory,
+): Pick<
+  SelectionUiState,
+  | "selectedConversationIds"
+  | "selectedProjectSourceIds"
+  | "selectedAttachmentIds"
+  | "selectedGroupIds"
+> {
+  return Object.freeze({
+    selectedConversationIds: stableStrings(
+      inventory.conversations.map((record) =>
+        String(record.identity.id),
+      ),
+    ),
+    selectedProjectSourceIds: stableStrings(
+      inventory.projectSources.map((record) =>
+        String(record.identity.id),
+      ),
+    ),
+    selectedAttachmentIds: stableStrings(
+      inventory.conversationAttachments.map(
+        (record) => record.identity.assetId,
+      ),
+    ),
+    selectedGroupIds: emptySelectionIds(),
+  });
+}
+
+export function clearAllInventorySelection(): Pick<
+  SelectionUiState,
+  | "selectedConversationIds"
+  | "selectedProjectSourceIds"
+  | "selectedAttachmentIds"
+  | "selectedGroupIds"
+> {
+  return Object.freeze({
+    selectedConversationIds: emptySelectionIds(),
+    selectedProjectSourceIds: emptySelectionIds(),
+    selectedAttachmentIds: emptySelectionIds(),
+    selectedGroupIds: emptySelectionIds(),
+  });
+}
+
 function inputLabel(
   documentValue: Document,
   labelText: string,
@@ -1421,14 +1469,9 @@ export function mountSelectionImportUi(input: {
     selectAll.className = "control";
     selectAll.textContent = "Select all";
     selectAll.addEventListener("click", () => {
-      replaceState({
-        selectedConversationIds: stableStrings(
-          inventory.conversations.map((record) =>
-            String(record.identity.id),
-          ),
-        ),
-        selectedGroupIds: Object.freeze([]),
-      });
+      replaceState(
+        selectAllInventorySelection(inventory),
+      );
     });
 
     const clearAll =
@@ -1437,12 +1480,7 @@ export function mountSelectionImportUi(input: {
     clearAll.className = "control";
     clearAll.textContent = "Clear all";
     clearAll.addEventListener("click", () => {
-      replaceState({
-        selectedConversationIds: Object.freeze([]),
-        selectedProjectSourceIds: Object.freeze([]),
-        selectedAttachmentIds: Object.freeze([]),
-        selectedGroupIds: Object.freeze([]),
-      });
+      replaceState(clearAllInventorySelection());
     });
 
     toolbar.append(

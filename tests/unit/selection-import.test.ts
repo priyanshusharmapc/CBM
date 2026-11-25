@@ -13,13 +13,24 @@ import {
   attachmentLogicalIdentity,
 } from "../../src/domain/attachment-identity.js";
 import {
+  resolveProductionSelection,
+} from "../../src/application/production-selection.js";
+import {
+  defaultSettingsValues,
+} from "../../src/settings/settings-schema.js";
+import {
+  buildRuntimeSettings,
+} from "../../src/settings/settings-runtime.js";
+import {
   assessPastedConversationsJsonForUi,
+  clearAllInventorySelection,
   prepareOfficialExportFileForUi,
   preparePastedConversationsJsonForUi,
   defaultSelectionUiState,
   projectSelectionUi,
   reconcileConversationSelectionForInventory,
   reconcileSelectionRefresh,
+  selectAllInventorySelection,
   type SelectionUiState,
 } from "../../src/ui/selection-import.js";
 
@@ -532,6 +543,134 @@ describe("T044 selection/import diagnostics UI model", () => {
         },
       }),
     ).toThrow(/dateFrom cannot be after dateTo/);
+  });
+});
+
+describe("SS-001 Select all includes Sources and attachments", () => {
+  it("selects every current inventory id and keeps Sources and attachments without the empty-selection bypass", async () => {
+    const project = projectIdentity("project-ss001");
+    const conversation = conversationIdentity("conv-ss001");
+    const source = projectSourceIdentity("source-ss001");
+    const attachment = await attachmentLogicalIdentity({
+      providerId: "asset-ss001",
+    });
+    const inventory = reconcileArchiveInventory([
+      {
+        kind: "project",
+        identity: project,
+        displayName: "SS Project",
+        metadata: {},
+      },
+      {
+        kind: "conversation",
+        identity: conversation,
+        displayTitle: "One conversation",
+        scope: "projects",
+        projectIdentity: project,
+      },
+      {
+        kind: "project-source",
+        identity: source,
+        projectIdentity: project,
+        displayName: "source.pdf",
+        mimeType: "application/pdf",
+      },
+      {
+        kind: "conversation-attachment",
+        identity: attachment,
+        conversationIdentity: conversation,
+        displayName: "file.bin",
+        mimeType: "application/octet-stream",
+      },
+    ]);
+
+    expect(inventory.conversations).toHaveLength(1);
+    expect(inventory.projectSources).toHaveLength(1);
+    expect(inventory.conversationAttachments).toHaveLength(1);
+
+    const selected = selectAllInventorySelection(inventory);
+    expect(selected.selectedConversationIds).toEqual([
+      String(conversation.id),
+    ]);
+    expect(selected.selectedProjectSourceIds).toEqual([
+      String(source.id),
+    ]);
+    expect(selected.selectedAttachmentIds).toEqual([
+      attachment.assetId,
+    ]);
+    expect(selected.selectedGroupIds).toEqual([]);
+
+    const runtime = buildRuntimeSettings({
+      schemaVersion: 1,
+      values: defaultSettingsValues(),
+    });
+    const resolved = resolveProductionSelection({
+      inventory,
+      runtime,
+      selectedConversationIds:
+        selected.selectedConversationIds,
+      selectedProjectIds: [],
+      explicitlySelectedAttachmentIds:
+        selected.selectedAttachmentIds,
+      explicitlySelectedProjectSourceIds:
+        selected.selectedProjectSourceIds,
+      fullAccountExport: false,
+    });
+    expect(resolved.projectSourceIds).toEqual([
+      String(source.id),
+    ]);
+    expect(resolved.attachmentIds).toEqual([
+      attachment.assetId,
+    ]);
+
+    const inheritanceOff = buildRuntimeSettings({
+      schemaVersion: 1,
+      values: {
+        ...defaultSettingsValues(),
+        "processing.attachmentsInheritParent": false,
+      },
+    });
+    const resolvedWithoutInheritance =
+      resolveProductionSelection({
+        inventory,
+        runtime: inheritanceOff,
+        selectedConversationIds:
+          selected.selectedConversationIds,
+        selectedProjectIds: [],
+        explicitlySelectedAttachmentIds:
+          selected.selectedAttachmentIds,
+        explicitlySelectedProjectSourceIds:
+          selected.selectedProjectSourceIds,
+        fullAccountExport: false,
+      });
+    expect(
+      resolvedWithoutInheritance.projectSourceIds,
+    ).toEqual([String(source.id)]);
+    expect(
+      resolvedWithoutInheritance.attachmentIds,
+    ).toEqual([attachment.assetId]);
+
+    const cleared = clearAllInventorySelection();
+    expect(cleared.selectedConversationIds).toEqual([]);
+    expect(cleared.selectedProjectSourceIds).toEqual([]);
+    expect(cleared.selectedAttachmentIds).toEqual([]);
+    expect(cleared.selectedGroupIds).toEqual([]);
+
+    const clearedResolved = resolveProductionSelection({
+      inventory,
+      runtime,
+      selectedConversationIds:
+        cleared.selectedConversationIds,
+      selectedProjectIds: [],
+      explicitlySelectedAttachmentIds:
+        cleared.selectedAttachmentIds,
+      explicitlySelectedProjectSourceIds:
+        cleared.selectedProjectSourceIds,
+      fullAccountExport: false,
+    });
+    expect(clearedResolved.conversationIds).toEqual([]);
+    expect(clearedResolved.projectSourceIds).toEqual([]);
+    expect(clearedResolved.attachmentIds).toEqual([]);
   });
 });
 

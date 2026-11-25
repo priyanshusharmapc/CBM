@@ -601,6 +601,41 @@ function worstContent(states: readonly ContentState[]): ContentState {
   return "complete";
 }
 
+function worstOutputPresence(
+  states: readonly OutputPresence[],
+): "present" | "missing" | "not-applicable" {
+  if (states.includes("missing")) {
+    return "missing";
+  }
+  if (states.includes("present")) {
+    return "present";
+  }
+  return "not-applicable";
+}
+
+function accountingBelongsToSelectedSet(
+  accounting: ExecutionAccounting,
+  selectedConversationCount: number,
+): boolean {
+  const changedSubcategories =
+    accounting.repairCount + accounting.acceptedIncrementCount;
+  if (
+    !Number.isSafeInteger(changedSubcategories) ||
+    changedSubcategories > accounting.changedCount
+  ) {
+    return false;
+  }
+  const accounted =
+    accounting.newCount +
+    accounting.changedCount +
+    accounting.unchangedCount +
+    accounting.rejectedCount;
+  return (
+    Number.isSafeInteger(accounted) &&
+    accounted === selectedConversationCount
+  );
+}
+
 function isQuiet(entry: TerminalPartitionEntry): boolean {
   return QUIET_TERMINALS.has(entry.terminalClass);
 }
@@ -1103,7 +1138,7 @@ export function evaluateCompletion(
   );
 
   let outputBlocks = false;
-  let outputPresence: "present" | "missing" | "not-applicable" = "not-applicable";
+  const outputPresenceStates: OutputPresence[] = [];
   const outputKeys = new Set<string>();
   for (const output of input.outputs) {
     assertObjectId(output.objectId, "output");
@@ -1135,14 +1170,15 @@ export function evaluateCompletion(
       let terminalClass: TerminalObjectClass;
       let observedState: ObservedObjectState;
       let nonTerminal = false;
+      let derivedPresence: OutputPresence = "not-applicable";
       if (output.presence === "present") {
         terminalClass = "complete";
         observedState = "complete";
-        outputPresence = "present";
+        derivedPresence = "present";
       } else if (output.presence === "missing") {
         terminalClass = "failed";
         observedState = "failed";
-        outputPresence = "missing";
+        derivedPresence = "missing";
         outputBlocks = true;
         pushReason(reasons, "missing-output");
       } else if (quiet) {
@@ -1154,10 +1190,11 @@ export function evaluateCompletion(
       } else {
         terminalClass = "failed";
         observedState = "failed";
-        outputPresence = "missing";
+        derivedPresence = "missing";
         outputBlocks = true;
         pushReason(reasons, "missing-output");
       }
+      outputPresenceStates.push(derivedPresence);
       partition.push(Object.freeze({
         objectId: conversationId + ":" + role,
         kind: "required-output",
@@ -1170,6 +1207,7 @@ export function evaluateCompletion(
       }
     }
   }
+  const outputPresence = worstOutputPresence(outputPresenceStates);
 
   let verifierBlocks = false;
   for (const conversationId of conversationIds) {
@@ -1420,6 +1458,14 @@ export function evaluateCompletion(
   } else {
     for (const [label, value] of Object.entries(input.accounting)) {
       assertCount(value, label);
+    }
+    if (
+      !accountingBelongsToSelectedSet(
+        input.accounting,
+        conversationIds.length,
+      )
+    ) {
+      pushReason(reasons, "accounting-contradiction");
     }
   }
 

@@ -12,7 +12,6 @@ import {
   InternalHyperlink,
   LevelFormat,
   Packer,
-  PageBreak,
   PageNumber,
   Paragraph,
   Table,
@@ -21,6 +20,7 @@ import {
   TextRun,
   WidthType,
   type INumberingOptions,
+  type IParagraphOptions,
   type ParagraphChild,
 } from "docx";
 
@@ -31,6 +31,7 @@ import type {
   NormalizedContentBlock,
   NormalizedConversation,
   NormalizedDeepResearchBlock,
+  NormalizedJsonObject,
   NormalizedJsonValue,
   NormalizedMessageRole,
   NormalizedNonMessageObject,
@@ -63,12 +64,24 @@ import {
 } from "./docx-markdown.js";
 import {
   assetEvidenceFor,
+  compactStampText,
+  conversationModel,
   conversationStatus,
+  readingAssetFacts,
+  readingBlockVisible,
+  readingDate,
+  readingSpeaker,
+  sameStamp,
   stampText,
   statusLabel,
+  type ReadingAssetFacts,
   type RenderPresentation,
 } from "./presentation.js";
-import { artifactDocumentBody } from "./artifact-document.js";
+import {
+  artifactDocumentBody,
+  canmoreTextdocBody,
+} from "./artifact-document.js";
+import type { CanmoreTextdocRender } from "./artifact-document.js";
 
 export const STRUCTURAL_DOCX_VERSION = "t033-1" as const;
 export const STRUCTURAL_DOCX_LIBRARY = "dolanmiu/docx" as const;
@@ -106,6 +119,8 @@ const ROLE_COLORS: Record<NormalizedMessageRole, string> = {
   tool: "5C4B00",
   other: "5C4B00",
 };
+/** Heading offset for Canvas bodies: one level below the Canvas title. */
+const CANVAS_HEADING_OFFSET = 4;
 const AUXILIARY_PRESERVATION_NOTE =
   "Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.";
 const THIN_BORDER = {
@@ -115,6 +130,9 @@ const THIN_BORDER = {
 } as const;
 
 type Block = Paragraph | Table;
+
+/** Assistant Markdown, a user's typed prompt (drawn as a tinted block), or other literal text. */
+type TextRenderMode = "markdown" | "plain" | "user";
 
 interface TextSegment {
   readonly kind: "math" | "prose";
@@ -137,6 +155,10 @@ export async function renderStructuralDocx(
   const bufferPromise = withDeterministicDocumentGlobals(() => {
     const numbering = createDocxNumbering();
     const children: Block[] = [];
+    // REQ-OUT-027: the standard transcript is a reading copy.
+    if (input.profile === "standard") {
+      renderReadingCopy(input, numbering, children);
+    } else {
     children.push(
       styledParagraph(displayTitle(input), {
         heading: HeadingLevel.HEADING_1,
@@ -150,41 +172,55 @@ export async function renderStructuralDocx(
       }),
     );
     children.push(
-      bodyParagraph(
+      cardParagraph(
         `Title: ${input.title === null ? "unavailable" : input.title}`,
       ),
     );
     children.push(
-      bodyParagraph(`Conversation ID: ${input.conversation.conversationId}`),
+      cardParagraph(`Conversation ID: ${input.conversation.conversationId}`),
     );
-    children.push(bodyParagraph(`DOCX profile: ${input.profile}`));
+    children.push(cardParagraph(`DOCX profile: ${input.profile}`));
     const projection = projectHumanReadablePath(input.conversation);
-    children.push(bodyParagraph(activePathStatement(projection)));
-    children.push(bodyParagraph(omissionStatement(projection)));
+    // Title block: transcript type and size directly under the title.
+    const exchanges = projection.messages.reduce(
+      (highest, entry) => Math.max(highest, entry.exchangeNumber),
+      0,
+    );
+    children.splice(
+      1,
+      0,
+      subtitleParagraph(
+        `Full Fidelity transcript · ${String(projection.messages.length)} messages · ${String(exchanges)} exchanges · ChatGPT Backup Manager`,
+      ),
+    );
+    children.push(cardParagraph(activePathStatement(projection)));
+    children.push(cardParagraph(omissionStatement(projection)));
     children.push(
-      bodyParagraph(
+      cardParagraph(
         stampText("Created", projection.conversationCreated, input.presentation),
       ),
     );
     children.push(
-      bodyParagraph(
+      cardParagraph(
         stampText("Updated", projection.conversationUpdated, input.presentation),
       ),
     );
     const status = conversationStatus(input.conversation);
-    children.push(bodyParagraph(`Archived: ${statusLabel(status.archived)}`));
-    children.push(bodyParagraph(`Starred: ${statusLabel(status.starred)}`));
-    children.push(bodyParagraph(`Pinned: ${statusLabel(status.pinned)}`));
+    children.push(cardParagraph(`Archived: ${statusLabel(status.archived)}`));
+    children.push(cardParagraph(`Starred: ${statusLabel(status.starred)}`));
+    children.push(cardParagraph(`Pinned: ${statusLabel(status.pinned)}`));
     if (input.presentation?.buildId !== undefined) {
-      children.push(bodyParagraph(`Product build: ${input.presentation.buildId}`));
+      children.push(cardParagraph(`Product build: ${input.presentation.buildId}`));
     }
     children.push(
-      bodyParagraph(
+      cardParagraph(
         `Generator: ${STRUCTURAL_DOCX_LIBRARY} ${STRUCTURAL_DOCX_LIBRARY_VERSION} (${STRUCTURAL_DOCX_LICENSE}), direct structural OOXML ${STRUCTURAL_DOCX_VERSION}. Human-readable path ${HUMAN_READABLE_PATH_VERSION}. Fidelity events ${FIDELITY_EVENTS_VERSION}. HTML is not emitted and HTML is not converted into this document.`,
       ),
     );
     renderPromptIndex(projection, children);
-    children.push(new Paragraph({ children: [new PageBreak()] }));
+    // The transcript continues in the space left after the prompt index.
+    // An unconditional page break stranded a short final index entry on its
+    // own page and left most of that page empty.
     children.push(
       styledParagraph("Transcript", {
         heading: HeadingLevel.HEADING_2,
@@ -216,12 +252,32 @@ export async function renderStructuralDocx(
       }
     }
 
+    }
+
     const document = new Document({
       title: displayTitle(input),
       creator: "ChatGPT Backup Manager",
       description:
         "Direct structural OOXML/WordprocessingML. HTML is not emitted and HTML is not converted into this document.",
       numbering: { config: numbering.config },
+      // Every run inherits Calibri 11 pt, so runs without an explicit face
+      // (hyperlinks, list markers, readers' fallbacks) never drop to the
+      // application default serif font.
+      styles: {
+        default: {
+          document: {
+            run: { font: "Calibri", size: 22, color: "1F2328" },
+            paragraph: { spacing: { line: 276 } },
+          },
+          // House style: one family, clear size steps, no italic headings.
+          heading1: { run: { font: "Calibri", size: 40, bold: true, color: "1F2328" } },
+          heading2: { run: { font: "Calibri", size: 30, bold: true, color: "1F3A5F" } },
+          heading3: { run: { font: "Calibri", size: 26, bold: true, color: "1F3A5F" } },
+          heading4: { run: { font: "Calibri", size: 24, bold: true, italics: false, color: "24292F" } },
+          heading5: { run: { font: "Calibri", size: 22, bold: true, italics: false, color: "24292F" } },
+          heading6: { run: { font: "Calibri", size: 22, bold: true, italics: true, color: "57606A" } },
+        },
+      },
       sections: [
         {
           properties: {
@@ -243,7 +299,9 @@ export async function renderStructuralDocx(
                 new Paragraph({
                   children: [
                     new TextRun({
-                      text: `${input.profile} · ${input.conversation.conversationId}`,
+                      text: xmlSafe(
+                        input.profile === "standard" ? headerTitle(displayTitle(input)) : `${headerTitle(displayTitle(input))} · Full Fidelity transcript · ${input.conversation.conversationId}`,
+                      ),
                       size: 16,
                       color: "666666",
                       font: "Calibri",
@@ -258,11 +316,19 @@ export async function renderStructuralDocx(
               children: [
                 new Paragraph({
                   children: [
-                    new TextRun({ text: "Page ", size: 16, font: "Calibri" }),
+                    new TextRun({ text: "Page ", size: 16, font: "Calibri", color: "666666" }),
                     new TextRun({
                       children: [PageNumber.CURRENT],
                       size: 16,
                       font: "Calibri",
+                      color: "666666",
+                    }),
+                    new TextRun({ text: " of ", size: 16, font: "Calibri", color: "666666" }),
+                    new TextRun({
+                      children: [PageNumber.TOTAL_PAGES],
+                      size: 16,
+                      font: "Calibri",
+                      color: "666666",
                     }),
                   ],
                 }),
@@ -280,6 +346,90 @@ export async function renderStructuralDocx(
   return new Uint8Array(
     arrayBuffer,
   );
+}
+
+/**
+ * REQ-OUT-027 reading copy: model line, title, date and message count, then
+ * each message that has standard content as a small "You · #N" /
+ * "ChatGPT · #N" label followed by its formatted content. No provenance.
+ */
+function renderReadingCopy(
+  input: StructuralDocxInput,
+  numbering: NumberingState,
+  children: Block[],
+): void {
+  const projection = projectHumanReadablePath(input.conversation);
+  const model = conversationModel(input.conversation);
+  const date = readingDate(projection.conversationCreated, input.presentation);
+  const visible = projection.messages.filter((entry) =>
+    entry.message.content.some((block) => includeInProfile(block, input.profile) && readingBlockVisible(block)),
+  );
+  children.push(
+    new Paragraph({
+      spacing: { after: 40 },
+      children: [
+        new TextRun({
+          text: xmlSafe(`ChatGPT${model === null ? "" : ` · ${model}`}`),
+          size: 20,
+          color: "57606A",
+          font: "Calibri",
+        }),
+      ],
+    }),
+  );
+  children.push(
+    styledParagraph(displayTitle(input), {
+      heading: HeadingLevel.HEADING_1,
+      keepNext: true,
+    }),
+  );
+  children.push(
+    subtitleParagraph(`${date === null ? "" : `${date} · `}${String(visible.length)} messages`),
+  );
+  if (visible.length === 0) {
+    children.push(bodyParagraph("No messages are present on the rendered path."));
+  }
+  for (const entry of visible) {
+    const message = entry.message;
+    const role = message.role.role;
+    const mode: TextRenderMode =
+      role === "assistant" ? "markdown" : role === "user" ? "user" : "plain";
+    children.push(
+      new Paragraph({
+        heading: HeadingLevel.HEADING_3,
+        keepNext: true,
+        keepLines: true,
+        spacing: { before: role === "user" ? 360 : 200, after: 80 },
+        // A hairline opens each of your turns, like a new exchange.
+        ...(role === "user"
+          ? { border: { top: { style: BorderStyle.SINGLE, size: 4, color: "E1E4E8", space: 12 } } }
+          : {}),
+        children: [
+          new BookmarkStart(entry.docxBookmark, entry.messageNumber),
+          new TextRun({
+            text: xmlSafe(`${readingSpeaker(role)} · #${String(entry.messageNumber)}`),
+            font: "Calibri",
+            size: 20,
+            color: role === "user" ? "2E7D4F" : "57606A",
+          }),
+          new BookmarkEnd(entry.messageNumber),
+        ] as unknown as readonly ParagraphChild[],
+      }),
+    );
+    for (const block of message.content) {
+      if (!includeInProfile(block, input.profile) || !readingBlockVisible(block)) {
+        continue;
+      }
+      if (block.kind === "code") {
+        const textdoc = canmoreTextdocBody(messageRecipient(message.sourceExtras), block.code);
+        if (textdoc !== null) {
+          renderCanmoreTextdoc(textdoc, block.code, block.language, numbering, children);
+          continue;
+        }
+      }
+      renderBlock(block, input.profile, numbering, children, mode, input.presentation);
+    }
+  }
 }
 
 function renderPromptIndex(
@@ -311,15 +461,16 @@ function renderPromptIndex(
       ),
     );
     children.push(
-      bodyParagraph(`Message Number: ${String(prompt.messageNumber)}`),
-    );
-    children.push(
-      bodyParagraph(`Exchange Number: ${String(prompt.exchangeNumber)}`),
-    );
-    children.push(
       new Paragraph({
         spacing: { after: 80 },
+        keepNext: true,
         children: [
+          new TextRun({
+            text: `Exchange ${String(prompt.exchangeNumber)} · `,
+            font: "Calibri",
+            size: 18,
+            color: "595959",
+          }),
           new InternalHyperlink({
             anchor: prompt.docxBookmark,
             children: [
@@ -351,25 +502,36 @@ function renderVerbatimPrompt(
         `Verbatim text block ${String(index + 1)} of ${String(prompt.textBlocks.length)}`,
       ),
     );
-    const lines = block.text.split("\n");
-    if (lines.length === 0) {
-      children.push(bodyParagraph(""));
-      return;
-    }
-    for (const line of lines) {
-      children.push(
-        new Paragraph({
-          spacing: { after: 40 },
-          children: [
-            new TextRun({
-              text: xmlSafe(line),
-              font: "Consolas",
-              size: 20,
-            }),
-          ],
+    // The verbatim prompt is one shaded block with its line breaks kept
+    // (carriage returns are line breaks, never stray characters).
+    const lines = block.text
+      .replaceAll("\r\n", "\n")
+      .replaceAll("\r", "\n")
+      .split("\n");
+    const runs: TextRun[] = [];
+    lines.forEach((line, lineIndex) => {
+      if (lineIndex > 0) {
+        runs.push(new TextRun({ break: 1 }));
+      }
+      runs.push(
+        new TextRun({
+          text: xmlSafe(line),
+          font: "Consolas",
+          size: 20,
         }),
       );
-    }
+    });
+    children.push(
+      new Paragraph({
+        spacing: { before: 40, after: 160 },
+        indent: { left: 120 },
+        shading: { type: "clear", fill: "F5F7FA" },
+        border: {
+          left: { style: BorderStyle.SINGLE, size: 12, color: "9DB3CC", space: 6 },
+        },
+        children: runs,
+      }),
+    );
   });
 }
 
@@ -381,14 +543,20 @@ function renderMessage(
   presentation?: RenderPresentation,
 ): void {
   const message = entry.message;
-  const mode: "markdown" | "plain" =
-    message.role.role === "assistant" ? "markdown" : "plain";
+  const mode: TextRenderMode =
+    message.role.role === "assistant"
+      ? "markdown"
+      : message.role.role === "user"
+        ? "user"
+        : "plain";
   children.push(
     new Paragraph({
       heading: HeadingLevel.HEADING_3,
       keepNext: true,
       keepLines: true,
-      spacing: { before: 200, after: 80 },
+      // A hairline above each message separates turns in long transcripts.
+      spacing: { before: 360, after: 40 },
+      border: { top: { style: BorderStyle.SINGLE, size: 4, color: "E1E4E8", space: 10 } },
       children: [
         new BookmarkStart(entry.docxBookmark, entry.messageNumber),
         new TextRun({
@@ -400,22 +568,46 @@ function renderMessage(
       ] as unknown as readonly ParagraphChild[],
     }),
   );
-  children.push(
-    bodyParagraph(`Message Number: ${String(entry.messageNumber)}`),
-  );
-  children.push(
-    bodyParagraph(`Exchange Number: ${String(entry.exchangeNumber)}`),
-  );
-  children.push(bodyParagraph(`Role: ${roleLabel(message.role)}`));
-  children.push(bodyParagraph(`Message ID: ${message.messageId}`));
-  children.push(bodyParagraph(stampText("Created", entry.created, presentation)));
-  children.push(bodyParagraph(stampText("Updated", entry.updated, presentation)));
+  // Compact message header: one small line in the standard transcript, plus
+  // the exact source timestamps in the Full Fidelity transcript.
+  const identity = `Role: ${roleLabel(message.role)} · Exchange ${String(entry.exchangeNumber)} · Message ID: ${message.messageId}`;
+  if (profile === "standard") {
+    const updated = sameStamp(entry.created, entry.updated)
+      ? ""
+      : ` · ${compactStampText("Updated", entry.updated, presentation)}`;
+    children.push(
+      metaParagraph(
+        `${identity} · ${compactStampText("Created", entry.created, presentation)}${updated}`,
+      ),
+    );
+  } else {
+    children.push(metaParagraph(identity));
+    children.push(metaParagraph(stampText("Created", entry.created, presentation)));
+    children.push(metaParagraph(stampText("Updated", entry.updated, presentation)));
+  }
   let omittedAuxiliary = 0;
   let rendered = 0;
   for (const block of message.content) {
     if (!includeInProfile(block, profile)) {
       omittedAuxiliary += 1;
       continue;
+    }
+    if (block.kind === "code") {
+      const textdoc = canmoreTextdocBody(
+        messageRecipient(message.sourceExtras),
+        block.code,
+      );
+      if (textdoc !== null) {
+        renderCanmoreTextdoc(
+          textdoc,
+          block.code,
+          block.language,
+          numbering,
+          children,
+        );
+        rendered += 1;
+        continue;
+      }
     }
     const before = children.length;
     renderBlock(block, profile, numbering, children, mode, presentation);
@@ -429,7 +621,20 @@ function renderMessage(
     );
   }
   if (omittedAuxiliary > 0 && profile === "standard") {
-    children.push(noteParagraph(AUXILIARY_PRESERVATION_NOTE));
+    children.push(
+      new Paragraph({
+        spacing: { before: 60, after: 80 },
+        children: [
+          new TextRun({
+            text: AUXILIARY_PRESERVATION_NOTE,
+            italics: true,
+            size: 18,
+            color: "6E7781",
+            font: "Calibri",
+          }),
+        ],
+      }),
+    );
   }
 }
 
@@ -445,7 +650,7 @@ function renderBlock(
   profile: StructuralDocxProfile,
   numbering: NumberingState,
   children: Block[],
-  mode: "markdown" | "plain" = "markdown",
+  mode: TextRenderMode = "markdown",
   presentation?: RenderPresentation,
 ): void {
   switch (block.kind) {
@@ -467,7 +672,7 @@ function renderBlock(
       );
       return;
     case "file-attachment":
-      renderAsset("Attachment", block.asset, null, null, null, children, presentation);
+      renderAsset("Attachment", block.asset, null, null, null, children, presentation, profile === "standard");
       return;
     case "image": {
       const embedded = renderAsset(
@@ -478,6 +683,7 @@ function renderBlock(
         null,
         children,
         presentation,
+        profile === "standard",
       );
       if (!embedded) {
         children.push(
@@ -489,7 +695,7 @@ function renderBlock(
       return;
     }
     case "audio-transcription":
-      renderAudio(block, children, presentation);
+      renderAudio(block, children, presentation, profile === "standard");
       return;
     case "video-realtime-media-reference":
       renderAsset(
@@ -500,10 +706,11 @@ function renderBlock(
         block.description,
         children,
         presentation,
+        profile === "standard",
       );
       return;
     case "citation-reference":
-      renderCitation(block.reference, children);
+      renderCitation(block.reference, children, profile === "standard");
       return;
     case "search-source-group":
       children.push(
@@ -515,7 +722,7 @@ function renderBlock(
         children.push(bodyParagraph("Sources: none"));
       }
       for (const source of block.sources) {
-        renderCitation(source, children);
+        renderCitation(source, children, profile === "standard");
       }
       return;
     case "tool-call":
@@ -575,15 +782,51 @@ function renderText(
   text: string,
   numbering: NumberingState,
   children: Block[],
-  mode: "markdown" | "plain" = "markdown",
+  mode: TextRenderMode = "markdown",
+  headingOffset?: number,
 ): void {
   // BUG-R9-03: assistant Markdown becomes native Word structure; typed text
   // stays literal with its line breaks.
   children.push(
     ...(mode === "markdown"
-      ? markdownToDocxBlocks(text, numbering)
-      : plainTextToDocxBlocks(text)),
+      ? markdownToDocxBlocks(
+          text,
+          numbering,
+          headingOffset === undefined ? {} : { headingOffset },
+        )
+      : plainTextToDocxBlocks(text, { box: mode === "user" })),
   );
+}
+
+function messageRecipient(
+  extras: NormalizedJsonObject | null,
+): string | null {
+  const recipient = extras?.recipient;
+  return typeof recipient === "string" ? recipient : null;
+}
+
+function renderCanmoreTextdoc(
+  textdoc: CanmoreTextdocRender,
+  code: string,
+  language: string | null,
+  numbering: NumberingState,
+  children: Block[],
+): void {
+  // The Canvas title nests below its "Message N" heading (level 3), and the
+  // Canvas body's own headings nest below the title.
+  children.push(
+    styledParagraph(textdoc.title, {
+      heading: HeadingLevel.HEADING_4,
+      keepNext: true,
+    }),
+  );
+  if (textdoc.language === null) {
+    renderText(textdoc.content, numbering, children, "markdown", CANVAS_HEADING_OFFSET);
+  } else {
+    renderCode(textdoc.content, textdoc.language, children);
+  }
+  children.push(noteParagraph("Technical structure"));
+  renderCode(code, language, children);
 }
 
 function renderCode(
@@ -599,6 +842,47 @@ function renderCode(
   children.push(...codeBlocks(code, label));
 }
 
+function readingAssetParagraph(
+  label: string,
+  facts: ReadingAssetFacts,
+  relpath: string | null,
+  pagination?: ParagraphPagination,
+): Paragraph {
+  const quiet = { font: "Calibri", size: 20, color: "57606A" } as const;
+  const runs: (TextRun | ExternalHyperlink)[] = [
+    new TextRun({ ...quiet, text: label, bold: true }),
+  ];
+  for (const piece of [facts.name, facts.mimeType, facts.size]) {
+    if (piece !== null) {
+      runs.push(new TextRun({ ...quiet, text: ` · ${xmlSafe(piece)}` }));
+    }
+  }
+  if (relpath !== null) {
+    runs.push(
+      new TextRun({ ...quiet, text: " · " }),
+      new ExternalHyperlink({
+        link: relpath
+          .split("/")
+          .map((segment) => encodeURIComponent(segment))
+          .join("/"),
+        children: [new TextRun({ text: "open file", style: "Hyperlink", font: "Calibri", size: 20 })],
+      }),
+    );
+  }
+  return new Paragraph({ ...pagination, spacing: { before: 60, after: 120 }, children: runs });
+}
+
+type ParagraphPagination = Pick<IParagraphOptions, "keepLines" | "keepNext">;
+
+// Only keep comfortably page-sized images and short, single-line source fields
+// together. Larger groups need natural page breaks.
+function compactImageFits(height: number, facts: ReadingAssetFacts, details: readonly string[]): boolean {
+  const fields = [facts.name, facts.mimeType, facts.size, ...details];
+  return height <= 360 &&
+    fields.reduce((length, field) => length + (field?.length ?? 0), 0) <= 320 &&
+    fields.every((field) => field === null || !/[\t\r\n\u2028\u2029]/u.test(field));
+}
+
 function renderAsset(
   label: string,
   asset: NormalizedAssetReference,
@@ -607,18 +891,31 @@ function renderAsset(
   description: string | null,
   children: Block[],
   presentation?: RenderPresentation,
+  compact = false,
 ): boolean {
-  children.push(noteParagraph(label));
+  if (!compact) {
+    children.push(noteParagraph(label));
+  }
   const evidence = assetEvidenceFor(presentation, asset);
+  const readingFacts = compact ? readingAssetFacts(asset, evidence) : null;
+  const readingDetails = compact ? [
+    ...optionalLine("Alt text", altText),
+    ...optionalLine("Caption", caption),
+    ...optionalLine("Description", description),
+  ] : [];
   let embedded = false;
+  let keepImageTogether = false;
   if (evidence !== null) {
     const bytes = evidence.bytes;
     const size = bytes === undefined ? null : imageDimensions(bytes);
     if (label === "Image" && bytes !== undefined && size !== null && size.width > 0 && size.height > 0) {
       const maxWidth = 600;
       const scale = Math.min(1, maxWidth / size.width);
+      const height = Math.max(1, Math.round(size.height * scale));
+      keepImageTogether = readingFacts !== null && compactImageFits(height, readingFacts, readingDetails);
       children.push(
         new Paragraph({
+          ...(keepImageTogether ? { keepNext: true } : {}),
           spacing: { after: 80 },
           children: [
             new ImageRun({
@@ -626,7 +923,7 @@ function renderAsset(
               data: bytes,
               transformation: {
                 width: Math.max(1, Math.round(size.width * scale)),
-                height: Math.max(1, Math.round(size.height * scale)),
+                height,
               },
               altText: {
                 name: xmlSafe(evidence.originalName ?? asset.originalName ?? "image"),
@@ -639,6 +936,18 @@ function renderAsset(
       );
       embedded = true;
     }
+  }
+  if (readingFacts !== null) {
+    // REQ-OUT-027: one quiet line (name, type, size, link); no hashes or ids.
+    const pagination = (keepNext: boolean): ParagraphPagination | undefined =>
+      keepImageTogether ? { keepLines: true, ...(keepNext ? { keepNext: true } : {}) } : undefined;
+    children.push(readingAssetParagraph(label, readingFacts, evidence?.relpath ?? null, pagination(readingDetails.length > 0)));
+    for (const [index, line] of readingDetails.entries()) {
+      children.push(bodyParagraph(line, pagination(index < readingDetails.length - 1)));
+    }
+    return embedded;
+  }
+  if (evidence !== null) {
     children.push(
       new Paragraph({
         spacing: { after: 80 },
@@ -702,7 +1011,20 @@ function renderAudio(
   },
   children: Block[],
   presentation?: RenderPresentation,
+  compact = false,
 ): void {
+  if (compact) {
+    // REQ-OUT-027: one "Voice message" line, then the transcript.
+    if (block.asset === null) {
+      children.push(noteParagraph("Voice message"));
+    } else {
+      renderAsset("Voice message", block.asset, null, null, null, children, presentation, true);
+    }
+    if (block.transcript !== null) {
+      children.push(...plainTextToDocxBlocks(block.transcript));
+    }
+    return;
+  }
   children.push(noteParagraph("Audio transcription"));
   if (block.asset === null) {
     children.push(bodyParagraph("Asset: unavailable"));
@@ -722,6 +1044,7 @@ function renderAudio(
 function renderCitation(
   reference: NormalizedCitationReference,
   children: Block[],
+  reading = false,
 ): void {
   const label =
     reference.title === null
@@ -729,7 +1052,8 @@ function renderCitation(
         ? "Unresolved citation"
         : reference.url
       : reference.title;
-  const details = [
+  // REQ-OUT-027: provider source ids and diagnostics are Full Fidelity detail.
+  const details = reading ? [] : [
     reference.sourceId === null
       ? null
       : `Source ID: ${reference.sourceId}`,
@@ -817,7 +1141,7 @@ function renderDeepResearch(
     }
   }
   for (const source of block.sources) {
-    renderCitation(source, children);
+    renderCitation(source, children, profile === "standard");
   }
   if (profile === "full-fidelity") {
     for (const region of deepResearchActivityRegions(block.rawPayload)) {
@@ -1228,8 +1552,9 @@ function styledParagraph(
   });
 }
 
-function bodyParagraph(text: string): Paragraph {
+function bodyParagraph(text: string, pagination?: ParagraphPagination): Paragraph {
   return new Paragraph({
+    ...pagination,
     spacing: { after: 80 },
     children: proseRuns(text),
   });
@@ -1256,6 +1581,59 @@ function roleLabel(role: NormalizedRole): string {
     return label;
   }
   return `${label} (${role.sourceRole})`;
+}
+
+/** Running-header title, shortened so the header stays on one line. */
+function headerTitle(title: string): string {
+  const characters = [...title];
+  return characters.length <= 60 ? title : `${characters.slice(0, 57).join("")}...`;
+}
+
+const CARD_BORDER = { style: BorderStyle.SINGLE, size: 4, color: "D8DEE4", space: 6 } as const;
+
+/**
+ * One "Label: value" line of the conversation details card. Consecutive card
+ * lines share identical borders, so Word and LibreOffice draw one box. The
+ * text stays exactly "Label: value".
+ */
+function cardParagraph(text: string): Paragraph {
+  const split = text.indexOf(": ");
+  const label = split === -1 ? "" : text.slice(0, split + 1);
+  const value = split === -1 ? text : text.slice(split + 1);
+  return new Paragraph({
+    spacing: { before: 0, after: 0 },
+    shading: { type: "clear", fill: "F6F8FA" },
+    border: { top: CARD_BORDER, bottom: CARD_BORDER, left: CARD_BORDER, right: CARD_BORDER },
+    indent: { left: 120, right: 120 },
+    children: [
+      ...(label.length === 0
+        ? []
+        : [new TextRun({ text: xmlSafe(label), bold: true, color: "57606A", size: 19, font: "Calibri" })]),
+      new TextRun({ text: xmlSafe(value), color: "24292F", size: 19, font: "Calibri" }),
+    ],
+  });
+}
+
+function subtitleParagraph(text: string): Paragraph {
+  return new Paragraph({
+    spacing: { before: 0, after: 240 },
+    children: [new TextRun({ text: xmlSafe(text), size: 20, color: "57606A", font: "Calibri" })],
+  });
+}
+
+function metaParagraph(text: string): Paragraph {
+  return new Paragraph({
+    spacing: { after: 40 },
+    keepNext: true,
+    children: [
+      new TextRun({
+        text: xmlSafe(text),
+        font: "Calibri",
+        size: 18,
+        color: "595959",
+      }),
+    ],
+  });
 }
 
 function displayTitle(input: StructuralDocxInput): string {

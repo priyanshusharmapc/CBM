@@ -94,11 +94,15 @@ const GITHUB_TOKEN_PATTERN =
 const SLACK_TOKEN_PATTERN =
   /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g;
 const SECRET_ASSIGNMENT_PATTERN =
-  /(^|[\s,;])(authorization|proxy-authorization|x-api-key|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|id[_ -]?token|session(?:[_ -]?(?:id|token))?|jwt|client[_ -]?secret|password|passwd|signature)\s*[:=]\s*([^\s,;]+)/gi;
+  /(^|[\s,;#?&])(authorization|proxy-authorization|x-api-key|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|id[_ -]?token|session(?:[_ -]?(?:id|token))?|jwt|client[_ -]?secret|password|passwd|signature)\s*[:=]\s*([^\s,;]+)/gi;
 const COOKIE_LINE_PATTERN =
   /(^|[\s,;])(cookie|set-cookie)\s*[:=]\s*[^\r\n]+/gi;
+const SECURE_COOKIE_ASSIGNMENT_PATTERN =
+  /(^|[^\w-])(?:__Secure-|__Host-)[^\s=;,"']+=(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s;,"']*)/g;
 const URL_PATTERN =
   /https?:\/\/[^\s"'<>]+/gi;
+const NON_HTTP_QUERY_TOKEN =
+  /(^|[\s"'<>])((?:[A-Za-z][A-Za-z0-9+.-]*:)?\/[^\s"'<>?]*\?[^\s"'<>]*)/g;
 const EMAIL_PATTERN =
   /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const WINDOWS_PATH_PATTERN =
@@ -176,6 +180,46 @@ function summarizeContent(
   });
 }
 
+function decodeFragmentKey(rawKey: string): string {
+  try {
+    return decodeURIComponent(rawKey.replace(/\+/g, " "));
+  } catch {
+    return rawKey;
+  }
+}
+
+function redactCredentialParameters(
+  parameterBody: string,
+  findings: PrivacyRedactionFinding[],
+  findingPrefix: string,
+): string {
+  if (!parameterBody.includes("=")) {
+    return parameterBody;
+  }
+  let changed = false;
+  const rewritten = parameterBody.split("&").map((part) => {
+    const separator = part.indexOf("=");
+    if (separator <= 0) {
+      return part;
+    }
+    const rawKey = part.slice(0, separator);
+    const key = decodeFragmentKey(rawKey);
+    if (!TOKEN_KEY_IN_URL.test(key)) {
+      return part;
+    }
+    changed = true;
+    findings.push(
+      finding(
+        findingPrefix + key,
+        "SIGNED_URL_CREDENTIAL",
+        "REDACTED",
+      ),
+    );
+    return rawKey + "=[REDACTED]";
+  });
+  return changed ? rewritten.join("&") : parameterBody;
+}
+
 function trimUrlCandidate(
   candidate: string,
 ): {
@@ -235,9 +279,45 @@ export function sanitizeUrlCredentials(
     }
   }
 
+  if (parsed.hash.length > 1) {
+    const fragmentBody = parsed.hash.slice(1);
+    const redactedFragment = redactCredentialParameters(
+      fragmentBody,
+      findings,
+      "$url.fragment.",
+    );
+    if (redactedFragment !== fragmentBody) {
+      parsed.hash = redactedFragment;
+    }
+  }
+
   return Object.freeze({
     value: parsed.toString() + suffix,
     findings: Object.freeze(findings),
+  });
+}
+
+function redactNonHttpQueryCredentials(
+  input: string,
+  findings: PrivacyRedactionFinding[],
+): string {
+  return input.replace(NON_HTTP_QUERY_TOKEN, (_match, prefix: string, candidate: string) => {
+    if (/^https?:\/\//i.test(candidate)) {
+      return prefix + candidate;
+    }
+    const { core, suffix } = trimUrlCandidate(candidate);
+    const queryStart = core.indexOf("?");
+    if (queryStart < 0) {
+      return prefix + candidate;
+    }
+    const fragmentStart = core.indexOf("#", queryStart);
+    const queryBody = core.slice(queryStart + 1, fragmentStart >= 0 ? fragmentStart : undefined);
+    const redacted = redactCredentialParameters(queryBody, findings, "$text.url.query.");
+    if (redacted === queryBody) {
+      return prefix + candidate;
+    }
+    return prefix + core.slice(0, queryStart + 1) + redacted +
+      (fragmentStart >= 0 ? core.slice(fragmentStart) : "") + suffix;
   });
 }
 
@@ -261,6 +341,8 @@ export function redactSecretsInText(
     }
     return sanitized.value;
   });
+
+  value = redactNonHttpQueryCredentials(value, findings);
 
   const replacePattern = (
     pattern: RegExp,
@@ -326,6 +408,19 @@ export function redactSecretsInText(
         key +
         ": [REDACTED_SECRET]"
       );
+    },
+  );
+  value = value.replace(
+    SECURE_COOKIE_ASSIGNMENT_PATTERN,
+    (_match, prefix: string) => {
+      findings.push(
+        finding(
+          "$text.secure-cookie",
+          "SECRET",
+          "REDACTED",
+        ),
+      );
+      return prefix + "[REDACTED_SECRET]";
     },
   );
 

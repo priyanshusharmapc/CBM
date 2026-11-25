@@ -8,6 +8,7 @@ import type {
   NormalizedContentBlock,
   NormalizedConversation,
   NormalizedDeepResearchBlock,
+  NormalizedJsonObject,
   NormalizedJsonValue,
   NormalizedMessageRole,
   NormalizedNonMessageObject,
@@ -37,12 +38,23 @@ import {
 } from "./provider-markdown.js";
 import {
   assetEvidenceFor,
+  compactStampText,
+  conversationModel,
   conversationStatus,
+  readingAssetFacts,
+  readingBlockVisible,
+  readingDate,
+  readingSpeaker,
+  sameStamp,
   stampText,
   statusLabel,
   type RenderPresentation,
 } from "./presentation.js";
-import { artifactDocumentBody } from "./artifact-document.js";
+import {
+  artifactDocumentBody,
+  canmoreTextdocBody,
+} from "./artifact-document.js";
+import type { CanmoreTextdocRender } from "./artifact-document.js";
 import type { SourceTimestamp } from "./human-readable-path.js";
 
 /** How a text block is interpreted: assistant Markdown or literal typed text. */
@@ -128,12 +140,20 @@ export function renderCanonicalMarkdown(
     input.citationPresentation ?? "inline";
   const citations: CitationDefinition[] = [];
   const projection = projectHumanReadablePath(input.conversation);
-  const sections = [
-    renderTitle(input),
-    renderMetadata(input, projection),
-    renderPromptIndex(projection),
-    renderTranscript(input, projection, citationPresentation, citations),
-  ];
+  // REQ-OUT-027: the standard transcript is a reading copy (title, model,
+  // date and the conversation); provenance stays in Full Fidelity.
+  const sections =
+    input.profile === "standard"
+      ? [
+          renderReadingHeader(input, projection),
+          renderReadingConversation(input, projection, citationPresentation, citations),
+        ]
+      : [
+          renderTitle(input),
+          renderMetadata(input, projection),
+          renderPromptIndex(projection),
+          renderTranscript(input, projection, citationPresentation, citations),
+        ];
   if (
     includeNonMessageObjects(input.profile) &&
     input.conversation.nonMessageObjects.length > 0
@@ -180,6 +200,73 @@ export function applyMarkdownPresentationAddition(
     return frontmatter + canonicalMarkdown;
   }
   return insertTableOfContents(canonicalMarkdown);
+}
+
+function renderReadingHeader(
+  input: CanonicalMarkdownInput,
+  projection: HumanReadableProjection,
+): string {
+  const model = conversationModel(input.conversation);
+  const date = readingDate(projection.conversationCreated, input.presentation);
+  const visible = projection.messages.filter((entry) => readingVisible(entry, input.profile)).length;
+  return [
+    `*ChatGPT${model === null ? "" : ` · ${escapePlainLine(model)}`}*`,
+    "",
+    renderTitle(input),
+    "",
+    `${date === null ? "" : `${date} · `}${String(visible)} messages`,
+  ].join("\n");
+}
+
+/** A message appears in the reading copy when it has content for that profile. */
+function readingVisible(entry: HumanReadableMessage, profile: CanonicalMarkdownProfile): boolean {
+  return entry.message.content.some((block) => includeInProfile(block, profile) && readingBlockVisible(block));
+}
+
+function renderReadingConversation(
+  input: CanonicalMarkdownInput,
+  projection: HumanReadableProjection,
+  citationPresentation: CitationPresentation,
+  citations: CitationDefinition[],
+): string {
+  const parts = ["## Conversation"];
+  for (const entry of projection.messages) {
+    if (!readingVisible(entry, input.profile)) {
+      continue;
+    }
+    const message = entry.message;
+    const mode = textModeForRole(message.role.role);
+    const scope = `m${String(entry.messageNumber)}`;
+    parts.push(`### ${readingSpeaker(message.role.role)} · #${String(entry.messageNumber)}`);
+    for (const block of message.content) {
+      if (!includeInProfile(block, input.profile) || !readingBlockVisible(block)) {
+        continue;
+      }
+      if (block.kind === "code") {
+        const textdoc = canmoreTextdocBody(messageRecipient(message.sourceExtras), block.code);
+        if (textdoc !== null) {
+          parts.push(renderCanmoreTextdoc(textdoc, block.code, block.language, scope));
+          continue;
+        }
+      }
+      const rendered = renderBlock(
+        block,
+        input.profile,
+        citationPresentation,
+        citations,
+        mode,
+        input.presentation,
+        scope,
+      );
+      if (rendered.length > 0) {
+        parts.push(rendered);
+      }
+    }
+  }
+  if (parts.length === 1) {
+    parts.push("No messages are present on the rendered path.");
+  }
+  return parts.join("\n\n");
 }
 
 function renderTitle(input: CanonicalMarkdownInput): string {
@@ -255,10 +342,8 @@ function renderPromptIndex(
   for (const prompt of projection.prompts) {
     lines.push(`### Prompt for message ${String(prompt.messageNumber)}`);
     lines.push("");
-    lines.push(`- Message Number: ${String(prompt.messageNumber)}`);
-    lines.push(`- Exchange Number: ${String(prompt.exchangeNumber)}`);
     lines.push(
-      `- [Jump to message ${String(prompt.messageNumber)}](#${prompt.markdownAnchor})`,
+      `- Exchange ${String(prompt.exchangeNumber)} · [Jump to message ${String(prompt.messageNumber)}](#${prompt.markdownAnchor})`,
     );
     lines.push("");
     lines.push(renderVerbatimPrompt(prompt));
@@ -306,22 +391,52 @@ function renderMessage(
 ): string {
   const message = entry.message;
   const mode = textModeForRole(message.role.role);
+  // Compact message header: the role, then exchange/id/time on one line in
+  // the standard transcript; the Full Fidelity transcript keeps the exact
+  // source timestamps on their own lines.
+  const identity = `Exchange ${String(entry.exchangeNumber)} · Message ID: ${codeSpan(message.messageId)}`;
+  const header =
+    profile === "standard"
+      ? [
+          `- Role: ${roleLabel(message.role)}`,
+          `- ${identity} · ${compactStampText("Created", entry.created, presentation)}${
+            sameStamp(entry.created, entry.updated)
+              ? ""
+              : ` · ${compactStampText("Updated", entry.updated, presentation)}`
+          }`,
+        ]
+      : [
+          `- Role: ${roleLabel(message.role)}`,
+          `- ${identity}`,
+          `- ${stampLine("Created", entry.created, presentation)}`,
+          `- ${stampLine("Updated", entry.updated, presentation)}`,
+        ];
   const parts = [
     `### Message ${String(entry.messageNumber)}`,
-    [
-      `- Message Number: ${String(entry.messageNumber)}`,
-      `- Exchange Number: ${String(entry.exchangeNumber)}`,
-      `- Role: ${roleLabel(message.role)}`,
-      `- Message ID: ${codeSpan(message.messageId)}`,
-      `- ${stampLine("Created", entry.created, presentation)}`,
-      `- ${stampLine("Updated", entry.updated, presentation)}`,
-    ].join("\n"),
+    header.join("\n"),
   ];
   let omittedAuxiliary = 0;
   for (const block of message.content) {
     if (!includeInProfile(block, profile)) {
       omittedAuxiliary += 1;
       continue;
+    }
+    if (block.kind === "code") {
+      const textdoc = canmoreTextdocBody(
+        messageRecipient(message.sourceExtras),
+        block.code,
+      );
+      if (textdoc !== null) {
+        parts.push(
+          renderCanmoreTextdoc(
+            textdoc,
+            block.code,
+            block.language,
+            `m${String(entry.messageNumber)}`,
+          ),
+        );
+        continue;
+      }
     }
     const rendered = renderBlock(
       block,
@@ -377,7 +492,7 @@ function renderBlock(
     case "execution-output":
       return renderExecution(block);
     case "file-attachment":
-      return renderAsset("Attachment", block.asset, null, null, null, presentation);
+      return renderAsset("Attachment", block.asset, null, null, null, presentation, profile === "standard");
     case "image":
       return renderAsset(
         "Image",
@@ -386,9 +501,10 @@ function renderBlock(
         block.caption,
         null,
         presentation,
+        profile === "standard",
       );
     case "audio-transcription":
-      return renderAudio(block, presentation);
+      return renderAudio(block, presentation, profile === "standard");
     case "video-realtime-media-reference":
       return renderAsset(
         "Video or realtime media",
@@ -397,15 +513,17 @@ function renderBlock(
         null,
         block.description,
         presentation,
+        profile === "standard",
       );
     case "citation-reference":
       return renderCitation(
         block.reference,
         citationPresentation,
         citations,
+        profile === "standard",
       );
     case "search-source-group":
-      return renderSearch(block, citationPresentation, citations);
+      return renderSearch(block, citationPresentation, citations, profile === "standard");
     case "tool-call":
       return renderToolCall(block);
     case "tool-result":
@@ -434,6 +552,7 @@ function renderText(
   text: string,
   mode: TextMode = "markdown",
   footnoteScope?: string,
+  headingOffset?: number,
 ): string {
   if (text.length === 0) {
     return "";
@@ -441,12 +560,15 @@ function renderText(
   // BUG-R9-02: assistant text is Markdown and is passed through with
   // containment only; typed text is escaped as literal text.
   return mode === "markdown"
-    ? prepareProviderMarkdown(
-        text,
-        footnoteScope === undefined ? {} : { footnoteScope },
-      )
+    ? prepareProviderMarkdown(text, {
+        ...(footnoteScope === undefined ? {} : { footnoteScope }),
+        ...(headingOffset === undefined ? {} : { headingOffset }),
+      })
     : escapePlainText(text);
 }
+
+/** Heading offset for Canvas bodies: one level below the Canvas title. */
+const CANVAS_HEADING_OFFSET = 4;
 
 function isTableStart(header: string, delimiter: string): boolean {
   const headerCells = splitRow(header);
@@ -590,6 +712,36 @@ function escapeTableCell(cell: string): string {
     .join("");
 }
 
+function messageRecipient(
+  extras: NormalizedJsonObject | null,
+): string | null {
+  const recipient = extras?.recipient;
+  return typeof recipient === "string" ? recipient : null;
+}
+
+function renderCanmoreTextdoc(
+  textdoc: CanmoreTextdocRender,
+  code: string,
+  language: string | null,
+  footnoteScope: string,
+): string {
+  // The Canvas title nests below "### Message N"; the Canvas body's own
+  // headings nest below the title.
+  const body =
+    textdoc.language === null
+      ? renderText(textdoc.content, "markdown", footnoteScope, CANVAS_HEADING_OFFSET)
+      : renderCode(textdoc.content, textdoc.language);
+  return [
+    `#### ${escapeProseLine(textdoc.title)}`,
+    "",
+    body,
+    "",
+    "Technical structure:",
+    "",
+    renderCode(code, language),
+  ].join("\n");
+}
+
 function renderCode(
   code: string,
   language: string | null,
@@ -644,8 +796,12 @@ function renderAsset(
   caption: string | null,
   description: string | null,
   presentation?: RenderPresentation,
+  compact = false,
 ): string {
   const evidence = assetEvidenceFor(presentation, asset);
+  if (compact) {
+    return renderReadingAsset(label, asset, evidence, altText, caption, description);
+  }
   const lines = [`**${label}**`, ""];
   if (evidence !== null) {
     const shown = evidence.originalName ?? asset.originalName ?? evidence.relpath;
@@ -677,11 +833,72 @@ function renderAsset(
   return lines.join("\n");
 }
 
+/**
+ * REQ-OUT-027: a reading-copy file is one line (name, type, size and a link
+ * to the stored copy) plus any alt text, caption or description. Hashes,
+ * provider ids and categories stay in Full Fidelity.
+ */
+function renderReadingAsset(
+  label: string,
+  asset: NormalizedAssetReference,
+  evidence: ReturnType<typeof assetEvidenceFor>,
+  altText: string | null,
+  caption: string | null,
+  description: string | null,
+): string {
+  const facts = readingAssetFacts(asset, evidence);
+  const lines: string[] = [];
+  const destination = evidence === null ? null : relativeLinkDestination(evidence.relpath);
+  if (
+    destination !== null &&
+    label === "Image" &&
+    (facts.mimeType ?? "").startsWith("image/")
+  ) {
+    lines.push(`![${escapeLinkLabel(altText ?? facts.name ?? "image")}](${destination})`, "");
+  }
+  const summary = [`**${label}**`];
+  if (facts.name !== null) {
+    summary.push(codeSpan(facts.name));
+  }
+  if (facts.mimeType !== null) {
+    summary.push(codeSpan(facts.mimeType));
+  }
+  if (facts.size !== null) {
+    summary.push(facts.size);
+  }
+  if (destination !== null) {
+    summary.push(`[open file](${destination})`);
+  }
+  lines.push(summary.join(" · "));
+  const details = [
+    ...optionalExactLine("Alt text", altText),
+    ...optionalExactLine("Caption", caption),
+    ...optionalExactLine("Description", description),
+  ];
+  if (details.length > 0) {
+    lines.push("", ...details);
+  }
+  return lines.join("\n");
+}
+
 function renderAudio(block: {
   readonly asset: NormalizedAssetReference | null;
   readonly transcript: string | null;
   readonly durationMs: number | null;
-}, presentation?: RenderPresentation): string {
+}, presentation?: RenderPresentation, compact = false): string {
+  if (compact) {
+    // REQ-OUT-027: one "Voice message" line (name, type, size, link when
+    // known), then the transcript.
+    const parts = [
+      block.asset === null
+        ? "**Voice message**"
+        : renderAsset("Voice message", block.asset, null, null, null, presentation, true),
+    ];
+    if (block.transcript !== null) {
+      parts.push("", renderText(block.transcript, "plain"));
+    }
+    return parts.join("\n");
+  }
   const parts = ["**Audio transcription**"];
   if (block.asset !== null) {
     // BUG-R9-21: the asset heading needs its own paragraph, otherwise the two
@@ -703,13 +920,15 @@ function renderCitation(
   reference: NormalizedCitationReference,
   presentation: CitationPresentation,
   citations: CitationDefinition[],
+  reading = false,
 ): string {
+  // REQ-OUT-027: provider source ids and diagnostics are Full Fidelity detail.
   const diagnostic =
-    reference.diagnostic === null
+    reading || reference.diagnostic === null
       ? ""
       : ` Diagnostic: ${codeSpan(reference.diagnostic)}`;
   const source =
-    reference.sourceId === null
+    reading || reference.sourceId === null
       ? ""
       : ` Source ID: ${codeSpan(reference.sourceId)}`;
   if (reference.url === null) {
@@ -749,6 +968,7 @@ function renderSearch(
   },
   presentation: CitationPresentation,
   citations: CitationDefinition[],
+  reading = false,
 ): string {
   const lines = [
     "**Search**",
@@ -760,7 +980,7 @@ function renderSearch(
     for (const source of block.sources) {
       lines.push(
         "",
-        renderCitation(source, presentation, citations),
+        renderCitation(source, presentation, citations, reading),
       );
     }
   }
@@ -829,7 +1049,7 @@ function renderDeepResearch(
   if (block.sources.length > 0) {
     parts.push("", "Sources:");
     for (const source of block.sources) {
-      parts.push("", renderCitation(source, presentation, citations));
+      parts.push("", renderCitation(source, presentation, citations, profile === "standard"));
     }
   }
   if (profile === "full-fidelity") {

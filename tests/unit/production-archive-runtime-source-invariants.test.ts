@@ -245,7 +245,7 @@ describe("production archive runtime source invariants", () => {
       "utf8",
     );
     const attachHandlerStart =
-      source.indexOf(
+      source.lastIndexOf(
         '"attach-archive"',
       );
     const attachHandlerEnd =

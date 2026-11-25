@@ -52,10 +52,13 @@ import {
 } from "../application/completion-evaluator.js";
 import {
   authorizeManualResume,
+  omitWithheldTerminalForensicRuns,
+  settleResumableRunsClosedByTerminalForensicHistory,
   type ManualResumeAuthorization,
   type ManualResumeLocalRecoveryHealth,
   type ResumableRunItemSnapshot,
   type ResumableRunSnapshot,
+  type TerminalForensicSettlementReport,
 } from "../application/manual-resume.js";
 import {
   filterPreparedImportSourceAttachments,
@@ -68,10 +71,18 @@ import {
   type OptionalDerivedProductionResult,
 } from "../application/optional-derived-production.js";
 import {
+  openProductionArchiveRuntime,
   selectAndOpenProductionArchiveRuntime,
   ProductionArchiveRuntimeError,
   type ProductionArchiveRuntime,
 } from "../application/production-archive-runtime.js";
+import {
+  connectLocalQaArchive,
+  createLocalQaFetch,
+  type LocalQaXmlHttpRequest,
+} from "../filesystem/local-qa-archive.js";
+
+declare const GM_xmlhttpRequest: LocalQaXmlHttpRequest | undefined;
 import {
   MAX_PRODUCTION_PROJECT_SOURCE_BYTES,
   persistSelectedProductionProjectSources,
@@ -137,8 +148,10 @@ import {
   type ArchiveRunLeaseHandle,
   type ArchiveRunLeaseLocks,
 } from "../archive/run-lease.js";
-import type {
-  DirectoryPickerHostLike,
+import {
+  archiveAttachmentFailureStatus,
+  isArchiveDirectoryPickerCancellation,
+  type DirectoryPickerHostLike,
 } from "../filesystem/file-system-access.js";
 import {
   sha256Text,
@@ -153,6 +166,7 @@ import {
 /** Round 5: 429 cooldown (60 s) + late-retry delay (30 s) + margin. */
 const SCAN_STALL_GRACE_MS = 150_000;
 declare const __CHATGPT_BACKUP_MANAGER_VERSION__: string | undefined;
+declare const __CBM_BUILD_ID__: string | undefined;
 const PRODUCT_VERSION_FOR_DIAGNOSTICS: string =
   typeof __CHATGPT_BACKUP_MANAGER_VERSION__ === "string"
     ? __CHATGPT_BACKUP_MANAGER_VERSION__
@@ -196,6 +210,7 @@ import {
 } from "../ui/operational-manager.js";
 import {
   projectOperationalState,
+  projectSourceCompletionCounts,
   renderNoActiveOperationalState,
   renderOperationalProjection,
   renderWorkflowRunState,
@@ -324,6 +339,25 @@ function workflowButtons(
       ),
     ),
   );
+}
+
+export function connectedArchiveWorkflowStatus(input: {
+  readonly provider: "directory" | "local-qa";
+  readonly replacedExisting: boolean;
+  readonly localQaArea: string | null;
+  readonly localQaRoot: string | null;
+}): string {
+  if (input.provider === "local-qa") {
+    const area = input.localQaArea ?? "scratch/current";
+    const root = input.localQaRoot?.trim() ?? "";
+    const location = root.length === 0
+      ? area
+      : root.replaceAll("/", "\\") + "\\" + area.replaceAll("/", "\\");
+    return "Local QA archive connected at " + location + ".";
+  }
+  return input.replacedExisting
+    ? "Canonical local archive destination switched and qualified."
+    : "Canonical local archive attached and qualified.";
 }
 
 function workflowStatus(
@@ -1412,6 +1446,106 @@ function stringArrayFromScope(
   }
 }
 
+export const INTERRUPTED_RUN_NO_LONGER_RESUMABLE =
+  "Interrupted run is no longer resumable. Refresh Archive before retrying.";
+
+export interface ResumeContinuationDecision {
+  readonly run: ResumableRunSnapshot;
+  readonly unfinishedConversationIds: readonly string[];
+  readonly pendingProviderScope: boolean;
+  readonly needsLocalFinalization: boolean;
+  readonly requestedConversationIds: readonly string[];
+  readonly requestedProjectIds: readonly string[];
+  readonly requestedAttachmentIds: readonly string[];
+  readonly requestedProjectSourceIds: readonly string[];
+}
+
+export function resumeContinuationFromLiveProjection(
+  live: ResumableRunSnapshot | null,
+  expected: {
+    readonly runId: string;
+    readonly mode: ArchiveWorkflowMode;
+    readonly settingsFingerprint?: string;
+  },
+): ResumeContinuationDecision {
+  if (
+    live === null ||
+    live.runId !== expected.runId ||
+    live.mode !== expected.mode ||
+    (
+      expected.settingsFingerprint !== undefined &&
+      live.settingsFingerprint !==
+        expected.settingsFingerprint
+    ) ||
+    (
+      live.runStatus !== "RUNNING" &&
+      live.runStatus !== "INTERRUPTED"
+    )
+  ) {
+    throw new Error(
+      INTERRUPTED_RUN_NO_LONGER_RESUMABLE,
+    );
+  }
+  const unfinishedConversationIds =
+    Object.freeze(
+      live.items
+        .filter(
+          (item) =>
+            item.classification !==
+            "completed",
+        )
+        .map(
+          (item) => item.conversationId,
+        ),
+    );
+  const pendingProviderScope =
+    live.items.length === 0 &&
+    scopeResolutionFromScope(
+      live.scopeJson,
+    ) === "pending-provider-inventory";
+  const requestedConversationIds =
+    live.items.length === 0
+      ? stringArrayFromScope(
+          live.scopeJson,
+          "selectedConversationIds",
+        )
+      : unfinishedConversationIds;
+  const needsLocalFinalization =
+    live.items.length > 0 &&
+    requestedConversationIds.length === 0;
+  if (
+    !pendingProviderScope &&
+    !needsLocalFinalization &&
+    requestedConversationIds.length === 0
+  ) {
+    throw new Error(
+      "The interrupted run has no durable object scope to resume. Use Recovery to inspect the local archive state.",
+    );
+  }
+  return Object.freeze({
+    run: live,
+    unfinishedConversationIds,
+    pendingProviderScope,
+    needsLocalFinalization,
+    requestedConversationIds,
+    requestedProjectIds:
+      stringArrayFromScope(
+        live.scopeJson,
+        "selectedProjectIds",
+      ),
+    requestedAttachmentIds:
+      stringArrayFromScope(
+        live.scopeJson,
+        "selectedAttachmentIds",
+      ),
+    requestedProjectSourceIds:
+      stringArrayFromScope(
+        live.scopeJson,
+        "selectedProjectSourceIds",
+      ),
+  });
+}
+
 function scopeResolutionFromScope(
   scopeJson: string,
 ): string | null {
@@ -1765,6 +1899,20 @@ export function installProductionEntrypoint(
 
   renderNoActiveOperationalState(manager);
   renderNoArchiveSelected(manager);
+  manager.host.dataset.cbmBuildId = typeof __CBM_BUILD_ID__ === "string"
+    ? __CBM_BUILD_ID__ : PRODUCT_VERSION_FOR_DIAGNOSTICS;
+  const archiveParameters = new URL(windowValue.location.href).searchParams;
+  const localQaArea = archiveParameters.get("cbm-archive") === "qa"
+    ? archiveParameters.get("cbm-qa-area") ?? "scratch/current"
+    : null;
+  if (localQaArea !== null) {
+    manager.host.dataset.cbmArchiveProvider = "local-qa";
+    for (const button of actionButtons(manager, "attach-archive")) {
+      button.textContent = "Connect local QA archive";
+    }
+    setTextSlots(manager, "[data-cbm-destination-state]", "Local QA archive ready to connect");
+    setTextSlots(manager, "[data-cbm-settings-archive-state]", "Local QA archive root is reported when the loopback bridge connects.");
+  }
   const collisionDecision =
     createProductionCollisionDecisionUi(
       manager,
@@ -1781,6 +1929,7 @@ export function installProductionEntrypoint(
     reconcileArchiveInventory([]);
   let runtime:
     ProductionArchiveRuntime | null = null;
+  let workflowStatusGeneration = 0;
   let optionalDerivedResult:
     OptionalDerivedProductionResult | null =
     null;
@@ -1796,7 +1945,16 @@ export function installProductionEntrypoint(
   let runtimeSettings:
     RuntimeSettings | null = null;
   let destroyed = false;
+  function publishWorkflowStatusIfCurrent(seenGeneration: number, text: string): boolean {
+    if (seenGeneration !== workflowStatusGeneration || destroyed) {
+      return false;
+    }
+    workflowStatusGeneration += 1;
+    workflowStatus(manager).textContent = text;
+    return true;
+  }
   let running = false;
+  let activeOwnedRunId: string | null = null;
   let activeUserSkip: UserSkipControl | null = null;
   let acquisitionClient: ChatGptLiveClient | null = null;
   let laneTimer: number | null = null;
@@ -2401,6 +2559,59 @@ export function installProductionEntrypoint(
     refreshWorkflowActionability();
   }
 
+  async function closeIndexRunsWithTerminalForensicHistory(
+    activeRuntime: ProductionArchiveRuntime,
+  ): Promise<TerminalForensicSettlementReport> {
+    const report =
+      await settleResumableRunsClosedByTerminalForensicHistory(
+        activeRuntime.filesystem,
+        {
+          listResumableRuns: () =>
+            activeRuntime.worker.client.productionResumableRuns(),
+          persistFinish: (runOrCommitId, finish) =>
+            activeRuntime.persistIndexMutation(
+              runOrCommitId,
+              () =>
+                activeRuntime.worker.client.finishProductionRun(
+                  finish,
+                ),
+            ),
+        },
+        now(),
+        {
+          ownedRunIds:
+            activeOwnedRunId === null
+              ? []
+              : [activeOwnedRunId],
+        },
+      );
+    for (const closed of report.closed) {
+      recordOperationalActivity({
+        category: "catalog",
+        eventType:
+          "catalog.run-closed-terminal-forensic",
+        message:
+          "Closed an open Archive Index lineage whose forensic history is already terminal. Completed items were left in place.",
+        data: Object.freeze({
+          runId: closed.runId,
+          status: closed.status,
+        }),
+      });
+    }
+    for (const runId of report.withheldRunIds) {
+      recordOperationalActivity({
+        category: "error",
+        eventType:
+          "catalog.run-terminal-forensic-withheld",
+        severity: "error",
+        message:
+          "A terminal forensic lineage could not be closed in the Archive Index, so Resume stays unavailable.",
+        data: Object.freeze({ runId }),
+      });
+    }
+    return report;
+  }
+
   async function refreshArchiveVisibility():
     Promise<void> {
     if (runtime === null) {
@@ -2414,6 +2625,16 @@ export function installProductionEntrypoint(
       ]);
       return;
     }
+    let withheldTerminalRunIds: readonly string[] = [];
+    try {
+      withheldTerminalRunIds = (
+        await closeIndexRunsWithTerminalForensicHistory(
+          runtime,
+        )
+      ).withheldRunIds;
+    } catch {
+      // A refresh still projects the index if terminal-history closure cannot run.
+    }
     recordOperationalActivity({
       category: "catalog",
       eventType:
@@ -2426,7 +2647,7 @@ export function installProductionEntrypoint(
       hierarchy,
       inspected,
       recentRuns,
-      resumableRuns,
+      indexedResumableRuns,
     ] = await Promise.all([
       runtime.worker.client.validate(),
       runtime.worker.client.hierarchy(),
@@ -2443,6 +2664,11 @@ export function installProductionEntrypoint(
       runtime.worker.client
         .productionResumableRuns(),
     ]);
+    const visibleResumableRuns =
+      omitWithheldTerminalForensicRuns(
+        indexedResumableRuns,
+        withheldTerminalRunIds,
+      );
     if (
       destroyed ||
       runtime === null ||
@@ -2629,13 +2855,13 @@ export function installProductionEntrypoint(
       (
         previouslySelectedRunId === null
           ? undefined
-          : resumableRuns.find(
+          : visibleResumableRuns.find(
               (candidate) =>
                 candidate.runId ===
                 previouslySelectedRunId,
             )
       ) ??
-      resumableRuns[0] ??
+      visibleResumableRuns[0] ??
       null;
     const resumeState =
       manager.host.shadowRoot?.querySelector<HTMLElement>(
@@ -2649,7 +2875,7 @@ export function installProductionEntrypoint(
       (): void => {
         manager.host.dataset
           .cbmResumableRunCount =
-          String(resumableRuns.length);
+          String(visibleResumableRuns.length);
         if (
           resumeState === null ||
           resumeState === undefined
@@ -2667,10 +2893,10 @@ export function installProductionEntrypoint(
           .cbmResumableRunId =
           resumableRun.runId;
         const multiRunNote =
-          resumableRuns.length > 1
+          visibleResumableRuns.length > 1
             ? " " +
               String(
-                resumableRuns.length,
+                visibleResumableRuns.length,
               ) +
               " resumable lineages are available; the selector above controls the exact lineage."
             : "";
@@ -2783,9 +3009,9 @@ export function installProductionEntrypoint(
       "Unresolved HTTP 500 count: " +
         String(unresolvedHttp5xx),
       "Resumable run: " +
-        (resumableRuns.length === 0
+        (visibleResumableRuns.length === 0
           ? "none"
-          : String(resumableRuns.length) + " open"),
+          : String(visibleResumableRuns.length) + " open"),
       "Accepted conversations: " +
         String(countNode("conversation")),
       "Projects: " + String(countNode("project")),
@@ -2830,7 +3056,7 @@ export function installProductionEntrypoint(
       resumeRunSelect !== undefined
     ) {
       const options =
-        resumableRuns.map((run) => {
+        visibleResumableRuns.map((run) => {
           const option =
             manager.host.ownerDocument
               .createElement("option");
@@ -2847,10 +3073,10 @@ export function installProductionEntrypoint(
         ...options,
       );
       resumeRunSelect.hidden =
-        resumableRuns.length === 0;
+        visibleResumableRuns.length === 0;
       resumeRunSelect.disabled =
         running ||
-        resumableRuns.length === 0 ||
+        visibleResumableRuns.length === 0 ||
         !localRecoveryHealth.ready;
       if (resumableRun !== null) {
         resumeRunSelect.value =
@@ -2858,7 +3084,7 @@ export function installProductionEntrypoint(
       }
       resumeRunSelect.onchange = () => {
         const selected =
-          resumableRuns.find(
+          visibleResumableRuns.find(
             (candidate) =>
               candidate.runId ===
               resumeRunSelect.value,
@@ -3129,7 +3355,7 @@ export function installProductionEntrypoint(
         recentRunCount:
           recentRuns.length,
         resumableRunCount:
-          resumableRuns.length,
+          visibleResumableRuns.length,
       }),
     });
   }
@@ -3344,26 +3570,33 @@ export function installProductionEntrypoint(
         recordOperationalActivity({
           category: "filesystem",
           eventType:
-            "archive.destination-picker-opened",
+            localQaArea === null ? "archive.destination-picker-opened" : "archive.local-qa-connect-started",
           message:
             replaceExisting &&
             previousRuntime !== null
               ? "Replacement canonical archive destination selection started."
               : "Canonical archive destination selection started.",
         });
-        const opened =
-          await selectAndOpenProductionArchiveRuntime({
+        const runtimeInput = {
+          windowValue,
+          navigatorValue: windowValue.navigator,
+          now,
+          allowFilesystemRecovery,
+        };
+        const localQa = localQaArea === null ? null : await connectLocalQaArchive(localQaArea, createLocalQaFetch(
+          windowValue.fetch.bind(windowValue),
+          typeof GM_xmlhttpRequest === "function" ? GM_xmlhttpRequest : undefined,
+        ));
+        const opened = localQa !== null
+          ? await openProductionArchiveRuntime({
+              ...runtimeInput,
+              rootHandle: localQa,
+              filesystem: localQa.filesystem,
+            })
+          : await selectAndOpenProductionArchiveRuntime({
+            ...runtimeInput,
             pickerHost:
               windowValue as unknown as DirectoryPickerHostLike,
-            windowValue,
-            navigatorValue:
-              windowValue.navigator,
-            now,
-            ...(allowFilesystemRecovery
-              ? {
-                  allowFilesystemRecovery: true,
-                }
-              : {}),
           });
         if (destroyed) {
           opened.close();
@@ -3523,15 +3756,28 @@ export function installProductionEntrypoint(
         setTextSlots(
           manager,
           "[data-cbm-destination-state]",
-          "Attached",
+          localQaArea === null ? "Attached" : "Local QA archive connected",
         );
         setTextSlots(
           manager,
           "[data-cbm-settings-archive-state]",
-          "Canonical local archive attached.",
+          localQa === null
+            ? "Canonical local archive attached."
+            : localQa.rootPath + "\\" + (localQaArea ?? "").replaceAll("/", "\\"),
         );
         manager.setWorkflowStage("scan");
         await refreshArchiveVisibility();
+        if (!destroyed) {
+          workflowStatusGeneration += 1;
+          if (manager.host.dataset.cbmRecoveryPrompt !== "required") {
+            workflowStatus(manager).textContent = connectedArchiveWorkflowStatus({
+              provider: localQa === null ? "directory" : "local-qa",
+              replacedExisting: previousRuntime !== null,
+              localQaArea,
+              localQaRoot: localQa?.rootPath ?? null,
+            });
+          }
+        }
         return opened;
       })();
 
@@ -3989,6 +4235,7 @@ export function installProductionEntrypoint(
     "attach-archive",
   )) {
     button.addEventListener("click", () => {
+      const seenGeneration = workflowStatusGeneration;
       void attachArchiveDestination(true).catch(
         async (error) => {
           const isRecoverableIndexFailure =
@@ -4008,30 +4255,55 @@ export function installProductionEntrypoint(
                 lines: [
                   "The selected archive contains canonical conversation files but its SQLite Archive Index is missing or invalid.",
                   "Recovery will scan validated _record.json, Raw Conversation.json, Normalized Conversation.json, and available outputs, preserve damaged index evidence, and publish a rebuilt index under the archive writer lock.",
-                  "Select the archive directory again to authorize this explicit Recovery operation.",
+                  localQaArea === null
+                    ? "Select the archive directory again to authorize this explicit Recovery operation."
+                    : "Reconnect the local QA archive to authorize this explicit Recovery operation. No folder picker is used.",
                 ],
               });
             if (approved) {
+              const recoverySeen = workflowStatusGeneration;
               void attachArchiveDestination(
                 true,
                 true,
               ).catch((recoveryError) => {
+                if (
+                  isArchiveDirectoryPickerCancellation(
+                    recoveryError,
+                  )
+                ) {
+                  publishWorkflowStatusIfCurrent(
+                    recoverySeen,
+                    "Archive directory selection was cancelled. No archive was attached.",
+                  );
+                  return;
+                }
                 const message =
                   recoveryError instanceof Error
                     ? recoveryError.message
                     : String(recoveryError);
-                workflowStatus(manager).textContent =
-                  `Archive Recovery failed: ${message}`;
+                publishWorkflowStatusIfCurrent(
+                  recoverySeen,
+                  `Archive Recovery failed: ${message}`,
+                );
               });
             }
             return;
           }
-          const message =
-            error instanceof Error
-              ? error.message
-              : String(error);
-          workflowStatus(manager).textContent =
-            `Archive attachment failed: ${message}`;
+          const attachmentStatus =
+            archiveAttachmentFailureStatus(
+              error,
+            );
+          if (attachmentStatus === null) {
+            publishWorkflowStatusIfCurrent(
+              seenGeneration,
+              "Archive directory selection was cancelled. No archive was attached.",
+            );
+            return;
+          }
+          publishWorkflowStatusIfCurrent(
+            seenGeneration,
+            attachmentStatus,
+          );
         },
       );
     });
@@ -5222,7 +5494,7 @@ export function installProductionEntrypoint(
       }
     }
 
-    const unfinishedResumeIds =
+    const admissionUnfinishedResumeIds =
       resumeContext === null
         ? Object.freeze(
             [] as string[],
@@ -5239,6 +5511,9 @@ export function installProductionEntrypoint(
                   item.conversationId,
               ),
           );
+    let unfinishedResumeIds:
+      readonly string[] =
+      Object.freeze([]);
     let requestedConversationIds =
       resumeContext === null
         ? selection.getProjection()
@@ -5277,10 +5552,10 @@ export function installProductionEntrypoint(
                 );
               }
             })()
-          : unfinishedResumeIds;
+          : admissionUnfinishedResumeIds;
     const requestedSelectionState =
       selection.getState();
-    const requestedProjectIds =
+    let requestedProjectIds =
       resumeContext === null
         ? requestedSelectionState
             .projectIds
@@ -5288,7 +5563,7 @@ export function installProductionEntrypoint(
             resumeContext.run.scopeJson,
             "selectedProjectIds",
           );
-    const requestedAttachmentIds =
+    let requestedAttachmentIds =
       resumeContext === null
         ? requestedSelectionState
             .selectedAttachmentIds
@@ -5296,7 +5571,7 @@ export function installProductionEntrypoint(
             resumeContext.run.scopeJson,
             "selectedAttachmentIds",
           );
-    const requestedProjectSourceIds =
+    let requestedProjectSourceIds =
       resumeContext === null
         ? requestedSelectionState
             .selectedProjectSourceIds
@@ -5311,13 +5586,13 @@ export function installProductionEntrypoint(
         : scopeResolutionFromScope(
             resumeContext.run.scopeJson,
           );
-    const resumePendingProviderScope =
+    let resumePendingProviderScope =
       resumeContext !== null &&
       resumeContext.run.items.length ===
         0 &&
       resumeScopeResolution ===
         "pending-provider-inventory";
-    const resumeNeedsLocalFinalization =
+    let resumeNeedsLocalFinalization =
       resumeContext !== null &&
       resumeContext.run.items.length >
         0 &&
@@ -5879,6 +6154,9 @@ export function installProductionEntrypoint(
         mode,
       );
     let runStarted = false;
+    let continuationRun:
+      ResumableRunSnapshot | null =
+      resumeContext?.run ?? null;
     let durableRunLineageExists =
       resumeContext !== null;
     let activeRuntime:
@@ -5991,6 +6269,7 @@ export function installProductionEntrypoint(
       },
     );
 
+    activeOwnedRunId = id;
     try {
       releaseRunPreparedSource =
         runPreparedSource?.retain() ?? null;
@@ -6016,11 +6295,37 @@ export function installProductionEntrypoint(
             (candidate) =>
               candidate.runId === id,
           ) ?? null;
-        if (liveResume === null) {
-          throw new Error(
-            "Interrupted run is no longer resumable. Refresh Archive before retrying.",
+        const continuation =
+          resumeContinuationFromLiveProjection(
+            liveResume,
+            {
+              runId: id,
+              mode:
+                resumeContext
+                  .authorization
+                  .mode,
+              settingsFingerprint:
+                resumeContext
+                  .authorization
+                  .settingsFingerprint,
+            },
           );
-        }
+        continuationRun =
+          continuation.run;
+        unfinishedResumeIds =
+          continuation.unfinishedConversationIds;
+        requestedConversationIds =
+          continuation.requestedConversationIds;
+        requestedProjectIds =
+          continuation.requestedProjectIds;
+        requestedAttachmentIds =
+          continuation.requestedAttachmentIds;
+        requestedProjectSourceIds =
+          continuation.requestedProjectSourceIds;
+        resumePendingProviderScope =
+          continuation.pendingProviderScope;
+        resumeNeedsLocalFinalization =
+          continuation.needsLocalFinalization;
         runStarted = true;
       }
       const forensicReplayBoundary =
@@ -6031,7 +6336,7 @@ export function installProductionEntrypoint(
       runStartedAt =
         attemptStartedAt;
       const startedAt =
-        resumeContext?.run.startedAt ??
+        continuationRun?.startedAt ??
         attemptStartedAt;
       forensicLogger =
         await openForensicLogger(
@@ -6094,7 +6399,7 @@ export function installProductionEntrypoint(
               id,
             )
           : backupCompletePreconditionFromScope(
-                resumeContext.run
+                continuationRun!
                   .scopeJson,
               ) ??
               await verifyBackupCompletePrecondition(
@@ -6422,7 +6727,7 @@ export function installProductionEntrypoint(
       const preservedResumeItems =
         new Map(
           (
-            resumeContext?.run.items ??
+            continuationRun?.items ??
             []
           )
             .filter(
@@ -6784,10 +7089,10 @@ export function installProductionEntrypoint(
 
       const runStartedAtMs = Date.now();
       const preservedCompletedCount =
-        resumeContext?.run.counts.completed ??
+        continuationRun?.counts.completed ??
         0;
       const totalObjectsForProgress =
-        resumeContext?.run.counts.total ??
+        continuationRun?.counts.total ??
         workflowSelectedConversationIds.length;
       let objectStartedAtMs =
         runStartedAtMs;
@@ -7241,7 +7546,7 @@ export function installProductionEntrypoint(
           selected:
             workflowSelectedConversationIds.length,
           completed:
-            resumeContext?.run.counts.completed ??
+            continuationRun?.counts.completed ??
             0,
           currentObject: null,
           currentOrdinal: 0,
@@ -7324,13 +7629,13 @@ export function installProductionEntrypoint(
             selectedCount:
               workflowSelectedConversationIds.length,
             priorCompleted:
-              resumeContext.run.counts
+              continuationRun!.counts
                 .completed,
             priorFailed:
-              resumeContext.run.counts
+              continuationRun!.counts
                 .failed,
             priorPending:
-              resumeContext.run.counts
+              continuationRun!.counts
                 .pending,
             resumedPendingScope:
               resumePendingProviderScope,
@@ -7353,7 +7658,7 @@ export function installProductionEntrypoint(
           selected:
             workflowSelectedConversationIds.length,
           completed:
-            resumeContext?.run.counts.completed ??
+            continuationRun?.counts.completed ??
             0,
           currentObject: null,
           currentOrdinal: 0,
@@ -7378,7 +7683,7 @@ export function installProductionEntrypoint(
       ) {
         report =
           preservedResumeReport(
-            resumeContext.run,
+            continuationRun!,
           );
         recordOperationalActivity({
           category: "processing",
@@ -7535,7 +7840,7 @@ export function installProductionEntrypoint(
       ) {
         report =
           mergePreservedResumeReport(
-            resumeContext.run,
+            continuationRun!,
             report,
           );
       }
@@ -8433,12 +8738,7 @@ export function installProductionEntrypoint(
                 .state,
             ),
           sources:
-            terminalCountSet(
-              completion.report.scope
-                .projectSourceIds.length,
-              completion.report.axes.asset
-                .state,
-            ),
+            projectSourceCompletionCounts(completion.report),
           retry: Object.freeze({
             phase: "none",
             attempt:
@@ -9383,6 +9683,7 @@ export function installProductionEntrypoint(
           });
       }
       await runLease.release().catch(() => undefined);
+      activeOwnedRunId = null;
       endActiveOperation();
       activeUserSkip = null;
       acquisitionClient = null;
@@ -9421,6 +9722,34 @@ export function installProductionEntrypoint(
               manager,
             ).textContent =
               "No resumable interrupted run is selected. Refresh Archive before retrying.";
+            return;
+          }
+          const settlement =
+            await closeIndexRunsWithTerminalForensicHistory(
+              runtime!,
+            );
+          const closedThisRun =
+            settlement.closed.some(
+              (closed) =>
+                closed.runId === selectedRunId,
+            );
+          const withheldThisRun =
+            settlement.withheldRunIds.includes(
+              selectedRunId,
+            );
+          if (closedThisRun || withheldThisRun) {
+            resumableRun = null;
+            workflowStatus(
+              manager,
+            ).textContent =
+              closedThisRun
+                ? "Run " +
+                  selectedRunId +
+                  " was not resumed. Its forensic history is already terminal, so completed archive work was kept and the index lineage was closed. Start a new backup for anything still pending."
+                : "Run " +
+                  selectedRunId +
+                  " was not resumed. Its forensic history is already terminal, so Resume stays unavailable. The index could not record that closure; completed archive work was left unchanged.";
+            await refreshArchiveVisibility();
             return;
           }
           const liveRuns =
@@ -10131,5 +10460,19 @@ export function installProductionEntrypoint(
     windowValue,
     controller,
   );
+  if (localQaArea !== null) {
+    const seenGeneration = workflowStatusGeneration;
+    void attachArchiveDestination(false).catch((error: unknown) => {
+      if (!publishWorkflowStatusIfCurrent(
+        seenGeneration,
+        "Local QA archive connection failed: " +
+          (error instanceof Error ? error.message : String(error)),
+      )) {
+        return;
+      }
+      manager.host.dataset.cbmArchiveAttached = "false";
+      refreshWorkflowActionability();
+    });
+  }
   return controller;
 }

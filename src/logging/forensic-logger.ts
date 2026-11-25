@@ -400,9 +400,61 @@ function textBytes(value: string): Uint8Array {
 }
 
 function sha256Text(value: string): string {
+  return forensicSummarySha256(textBytes(value));
+}
+
+function forensicSummarySha256(
+  bytes: Uint8Array,
+): string {
   return new StreamingSha256()
-    .update(textBytes(value))
+    .update(bytes)
     .digestHex();
+}
+
+/**
+ * Returns summary text only when the bytes match manifest.summarySha256.
+ * A missing hash, missing file, unreadable bytes, malformed UTF-8, or
+ * hash mismatch yields null so callers cannot promote a success status.
+ */
+export async function readVerifiedForensicSummaryText(
+  filesystem: ArchiveFileSystem,
+  manifest: Pick<
+    ForensicRunManifest,
+    "summaryPath" | "summarySha256"
+  >,
+): Promise<string | null> {
+  const expected = manifest.summarySha256;
+  if (
+    expected === undefined ||
+    expected === null ||
+    expected.length === 0
+  ) {
+    return null;
+  }
+  try {
+    if (
+      !(await filesystem.fileExists(
+        manifest.summaryPath,
+      ))
+    ) {
+      return null;
+    }
+    const bytes = await readBoundedBytes(
+      filesystem,
+      manifest.summaryPath,
+      16 * 1024 * 1024,
+    );
+    if (
+      forensicSummarySha256(bytes) !== expected
+    ) {
+      return null;
+    }
+    return new TextDecoder("utf-8", {
+      fatal: true,
+    }).decode(bytes);
+  } catch {
+    return null;
+  }
 }
 
 function loggerDirectory(runId: string): string {
@@ -2072,11 +2124,9 @@ export async function verifyForensicRun(
       manifest.summaryPath,
       16 * 1024 * 1024,
     );
-    const actualSummarySha256 = new StreamingSha256()
-      .update(summaryBytes)
-      .digestHex();
     if (
-      actualSummarySha256 !== manifest.summarySha256
+      forensicSummarySha256(summaryBytes) !==
+      manifest.summarySha256
     ) {
       issues.push("RUN_SUMMARY_HASH_MISMATCH");
     }

@@ -216,8 +216,8 @@ function baseInput(
       integrityReconciled: true,
     },
     accounting: {
-      newCount: 1,
-      changedCount: 0,
+      newCount: 0,
+      changedCount: 1,
       unchangedCount: 0,
       repairCount: 0,
       rejectedCount: 0,
@@ -234,6 +234,82 @@ function baseInput(
     workflowReport: null,
     ...overrides,
   };
+}
+
+function mixedRequiredOutputInput(
+  order: readonly [string, string],
+  missingId: string,
+): CompletionEvaluationInput {
+  const ids = ["conv-1", "conv-2"] as const;
+  return baseInput({
+    scope: {
+      description: "two selected conversations with mixed required outputs",
+      conversationIds: [...ids],
+      attachmentIds: [],
+      projectSourceIds: [],
+    },
+    selectedObjects: order.map((objectId) => ({
+      objectId,
+      kind: "conversation" as const,
+      observedState: "complete" as const,
+    })),
+    sourceContent: ids.map((objectId) => ({
+      objectId,
+      sourceCompleteness: "COMPLETE" as const,
+      trustClass: "structured-complete" as const,
+      contentState: "complete" as const,
+      rendererSucceeded: true,
+    })),
+    outputs: order.flatMap((objectId) =>
+      REQUIRED_TRANSACTION_ARTIFACT_ROLES.map((role) => ({
+        objectId,
+        role,
+        presence: objectId === missingId
+          ? "missing" as const
+          : "present" as const,
+        producerSucceeded: objectId !== missingId,
+      })),
+    ),
+    verifiers: ids.map((objectId) => ({
+      objectId,
+      core: passingCore(),
+      producerVerificationStatus: "verified",
+    })),
+    markdownFidelityEvidence: ids.map((objectId) => ({
+      objectId,
+      evidence: {
+        verifier: "T039" as const,
+        independentOfProducer: true as const,
+        disposition: "pass" as const,
+        failCount: 0,
+        warnCount: 0,
+        cleanFidelityAllowed: true,
+      },
+    })),
+    docxPackageEvidence: ids.map((objectId) => ({
+      objectId,
+      evidence: {
+        verifier: "T040" as const,
+        independentOfProducer: true as const,
+        disposition: "pass" as const,
+        failCount: 0,
+        warnCount: 0,
+        cleanFidelityAllowed: true,
+      },
+    })),
+    transactions: ids.map((objectId) => ({
+      objectId,
+      state: "COMMITTED" as const,
+    })),
+    accounting: {
+      newCount: 2,
+      changedCount: 0,
+      unchangedCount: 0,
+      repairCount: 0,
+      rejectedCount: 0,
+      acceptedIncrementCount: 0,
+    },
+  });
 }
 
 describe("T030 completion evaluator", () => {
@@ -281,6 +357,8 @@ describe("T030 completion evaluator", () => {
       "_logs/run-t030/execution-report.json",
     );
     expect(report.accounting).toMatchObject({
+      newCount: 0,
+      changedCount: 1,
       acceptedIncrementCount: 1,
       unchangedCount: 0,
       repairCount: 0,
@@ -743,6 +821,86 @@ describe("T030 completion evaluator", () => {
     expect(absent.blockingReasons).toContain("docx-package-incomplete");
     expect(absent.blockingReasons).not.toContain("missing-output");
   });
+
+  it("refuses clean-complete when accounting cannot belong to the selected set", () => {
+    const report = evaluateCompletion(baseInput({
+      accounting: {
+        newCount: 0,
+        changedCount: 0,
+        unchangedCount: 0,
+        repairCount: 1,
+        rejectedCount: 4,
+        acceptedIncrementCount: 3,
+      },
+    }));
+
+    expect(report.cleanComplete).toBe(false);
+    expect(report.headline).not.toBe("clean-complete");
+    expect(report.blockingReasons).toContain("accounting-contradiction");
+    expect(report.blockingReasons).not.toEqual([]);
+  });
+
+  it.each([
+    {
+      label: "accepted increment without a changed conversation",
+      accounting: {
+        newCount: 1,
+        changedCount: 0,
+        unchangedCount: 0,
+        repairCount: 0,
+        rejectedCount: 0,
+        acceptedIncrementCount: 1,
+      },
+    },
+    {
+      label: "repair plus increment exceeding changedCount",
+      accounting: {
+        newCount: 0,
+        changedCount: 1,
+        unchangedCount: 0,
+        repairCount: 1,
+        rejectedCount: 0,
+        acceptedIncrementCount: 1,
+      },
+    },
+    {
+      label: "partition that does not equal the selected conversations",
+      accounting: {
+        newCount: 0,
+        changedCount: 0,
+        unchangedCount: 0,
+        repairCount: 0,
+        rejectedCount: 4,
+        acceptedIncrementCount: 0,
+      },
+    },
+  ])("refuses clean-complete for $label", ({ accounting }) => {
+    const report = evaluateCompletion(baseInput({ accounting }));
+
+    expect(report.cleanComplete).toBe(false);
+    expect(report.headline).not.toBe("clean-complete");
+    expect(report.blockingReasons).toContain("accounting-contradiction");
+  });
+
+  it.each([
+    ["conv-1", "conv-2"],
+    ["conv-2", "conv-1"],
+  ] as const)(
+    "reports missing required-output presence when %s is evaluated before %s",
+    (first, second) => {
+      for (const missingId of [first, second]) {
+        const report = evaluateCompletion(
+          mixedRequiredOutputInput([first, second], missingId),
+        );
+
+        expect(report.axes.output.presence).toBe("missing");
+        expect(report.axes.output.blocksCleanComplete).toBe(true);
+        expect(report.blockingReasons).toContain("missing-output");
+        expect(report.cleanComplete).toBe(false);
+        expect(report.headline).not.toBe("clean-complete");
+      }
+    },
+  );
 });
 
 describe("T030 completion module boundary", () => {

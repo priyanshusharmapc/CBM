@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 
 import {
+  finalizeProductionCompletion,
   invalidateBackupCompleteMarker,
   persistBackupCompleteMarker,
   reconcileProductionCompletionEvidence,
@@ -8,8 +10,29 @@ import {
   verifyBackupCompletePrecondition,
   verifyProductionIntegrityArtifacts,
 } from "../../src/application/production-completion.js";
+import {
+  ARCHIVE_WORKFLOW_SCHEMA_VERSION,
+  CANONICAL_ARCHIVE_AUTHORITY,
+  CANONICAL_ARCHIVE_WORKFLOW_PIPELINE,
+  runIncrementalSync,
+} from "../../src/application/archive-workflows.js";
+import {
+  createProductionCanonicalEngine,
+  type ProductionCanonicalSource,
+} from "../../src/application/production-canonical-engine.js";
+import {
+  buildProductionImportInventory,
+} from "../../src/application/production-source.js";
 import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system-access.js";
 import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
+import {
+  normalizeProviderConversationRecord,
+  type OfficialExportAssetCatalogEntry,
+  type OfficialExportIngestionResult,
+} from "../../src/ingest/official-export.js";
+import {
+  assessOfficialExportIngestion,
+} from "../../src/ingest/source-trust.js";
 import { sha256Bytes } from "../../src/shared/sha256.js";
 import {
   ARCHIVE_CONTRACT,
@@ -18,6 +41,30 @@ import {
 import {
   CANONICAL_ARCHIVE_INDEX_PATH,
 } from "../../src/index/schema.js";
+import {
+  execute,
+  initializeArchiveIndex,
+  readArchiveIndexState,
+  validateArchiveIndex,
+} from "../../src/index/archive-index.js";
+import {
+  applyInitialProductionAcceptance,
+  readProductionCompletionIndexEvidence,
+  readProductionConversationIndexState,
+  readProductionProjectSourceIndexState,
+  startProductionArchiveRun,
+  upsertProductionProjectSource,
+} from "../../src/index/production-operations.js";
+import {
+  exportSqliteDatabase,
+  openTransientSqliteDatabase,
+  type SqliteRuntimePort,
+} from "../../src/index/sqlite-runtime.js";
+import {
+  FORENSIC_LOG_MANIFEST_VERSION,
+  type ForensicRunManifest,
+  type ForensicVerificationResult,
+} from "../../src/logging/forensic-logger.js";
 import {
   ensureProductionRequiredRootDirectories,
   type ProductionArchiveRuntime,
@@ -66,6 +113,297 @@ const checks = {
   T039: [{ id: "markdown", disposition: "pass", detail: "ok" }],
   T040: [{ id: "docx", disposition: "pass", detail: "ok" }],
 } as const;
+
+const G01_ARCHIVE_UUID = "archive-g01-report-persistence";
+const G01_OWNER_ID = "owner-g01-report-persistence";
+const G01_NOW = "2026-10-26T12:40:00.000Z";
+const G01_RUN_ID = "g01-kbug144-refused-sources";
+const G01_CONVERSATION_ID = "g01-synthetic-committed";
+const G01_RETAINED_SOURCE_ID = "g01-source-retained";
+const G01_MISSING_SOURCE_ID = "g01-source-missing";
+const G01_UNKNOWN_SOURCE_ID = "g01-source-unknown-state";
+
+function g01RawConversation(
+  conversationId: string,
+): Record<string, unknown> {
+  return {
+    id: conversationId,
+    conversation_id: conversationId,
+    title: "Synthetic committed conversation",
+    create_time: 1_729_950_000,
+    update_time: 1_729_950_010,
+    current_node: "assistant",
+    mapping: {
+      root: { id: "root", parent: null, children: ["user"], message: null },
+      user: {
+        id: "user",
+        parent: "root",
+        children: ["assistant"],
+        message: {
+          id: `${conversationId}-user-message`,
+          author: { role: "user" },
+          create_time: 1_729_950_001,
+          content: { content_type: "text", parts: ["synthetic prompt"] },
+        },
+      },
+      assistant: {
+        id: "assistant",
+        parent: "user",
+        children: [],
+        message: {
+          id: `${conversationId}-assistant-message`,
+          author: { role: "assistant" },
+          create_time: 1_729_950_002,
+          content: { content_type: "text", parts: ["synthetic answer"] },
+        },
+      },
+    },
+  };
+}
+
+function g01ProductionSource(): ProductionCanonicalSource {
+  const catalog: readonly OfficialExportAssetCatalogEntry[] = Object.freeze([]);
+  const candidate = normalizeProviderConversationRecord(
+    g01RawConversation(G01_CONVERSATION_ID),
+    {
+      sourcePath: "conversations.json",
+      sourceRef: "g01-synthetic-official-export",
+      sourceFormat: "g01-test-fixture",
+      producerType: "test-fixture",
+      producerId: "g01-report-persistence",
+      catalog,
+    },
+  );
+  const result: OfficialExportIngestionResult = Object.freeze({
+    sourceKind: "conversations-json",
+    sourceRef: "g01-synthetic-official-export",
+    sourceSha256: candidate.rawSha256,
+    conversationShardPaths: Object.freeze(["conversations.json"]),
+    candidates: Object.freeze([candidate]),
+    assetCatalog: catalog,
+    diagnostics: Object.freeze([]),
+  });
+  return Object.freeze({
+    result,
+    assessment: assessOfficialExportIngestion(result),
+    discovery: Object.freeze({
+      inventoryComplete: true,
+      paginationComplete: true,
+      detailTerminationProven: true,
+      detailCompleteConversationIds: Object.freeze([G01_CONVERSATION_ID]),
+      paginationRequired: false,
+      paginationProofs: Object.freeze([]),
+    }),
+    async readEntryBytes(entryPath: string) {
+      throw new Error(
+        `Unexpected external asset read in text-only fixture: ${entryPath}`,
+      );
+    },
+  });
+}
+
+function g01ForensicEvidence(runId: string): {
+  readonly manifest: ForensicRunManifest;
+  readonly verification: ForensicVerificationResult;
+} {
+  const manifest: ForensicRunManifest = Object.freeze({
+    manifestVersion: FORENSIC_LOG_MANIFEST_VERSION,
+    runId,
+    state: "FINALIZED",
+    loggerHealth: "HEALTHY",
+    summaryPath: `_logs/${runId}/summary.json`,
+    manifestPath: `_logs/${runId}/manifest.json`,
+    segmentMaxBytes: 1024,
+    eventMaxBytes: 1024,
+    attempts: Object.freeze([]),
+    segments: Object.freeze([]),
+    lastAssignedSequence: 0,
+    durableEventCount: 0,
+    indexedEventCount: 0,
+    integrityContinuitySha256: "0".repeat(64),
+    loss: Object.freeze({
+      preInit: 0,
+      truncated: 0,
+      persistence: 0,
+      index: 0,
+      flush: 0,
+      total: 0,
+    }),
+    finalFlush: null,
+    updatedAt: G01_NOW,
+  });
+  return {
+    manifest,
+    verification: Object.freeze({
+      valid: true,
+      issues: Object.freeze([]),
+      manifest,
+      scan: Object.freeze({
+        segments: Object.freeze([]),
+        durableEventCount: 0,
+        maxSequence: 0,
+        integrityContinuitySha256: "0".repeat(64),
+        sequenceStrictlyIncreasing: true,
+      }),
+    }),
+  };
+}
+
+async function createG01CompletionRuntime(): Promise<{
+  readonly sqlite: SqliteRuntimePort;
+  readonly database: ReturnType<typeof openTransientSqliteDatabase>;
+  readonly memory: MemoryFileSystemAccess;
+  readonly filesystem: FileSystemAccessArchiveAdapter;
+  readonly runtime: ProductionArchiveRuntime;
+  close(): void;
+}> {
+  const sqlite = (await sqlite3InitModule()) as unknown as SqliteRuntimePort;
+  const database = openTransientSqliteDatabase(sqlite);
+  initializeArchiveIndex(database, {
+    archiveUuid: G01_ARCHIVE_UUID,
+    now: G01_NOW,
+  });
+  const memory = new MemoryFileSystemAccess();
+  const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+  await ensureProductionRequiredRootDirectories(filesystem);
+  for (const artifact of buildArchiveSystemArtifacts()) {
+    memory.setFile(artifact.path, encoder.encode(artifact.content));
+  }
+  memory.setFile(
+    CANONICAL_ARCHIVE_INDEX_PATH,
+    exportSqliteDatabase(sqlite, database),
+  );
+  const client = {
+    async productionConversationState(conversationId: string) {
+      return readProductionConversationIndexState(database, conversationId);
+    },
+    async productionConversationAttachments() {
+      return [];
+    },
+    async productionAttachmentState() {
+      return null;
+    },
+    async productionProjectSourceState(sourceId: string) {
+      return readProductionProjectSourceIndexState(database, sourceId);
+    },
+    async productionCompletionEvidence(runId: string, conversationId: string) {
+      return readProductionCompletionIndexEvidence(
+        database,
+        runId,
+        conversationId,
+      );
+    },
+    async productionRecentRuns() {
+      return [];
+    },
+    async productionProblems() {
+      return [];
+    },
+    async productionSemanticStatuses() {
+      return [];
+    },
+    async productionCollisions() {
+      return [];
+    },
+    async hierarchy() {
+      return [];
+    },
+    async validate() {
+      return validateArchiveIndex(database);
+    },
+    async inspect() {
+      return { state: readArchiveIndexState(database) ?? null };
+    },
+    async applyInitialProductionAcceptance(
+      acceptanceInput: Parameters<typeof applyInitialProductionAcceptance>[1],
+    ) {
+      return applyInitialProductionAcceptance(database, acceptanceInput);
+    },
+    async applyRejectedProductionCandidate() {
+      return {};
+    },
+    async exportDatabase() {
+      return exportSqliteDatabase(sqlite, database);
+    },
+  };
+  const runtime = {
+    version: "production-runtime-1",
+    filesystem,
+    rootHandle: memory.root,
+    archiveUuid: G01_ARCHIVE_UUID,
+    ownerId: G01_OWNER_ID,
+    pathBudget: {
+      archiveRootAbsoluteLength: 0,
+      maxAbsolutePathLength: 240,
+      maxSegmentLength: 96,
+      collisionSuffixReserve: 20,
+    },
+    worker: { client },
+    async currentIndexBytes() {
+      return memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH) ?? new Uint8Array();
+    },
+    async currentIndexSha256() {
+      return sha256Bytes(
+        memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH) ?? new Uint8Array(),
+      );
+    },
+    async indexReplacementRecoveryRequired() {
+      return false;
+    },
+    async reconcileCanonicalIndexReplacement() {},
+    async replaceCanonicalIndex(indexBytes: Uint8Array) {
+      memory.setFile(CANONICAL_ARCHIVE_INDEX_PATH, indexBytes);
+    },
+    async persistIndexMutation<T>(_id: string, mutate: () => Promise<T>) {
+      return mutate();
+    },
+    async reloadWorkerFromCanonicalIndex() {},
+    createCoordinator(_id: string, observeAcceptedBase: () => Promise<unknown>) {
+      return {
+        version: "test-coordinator",
+        archiveUuid: G01_ARCHIVE_UUID,
+        ownerId: G01_OWNER_ID,
+        async runExclusive<T>(_expected: unknown, action: (context: unknown) => Promise<T>) {
+          const guard = {
+            async observeAcceptedBase() {
+              return {
+                writerCoordinationValidated: true as const,
+                ...(await observeAcceptedBase() as object),
+              };
+            },
+            async assertWriterLeaseHeld() {},
+          };
+          return action({
+            guard,
+            async assertHeld() {},
+            async renew() { return {}; },
+          });
+        },
+      };
+    },
+  } as unknown as ProductionArchiveRuntime;
+  return {
+    sqlite,
+    database,
+    memory,
+    filesystem,
+    runtime,
+    close() {
+      database.close();
+    },
+  };
+}
+
+function g01SyncIndex(
+  sqlite: SqliteRuntimePort,
+  database: ReturnType<typeof openTransientSqliteDatabase>,
+  memory: MemoryFileSystemAccess,
+): void {
+  memory.setFile(
+    CANONICAL_ARCHIVE_INDEX_PATH,
+    exportSqliteDatabase(sqlite, database),
+  );
+}
 
 function verificationValue() {
   const byPath = new Map(files.map((entry) => [entry.relativePath, entry]));
@@ -880,4 +1218,250 @@ describe("production completion current-attempt transaction truth", () => {
       ),
     ).toBe("MISSING");
   });
+});
+
+describe("G01 KBUG-144 persisted refused Project Source review notes", () => {
+  it("persists refusal notes while keeping missing and unknown sources unavailable", async () => {
+    const fixture = await createG01CompletionRuntime();
+    const {
+      sqlite,
+      database,
+      memory,
+      filesystem,
+      runtime,
+    } = fixture;
+
+    try {
+      startProductionArchiveRun(database, {
+        runId: G01_RUN_ID,
+        mode: "incremental-sync",
+        startedAt: G01_NOW,
+        settingsFingerprint: "synthetic-settings-fingerprint",
+        scopeJson: JSON.stringify({
+          conversationIds: [G01_CONVERSATION_ID],
+        }),
+      });
+      g01SyncIndex(sqlite, database, memory);
+
+      const source = g01ProductionSource();
+      const inventory = await buildProductionImportInventory(source.result);
+      let tick = 0;
+      const engine = createProductionCanonicalEngine({
+        runtime,
+        source,
+        now: () =>
+          new Date(Date.UTC(2026, 9, 26, 12, 40, tick++)).toISOString(),
+        nowMs: () => tick++,
+        sleep: async () => {},
+      });
+      const workflow = await runIncrementalSync(
+        {
+          runId: G01_RUN_ID,
+          inventory,
+          selectedConversationIds: [G01_CONVERSATION_ID],
+        },
+        engine,
+      );
+      g01SyncIndex(sqlite, database, memory);
+
+      expect(workflow.schemaVersion).toBe(ARCHIVE_WORKFLOW_SCHEMA_VERSION);
+      expect(workflow.archiveAuthority).toBe(CANONICAL_ARCHIVE_AUTHORITY);
+      expect(workflow.pipeline).toBe(CANONICAL_ARCHIVE_WORKFLOW_PIPELINE);
+      expect(workflow.summary).toMatchObject({ selected: 1, committed: 1 });
+
+      const retainedBytes = encoder.encode(
+        "synthetic-retained-project-source-bytes",
+      );
+      const retainedRelpath =
+        "Projects/Synthetic Project/Project Sources/g01-source-retained.bin";
+      const retainedState = upsertProductionProjectSource(database, {
+        sourceId: G01_RETAINED_SOURCE_ID,
+        projectId: "g01-synthetic-project",
+        providerId: null,
+        projectDisplayName: "Synthetic Project",
+        projectCanonicalRelpath: "Projects/Synthetic Project",
+        displayName: "Synthetic retained source.bin",
+        mimeType: "application/octet-stream",
+        byteSize: retainedBytes.byteLength,
+        sha256: sha256Bytes(retainedBytes),
+        relpath: retainedRelpath,
+        observedAt: G01_NOW,
+        integrityState: "VERIFIED",
+      });
+      memory.setFile(retainedRelpath, retainedBytes);
+
+      const unknownBytes = encoder.encode(
+        "synthetic-unknown-state-project-source-bytes",
+      );
+      const unknownRelpath =
+        "Projects/Synthetic Project/Project Sources/g01-source-unknown.bin";
+      upsertProductionProjectSource(database, {
+        sourceId: G01_UNKNOWN_SOURCE_ID,
+        projectId: "g01-synthetic-project",
+        providerId: null,
+        projectDisplayName: "Synthetic Project",
+        projectCanonicalRelpath: "Projects/Synthetic Project",
+        displayName: "Synthetic unknown source.bin",
+        mimeType: "application/octet-stream",
+        byteSize: unknownBytes.byteLength,
+        sha256: sha256Bytes(unknownBytes),
+        relpath: unknownRelpath,
+        observedAt: G01_NOW,
+        integrityState: "VERIFIED",
+      });
+      memory.setFile(unknownRelpath, unknownBytes);
+      execute(
+        database,
+        "UPDATE project_sources SET integrity_state = ?1 WHERE source_id = ?2",
+        ["UNKNOWN", G01_UNKNOWN_SOURCE_ID],
+      );
+      g01SyncIndex(sqlite, database, memory);
+
+      expect(
+        readProductionProjectSourceIndexState(
+          database,
+          G01_RETAINED_SOURCE_ID,
+        )?.sha256,
+      ).toBe(retainedState.sha256);
+      expect(
+        readProductionProjectSourceIndexState(
+          database,
+          G01_MISSING_SOURCE_ID,
+        ),
+      ).toBeNull();
+      expect(
+        readProductionProjectSourceIndexState(
+          database,
+          G01_UNKNOWN_SOURCE_ID,
+        )?.integrityState,
+      ).toBe("UNKNOWN");
+
+      const completionEvidence = readProductionCompletionIndexEvidence(
+        database,
+        G01_RUN_ID,
+        G01_CONVERSATION_ID,
+      );
+      expect(completionEvidence).not.toBeNull();
+      expect(completionEvidence?.transaction).not.toBeNull();
+      const forensic = g01ForensicEvidence(G01_RUN_ID);
+      const backupCompletePrecondition =
+        await verifyBackupCompletePrecondition(runtime, G01_RUN_ID);
+
+      await expect(
+        finalizeProductionCompletion({
+          runtime,
+          workflow,
+          startedAt: G01_NOW,
+          endedAt: G01_NOW,
+          sourceFallback: null,
+          forensicManifest: forensic.manifest,
+          forensicVerification: forensic.verification,
+          projectSources: [
+            {
+              sourceId: " \t",
+              verified: false,
+              providerRead: "refused",
+            },
+          ],
+          backupCompletePrecondition,
+        }),
+      ).rejects.toThrow("project source completion identity must be non-empty");
+      await expect(
+        filesystem.fileExists(
+          `_logs/${G01_RUN_ID}/execution-report.json`,
+        ),
+      ).resolves.toBe(false);
+
+      const result = await finalizeProductionCompletion({
+        runtime,
+        workflow,
+        startedAt: G01_NOW,
+        endedAt: G01_NOW,
+        sourceFallback: null,
+        forensicManifest: forensic.manifest,
+        forensicVerification: forensic.verification,
+        projectSources: Object.freeze([
+          {
+            sourceId: G01_RETAINED_SOURCE_ID,
+            verified: false,
+            providerRead: "refused",
+            displayName: "Synthetic retained source.bin",
+          },
+          {
+            sourceId: G01_MISSING_SOURCE_ID,
+            verified: true,
+            providerRead: "refused",
+            displayName: "Synthetic missing source.bin",
+          },
+          {
+            sourceId: G01_UNKNOWN_SOURCE_ID,
+            verified: true,
+            providerRead: "refused",
+            displayName: "Synthetic unknown source.bin",
+          },
+        ]),
+        backupCompletePrecondition,
+      });
+
+      const persistedBytes = memory.getFile(result.artifact.path);
+      expect(persistedBytes).toBeDefined();
+      const persisted = JSON.parse(
+        new TextDecoder().decode(persistedBytes),
+      ) as typeof result.report;
+      const rereadBytes = await filesystem.readAllBytes(result.artifact.path, {
+        maxBytes: 2_000_000,
+      });
+      const reread = JSON.parse(
+        new TextDecoder().decode(rereadBytes),
+      ) as typeof result.report;
+      const expectedReviewNotes = [
+        'Project Source "Synthetic missing source.bin" was refused in the current run and no retained verified copy was available.',
+        'Project Source "Synthetic retained source.bin" was refused in the current run; it was verified in an earlier run and the retained local bytes were reverified.',
+        'Project Source "Synthetic unknown source.bin" was refused in the current run and no retained verified copy was available.',
+      ].sort();
+
+      expect(persisted.reviewNotes).toEqual(expectedReviewNotes);
+      expect(reread.reviewNotes).toEqual(expectedReviewNotes);
+      expect(result.report.reviewNotes).toEqual(expectedReviewNotes);
+      expect(result.artifact.sha256).toBe(sha256Bytes(persistedBytes!));
+      expect(persisted.scope.conversationIds).toEqual([
+        G01_CONVERSATION_ID,
+      ]);
+      expect(persisted.scope.projectSourceIds).toEqual([
+        G01_MISSING_SOURCE_ID,
+        G01_RETAINED_SOURCE_ID,
+        G01_UNKNOWN_SOURCE_ID,
+      ]);
+      expect(persisted.blockingReasons).toContain(
+        "completion-evidence:project-source-unverified",
+      );
+      expect(
+        persisted.terminalPartition.objects.find(
+          (entry) => entry.objectId === G01_RETAINED_SOURCE_ID,
+        ),
+      ).toMatchObject({
+        kind: "project-source",
+        observedState: "complete",
+        terminalClass: "complete",
+      });
+      for (const sourceId of [
+        G01_MISSING_SOURCE_ID,
+        G01_UNKNOWN_SOURCE_ID,
+      ]) {
+        expect(
+          persisted.terminalPartition.objects.find(
+            (entry) => entry.objectId === sourceId,
+          ),
+        ).toMatchObject({
+          kind: "project-source",
+          observedState: "unavailable",
+          terminalClass: "unavailable",
+        });
+      }
+      expect(persisted.cleanComplete).toBe(false);
+      expect(persisted.headline).not.toBe("clean-complete");
+    } finally {
+      fixture.close();
+    }
+  }, 180_000);
 });

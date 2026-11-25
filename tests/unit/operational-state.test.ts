@@ -16,10 +16,47 @@ import {
 } from "../../src/verify/core-source-output-verifier.js";
 import {
   projectOperationalState,
+  projectSourceCompletionCounts,
   type OperationalRuntimeState,
 } from "../../src/ui/operational-state.js";
 
 const RUN_ID = "run-t043";
+
+describe("Project Source terminal projection", () => {
+  it("shows three complete sources independently of a not-applicable attachment axis", () => {
+    const input = completionInput();
+    const ids = ["source-a", "source-b", "source-c"];
+    const report = evaluateCompletion({
+      ...input,
+      scope: { ...input.scope, projectSourceIds: ids },
+      selectedObjects: [...input.selectedObjects, ...ids.map((objectId) => ({
+        objectId, kind: "project-source" as const, observedState: "complete" as const,
+      }))],
+    });
+    expect(report.axes.asset.state).toBe("not-applicable");
+    expect(report.cleanComplete).toBe(true);
+    expect(projectSourceCompletionCounts(report)).toEqual({
+      selected: 3, complete: 3, pending: 0, retryWait: 0, partial: 0, unavailable: 0, failed: 0,
+    });
+  });
+
+  it("keeps an unavailable selected source visible and non-clean", () => {
+    const input = completionInput();
+    const ids = ["source-a", "source-b", "source-c"];
+    const report = evaluateCompletion({
+      ...input,
+      scope: { ...input.scope, projectSourceIds: ids },
+      selectedObjects: [...input.selectedObjects, ...ids.map((objectId, index) => ({
+        objectId, kind: "project-source" as const,
+        observedState: index === 2 ? "unavailable" as const : "complete" as const,
+      }))],
+    });
+    expect(report.cleanComplete).toBe(false);
+    expect(projectSourceCompletionCounts(report)).toMatchObject({ selected: 3, complete: 2, unavailable: 1 });
+    const missing = { ...report, terminalPartition: { ...report.terminalPartition, objects: report.terminalPartition.objects.filter((item) => item.objectId !== "source-c") } };
+    expect(projectSourceCompletionCounts(missing)).toMatchObject({ selected: 3, complete: 2, partial: 1 });
+  });
+});
 
 function passingCore(): CoreVerificationResult {
   return {

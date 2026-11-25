@@ -162,6 +162,157 @@ function optionalString(
     : null;
 }
 
+function mediaTypeOf(
+  contentType: string,
+): string {
+  const separator =
+    contentType.indexOf(";");
+  const raw =
+    separator >= 0
+      ? contentType.slice(0, separator)
+      : contentType;
+  return raw.trim().toLowerCase();
+}
+
+function isJsonEnvelopeMediaType(
+  contentType: string,
+): boolean {
+  const mediaType =
+    mediaTypeOf(contentType);
+  return (
+    mediaType === "application/json" ||
+    mediaType.endsWith("+json")
+  );
+}
+
+function dedicatedDownloadUrl(
+  bytes: Uint8Array,
+): string | null {
+  let text: string;
+  try {
+    text = new TextDecoder(
+      "utf-8",
+      { fatal: true },
+    ).decode(bytes);
+  } catch {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) {
+    return null;
+  }
+  const keys = Object.keys(parsed);
+  if (keys.length === 1 && keys[0] === "download_url") {
+    return optionalString(parsed.download_url);
+  }
+  const descriptorKeys = new Set([
+    "status", "download_url", "metadata", "file_name", "creation_time",
+    "no_auth_user_upload", "mime_type", "file_size_bytes",
+  ]);
+  // ChatGPT's control response is an envelope, not the user's file. Accept
+  // only the observed descriptor fields and require its explicit success.
+  if (parsed.status !== "success" || keys.some((key) => !descriptorKeys.has(key))) {
+    return null;
+  }
+  return optionalString(
+    parsed.download_url,
+  );
+}
+
+function nestedGizmoId(
+  value: unknown,
+): string | null {
+  if (typeof value === "string") {
+    return optionalString(value);
+  }
+  if (!isRecord(value)) {
+    return null;
+  }
+  const nested = isRecord(value.gizmo)
+    ? nestedGizmoId(value.gizmo)
+    : null;
+  return (
+    nested ??
+    optionalString(value.project_id) ??
+    optionalString(value.gizmo_id) ??
+    optionalString(value.id)
+  );
+}
+
+function embeddedProjectId(
+  value: JsonRecord,
+): string | null {
+  const direct =
+    optionalString(value.project_id) ??
+    optionalString(value.gizmo_id);
+  if (direct !== null) {
+    return direct;
+  }
+  if (
+    value.gizmo === undefined ||
+    value.gizmo === null
+  ) {
+    return null;
+  }
+  return nestedGizmoId(value.gizmo);
+}
+
+function explicitProjectDisplayName(
+  value: unknown,
+): string | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const wrapper = isRecord(value.gizmo)
+    ? value.gizmo
+    : value;
+  const gizmo = isRecord(wrapper.gizmo)
+    ? wrapper.gizmo
+    : wrapper;
+  const display = isRecord(gizmo.display)
+    ? gizmo.display
+    : {};
+  return (
+    optionalString(gizmo.name) ??
+    optionalString(gizmo.title) ??
+    optionalString(display.name) ??
+    optionalString(wrapper.name) ??
+    optionalString(value.name)
+  );
+}
+
+function providerPageCursor(
+  value: unknown,
+):
+  | { readonly kind: "terminal" }
+  | {
+      readonly kind: "next";
+      readonly cursor: string;
+    }
+  | { readonly kind: "malformed" } {
+  if (
+    value === null ||
+    value === undefined
+  ) {
+    return { kind: "terminal" };
+  }
+  if (
+    typeof value === "string" &&
+    value.length > 0
+  ) {
+    return {
+      kind: "next",
+      cursor: value,
+    };
+  }
+  return { kind: "malformed" };
+}
+
 function optionalNumber(
   value: unknown,
 ): number | null {
@@ -256,7 +407,9 @@ function conversationSummary(
     isStarred:
       endpointMembership.starred === true ||
       optionalBoolean(value.is_starred),
-    projectId,
+    projectId:
+      embeddedProjectId(value) ??
+      projectId,
     raw: value,
   });
 }
@@ -483,7 +636,7 @@ function safeEndpointShape(
 
 function projectItems(
   response: JsonRecord,
-): readonly unknown[] {
+): readonly unknown[] | null {
   const candidates = [
     response.items,
     response.gizmos,
@@ -494,7 +647,7 @@ function projectItems(
       return candidate;
     }
   }
-  return Object.freeze([]);
+  return null;
 }
 
 class ScheduledProviderResponseError extends Error {
@@ -687,6 +840,37 @@ export class ChatGptLiveClient {
     }
   }
 
+  #cancellationError(): Error {
+    const reason =
+      this.#signal?.reason;
+    if (reason instanceof Error) {
+      return reason;
+    }
+    const error = new Error(
+      typeof reason === "string" &&
+        reason.trim().length > 0
+        ? reason
+        : "live client cancelled",
+    );
+    error.name = "AbortError";
+    return error;
+  }
+
+  #rejectIfCancelled(
+    tracker: PaginationProgressTracker,
+    proofSink?: PaginationProof[],
+  ): void {
+    if (this.#signal?.aborted !== true) {
+      return;
+    }
+    proofSink?.push(
+      tracker.abort(
+        "client signal aborted before the page was accepted",
+      ),
+    );
+    throw this.#cancellationError();
+  }
+
   #paginationLimits(): {
     readonly maxPages: number;
     readonly maxBytes: number;
@@ -849,6 +1033,12 @@ export class ChatGptLiveClient {
                 maxResponseBytes,
                 context.signal,
               );
+            if (
+              context.signal.aborted ||
+              this.#signal?.aborted === true
+            ) {
+              throw this.#cancellationError();
+            }
             const buffered =
               bufferedResponse(
                 response,
@@ -891,13 +1081,25 @@ export class ChatGptLiveClient {
             throw error;
           }
         },
-      });
+      },
+      this.#signal === undefined
+        ? {}
+        : {
+            signal: this.#signal,
+          },
+      );
     try {
-      return await handle.result;
+      const response =
+        await handle.result;
+      if (this.#signal?.aborted === true) {
+        throw this.#cancellationError();
+      }
+      return response;
     } catch (error) {
       if (
         error instanceof
-        ScheduledProviderResponseError
+          ScheduledProviderResponseError &&
+        this.#signal?.aborted !== true
       ) {
         return error.response;
       }
@@ -1458,11 +1660,19 @@ export class ChatGptLiveClient {
       const path =
         "/backend-api/conversations?" +
         params.toString();
+      this.#rejectIfCancelled(
+        tracker,
+        proofSink,
+      );
       const pageResult =
         await this.#jsonWithByteCount(
           path,
           "inventory",
         );
+      this.#rejectIfCancelled(
+        tracker,
+        proofSink,
+      );
       const data =
         pageResult.data;
       if (!Array.isArray(data.items)) {
@@ -1637,15 +1847,35 @@ export class ChatGptLiveClient {
       const path =
         "/backend-api/gizmos/snorlax/sidebar?" +
         params.toString();
+      this.#rejectIfCancelled(
+        tracker,
+        proofSink,
+      );
       const pageResult =
         await this.#jsonWithByteCount(
           path,
           "inventory",
         );
+      this.#rejectIfCancelled(
+        tracker,
+        proofSink,
+      );
       const data =
         pageResult.data;
       const items =
         projectItems(data);
+      if (items === null) {
+        const proof =
+          tracker.upstreamEndedWithoutTerminal(
+            "project pagination returned a malformed project collection",
+          );
+        proofSink?.push(proof);
+        throw new ChatGptLiveClientError(
+          "INVALID_RESPONSE",
+          "project pagination returned a malformed project collection",
+          { path },
+        );
+      }
       const previousUniqueCount =
         dedupeProjects(
           projects,
@@ -1658,10 +1888,14 @@ export class ChatGptLiveClient {
           );
         if (parsed !== null) {
           projects.push(parsed);
-          if (parsed.name !== parsed.id) {
+          const displayName =
+            explicitProjectDisplayName(
+              item,
+            );
+          if (displayName !== null) {
             this.#projectNames.set(
               parsed.id,
-              parsed.name,
+              displayName,
             );
           }
         }
@@ -1670,8 +1904,26 @@ export class ChatGptLiveClient {
         dedupeProjects(
           projects,
         );
+      const cursorResult =
+        providerPageCursor(
+          data.cursor,
+        );
+      if (cursorResult.kind === "malformed") {
+        const proof =
+          tracker.malformedPage(
+            "provider cursor is not null or a non-empty string",
+          );
+        proofSink?.push(proof);
+        throw new ChatGptLiveClientError(
+          "INVALID_RESPONSE",
+          "provider cursor is not null or a non-empty string",
+          { path },
+        );
+      }
       const next =
-        optionalString(data.cursor);
+        cursorResult.kind === "terminal"
+          ? null
+          : cursorResult.cursor;
       const proof =
         tracker.observePage({
           requestCursor:
@@ -1773,6 +2025,10 @@ export class ChatGptLiveClient {
         ) +
         "/conversations?" +
         params.toString();
+      this.#rejectIfCancelled(
+        tracker,
+        proofSink,
+      );
       const pageResult =
         await this.#jsonWithByteCount(
           path,
@@ -1782,6 +2038,10 @@ export class ChatGptLiveClient {
               projectId,
           },
         );
+      this.#rejectIfCancelled(
+        tracker,
+        proofSink,
+      );
       const data =
         pageResult.data;
       if (!Array.isArray(data.items)) {
@@ -1815,8 +2075,26 @@ export class ChatGptLiveClient {
         dedupeConversations(
           conversations,
         );
+      const cursorResult =
+        providerPageCursor(
+          data.cursor,
+        );
+      if (cursorResult.kind === "malformed") {
+        const proof =
+          tracker.malformedPage(
+            "provider cursor is not null or a non-empty string",
+          );
+        proofSink?.push(proof);
+        throw new ChatGptLiveClientError(
+          "INVALID_RESPONSE",
+          "provider cursor is not null or a non-empty string",
+          { path },
+        );
+      }
       const next =
-        optionalString(data.cursor);
+        cursorResult.kind === "terminal"
+          ? null
+          : cursorResult.cursor;
       const proof =
         tracker.observePage({
           requestCursor:
@@ -2099,12 +2377,18 @@ export class ChatGptLiveClient {
         conversationId,
         projectId,
       );
+    const callerProjectId =
+      optionalString(projectId);
+    const resolvedProjectId =
+      callerProjectId ??
+      embeddedProjectId(detail);
     if (
-      projectId !== null &&
-      detail.project_id === undefined
+      resolvedProjectId !== null &&
+      optionalString(detail.project_id) ===
+        null
     ) {
       detail.project_id =
-        projectId;
+        resolvedProjectId;
     }
     // BUG-R9-01: the engine names the project folder from project_name; the
     // conversation detail never carries it, so the folder was the id.
@@ -2289,29 +2573,20 @@ export class ChatGptLiveClient {
           response.headers.get(
             "content-type",
           ) ?? "";
-        if (
-          contentType.includes(
-            "application/json",
-          ) ||
-          contentType.includes(
-            "+json",
+        const fileBytes =
+          new Uint8Array(
+            await response.arrayBuffer(),
+          );
+        const envelopeUrl =
+          isJsonEnvelopeMediaType(
+            contentType,
           )
-        ) {
-          const envelope =
-            await this.#readJson(
-              response,
-              path,
-            );
-          if (
-            isRecord(envelope) &&
-            optionalString(
-              envelope.download_url,
-            ) !== null
-          ) {
-            const url =
-              String(
-                envelope.download_url,
-              );
+            ? dedicatedDownloadUrl(
+                fileBytes,
+              )
+            : null;
+        if (envelopeUrl !== null) {
+          const url = envelopeUrl;
             // BUG-R8-05: ChatGPT returns same-origin /backend-api/estuary/content
             // URLs for project sources and some attachments. They need the
             // signed-in session (bearer + cookies); fetching them anonymously
@@ -2384,16 +2659,8 @@ export class ChatGptLiveClient {
               await signed
                 .arrayBuffer(),
             );
-          }
-          throw new ChatGptLiveClientError(
-            "INVALID_RESPONSE",
-            "file endpoint returned JSON without download_url",
-            { path },
-          );
         }
-        return new Uint8Array(
-          await response.arrayBuffer(),
-        );
+        return fileBytes;
       } catch (error) {
         const failure =
           error instanceof

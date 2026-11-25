@@ -262,7 +262,7 @@ Share-copy redaction is derived and review-required. It returns source/derived h
 
 ## T036 redacted share copy and offline reader
 
-T036 generates two optional derived outputs. It does not add a dependency. DOMPurify 3.4.16 and KaTeX 0.19.0 were already selected by the Plan and pinned.
+T036 generates two optional derived outputs. It does not add a dependency. DOMPurify 3.4.17 and KaTeX 0.19.0 were already selected by the Plan and pinned.
 
 The share copy takes the accepted `Conversation.md` and `Conversation - Full Fidelity.md` strings. It does not render a second transcript from Raw JSON. T029 `createDerivedShareCopy` supplies credential and email redaction. The derived files add an explicit warning that redaction is heuristic and incomplete. The manifest records source and derived hashes, finding counts, review required, and the prohibitions on automatic sharing, canonical mutation, and completeness upgrades.
 

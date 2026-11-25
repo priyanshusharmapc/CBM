@@ -31,12 +31,17 @@ describe("R8K governance source scans (exact inventories)", () => {
     expect(hits(/chat\/completions|\/v1\/(responses|completions|chat|embeddings)|api\.anthropic|generativelanguage|openai\.com\/v1/i)).toEqual([]);
   });
 
-  it("REQ-SEC-002/REQ-REC-004: the only network surfaces are the injected same-origin fetch; no XHR/WebSocket/beacon, no header spoofing", () => {
+  it("REQ-SEC-002/REQ-REC-004: ChatGPT API and pinned QA-loopback fetch only; no XHR/WebSocket/beacon or header spoofing", () => {
     expect(hits(/\bXMLHttpRequest\b|\bnew WebSocket\b|\bEventSource\b|sendBeacon|importScripts\(/)).toEqual([]);
     expect(hits(/globalThis\.fetch|window\.fetch|windowValue\.fetch/)).toEqual([
       "src/acquisition/chatgpt-live-client.ts",
       "src/bootstrap/production-entrypoint.ts",
+      "src/filesystem/local-qa-archive.ts",
     ]);
+    const qaArchive = code("src/filesystem/local-qa-archive.ts");
+    expect(qaArchive).toContain('"http://127.0.0.1:8130/cbm-qa"');
+    expect(qaArchive).toContain('credentials: "omit"');
+    expect(qaArchive).not.toContain("arbitraryPath");
     expect(hits(/["'](user-agent|sec-ch-ua[\w-]*|x-device-id|oai-device-id|x-requested-with)["']\s*,/i)).toEqual([]);
     // Only the declarations that forbid bypass (constant false + gate) mention CAPTCHA.
     expect(hits(/captcha|turnstile|arkose|hcaptcha|recaptcha/i)).toEqual([
@@ -70,11 +75,14 @@ describe("R8K governance source scans (exact inventories)", () => {
       "src/bootstrap/production-entrypoint.ts",
       "src/ui/production-collision-decision.ts",
     ]);
-    expect(hits(/chrome\.alarms|GM_\w+|navigator\.serviceWorker|registerPeriodicSync|periodicSync/)).toEqual([]);
+    expect(hits(/chrome\.alarms|navigator\.serviceWorker|registerPeriodicSync|periodicSync/)).toEqual([]);
+    expect(hits(/\bGM_\w+\b/)).toEqual(["src/bootstrap/production-entrypoint.ts"]);
+    expect([...new Set(code("src/bootstrap/production-entrypoint.ts").match(/\bGM_\w+\b/g))]).toEqual(["GM_xmlhttpRequest"]);
     const banner = readFileSync("esbuild.config.mjs", "utf8");
     expect(banner.match(/^\/\/ @(match|grant|connect|run-at|require)\b.*$/gm)).toEqual([
       "// @match        https://chatgpt.com/*",
-      "// @grant        none",
+      "// @grant        GM_xmlhttpRequest",
+      "// @connect      127.0.0.1",
     ]);
   });
 });

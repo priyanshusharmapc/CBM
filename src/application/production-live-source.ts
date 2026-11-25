@@ -250,6 +250,11 @@ export async function buildProductionLiveInventory(
       "archived",
       conversation.projectId,
     );
+    addConversationStateObservations(
+      observations,
+      conversation,
+      conversation.projectId,
+    );
   }
 
   for (const conversation of input.starred) {
@@ -257,6 +262,11 @@ export async function buildProductionLiveInventory(
       observations,
       conversation,
       "starred",
+      conversation.projectId,
+    );
+    addConversationStateObservations(
+      observations,
+      conversation,
       conversation.projectId,
     );
   }
@@ -444,6 +454,23 @@ function transportForReference(
   });
 }
 
+function rememberAssetLookup(
+  lookups: Map<string, Set<string>>,
+  path: string,
+  sourcePointer: string,
+): void {
+  if (path.length === 0) {
+    return;
+  }
+  let pointers =
+    lookups.get(path);
+  if (pointers === undefined) {
+    pointers = new Set();
+    lookups.set(path, pointers);
+  }
+  pointers.add(sourcePointer);
+}
+
 function sameTransport(
   left: LiveAssetTransport,
   right: LiveAssetTransport,
@@ -616,6 +643,10 @@ export async function prepareProductionLiveSource(
         }
       >
     >();
+  const assetLookups =
+    new Map<string, Set<string>>();
+  const catalogPaths =
+    new Set<string>();
   const ambiguousProjectIds =
     new Set<string>();
 
@@ -781,21 +812,49 @@ export async function prepareProductionLiveSource(
       ) {
         continue;
       }
+      const sourcePointer =
+        reference.sourcePointer;
       let contexts =
         assetContexts.get(
-          reference.providerId,
+          sourcePointer,
         );
       if (contexts === undefined) {
         contexts = new Map();
         assetContexts.set(
-          reference.providerId,
+          sourcePointer,
           contexts,
         );
       }
+      const downloadPath =
+        reference.sourceEntryPath ??
+        reference.providerId;
+      rememberAssetLookup(
+        assetLookups,
+        sourcePointer,
+        sourcePointer,
+      );
+      rememberAssetLookup(
+        assetLookups,
+        downloadPath,
+        sourcePointer,
+      );
+      if (
+        reference.providerId !==
+        downloadPath
+      ) {
+        rememberAssetLookup(
+          assetLookups,
+          reference.providerId,
+          sourcePointer,
+        );
+      }
+      catalogPaths.add(
+        downloadPath,
+      );
       const transport =
         transportForReference(
           candidate,
-          reference.sourcePointer,
+          sourcePointer,
         );
       const existing =
         contexts.get(item.id);
@@ -831,7 +890,7 @@ export async function prepareProductionLiveSource(
   const assetCatalog:
     OfficialExportAssetCatalogEntry[] =
     Array.from(
-      assetContexts.keys(),
+      catalogPaths,
     )
       .sort(
         (left, right) =>
@@ -990,8 +1049,55 @@ export async function prepareProductionLiveSource(
         readonly conversationId: string;
       },
     ): Promise<Uint8Array> {
-      const contexts =
-        assetContexts.get(path);
+      const pointers =
+        assetLookups.get(path);
+      if (
+        pointers === undefined ||
+        pointers.size === 0
+      ) {
+        throw new Error(
+          "live asset context is unavailable for " +
+            path,
+        );
+      }
+      const requestedConversationId =
+        requestContext?.conversationId
+          .trim() ?? "";
+      let contexts =
+        pointers.size === 1
+          ? assetContexts.get(
+              [...pointers][0]!,
+            )
+          : undefined;
+      if (
+        contexts === undefined &&
+        requestedConversationId.length > 0
+      ) {
+        const matched = [...pointers]
+          .filter((pointer) =>
+            assetContexts
+              .get(pointer)
+              ?.has(
+                requestedConversationId,
+              ),
+          );
+        if (matched.length === 1) {
+          contexts =
+            assetContexts.get(
+              matched[0]!,
+            );
+        }
+      }
+      if (
+        pointers.size > 1 &&
+        contexts === undefined
+      ) {
+        throw new Error(
+          "live asset context is ambiguous for " +
+            path +
+            "; candidate conversation context is required",
+        );
+      }
       if (
         contexts === undefined ||
         contexts.size === 0
@@ -1002,9 +1108,6 @@ export async function prepareProductionLiveSource(
         );
       }
 
-      const requestedConversationId =
-        requestContext?.conversationId
-          .trim() ?? "";
       let context:
         | {
             readonly conversationId:
@@ -1650,6 +1753,21 @@ export function createProgressiveProductionLiveSource(
   });
 }
 
+function preparedSourceString(
+  value: unknown,
+): string | null {
+  return typeof value === "string" &&
+    value.trim().length > 0
+    ? value
+    : null;
+}
+
+function preparedSourceFlag(
+  value: unknown,
+): boolean {
+  return value === true;
+}
+
 export async function buildLiveInventoryFromPreparedSource(
   source: PreparedImportSource,
 ): Promise<ReconciledArchiveInventory> {
@@ -1671,38 +1789,108 @@ export async function buildLiveInventoryFromPreparedSource(
           >
         : {};
     const projectId =
-      typeof rawRecord.project_id ===
-        "string" &&
-      rawRecord.project_id.trim()
-        .length > 0
-        ? rawRecord.project_id
-        : null;
+      preparedSourceString(
+        rawRecord.project_id,
+      ) ??
+      preparedSourceString(
+        rawRecord.gizmo_id,
+      );
+    const projectName =
+      preparedSourceString(
+        rawRecord.project_name,
+      ) ?? projectId;
     const identity =
       conversationIdentity(
         candidate.identity.id,
       );
-    const project =
-      projectId === null
-        ? null
-        : projectIdentity(
-            projectId,
-          );
-    observations.push({
-      kind: "conversation",
-      identity,
-      displayTitle:
-        candidate.displayTitle,
-      scope:
-        project === null
-          ? "general"
-          : "projects",
-      ...(project === null
-        ? {}
-        : {
-            projectIdentity:
-              project,
-          }),
-    });
+    const archived =
+      preparedSourceFlag(
+        rawRecord.is_archived,
+      );
+    const starred =
+      preparedSourceFlag(
+        rawRecord.is_starred,
+      );
+    if (
+      projectId !== null &&
+      projectName !== null
+    ) {
+      const project =
+        projectIdentity(projectId);
+      observations.push({
+        kind: "project",
+        identity: project,
+        displayName:
+          projectName,
+        metadata: {
+          source:
+            "chatgpt-live-web",
+        },
+      });
+      observations.push({
+        kind: "conversation",
+        identity,
+        displayTitle:
+          candidate.displayTitle,
+        scope: "projects",
+        projectIdentity:
+          project,
+      });
+      if (archived) {
+        observations.push({
+          kind: "conversation",
+          identity,
+          displayTitle:
+            candidate.displayTitle,
+          scope: "archived",
+          projectIdentity:
+            project,
+        });
+      }
+      if (starred) {
+        observations.push({
+          kind: "conversation",
+          identity,
+          displayTitle:
+            candidate.displayTitle,
+          scope: "starred",
+          projectIdentity:
+            project,
+        });
+      }
+    } else if (!archived) {
+      observations.push({
+        kind: "conversation",
+        identity,
+        displayTitle:
+          candidate.displayTitle,
+        scope: "general",
+      });
+    }
+    if (
+      projectId === null &&
+      archived
+    ) {
+      observations.push({
+        kind: "conversation",
+        identity,
+        displayTitle:
+          candidate.displayTitle,
+        scope: "archived",
+      });
+    }
+    if (
+      projectId === null &&
+      starred
+    ) {
+      observations.push({
+        kind: "conversation",
+        identity,
+        displayTitle:
+          candidate.displayTitle,
+        scope: "starred",
+      });
+    }
     for (
       const reference of
         candidate.assetReferences

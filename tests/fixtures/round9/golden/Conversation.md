@@ -1,82 +1,12 @@
+*ChatGPT · gpt-fake*
+
 # R9 corpus: \*every\* \<type\> \& feature
 
-## Conversation metadata
+21 Sep 2026 · 11 messages
 
-- Title: `R9 corpus: *every* <type> & feature`
-- Conversation ID: `conv-r9-corpus`
-- Markdown profile: standard
-- Serializer: project-owned canonical markdown t032-1
-- Human-readable path: t034-1
-- Fidelity events: t035-1
-- Active path: provider-designated current node last.
-- Off-path or unlinked messages omitted from this transcript: 2 (u2a, a2a). Full content remains in Normalized Conversation.json and was not truncated.
-- Created: 1790000000; UTC derived from source seconds: 2026-09-21T14:13:20.000Z; local time: 2026-09-21 19:43:20 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000052; UTC derived from source seconds: 2026-09-21T14:14:12.000Z; local time: 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30)
-- Archived: yes
-- Starred: no
-- Pinned: no
-- Product build: `r9-corpus-build`
+## Conversation
 
-## Prompt Index
-
-Active path: provider-designated current node last.
-
-Off-path or unlinked messages omitted from this transcript: 2 (u2a, a2a). Full content remains in Normalized Conversation.json and was not truncated.
-
-### Prompt for message 1
-
-- Message Number: 1
-- Exchange Number: 1
-- [Jump to message 1](#message-1)
-
-Verbatim text block 1 of 1:
-
-```
-Please format this:
-  - two leading spaces keep
-**not bold** _not italic_ # not heading
-1. not a list
-| not | a table |
-<b>not html</b> & entities &amp; stay
-\(x\) and $y$ are typed text
----
-line after rule
-```
-
-### Prompt for message 4
-
-- Message Number: 4
-- Exchange Number: 2
-- [Jump to message 4](#message-4)
-
-Verbatim text block 1 of 1:
-
-```
-Edited question with an image attached.
-```
-
-### Prompt for message 13
-
-- Message Number: 13
-- Exchange Number: 3
-- [Jump to message 13](#message-13)
-
-Verbatim text block 1 of 1:
-
-```
-This is a voice message transcript.
-```
-
-## Transcript
-
-### Message 1
-
-- Message Number: 1
-- Exchange Number: 1
-- Role: User
-- Message ID: `u1`
-- Created: 1790000001; UTC derived from source seconds: 2026-09-21T14:13:21.000Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000001; UTC derived from source seconds: 2026-09-21T14:13:21.000Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
+### You · #1
 
 Please format this:\
 &#160;&#160;\- two leading spaces keep\
@@ -88,25 +18,7 @@ Please format this:\
 \---\
 line after rule
 
-### Message 2
-
-- Message Number: 2
-- Exchange Number: 1
-- Role: System
-- Message ID: `sys`
-- Created: 1790000001.5; UTC derived from source seconds: 2026-09-21T14:13:21.500Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000001.5; UTC derived from source seconds: 2026-09-21T14:13:21.500Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
-
-Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.
-
-### Message 3
-
-- Message Number: 3
-- Exchange Number: 1
-- Role: Assistant
-- Message ID: `a1`
-- Created: 1790000002; UTC derived from source seconds: 2026-09-21T14:13:22.000Z; local time: 2026-09-21 19:43:22 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000002; UTC derived from source seconds: 2026-09-21T14:13:22.000Z; local time: 2026-09-21 19:43:22 Asia/Kolkata (UTC+05:30)
+### ChatGPT · #3
 
 #### Heading level one
 ##### Heading level two
@@ -213,134 +125,44 @@ Very long line: lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lore
 console.log("still code");
 ```
 
-### Message 4
-
-- Message Number: 4
-- Exchange Number: 2
-- Role: User
-- Message ID: `u2b`
-- Created: 1790000020; UTC derived from source seconds: 2026-09-21T14:13:40.000Z; local time: 2026-09-21 19:43:40 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000020; UTC derived from source seconds: 2026-09-21T14:13:40.000Z; local time: 2026-09-21 19:43:40 Asia/Kolkata (UTC+05:30)
-
-**Image**
+### You · #4
 
 ![fake-diagram.png](Attachments/fake-diagram.png)
 
-- Stored file: [fake-diagram.png](Attachments/fake-diagram.png)
-- Original name: `fake-diagram.png`
-- MIME type: `image/png`
-- Byte size: 70
-- SHA-256: `73afd8e9cd5ed3158436c17196d5526747ec3509ce80c45c9a67c9da43a7f2f2`
-- Source ID: `sediment://file_00000000aaaa`
-- Provider ID: `file_00000000aaaa`
-- Category: `other`
-- Source category: `image_asset_pointer`
+**Image** · `fake-diagram.png` · `image/png` · 70 bytes · [open file](Attachments/fake-diagram.png)
 
 Edited question with an image attached.
 
-**Attachment**
+**Attachment** · `fake-notes.txt` · `text/plain`
 
-- Original name: `fake-notes.txt`
-- MIME type: `text/plain`
-- Byte size: unavailable
-- SHA-256: unavailable
-- Source ID: `file-service://file_00000000bbbb`
-- Provider ID: `file_00000000bbbb`
-- Category: `other`
-- Source category: `metadata.attachments`
-
-### Message 5
-
-- Message Number: 5
-- Exchange Number: 2
-- Role: Assistant
-- Message ID: `th`
-- Created: 1790000021; UTC derived from source seconds: 2026-09-21T14:13:41.000Z; local time: 2026-09-21 19:43:41 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000021; UTC derived from source seconds: 2026-09-21T14:13:41.000Z; local time: 2026-09-21 19:43:41 Asia/Kolkata (UTC+05:30)
-
-Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.
-
-### Message 6
-
-- Message Number: 6
-- Exchange Number: 2
-- Role: Assistant
-- Message ID: `rr`
-- Created: 1790000022; UTC derived from source seconds: 2026-09-21T14:13:42.000Z; local time: 2026-09-21 19:43:42 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000022; UTC derived from source seconds: 2026-09-21T14:13:42.000Z; local time: 2026-09-21 19:43:42 Asia/Kolkata (UTC+05:30)
-
-Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.
-
-### Message 7
-
-- Message Number: 7
-- Exchange Number: 2
-- Role: Assistant
-- Message ID: `code`
-- Created: 1790000023; UTC derived from source seconds: 2026-09-21T14:13:43.000Z; local time: 2026-09-21 19:43:43 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000023; UTC derived from source seconds: 2026-09-21T14:13:43.000Z; local time: 2026-09-21 19:43:43 Asia/Kolkata (UTC+05:30)
+### ChatGPT · #7
 
 ```
 import math
 print(math.pi)
 ```
 
-### Message 8
+### ChatGPT · #9
 
-- Message Number: 8
-- Exchange Number: 2
-- Role: Tool
-- Message ID: `ex`
-- Created: 1790000024; UTC derived from source seconds: 2026-09-21T14:13:44.000Z; local time: 2026-09-21 19:43:44 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000024; UTC derived from source seconds: 2026-09-21T14:13:44.000Z; local time: 2026-09-21 19:43:44 Asia/Kolkata (UTC+05:30)
+#### Fake Doc
 
-Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.
+##### Canvas title
 
-### Message 9
+Canvas body with **bold**.
 
-- Message Number: 9
-- Exchange Number: 2
-- Role: Assistant
-- Message ID: `canvas`
-- Created: 1790000025; UTC derived from source seconds: 2026-09-21T14:13:45.000Z; local time: 2026-09-21 19:43:45 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000025; UTC derived from source seconds: 2026-09-21T14:13:45.000Z; local time: 2026-09-21 19:43:45 Asia/Kolkata (UTC+05:30)
+Technical structure:
 
 ```json
 {"name": "Fake Doc", "type": "document", "content": "# Canvas title\n\nCanvas body with **bold**."}
 ```
 
-### Message 10
-
-- Message Number: 10
-- Exchange Number: 2
-- Role: Assistant
-- Message ID: `search`
-- Created: 1790000026; UTC derived from source seconds: 2026-09-21T14:13:46.000Z; local time: 2026-09-21 19:43:46 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000026; UTC derived from source seconds: 2026-09-21T14:13:46.000Z; local time: 2026-09-21 19:43:46 Asia/Kolkata (UTC+05:30)
+### ChatGPT · #10
 
 ```
 search("fake query")
 ```
 
-### Message 11
-
-- Message Number: 11
-- Exchange Number: 2
-- Role: Tool
-- Message ID: `quote`
-- Created: 1790000027; UTC derived from source seconds: 2026-09-21T14:13:47.000Z; local time: 2026-09-21 19:43:47 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000027; UTC derived from source seconds: 2026-09-21T14:13:47.000Z; local time: 2026-09-21 19:43:47 Asia/Kolkata (UTC+05:30)
-
-Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.
-
-### Message 12
-
-- Message Number: 12
-- Exchange Number: 2
-- Role: Assistant
-- Message ID: `a3`
-- Created: 1790000028; UTC derived from source seconds: 2026-09-21T14:13:48.000Z; local time: 2026-09-21 19:43:48 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000028; UTC derived from source seconds: 2026-09-21T14:13:48.000Z; local time: 2026-09-21 19:43:48 Asia/Kolkata (UTC+05:30)
+### ChatGPT · #12
 
 Final answer with a citation \[cite: turn0search0\] and a table:
 
@@ -348,50 +170,17 @@ Final answer with a citation \[cite: turn0search0\] and a table:
 |---|---|
 | a | 1 |
 
-### Message 13
-
-- Message Number: 13
-- Exchange Number: 3
-- Role: User
-- Message ID: `voice`
-- Created: 1790000040; UTC derived from source seconds: 2026-09-21T14:14:00.000Z; local time: 2026-09-21 19:44:00 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000040; UTC derived from source seconds: 2026-09-21T14:14:00.000Z; local time: 2026-09-21 19:44:00 Asia/Kolkata (UTC+05:30)
+### You · #13
 
 This is a voice message transcript.
 
-**Audio transcription**
+**Voice message**
 
-**Audio asset**
-
-- Original name: unavailable
-- MIME type: unavailable
-- Byte size: unavailable
-- SHA-256: unavailable
-- Source ID: `sediment://file_00000000cccc`
-- Provider ID: `file_00000000cccc`
-- Category: `other`
-- Source category: `audio_asset_pointer`
-- Duration milliseconds: unavailable
-
-### Message 14
-
-- Message Number: 14
-- Exchange Number: 3
-- Role: Assistant
-- Message ID: `avoice`
-- Created: 1790000041; UTC derived from source seconds: 2026-09-21T14:14:01.000Z; local time: 2026-09-21 19:44:01 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000041; UTC derived from source seconds: 2026-09-21T14:14:01.000Z; local time: 2026-09-21 19:44:01 Asia/Kolkata (UTC+05:30)
+### ChatGPT · #14
 
 Voice reply transcript with *markdown-looking* text.
 
-### Message 15
-
-- Message Number: 15
-- Exchange Number: 3
-- Role: Assistant
-- Message ID: `dr`
-- Created: 1790000050; UTC derived from source seconds: 2026-09-21T14:14:10.000Z; local time: 2026-09-21 19:44:10 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000050; UTC derived from source seconds: 2026-09-21T14:14:10.000Z; local time: 2026-09-21 19:44:10 Asia/Kolkata (UTC+05:30)
+### ChatGPT · #15
 
 ##### Deep research report
 
@@ -405,24 +194,6 @@ Findings paragraph with **bold**.
 print('dr')
 ```
 
-### Message 16
-
-- Message Number: 16
-- Exchange Number: 3
-- Role: Tool
-- Message ID: `empty`
-- Created: 1790000051; UTC derived from source seconds: 2026-09-21T14:14:11.000Z; local time: 2026-09-21 19:44:11 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000051; UTC derived from source seconds: 2026-09-21T14:14:11.000Z; local time: 2026-09-21 19:44:11 Asia/Kolkata (UTC+05:30)
-
-This message has no visible content in this profile (the provider sent empty text).
-
-### Message 17
-
-- Message Number: 17
-- Exchange Number: 3
-- Role: Assistant
-- Message ID: `last`
-- Created: 1790000052; UTC derived from source seconds: 2026-09-21T14:14:12.000Z; local time: 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000052; UTC derived from source seconds: 2026-09-21T14:14:12.000Z; local time: 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30)
+### ChatGPT · #17
 
 Last message.

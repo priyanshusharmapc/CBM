@@ -5,16 +5,16 @@
   "canonicalSources": {
     "requirementRegistry": {
       "documentId": "1K77RMFSPX4DFHLkWXGyMVvaPAUEb272xecio_tPAdu0",
-      "revisionId": "ANLCKQk8JKZUwlOkYNEKR6U4TFC1BmWDoy8jch3N1GEFOb_mi_zYxwVKij5T5wDpjqVtdiySoCr0We0cPZ98FMQ1lD69q2pvABHlFynz9Tg"
+      "revisionId": "AHj4eMS5HHCorRCVowiGedTvkq_V-D9R4na1e0jTaqJ89DiQmCNzOxWqQQajvYPjn-b1WwamBBNuUty9-K3ty3xPTLl5XSHv4gtoT-_qeWk"
     },
     "taskGraph": {
       "documentId": "1FKNdtRtV6eEcJV141JcVOBnLjvankvtHYwmCTBYaNUg",
-      "revisionId": "ANLCKQlQeFtt2JWQK-4R_dL0nAbsb4wNOzK-P0KufCYRtCHF60GMcgX2M28UnhVAC1_7oiks37JKtRutQyOe4ki0WnnQCMLWGTochbSeyS0"
+      "revisionId": "AHj4eMSVQF8AZFnHDl_YuxIOOPzOYtLofEYd7NwYqnHEaxDpZKDnVn7nMGJLmQhZuOyWlmdc2HCpP5JxEs-M1cWLPTagbuS0ud4XYVQOPXM"
     }
   },
-  "requirementCount": 197,
+  "requirementCount": 198,
   "taskCount": 57,
-  "requirementPrimaryCoverageCount": 197,
+  "requirementPrimaryCoverageCount": 198,
   "duplicatePrimaryCoverageCount": 0,
   "uncoveredRequirementCount": 0,
   "requirements": [
@@ -787,6 +787,10 @@
       "primaryTask": "T037"
     },
     {
+      "id": "REQ-OUT-027",
+      "primaryTask": "T034"
+    },
+    {
       "id": "REQ-DATA-014",
       "primaryTask": "T009"
     },
@@ -1185,7 +1189,8 @@
         "REQ-OUT-020",
         "REQ-OUT-021",
         "REQ-OUT-022",
-        "REQ-OUT-025"
+        "REQ-OUT-025",
+        "REQ-OUT-027"
       ],
       "secondary": []
     },

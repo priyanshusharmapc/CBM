@@ -65,6 +65,8 @@ const IMAGE_FALLBACK =
 // Round 9: an image whose stored bytes are embedded is followed by a link
 // to the stored file instead of the "not embedded" fallback note.
 const EMBEDDED_IMAGE_MARKER = "Stored file: Attachments/";
+// REQ-OUT-027: the reading copy links a stored file with a short "open file" link.
+const READING_FILE_LINK = "· open file";
 const UNRESOLVED_CITATION = "No destination was invented";
 
 const ROLE_LABELS: Record<NormalizedMessageRole, string> = {
@@ -681,13 +683,13 @@ function compareSemantic(
   pushGroup(
     checks,
     `messages:${profile}`,
-    messageProblems(selected.messages, semantic),
+    profile === "standard" ? readingMessageProblems(included, semantic) : messageProblems(selected.messages, semantic),
     "message count, order, roles, and ids match",
   );
   pushGroup(
     checks,
     `prompts:${profile}`,
-    promptProblems(selected.messages, semantic.text),
+    profile === "standard" ? [] : promptProblems(selected.messages, semantic.text),
     "prompt index keeps verbatim user text",
   );
   pushGroup(
@@ -717,7 +719,7 @@ function compareSemantic(
   pushGroup(
     checks,
     `assets:${profile}`,
-    assetProblems(included, semantic.text),
+    assetProblems(profile, included, semantic.text),
     "assets, image fallback, and artifacts are represented",
   );
   pushGroup(
@@ -729,8 +731,12 @@ function compareSemantic(
   pushGroup(
     checks,
     `coverage:${profile}`,
-    coverageProblems(selected, semantic.text),
-    "opening, middle, and trailing message ids are present and off-path ids are absent",
+    profile === "standard"
+      ? readingCoverageProblems(selected, included, semantic)
+      : coverageProblems(selected, semantic.text),
+    profile === "standard"
+      ? "opening, middle, and trailing reading labels are present and off-path ids are absent"
+      : "opening, middle, and trailing message ids are present and off-path ids are absent",
   );
 }
 
@@ -747,15 +753,52 @@ function identityProblems(
   if (heading === undefined || heading.text !== expectedTitle) {
     problems.push("title heading does not match source title");
   }
-  if (!semantic.text.includes(input.conversation.conversationId)) {
+  if (profile === "full-fidelity" && !semantic.text.includes(input.conversation.conversationId)) {
     problems.push("conversation id is missing");
   }
-  if (!semantic.text.includes(`DOCX profile: ${profile}`)) {
+  if (profile === "full-fidelity" && !semantic.text.includes(`DOCX profile: ${profile}`)) {
     problems.push("docx profile marker does not match the document profile");
   }
   return problems;
 }
 
+const READING_LABEL = /^(You|ChatGPT|System|Tool|Other) · #(\d+)$/u;
+const READING_SPEAKERS: Readonly<Record<string, string>> = {
+  user: "You",
+  assistant: "ChatGPT",
+  system: "System",
+  tool: "Tool",
+  other: "Other",
+};
+
+/** REQ-OUT-027: expected reading-copy labels for messages with visible content. */
+function expectedReadingLabels(
+  included: readonly { readonly message: NormalizedMessage; readonly blocks: readonly NormalizedContentBlock[] }[],
+): string[] {
+  return included.flatMap((item, index) =>
+    !item.blocks.some(shownInReadingCopy)
+      ? []
+      : [`${READING_SPEAKERS[item.message.role.role] ?? "Other"} · #${String(index + 1)}`],
+  );
+}
+/**
+ * REQ-OUT-027 (verifier copy, independent of the renderer): whitespace-only
+ * text is not reading content, so a message made only of it has no label.
+ */
+function shownInReadingCopy(block: NormalizedContentBlock): boolean {
+  return block.kind !== "text" || block.text.trim().length > 0;
+}
+function readingMessageProblems(
+  included: readonly { readonly message: NormalizedMessage; readonly blocks: readonly NormalizedContentBlock[] }[],
+  semantic: SemanticView,
+): string[] {
+  const labels = semantic.headings
+    .map((item) => item.text)
+    .filter((text) => READING_LABEL.test(text));
+  return labels.join("\n") === expectedReadingLabels(included).join("\n")
+    ? []
+    : ["reading-copy speaker labels do not match visible normalized messages in order"];
+}
 function messageProblems(
   messages: readonly NormalizedMessage[],
   semantic: SemanticView,
@@ -925,6 +968,7 @@ function linkProblems(
 }
 
 function assetProblems(
+  profile: DocxPackageProfile,
   included: readonly {
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
@@ -937,7 +981,11 @@ function assetProblems(
         if (block.asset.originalName !== null && !text.includes(block.asset.originalName)) {
           problems.push(`image name ${block.asset.originalName} is missing`);
         }
-        if (!text.includes(IMAGE_FALLBACK) && !text.includes(EMBEDDED_IMAGE_MARKER)) {
+        if (
+          !text.includes(IMAGE_FALLBACK) &&
+          !text.includes(EMBEDDED_IMAGE_MARKER) &&
+          !(profile === "standard" && text.includes(READING_FILE_LINK))
+        ) {
           problems.push("image fallback is missing");
         }
       }
@@ -945,7 +993,8 @@ function assetProblems(
         if (block.asset.originalName !== null && !text.includes(block.asset.originalName)) {
           problems.push(`attachment name ${block.asset.originalName} is missing`);
         }
-        if (block.asset.sha256 !== null && !text.includes(block.asset.sha256)) {
+        // REQ-OUT-027: hashes are Full Fidelity detail, not reading-copy text.
+        if (profile === "full-fidelity" && block.asset.sha256 !== null && !text.includes(block.asset.sha256)) {
           problems.push("attachment hash is missing");
         }
       }
@@ -977,8 +1026,9 @@ function auxiliaryProblems(
   );
   const compactText = compact(text);
   if (profile === "standard") {
-    if (auxiliaryMessages.length > 0 && !text.includes(AUXILIARY_NOTE)) {
-      problems.push("standard output drops auxiliary content without the explicit fallback");
+    // REQ-OUT-027: the reading copy omits auxiliary content without notices.
+    if (auxiliaryMessages.length > 0 && text.includes(AUXILIARY_NOTE)) {
+      problems.push("reading copy still carries auxiliary-content notices");
     }
     for (const token of auxiliaryTokens(messages)) {
       if (standardTextContains(messages, token)) {
@@ -1051,6 +1101,46 @@ function coverageProblems(
   return problems;
 }
 
+/**
+ * REQ-OUT-027: the reading copy carries no message ids, so representative
+ * coverage is checked through the "#N" speaker labels of messages that have
+ * visible content. Off-path ids must still be absent.
+ */
+function readingCoverageProblems(
+  selected: {
+    readonly messages: readonly NormalizedMessage[];
+    readonly omittedMessageIds: readonly string[];
+  },
+  included: readonly { readonly message: NormalizedMessage; readonly blocks: readonly NormalizedContentBlock[] }[],
+  semantic: SemanticView,
+): string[] {
+  const problems: string[] = [];
+  const rendered = new Set(
+    semantic.headings
+      .map((item) => READING_LABEL.exec(item.text)?.[2])
+      .filter((value): value is string => value !== undefined),
+  );
+  const visible = included
+    .map((item, index) => ({ item, number: index + 1 }))
+    .filter((entry) => entry.item.blocks.some(shownInReadingCopy));
+  const required = [
+    visible[0],
+    visible[Math.floor((visible.length - 1) / 2)],
+    visible[visible.length - 1],
+  ].filter((entry): entry is { item: (typeof visible)[number]["item"]; number: number } => entry !== undefined);
+  for (const entry of required) {
+    if (!rendered.has(String(entry.number))) {
+      problems.push(`representative message #${String(entry.number)} is missing`);
+    }
+  }
+  for (const id of selected.omittedMessageIds) {
+    if (containsIdToken(semantic.text, id)) {
+      problems.push(`off-path message id ${id} is present`);
+    }
+  }
+  return problems;
+}
+
 function readerProblemsFor(
   profile: DocxPackageProfile,
   input: DocxPackageInput,
@@ -1062,14 +1152,17 @@ function readerProblemsFor(
   const problems: string[] = [];
   const compactReader = compact(readerText);
   const lettersReader = lettersOnly(readerText);
-  if (!readerText.includes(input.conversation.conversationId)) {
+  // REQ-OUT-027: the Standard reading copy carries no conversation id,
+  // profile marker or message ids; Full Fidelity still must.
+  const reading = profile === "standard";
+  if (!reading && !readerText.includes(input.conversation.conversationId)) {
     problems.push("reader text is missing the conversation id");
   }
-  if (!readerText.includes(`DOCX profile: ${profile}`)) {
+  if (!reading && !readerText.includes(`DOCX profile: ${profile}`)) {
     problems.push("reader text is missing the profile marker");
   }
   for (const message of selected.messages) {
-    if (!readerText.includes(message.messageId)) {
+    if (!reading && !readerText.includes(message.messageId)) {
       problems.push(`reader text is missing message id ${message.messageId}`);
     }
     for (const block of message.content) {
@@ -1669,6 +1762,9 @@ interface MdNodeLite {
   readonly type: string;
   readonly value?: string;
   readonly children?: MdNodeLite[];
+  readonly url?: string;
+  readonly alt?: string | null;
+  readonly label?: string;
 }
 
 function isMarkdownEntry(item: { readonly message?: NormalizedMessage }): boolean {
@@ -1751,28 +1847,76 @@ function liteParse(text: string): MdNodeLite {
 }
 
 function litePlain(node: MdNodeLite): string {
+  return liteVisibleParts(node).join("");
+}
+
+function imageIdentityParts(node: MdNodeLite): string[] {
+  const parts: string[] = [];
+  if (typeof node.alt === "string" && node.alt.length > 0) {
+    parts.push(node.alt);
+  }
+  if (typeof node.url === "string" && node.url.length > 0) {
+    parts.push(node.url);
+  }
+  return parts;
+}
+
+function containsImage(node: MdNodeLite): boolean {
+  return node.type === "image" || (node.children ?? []).some(containsImage);
+}
+
+function liteVisibleParts(node: MdNodeLite): string[] {
   if (node.type === "text" || node.type === "inlineCode" || node.type === "html") {
     // Inline HTML is shown as literal text by the renderer.
-    return node.value ?? "";
+    return [node.value ?? ""];
+  }
+  if (node.type === "image") {
+    return imageIdentityParts(node);
   }
   if (node.type === "footnoteReference") {
-    return `[${String((node as { label?: unknown }).label ?? "")}]`;
+    return [`[${String(node.label ?? "")}]`];
   }
   if (node.type === "break") {
-    return "\n";
+    return ["\n"];
   }
-  return (node.children ?? []).map(litePlain).join("");
+  const parts: string[] = [];
+  let current = "";
+  for (const child of node.children ?? []) {
+    const childParts = liteVisibleParts(child);
+    if (child.type === "image" || containsImage(child)) {
+      if (current.length > 0) {
+        parts.push(current);
+        current = "";
+      }
+      for (const part of childParts) {
+        if (part.length > 0) {
+          parts.push(part);
+        }
+      }
+      continue;
+    }
+    current += childParts.join("");
+  }
+  if (current.length > 0) {
+    parts.push(current);
+  }
+  return parts;
 }
 
 function markdownVisibleTokens(text: string): string[] {
   const { masked, maths } = maskSourceMath(text);
   const tokens: string[] = [];
+  const push = (value: string): void => {
+    for (const line of restoreMath(value, maths).split("\n")) {
+      if (line.trim().length > 0) {
+        tokens.push(line.trim());
+      }
+    }
+  };
   const visit = (node: MdNodeLite): void => {
     if (node.type === "paragraph" || node.type === "heading") {
-      for (const line of restoreMath(litePlain(node), maths).split("\n")) {
-        if (line.trim().length > 0) {
-          tokens.push(line.trim());
-        }
+      for (const part of liteVisibleParts(node)) {
+        push(part);
       }
       return;
     }

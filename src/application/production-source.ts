@@ -205,7 +205,15 @@ export function currentChatConversationId(
     );
   const id =
     match?.[1]?.trim() ?? "";
-  return id.length > 0
-    ? decodeURIComponent(id)
-    : null;
+  if (id.length === 0) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(id);
+  } catch (error) {
+    if (error instanceof URIError) {
+      return null;
+    }
+    throw error;
+  }
 }

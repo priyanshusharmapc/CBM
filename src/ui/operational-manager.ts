@@ -1897,13 +1897,14 @@ export function installOperationalManager(
     host.dataset.cbmAnchorSelector = placement.selector ?? "";
     host.dataset.cbmHostSurface = "viewport-portal";
     positionLauncherCluster();
+    observeCurrentSidebar();
     updatePanelViewport();
   }
 
   function updateLauncherState(): void {
     launcher.setAttribute(
       "aria-expanded",
-      String(open),
+      String(menuOpen || open),
     );
     launcher.setAttribute(
       "aria-label",
@@ -2664,16 +2665,31 @@ export function installOperationalManager(
       ? new ResizeObserverCtor(() => {
           if (!destroyed) {
             positionLauncherCluster();
+            updatePanelViewport();
           }
         })
       : null;
-  const observedSidebar = resolveVisibleSidebar(
-    documentValue,
-    windowValue.innerWidth,
-  );
-  if (sidebarResizeObserver !== null && observedSidebar !== null) {
-    sidebarResizeObserver.observe(observedSidebar);
-  }
+  let observedSidebar: Element | null = null;
+  const observeCurrentSidebar = (): void => {
+    if (sidebarResizeObserver === null || destroyed) {
+      return;
+    }
+    const nextSidebar = resolveVisibleSidebar(
+      documentValue,
+      windowValue.innerWidth,
+    );
+    if (nextSidebar === observedSidebar) {
+      return;
+    }
+    if (observedSidebar !== null) {
+      sidebarResizeObserver.unobserve(observedSidebar);
+    }
+    observedSidebar = nextSidebar;
+    if (sidebarResizeObserver !== null && observedSidebar !== null) {
+      sidebarResizeObserver.observe(observedSidebar);
+    }
+  };
+  observeCurrentSidebar();
 
   const controller: OperationalManagerController = Object.freeze({
     version: OPERATIONAL_MANAGER_UI_VERSION,

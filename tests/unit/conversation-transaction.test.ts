@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   inspectConversationTransactionRecoveryHealth,
+  reconcileConversationTransactionRecovery,
   abortConversationTransaction,
   markConversationTransactionVerified,
   prepareConversationTransaction,
@@ -1448,6 +1449,424 @@ describe("T006 conversation transaction state machine", () => {
   });
 
 
+});
+
+function decodeControl(file: Uint8Array | undefined): Record<string, unknown> {
+  if (file === undefined) {
+    throw new Error("missing control bytes");
+  }
+  return JSON.parse(new TextDecoder().decode(file)) as Record<string, unknown>;
+}
+
+function encodeControl(value: unknown): Uint8Array {
+  return new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function crashRetainedPreviousManifest(
+  commitId: string,
+  conversationId: string,
+  root: string,
+) {
+  const memory = new MemoryFileSystemAccess();
+  for (const [, targetPath] of targetsFor(root)) {
+    memory.setFile(targetPath, bytes(4));
+  }
+  const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+  const input = preparation(commitId, conversationId, root, {
+    baseRevision: 1,
+  });
+  await prepareConversationTransaction(
+    filesystem,
+    input,
+    guardFor(input),
+  );
+  const manifestPath = `_transactions/${commitId}/transaction.json`;
+  const prepared = memory.getFile(manifestPath);
+  memory.setFaults({
+    failRemoveFor: new Set([`${manifestPath}.prev`]),
+  });
+  await expect(
+    stageConversationTransactionArtifacts(
+      filesystem,
+      commitId,
+      candidates(root, 2),
+      "2026-10-03T18:11:00Z",
+    ),
+  ).rejects.toThrow("injected remove failure");
+  memory.clearFaults();
+  return {
+    memory,
+    filesystem,
+    manifestPath,
+    prepared,
+    root,
+  };
+}
+
+async function crashFirstManifestTarget(
+  commitId: string,
+  conversationId: string,
+  root: string,
+) {
+  const memory = new MemoryFileSystemAccess();
+  const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+  const input = preparation(commitId, conversationId, root);
+  const manifestPath = `_transactions/${commitId}/transaction.json`;
+  memory.setFaults({
+    partialWriteFailureFor: new Set([manifestPath]),
+  });
+  await expect(
+    prepareConversationTransaction(
+      filesystem,
+      input,
+      guardFor(input),
+    ),
+  ).rejects.toThrow("injected partial write failure");
+  memory.clearFaults();
+  return { memory, filesystem, manifestPath, root };
+}
+
+describe("durable manifest residue repairs", () => {
+  it("F1-CONTROL-CLEANUP-NEXT-REMOVED-PREV-RETAINED keeps the verified staged manifest without inspection mutation", async () => {
+    const commitId = "tx-f1-cleanup-prev";
+    const root = "General/F1CleanupPrev";
+    const crashed = await crashRetainedPreviousManifest(
+      commitId,
+      "conversation-f1",
+      root,
+    );
+    const { memory, filesystem, manifestPath, prepared } = crashed;
+    const staged = memory.getFile(manifestPath);
+    const retainedPrev = memory.getFile(`${manifestPath}.prev`);
+
+    expect(prepared).toBeDefined();
+    expect(staged).toBeDefined();
+    expect(decodeControl(prepared).state).toBe("PREPARED");
+    expect(decodeControl(staged).state).toBe("STAGED");
+    expect(retainedPrev).toEqual(prepared);
+    expect(memory.getFile(`${manifestPath}.next`)).toBeUndefined();
+    expect(
+      memory.getFile(
+        `_transactions/${commitId}/stage/${root}/Raw Conversation.json`,
+      ),
+    ).toBeDefined();
+
+    const health = await inspectConversationTransactionRecoveryHealth(
+      filesystem,
+    );
+    expect(health).toEqual({
+      ready: false,
+      transactionCount: 1,
+      pendingCommitIds: [commitId],
+      cleanupCommitIds: [],
+    });
+    expect(memory.getFile(manifestPath)).toEqual(staged);
+    expect(memory.getFile(`${manifestPath}.prev`)).toEqual(prepared);
+    expect(memory.getFile(`${manifestPath}.next`)).toBeUndefined();
+    for (const [, targetPath] of targetsFor(root)) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(4));
+    }
+
+    const finished = await readConversationTransactionManifest(
+      filesystem,
+      commitId,
+    );
+    expect(finished.state).toBe("STAGED");
+    expect(memory.getFile(manifestPath)).toEqual(staged);
+    expect(memory.getFile(`${manifestPath}.prev`)).toBeUndefined();
+    expect(memory.getFile(`${manifestPath}.next`)).toBeUndefined();
+    for (const [, targetPath] of targetsFor(root)) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(4));
+    }
+
+    const recovered = await reconcileConversationTransactionRecovery(
+      filesystem,
+      "2026-10-03T18:12:00Z",
+    );
+    expect(recovered).toEqual({
+      ready: true,
+      transactionCount: 1,
+      pendingCommitIds: [],
+      cleanupCommitIds: [],
+    });
+    expect(
+      (await readConversationTransactionManifest(filesystem, commitId)).state,
+    ).toBe("ABORTED");
+    for (const [, targetPath] of targetsFor(root)) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(4));
+      expect(memory.getFile(`${targetPath}.prev`)).toBeUndefined();
+    }
+  });
+
+  it("F1-CONTROL-CLEANUP-VERIFIED-TO-INDEX-STAGED removes only previous residue", async () => {
+    const commitId = "tx-f1-verified-index-staged";
+    const root = "General/F1VerifiedIndexStaged";
+    const memory = new MemoryFileSystemAccess();
+    for (const [, targetPath] of targetsFor(root)) {
+      memory.setFile(targetPath, bytes(4));
+    }
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const input = preparation(commitId, "conversation-f1-index", root, {
+      baseRevision: 1,
+    });
+    await prepareConversationTransaction(
+      filesystem,
+      input,
+      guardFor(input),
+    );
+    await stageConversationTransactionArtifacts(
+      filesystem,
+      commitId,
+      candidates(root, 2),
+      "2026-10-03T18:11:00Z",
+    );
+    await markConversationTransactionVerified(
+      filesystem,
+      commitId,
+      verifiedGate,
+      "2026-10-03T18:12:00Z",
+    );
+    const manifestPath = `_transactions/${commitId}/transaction.json`;
+    const verified = memory.getFile(manifestPath);
+    const indexStagedPath = `${CANONICAL_ARCHIVE_INDEX_PATH}.next`;
+    memory.setFaults({
+      failRemoveFor: new Set([`${manifestPath}.prev`]),
+    });
+    await expect(
+      stageConversationTransactionIndex(
+        filesystem,
+        commitId,
+        bytes(2, 2),
+        "2026-10-03T18:13:00Z",
+      ),
+    ).rejects.toThrow("injected remove failure");
+    memory.clearFaults();
+
+    const indexed = memory.getFile(manifestPath);
+    const retainedPrev = memory.getFile(`${manifestPath}.prev`);
+    const indexTarget = memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH);
+    const indexStaged = memory.getFile(indexStagedPath);
+    const indexPrev = memory.getFile(
+      `${CANONICAL_ARCHIVE_INDEX_PATH}.prev`,
+    );
+    expect(verified).toBeDefined();
+    expect(indexed).toBeDefined();
+    expect(indexStaged).toBeDefined();
+    expect(decodeControl(verified).state).toBe("VERIFIED");
+    expect(decodeControl(indexed).state).toBe("INDEX_STAGED");
+    expect(retainedPrev).toEqual(verified);
+    expect(memory.getFile(`${manifestPath}.next`)).toBeUndefined();
+
+    const health = await inspectConversationTransactionRecoveryHealth(
+      filesystem,
+    );
+    expect(health).toEqual({
+      ready: false,
+      transactionCount: 1,
+      pendingCommitIds: [commitId],
+      cleanupCommitIds: [],
+    });
+    expect(memory.getFile(manifestPath)).toEqual(indexed);
+    expect(memory.getFile(`${manifestPath}.prev`)).toEqual(verified);
+    expect(memory.getFile(`${manifestPath}.next`)).toBeUndefined();
+    expect(memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH)).toEqual(indexTarget);
+    expect(memory.getFile(indexStagedPath)).toEqual(indexStaged);
+    expect(
+      memory.getFile(`${CANONICAL_ARCHIVE_INDEX_PATH}.prev`),
+    ).toEqual(indexPrev);
+    for (const [, targetPath] of targetsFor(root)) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(4));
+    }
+
+    const finished = await readConversationTransactionManifest(
+      filesystem,
+      commitId,
+    );
+    expect(finished.state).toBe("INDEX_STAGED");
+    expect(memory.getFile(manifestPath)).toEqual(indexed);
+    expect(memory.getFile(`${manifestPath}.prev`)).toBeUndefined();
+    expect(memory.getFile(`${manifestPath}.next`)).toBeUndefined();
+    expect(memory.getFile(CANONICAL_ARCHIVE_INDEX_PATH)).toEqual(indexTarget);
+    expect(memory.getFile(indexStagedPath)).toEqual(indexStaged);
+    expect(
+      memory.getFile(`${CANONICAL_ARCHIVE_INDEX_PATH}.prev`),
+    ).toEqual(indexPrev);
+    for (const [, targetPath] of targetsFor(root)) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(4));
+    }
+
+    const beforeRecovery =
+      await inspectConversationTransactionRecoveryHealth(filesystem);
+    expect(beforeRecovery.ready).toBe(false);
+    expect(beforeRecovery.pendingCommitIds).toEqual([commitId]);
+
+    const recovered = await recoverConversationTransaction(
+      filesystem,
+      commitId,
+      "2026-10-03T18:14:00Z",
+    );
+    expect(recovered.state).toBe("ABORTED");
+    expect(await inspectConversationTransactionRecoveryHealth(filesystem)).toEqual({
+      ready: true,
+      transactionCount: 1,
+      pendingCommitIds: [],
+      cleanupCommitIds: [],
+    });
+    for (const [, targetPath] of targetsFor(root)) {
+      expect(memory.getFile(targetPath)).toEqual(bytes(4));
+    }
+  });
+
+  it("F2-FIRST-MANIFEST-PARTIAL-TARGET-DISCARDS-NEXT reapplies the staged manifest only after inspection", async () => {
+    const commitId = "tx-f2-partial-target";
+    const root = "General/F2PartialTarget";
+    const crashed = await crashFirstManifestTarget(
+      commitId,
+      "conversation-f2",
+      root,
+    );
+    const { memory, filesystem, manifestPath } = crashed;
+    const torn = memory.getFile(manifestPath);
+    const stagedNext = memory.getFile(`${manifestPath}.next`);
+
+    expect(torn).toBeDefined();
+    expect(stagedNext).toBeDefined();
+    expect(memory.getFile(`${manifestPath}.prev`)).toBeUndefined();
+    expect(() => decodeControl(torn)).toThrow();
+    expect(decodeControl(stagedNext).state).toBe("PREPARED");
+    expect(decodeControl(stagedNext).commitId).toBe(commitId);
+    for (const [, targetPath] of targetsFor(root)) {
+      expect(memory.getFile(targetPath)).toBeUndefined();
+    }
+
+    const health = await inspectConversationTransactionRecoveryHealth(
+      filesystem,
+    );
+    expect(health).toEqual({
+      ready: false,
+      transactionCount: 1,
+      pendingCommitIds: [commitId],
+      cleanupCommitIds: [],
+    });
+    expect(memory.getFile(manifestPath)).toEqual(torn);
+    expect(memory.getFile(`${manifestPath}.next`)).toEqual(stagedNext);
+    expect(memory.getFile(`${manifestPath}.prev`)).toBeUndefined();
+
+    const finished = await readConversationTransactionManifest(
+      filesystem,
+      commitId,
+    );
+    expect(finished.state).toBe("PREPARED");
+    expect(memory.getFile(manifestPath)).toEqual(stagedNext);
+    expect(memory.getFile(`${manifestPath}.next`)).toBeUndefined();
+    expect(memory.getFile(`${manifestPath}.prev`)).toBeUndefined();
+    for (const [, targetPath] of targetsFor(root)) {
+      expect(memory.getFile(targetPath)).toBeUndefined();
+    }
+
+    const aborted = await recoverConversationTransaction(
+      filesystem,
+      commitId,
+      "2026-10-03T18:12:00Z",
+    );
+    expect(aborted.state).toBe("ABORTED");
+    for (const [, targetPath] of targetsFor(root)) {
+      expect(memory.getFile(targetPath)).toBeUndefined();
+    }
+  });
+
+  it("retains durable manifest bytes when identity or state rank conflicts", async () => {
+    const identity = await crashRetainedPreviousManifest(
+      "tx-f1-identity-conflict",
+      "conversation-f1-identity",
+      "General/F1Identity",
+    );
+    const previous = decodeControl(
+      identity.memory.getFile(`${identity.manifestPath}.prev`),
+    );
+    previous.conversationId = "conversation-other";
+    const conflictPrev = encodeControl(previous);
+    identity.memory.setFile(`${identity.manifestPath}.prev`, conflictPrev);
+    const identityTarget = identity.memory.getFile(identity.manifestPath);
+    await expect(
+      inspectConversationTransactionRecoveryHealth(identity.filesystem),
+    ).rejects.toMatchObject({ code: "DURABLE_MANIFEST_CORRUPT" });
+    await expect(
+      readConversationTransactionManifest(
+        identity.filesystem,
+        "tx-f1-identity-conflict",
+      ),
+    ).rejects.toMatchObject({ code: "DURABLE_MANIFEST_CORRUPT" });
+    expect(identity.memory.getFile(identity.manifestPath)).toEqual(
+      identityTarget,
+    );
+    expect(
+      identity.memory.getFile(`${identity.manifestPath}.prev`),
+    ).toEqual(conflictPrev);
+    expect(
+      identity.memory.getFile(`${identity.manifestPath}.next`),
+    ).toBeUndefined();
+
+    const ranked = await crashRetainedPreviousManifest(
+      "tx-f1-rank-conflict",
+      "conversation-f1-rank",
+      "General/F1Rank",
+    );
+    const laterPrevious = decodeControl(ranked.memory.getFile(ranked.manifestPath));
+    laterPrevious.updatedAt = "2026-10-03T19:00:00Z";
+    const rankedPrev = encodeControl(laterPrevious);
+    const rankedTarget = ranked.prepared;
+    if (rankedTarget === undefined) {
+      throw new Error("missing prepared control fixture");
+    }
+    ranked.memory.setFile(ranked.manifestPath, rankedTarget);
+    ranked.memory.setFile(`${ranked.manifestPath}.prev`, rankedPrev);
+    await expect(
+      inspectConversationTransactionRecoveryHealth(ranked.filesystem),
+    ).rejects.toMatchObject({ code: "DURABLE_MANIFEST_CORRUPT" });
+    await expect(
+      readConversationTransactionManifest(
+        ranked.filesystem,
+        "tx-f1-rank-conflict",
+      ),
+    ).rejects.toMatchObject({ code: "DURABLE_MANIFEST_CORRUPT" });
+    expect(ranked.memory.getFile(ranked.manifestPath)).toEqual(rankedTarget);
+    expect(ranked.memory.getFile(`${ranked.manifestPath}.prev`)).toEqual(
+      rankedPrev,
+    );
+    expect(ranked.memory.getFile(`${ranked.manifestPath}.next`)).toBeUndefined();
+  });
+
+  it("retains a first-manifest staged candidate when its commit identity conflicts", async () => {
+    const crashed = await crashFirstManifestTarget(
+      "tx-f2-commit-conflict",
+      "conversation-f2-conflict",
+      "General/F2CommitConflict",
+    );
+    const next = decodeControl(
+      crashed.memory.getFile(`${crashed.manifestPath}.next`),
+    );
+    next.commitId = "other-commit";
+    const conflictNext = encodeControl(next);
+    const torn = crashed.memory.getFile(crashed.manifestPath);
+    crashed.memory.setFile(`${crashed.manifestPath}.next`, conflictNext);
+    await expect(
+      inspectConversationTransactionRecoveryHealth(crashed.filesystem),
+    ).rejects.toMatchObject({ code: "DURABLE_MANIFEST_CORRUPT" });
+    await expect(
+      readConversationTransactionManifest(
+        crashed.filesystem,
+        "tx-f2-commit-conflict",
+      ),
+    ).rejects.toMatchObject({ code: "DURABLE_MANIFEST_CORRUPT" });
+    expect(crashed.memory.getFile(crashed.manifestPath)).toEqual(torn);
+    expect(crashed.memory.getFile(`${crashed.manifestPath}.next`)).toEqual(
+      conflictNext,
+    );
+    expect(
+      crashed.memory.getFile(`${crashed.manifestPath}.prev`),
+    ).toBeUndefined();
+  });
 });
 
 describe("R8 committed cleanup detection", () => {

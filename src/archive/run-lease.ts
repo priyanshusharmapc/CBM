@@ -53,7 +53,11 @@ export interface ArchiveRunLeaseLocks {
 
 export type ArchiveRunLeaseFileSystem = Pick<
   ArchiveFileSystem,
-  "fileExists" | "readChunks" | "writeChunks" | "ensureDirectory"
+  | "fileExists"
+  | "readChunks"
+  | "writeChunks"
+  | "ensureDirectory"
+  | "compareAndSwapBytes"
 >;
 
 export interface ArchiveRunLeaseHandle {
@@ -65,7 +69,11 @@ export type ArchiveRunLeaseResult =
   | { readonly acquired: true; readonly handle: ArchiveRunLeaseHandle }
   | {
       readonly acquired: false;
-      readonly reason: "HELD_IN_BROWSER" | "HELD_DURABLE" | "LOCKS_UNAVAILABLE";
+      readonly reason:
+        | "HELD_IN_BROWSER"
+        | "HELD_DURABLE"
+        | "LOCKS_UNAVAILABLE"
+        | "DURABLE_CAS_UNAVAILABLE";
       readonly holder: ArchiveRunLeaseRecord | null;
       readonly message: string;
     };
@@ -91,25 +99,18 @@ export function archiveRunLockName(archiveUuid: string): string {
   return `chatgpt-backup-manager:run:${archiveUuid}`;
 }
 
-async function readLease(
-  filesystem: ArchiveRunLeaseFileSystem,
-): Promise<ArchiveRunLeaseRecord | null> {
-  if (!(await filesystem.fileExists(ARCHIVE_RUN_LEASE_PATH))) {
-    return null;
-  }
-  const parts: Uint8Array[] = [];
-  for await (const chunk of filesystem.readChunks(ARCHIVE_RUN_LEASE_PATH)) {
-    parts.push(chunk);
-  }
-  const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    bytes.set(part, offset);
-    offset += part.byteLength;
-  }
+interface ArchiveRunLeaseSnapshot {
+  readonly bytes: Uint8Array | null;
+  readonly record: ArchiveRunLeaseRecord | null;
+}
+
+function parseLease(
+  bytes: Uint8Array,
+): ArchiveRunLeaseRecord | null {
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<ArchiveRunLeaseRecord>;
+    const parsed = JSON.parse(
+      new TextDecoder().decode(bytes),
+    ) as Partial<ArchiveRunLeaseRecord>;
     if (
       parsed.schemaVersion !== 1 ||
       typeof parsed.ownerId !== "string" ||
@@ -121,20 +122,68 @@ async function readLease(
     }
     return parsed as ArchiveRunLeaseRecord;
   } catch {
-    // A corrupt lease file never blocks forever: it is treated as absent and
-    // overwritten by the next holder (the Web Lock still guards this browser).
     return null;
   }
 }
 
-async function writeLease(
+async function readLeaseSnapshot(
   filesystem: ArchiveRunLeaseFileSystem,
+): Promise<ArchiveRunLeaseSnapshot> {
+  if (!(await filesystem.fileExists(ARCHIVE_RUN_LEASE_PATH))) {
+    return Object.freeze({
+      bytes: null,
+      record: null,
+    });
+  }
+  const parts: Uint8Array[] = [];
+  for await (
+    const chunk of filesystem.readChunks(ARCHIVE_RUN_LEASE_PATH)
+  ) {
+    parts.push(chunk);
+  }
+  const total = parts.reduce(
+    (sum, part) => sum + part.byteLength,
+    0,
+  );
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.byteLength;
+  }
+  return Object.freeze({
+    bytes,
+    record: parseLease(bytes),
+  });
+}
+
+function leaseBytes(
   record: ArchiveRunLeaseRecord,
-): Promise<void> {
-  await filesystem.ensureDirectory(ARCHIVE_RUN_LEASE_DIRECTORY);
-  await filesystem.writeChunks(ARCHIVE_RUN_LEASE_PATH, [
-    new TextEncoder().encode(JSON.stringify(record, null, 2) + "\n"),
-  ]);
+): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify(record, null, 2) + "\n",
+  );
+}
+
+async function compareAndSwapLease(
+  filesystem: ArchiveRunLeaseFileSystem,
+  expected: ArchiveRunLeaseSnapshot,
+  replacement: ArchiveRunLeaseRecord,
+): Promise<boolean> {
+  const compareAndSwapBytes =
+    filesystem.compareAndSwapBytes;
+  if (typeof compareAndSwapBytes !== "function") {
+    return false;
+  }
+  await filesystem.ensureDirectory(
+    ARCHIVE_RUN_LEASE_DIRECTORY,
+  );
+  return compareAndSwapBytes.call(
+    filesystem,
+    ARCHIVE_RUN_LEASE_PATH,
+    expected.bytes,
+    leaseBytes(replacement),
+  );
 }
 
 export async function acquireArchiveRunLease(
@@ -147,6 +196,18 @@ export async function acquireArchiveRunLease(
       holder: null,
       message:
         "Web Locks are unavailable, so single-active-run coordination cannot be guaranteed. The run was not started.",
+    };
+  }
+  if (
+    typeof input.filesystem.compareAndSwapBytes !==
+    "function"
+  ) {
+    return {
+      acquired: false,
+      reason: "DURABLE_CAS_UNAVAILABLE",
+      holder: null,
+      message:
+        "The selected archive filesystem cannot provide an exclusive compare-and-swap lease write, so cross-context run ownership cannot be guaranteed. The run was not started.",
     };
   }
   const now = input.now ?? (() => Date.now());
@@ -178,13 +239,23 @@ export async function acquireArchiveRunLease(
             settle({
               acquired: false,
               reason: "HELD_IN_BROWSER",
-              holder: await readLease(input.filesystem).catch(() => null),
+              holder: (
+                await readLeaseSnapshot(input.filesystem).catch(
+                  () =>
+                    Object.freeze({
+                      bytes: null,
+                      record: null,
+                    }),
+                )
+              ).record,
               message:
                 "Another tab or window is already running a backup, Recovery, or derived generation on this archive. Wait for it to finish, then try again.",
             });
             return;
           }
-          const prior = await readLease(input.filesystem);
+          const priorSnapshot =
+            await readLeaseSnapshot(input.filesystem);
+          const prior = priorSnapshot.record;
           const at = now();
           if (
             prior !== null &&
@@ -225,19 +296,78 @@ export async function acquireArchiveRunLease(
                 : null,
             profileId: input.profileId ?? null,
           });
-          await writeLease(input.filesystem, record);
+          const acquiredDurably =
+            await compareAndSwapLease(
+              input.filesystem,
+              priorSnapshot,
+              record,
+            );
+          if (!acquiredDurably) {
+            const changed =
+              await readLeaseSnapshot(input.filesystem).catch(
+                () =>
+                  Object.freeze({
+                    bytes: null,
+                    record: null,
+                  }),
+              );
+            settle({
+              acquired: false,
+              reason: "HELD_DURABLE",
+              holder: changed.record,
+              message:
+                changed.record?.state === "ACTIVE"
+                  ? "The durable archive lease changed while this run was acquiring ownership. Another holder won the lease, so this run was not started."
+                  : "The durable archive lease changed concurrently while ownership was being acquired. The run was not started; retry after the archive state settles.",
+            });
+            return;
+          }
           let releaseHold: () => void = () => undefined;
           const hold = new Promise<void>((resolve) => {
             releaseHold = resolve;
           });
+          let stopped = false;
+          let renewalInFlight: Promise<void> | null = null;
+          const heldLeaseId = record.leaseId;
           const timer = timers.set(() => {
-            const renewedAt = now();
-            record = Object.freeze({
-              ...record,
-              renewedAt: iso(renewedAt),
-              expiresAt: iso(renewedAt + durationMs),
+            if (stopped || renewalInFlight !== null) return;
+            const renewal = (async (): Promise<void> => {
+              if (stopped) return;
+              const renewedAt = now();
+              const next = Object.freeze({
+                ...record,
+                renewedAt: iso(renewedAt),
+                expiresAt: iso(renewedAt + durationMs),
+              });
+              const durableSnapshot =
+                await readLeaseSnapshot(input.filesystem);
+              const durable = durableSnapshot.record;
+              if (
+                stopped ||
+                durable === null ||
+                durable.state !== "ACTIVE" ||
+                durable.leaseId !== heldLeaseId
+              ) {
+                return;
+              }
+              const renewed =
+                await compareAndSwapLease(
+                  input.filesystem,
+                  durableSnapshot,
+                  next,
+                );
+              if (!renewed || stopped) {
+                return;
+              }
+              record = next;
+            })().then(
+              () => undefined,
+              () => undefined,
+            );
+            renewalInFlight = renewal;
+            void renewal.finally(() => {
+              if (renewalInFlight === renewal) renewalInFlight = null;
             });
-            void writeLease(input.filesystem, record).catch(() => undefined);
           }, renewMs);
           let released = false;
           settle({
@@ -249,14 +379,34 @@ export async function acquireArchiveRunLease(
               async release(): Promise<void> {
                 if (released) return;
                 released = true;
+                stopped = true;
                 timers.clear(timer);
+                const pending = renewalInFlight;
+                if (pending !== null) await pending;
                 try {
-                  record = Object.freeze({
+                  const durableSnapshot =
+                    await readLeaseSnapshot(input.filesystem);
+                  const durable = durableSnapshot.record;
+                  if (
+                    durable === null ||
+                    durable.leaseId !== heldLeaseId
+                  ) {
+                    return;
+                  }
+                  const releasedRecord = Object.freeze({
                     ...record,
-                    state: "RELEASED",
+                    state: "RELEASED" as const,
                     releasedAt: iso(now()),
                   });
-                  await writeLease(input.filesystem, record);
+                  const releasedDurably =
+                    await compareAndSwapLease(
+                      input.filesystem,
+                      durableSnapshot,
+                      releasedRecord,
+                    );
+                  if (releasedDurably) {
+                    record = releasedRecord;
+                  }
                 } finally {
                   releaseHold();
                 }

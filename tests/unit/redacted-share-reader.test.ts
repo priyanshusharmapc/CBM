@@ -17,6 +17,7 @@ import {
   generateRedactedShareCopy,
   isRedactedShareCopyPath,
 } from "../../src/render/redacted-share-copy.js";
+import { createDerivedShareCopy } from "../../src/security/privacy-redaction.js";
 
 const SHA = "ab".repeat(32);
 const LONG_PROMPT = `${"A".repeat(4000)}END-OF-PROMPT-UNIQUE`;
@@ -465,3 +466,368 @@ function readerContext(readerData: string) {
   };
   return context;
 }
+
+describe("offline reader verified findings", () => {
+  const assetHref =
+    "../../General/Alpha%20conversation/Attachments/chart.png";
+
+  function openReader(
+    conversations: Parameters<typeof generateOfflineReader>[0]["conversations"],
+  ) {
+    const reader = generateOfflineReader({
+      vendors: vendors(),
+      conversations,
+    });
+    const script = textOf(reader.files, "/reader.js");
+    const data = JSON.parse(textOf(reader.files, "/reader-data.json")) as {
+      conversations: {
+        canonicalConversationId: string;
+        display: { standardHtml: string; fullFidelityHtml: string };
+        standardMarkdown: string;
+      }[];
+    };
+    const context = readerContext(textOf(reader.files, "/reader-data.json"));
+    vm.runInNewContext(script, context);
+    return { data, context };
+  }
+
+  function search(
+    context: ReturnType<typeof readerContext>,
+    query: string,
+  ): { projects: string; view: string; attachments: string } {
+    context.document.getElementById("search").listeners.input?.({
+      target: { value: query },
+    });
+    return {
+      projects: String(context.document.getElementById("projects").innerHTML),
+      view: String(context.document.getElementById("view").innerHTML),
+      attachments: String(
+        context.document.getElementById("attachments").innerHTML,
+      ),
+    };
+  }
+
+  it("rebases reader asset links onto the same archive files as Conversation.md", () => {
+    const conversation = normalizeProviderExposedConversation({
+      conversationId: "conv-alpha",
+      messages: [
+        {
+          messageId: "m-user",
+          sourceRole: "user",
+          content: [{ type: "text", text: "see chart" }],
+        },
+        {
+          messageId: "m-image",
+          sourceRole: "assistant",
+          content: [
+            {
+              type: "image",
+              altText: "chart alt",
+              asset: {
+                sourceId: "img-1",
+                originalName: "chart.png",
+                mimeType: "image/png",
+                sha256: SHA,
+                sourceCategory: "image",
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const markdown = [
+      "![chart alt](Attachments/chart.png)",
+      "",
+      "- Stored file: [chart.png](Attachments/chart.png)",
+    ].join("\n");
+    const { data, context } = openReader([
+      {
+        conversationId: "conv-alpha",
+        projectId: null,
+        projectTitle: null,
+        title: "Alpha conversation",
+        standardMarkdown: markdown,
+        fullFidelityMarkdown: markdown,
+        conversation,
+        attachmentLinks: [
+          {
+            sourceId: "img-1",
+            archiveRelativePath:
+              "General/Alpha conversation/Attachments/chart.png",
+          },
+        ],
+      },
+    ]);
+    const display = data.conversations[0]?.display.standardHtml ?? "";
+    expect(display).toContain(`src="${assetHref}"`);
+    expect(display).toContain(`href="${assetHref}"`);
+    expect(display).not.toMatch(/\b(?:href|src)="Attachments\/chart\.png"/);
+    const attachments = String(
+      context.document.getElementById("attachments").innerHTML,
+    );
+    expect(attachments).toContain(`<a href="${assetHref}">`);
+    expect(attachments).toContain(
+      "General/Alpha conversation/Attachments/chart.png",
+    );
+  });
+
+  it("replaces a filtered selection in the article and print surface", () => {
+    const alpha = normalizeProviderExposedConversation({
+      conversationId: "conv-alpha",
+      messages: [
+        {
+          messageId: "a1",
+          sourceRole: "assistant",
+          content: [{ type: "text", text: "VISIBLE-ASSISTANT-MARKER" }],
+        },
+      ],
+    });
+    const beta = normalizeProviderExposedConversation({
+      conversationId: "conv-beta",
+      messages: [
+        {
+          messageId: "b1",
+          sourceRole: "user",
+          content: [{ type: "text", text: "BETA-ONLY-PROMPT" }],
+        },
+      ],
+    });
+    const { context } = openReader([
+      {
+        conversationId: "conv-alpha",
+        projectId: null,
+        projectTitle: null,
+        title: "Alpha conversation",
+        standardMarkdown: "VISIBLE-ASSISTANT-MARKER",
+        fullFidelityMarkdown: "VISIBLE-ASSISTANT-MARKER",
+        conversation: alpha,
+      },
+      {
+        conversationId: "conv-beta",
+        projectId: null,
+        projectTitle: null,
+        title: "Beta conversation",
+        standardMarkdown: "BETA-ONLY-PROMPT",
+        fullFidelityMarkdown: "BETA-ONLY-PROMPT",
+        conversation: beta,
+      },
+    ]);
+    expect(String(context.document.getElementById("view").innerHTML)).toContain(
+      "VISIBLE-ASSISTANT-MARKER",
+    );
+    const matched = search(context, "BETA-ONLY-PROMPT");
+    expect(matched.projects).toContain("conv-beta");
+    expect(matched.projects).not.toContain("conv-alpha");
+    expect(matched.view).toContain("BETA-ONLY-PROMPT");
+    expect(matched.view).not.toContain("VISIBLE-ASSISTANT-MARKER");
+    const empty = search(context, "NO-MATCH-SENTINEL");
+    expect(empty.projects).not.toContain("conv-alpha");
+    expect(empty.projects).not.toContain("conv-beta");
+    expect(empty.view).toBe("");
+  });
+
+  it("stamps message ids only on the canonical h3 transcript heading", () => {
+    const conversation = normalizeProviderExposedConversation({
+      conversationId: "conv-headings",
+      messages: [
+        {
+          messageId: "m1",
+          sourceRole: "assistant",
+          content: [
+            { type: "text", text: "# Message 2\n\nFAKE-HEADING-BODY" },
+          ],
+        },
+        {
+          messageId: "m2",
+          sourceRole: "user",
+          content: [{ type: "text", text: "REAL-PROMPT-TWO" }],
+        },
+      ],
+    });
+    const html = renderReaderDisplayHtml(
+      renderCanonicalMarkdown({
+        conversation,
+        profile: "standard",
+        title: "Headings",
+      }),
+    );
+    expect(html.match(/id="message-2"/g)).toEqual(['id="message-2"']);
+    expect(html).toContain("<h4>Message 2</h4>");
+    expect(html).not.toContain('<h4 id="message-2">');
+    const fake = html.indexOf("FAKE-HEADING-BODY");
+    // REQ-OUT-027: the reading copy labels the message "You · #2".
+    const heading = html.indexOf('<h3 id="message-2">You · #2</h3>');
+    const prompt = html.indexOf("REAL-PROMPT-TWO", heading);
+    expect(fake).toBeGreaterThan(-1);
+    expect(heading).toBeGreaterThan(fake);
+    expect(prompt).toBeGreaterThan(heading);
+  });
+
+  it("searches off-path text, project titles, attachment names, and decoded article text", () => {
+    const offPath = normalizeProviderExposedConversation({
+      conversationId: "conv-offpath",
+      sourceExtras: {
+        branchTree: {
+          currentNodeId: "c",
+          activePathNodeIds: ["a", "c"],
+          nodes: [
+            { id: "a", parentId: null, childIds: ["c", "d"] },
+            { id: "c", parentId: "a", childIds: [] },
+            { id: "d", parentId: "a", childIds: [] },
+          ],
+        },
+      },
+      messages: [
+        {
+          messageId: "m-off",
+          sourceRole: "user",
+          content: [{ type: "text", text: "OFFPATH-VISIBLE-ONLY" }],
+          sourceExtras: { sourceNodeId: "d" },
+        },
+        {
+          messageId: "m-user",
+          sourceRole: "user",
+          content: [{ type: "text", text: "visible prompt" }],
+          sourceExtras: { sourceNodeId: "a" },
+        },
+        {
+          messageId: "m-assistant",
+          sourceRole: "assistant",
+          content: [
+            {
+              type: "text",
+              text: "Entity AT&amp;T stays encoded in source.",
+            },
+            {
+              type: "file-attachment",
+              asset: {
+                sourceId: "file-panel",
+                originalName: "PANEL-SEARCH-NAME.txt",
+                mimeType: "text/plain",
+                sha256: SHA,
+                sourceCategory: "file",
+              },
+            },
+          ],
+          sourceExtras: { sourceNodeId: "c" },
+        },
+      ],
+    });
+    const titled = normalizeProviderExposedConversation({
+      conversationId: "conv-title",
+      messages: [
+        {
+          messageId: "p1",
+          sourceRole: "user",
+          content: [{ type: "text", text: "ordinary project body" }],
+        },
+      ],
+    });
+    const entityMarkdown = "Entity AT&amp;T stays encoded in source.";
+    const { data, context } = openReader([
+      {
+        conversationId: "conv-offpath",
+        projectId: null,
+        projectTitle: null,
+        title: "Offpath conversation",
+        standardMarkdown: entityMarkdown,
+        fullFidelityMarkdown: entityMarkdown,
+        conversation: offPath,
+        attachmentLinks: [
+          {
+            sourceId: "file-panel",
+            archiveRelativePath:
+              "General/Offpath conversation/Attachments/PANEL-SEARCH-NAME.txt",
+          },
+        ],
+      },
+      {
+        conversationId: "conv-title",
+        projectId: "project-title",
+        projectTitle: "PROJECT-TITLE-ONLY",
+        title: "Other conversation",
+        standardMarkdown: "ordinary project body",
+        fullFidelityMarkdown: "ordinary project body",
+        conversation: titled,
+      },
+    ]);
+    expect(data.conversations[0]?.standardMarkdown).not.toContain("AT&T");
+    expect(data.conversations[0]?.standardMarkdown).not.toContain(
+      "OFFPATH-VISIBLE-ONLY",
+    );
+    expect(data.conversations[0]?.standardMarkdown).not.toContain(
+      "PANEL-SEARCH-NAME.txt",
+    );
+    expect(data.conversations[1]?.standardMarkdown).not.toContain(
+      "PROJECT-TITLE-ONLY",
+    );
+    expect(search(context, "OFFPATH-VISIBLE-ONLY").projects).toContain(
+      "conv-offpath",
+    );
+    expect(search(context, "PROJECT-TITLE-ONLY").projects).toContain(
+      "conv-title",
+    );
+    expect(search(context, "PROJECT-TITLE-ONLY").projects).not.toContain(
+      "conv-offpath",
+    );
+    expect(search(context, "AT&T").projects).toContain("conv-offpath");
+    expect(search(context, "PANEL-SEARCH-NAME.txt").projects).toContain(
+      "conv-offpath",
+    );
+  });
+
+  it("keeps dollars in indented code literal and still renders paragraph math", () => {
+    const indented = renderReaderDisplayHtml("    indented $code-math$");
+    expect(indented).toContain("<pre><code>indented $code-math$");
+    expect(indented).not.toContain("reader-math");
+    const afterParagraph = renderReaderDisplayHtml(
+      "price\n\n    indented $code-math$",
+    );
+    expect(afterParagraph).toContain("indented $code-math$");
+    expect(afterParagraph).not.toContain("reader-math");
+    expect(renderReaderDisplayHtml("price\n    still $x^2$")).toContain(
+      "reader-math",
+    );
+    expect(renderReaderDisplayHtml("`inline $code-math$`")).not.toContain(
+      "reader-math",
+    );
+    expect(renderReaderDisplayHtml("```\n$fenced-math$\n```")).not.toContain(
+      "reader-math",
+    );
+    expect(renderReaderDisplayHtml("Assistant $E=mc^2$")).toContain(
+      "reader-math",
+    );
+  });
+});
+
+describe("SEC-PRIV-001 derived share copy", () => {
+  const source = [
+    "https://app.example/cb#access_token=supersecretvalue",
+    "__Secure-next-auth.session-token=opaquesessionsecret",
+    "__Host-csrf=hostcookiesecret",
+  ].join("\n");
+
+  it("omits fragment tokens and bare cookie assignments from share artifacts", () => {
+    const derived = createDerivedShareCopy(source);
+    const generated = generateRedactedShareCopy({
+      conversationId: "conv-sec-priv",
+      acceptedMarkdown: [
+        { role: "standard-markdown", text: source },
+        { role: "full-fidelity-markdown", text: source },
+      ],
+    });
+    const emitted = [
+      derived.redactedText,
+      ...generated.files.map((file) =>
+        new TextDecoder().decode(file.bytes),
+      ),
+    ].join("\n");
+    expect(source).toContain("supersecretvalue");
+    expect(emitted).not.toContain("supersecretvalue");
+    expect(emitted).not.toContain("opaquesessionsecret");
+    expect(emitted).not.toContain("hostcookiesecret");
+    expect(emitted).not.toContain("__Secure-");
+    expect(emitted).not.toContain("__Host-");
+    expect(derived.automaticShareAllowed).toBe(false);
+  });
+});

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Offer Standard Markdown and DOCX reading copies with short speaker labels,
+  tinted prompts, and readable attachment links. Full Fidelity retains the
+  complete Prompt Index and source provenance.
+- Keep the Archive Index and Resume controls in sync when forensic history
+  has already finalized. Preserve durable items and keep paused runs resumable.
+- Show the current connection state after a successful archive reconnect.
+- Keep the Full Fidelity transcript flowing after the Prompt Index when
+  space remains on the page.
+- Keep a compact image and its caption together in a Standard DOCX.
+- Package the userscript with escaped formatter sentinels so Chrome and
+  Violentmonkey can install the complete bundle.
+
 ## 2026-10-18 Release program and Round 9 candidate
 
 - The release program now records the Chrome desktop + Violentmonkey target,

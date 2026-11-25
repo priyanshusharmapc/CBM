@@ -27,6 +27,7 @@ export interface ArchiveFileHandleLike {
   getFile(): Promise<ArchiveBlobLike>;
   createWritable(options?: {
     readonly keepExistingData?: boolean;
+    readonly mode?: "exclusive" | "siloed";
   }): Promise<ArchiveWritableFileStreamLike>;
 }
 
@@ -37,6 +38,16 @@ export type ArchiveDirectoryEntryHandle =
 export interface ArchiveDirectoryHandleLike {
   readonly kind: "directory";
   readonly name: string;
+  // Remote providers can resolve a safe relative path in one round trip.
+  // Native browser handles keep the ordinary segment-by-segment behavior.
+  resolveDirectoryHandle?(
+    relativePath: string,
+    options: { readonly create: boolean },
+  ): Promise<ArchiveDirectoryHandleLike>;
+  resolveFileHandle?(
+    relativePath: string,
+    options: { readonly create: boolean },
+  ): Promise<ArchiveFileHandleLike>;
   getDirectoryHandle(
     name: string,
     options?: { readonly create?: boolean },
@@ -81,6 +92,18 @@ export interface ArchiveFileSystem {
     chunks: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
     options?: { readonly chunkSize?: number },
   ): Promise<void>;
+  /**
+   * Atomically replaces a file only when its current bytes still match the
+   * caller's previously observed snapshot. Implementations must serialize
+   * competing writers for the target for the duration of compare + commit.
+   * A null expected value means the caller observed the file as absent.
+   */
+  compareAndSwapBytes?(
+    relativePath: string,
+    expected: Uint8Array | null,
+    replacement: Uint8Array,
+    options?: { readonly chunkSize?: number },
+  ): Promise<boolean>;
   createWritableStream(
     relativePath: string,
     options?: { readonly chunkSize?: number },
@@ -169,7 +192,8 @@ export class ArchiveFileSystemError extends Error {
     | "NOT_FOUND"
     | "DESTINATION_EXISTS"
     | "INVALID_CHUNK_SIZE"
-    | "QUALIFICATION_FAILED";
+    | "QUALIFICATION_FAILED"
+    | "PICKER_CANCELLED";
 
   constructor(code: ArchiveFileSystemError["code"], message: string) {
     super(message);
@@ -251,6 +275,21 @@ function concatChunks(
   return result;
 }
 
+function bytesEqual(
+  left: Uint8Array,
+  right: Uint8Array,
+): boolean {
+  if (left.byteLength !== right.byteLength) {
+    return false;
+  }
+  for (let index = 0; index < left.byteLength; index += 1) {
+    if (left[index] !== right[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function detectFileSystemAccessCapability(
   host: DirectoryPickerHostLike,
 ): FileSystemAccessCapability {
@@ -268,6 +307,26 @@ export function detectFileSystemAccessCapability(
   });
 }
 
+export function isArchiveDirectoryPickerCancellation(
+  error: unknown,
+): boolean {
+  return (
+    error instanceof ArchiveFileSystemError &&
+    error.code === "PICKER_CANCELLED"
+  );
+}
+
+export function archiveAttachmentFailureStatus(
+  error: unknown,
+): string | null {
+  if (isArchiveDirectoryPickerCancellation(error)) {
+    return null;
+  }
+  const message =
+    error instanceof Error ? error.message : String(error);
+  return `Archive attachment failed: ${message}`;
+}
+
 export async function selectArchiveDirectory(
   host: DirectoryPickerHostLike,
   options: Readonly<Record<string, unknown>> = {},
@@ -279,10 +338,20 @@ export async function selectArchiveDirectory(
     );
   }
 
-  return host.showDirectoryPicker({
-    ...options,
-    mode: "readwrite",
-  });
+  try {
+    return await host.showDirectoryPicker({
+      ...options,
+      mode: "readwrite",
+    });
+  } catch (error) {
+    if (isNamedError(error, "AbortError")) {
+      throw new ArchiveFileSystemError(
+        "PICKER_CANCELLED",
+        "The directory picker was cancelled before an archive was selected.",
+      );
+    }
+    throw error;
+  }
 }
 
 export class FileSystemAccessArchiveAdapter
@@ -310,6 +379,9 @@ export class FileSystemAccessArchiveAdapter
     segments: readonly string[],
     create: boolean,
   ): Promise<ArchiveDirectoryHandleLike> {
+    if (this.#root.resolveDirectoryHandle !== undefined) {
+      return this.#root.resolveDirectoryHandle(segments.join("/"), { create });
+    }
     let current = this.#root;
     for (const segment of segments) {
       current = await current.getDirectoryHandle(segment, {
@@ -330,6 +402,10 @@ export class FileSystemAccessArchiveAdapter
         "NOT_FOUND",
         "file path does not contain a filename",
       );
+    }
+
+    if (this.#root.resolveFileHandle !== undefined) {
+      return this.#root.resolveFileHandle(relativePath, { create });
     }
 
     const parent = await this.#directory(
@@ -743,6 +819,133 @@ export class FileSystemAccessArchiveAdapter
           bytesWritten,
           sourceChunks,
           physicalWrites,
+          errorName:
+            error instanceof Error
+              ? error.name
+              : "UnknownError",
+          errorMessage:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        }),
+        "error",
+      );
+      throw error;
+    }
+  }
+
+  async compareAndSwapBytes(
+    relativePath: string,
+    expected: Uint8Array | null,
+    replacement: Uint8Array,
+    options: { readonly chunkSize?: number } = {},
+  ): Promise<boolean> {
+    assertSafeArchiveRelativePath(relativePath);
+    if (!(replacement instanceof Uint8Array)) {
+      throw new TypeError(
+        "compareAndSwapBytes replacement must be a Uint8Array",
+      );
+    }
+    const chunkSize =
+      options.chunkSize ?? DEFAULT_ARCHIVE_IO_CHUNK_SIZE;
+    assertChunkSize(chunkSize);
+
+    let handle: ArchiveFileHandleLike;
+    let existedBeforeExclusiveOpen = true;
+    try {
+      handle = await this.#fileHandle(relativePath, false);
+    } catch (error) {
+      if (!isNamedError(error, "NotFoundError")) {
+        throw error;
+      }
+      existedBeforeExclusiveOpen = false;
+      handle = await this.#fileHandle(relativePath, true);
+    }
+
+    let writable: ArchiveWritableFileStreamLike;
+    try {
+      writable = await handle.createWritable({
+        keepExistingData: false,
+        mode: "exclusive",
+      });
+    } catch (error) {
+      if (isNamedError(error, "NoModificationAllowedError")) {
+        traceFilesystem(
+          "filesystem.compare-and-swap-conflict",
+          relativePath,
+          Object.freeze({ reason: "exclusive-writer-unavailable" }),
+          "warn",
+        );
+        return false;
+      }
+      throw error;
+    }
+
+    let closed = false;
+    try {
+      const current = await handle.getFile();
+      let matches = false;
+      if (expected === null) {
+        matches =
+          !existedBeforeExclusiveOpen &&
+          current.size === 0;
+      } else if (current.size === expected.byteLength) {
+        const actual = new Uint8Array(await current.arrayBuffer());
+        matches = bytesEqual(actual, expected);
+      }
+
+      if (!matches) {
+        if (typeof writable.abort === "function") {
+          await writable.abort(
+            new Error("compare-and-swap precondition changed"),
+          );
+        }
+        traceFilesystem(
+          "filesystem.compare-and-swap-conflict",
+          relativePath,
+          Object.freeze({ reason: "snapshot-mismatch" }),
+          "warn",
+        );
+        return false;
+      }
+
+      for (
+        let offset = 0;
+        offset < replacement.byteLength;
+        offset += chunkSize
+      ) {
+        await writable.write(
+          replacement.slice(
+            offset,
+            Math.min(
+              offset + chunkSize,
+              replacement.byteLength,
+            ),
+          ),
+        );
+      }
+      await writable.close();
+      closed = true;
+      traceFilesystem(
+        "filesystem.compare-and-swap-complete",
+        relativePath,
+        Object.freeze({
+          byteSize: replacement.byteLength,
+        }),
+      );
+      return true;
+    } catch (error) {
+      if (!closed && typeof writable.abort === "function") {
+        try {
+          await writable.abort(error);
+        } catch {
+          // The original compare-and-swap failure remains authoritative.
+        }
+      }
+      traceFilesystem(
+        "filesystem.compare-and-swap-failed",
+        relativePath,
+        Object.freeze({
           errorName:
             error instanceof Error
               ? error.name

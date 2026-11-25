@@ -484,6 +484,7 @@ describe("T054 dependency-change revalidation gate", () => {
       "esbuild.config.mjs",
       "package.json",
       "package-lock.json",
+      "playwright-executable-override.ts",
       "playwright.config.ts",
       "tsconfig.json",
       "vitest.config.ts",

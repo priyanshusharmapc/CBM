@@ -2,12 +2,19 @@ import {
   ARCHIVE_WORKFLOW_MODES,
   type ArchiveWorkflowMode,
 } from "./archive-workflows.js";
+import type { ArchiveFileSystem } from "../filesystem/file-system-access.js";
 import {
   queryRows,
   validateArchiveIndex,
   type ArchiveIndexValidation,
   type SqliteDatabasePort,
 } from "../index/archive-index.js";
+import type { ProductionArchiveRunFinish } from "../index/production-operations.js";
+import {
+  readForensicRunManifest,
+  readVerifiedForensicSummaryText,
+  type ForensicRunLogState,
+} from "../logging/forensic-logger.js";
 
 export const MANUAL_RESUME_SCHEMA_VERSION = 1 as const;
 
@@ -709,4 +716,191 @@ export function assertManualResumeAuthorization(
     authorization.issuedAt,
     nowIso,
   );
+}
+
+const TERMINAL_INDEX_FINISH_STATUSES = new Set([
+  "COMPLETED",
+  "PARTIAL",
+  "FAILED",
+  "CANCELLED",
+]);
+
+export type TerminalForensicIndexFinishStatus =
+  | "COMPLETED"
+  | "PARTIAL"
+  | "FAILED"
+  | "CANCELLED";
+
+/**
+ * A finalized or failed forensic manifest cannot accept another attempt.
+ * Only an explicit summary status is copied after its bytes match
+ * manifest.summarySha256. A missing hash, unreadable or malformed summary,
+ * or hash mismatch never promotes COMPLETED. Active and paused logs stay
+ * resumable.
+ */
+export function terminalIndexFinishForForensicClosure(
+  manifestState: ForensicRunLogState,
+  summaryText: string | null,
+): TerminalForensicIndexFinishStatus | null {
+  if (manifestState === "FAILED") {
+    return "FAILED";
+  }
+  if (manifestState !== "FINALIZED") {
+    return null;
+  }
+  const match = /^Run status: ([A-Z_]+)$/m.exec(
+    summaryText ?? "",
+  );
+  const status = match?.[1];
+  if (
+    status !== undefined &&
+    TERMINAL_INDEX_FINISH_STATUSES.has(status)
+  ) {
+    return status as TerminalForensicIndexFinishStatus;
+  }
+  return "FAILED";
+}
+
+export function forensicClosureEndedAt(
+  startedAt: string,
+  flushedAt: string | null,
+  updatedAt: string,
+  now: string,
+): string {
+  const startedMs = Date.parse(startedAt);
+  for (const candidate of [flushedAt, updatedAt, now]) {
+    if (candidate === null) {
+      continue;
+    }
+    const candidateMs = Date.parse(candidate);
+    if (
+      Number.isFinite(startedMs) &&
+      Number.isFinite(candidateMs) &&
+      candidateMs >= startedMs
+    ) {
+      return candidate;
+    }
+  }
+  return now;
+}
+
+export interface SettledTerminalForensicRun {
+  readonly runId: string;
+  readonly status: TerminalForensicIndexFinishStatus;
+}
+
+export interface TerminalForensicIndexGateway {
+  listResumableRuns(): Promise<
+    readonly ResumableRunSnapshot[]
+  >;
+  persistFinish(
+    runOrCommitId: string,
+    finish: ProductionArchiveRunFinish,
+  ): Promise<unknown>;
+}
+
+export interface TerminalForensicSettlementReport {
+  readonly closed: readonly SettledTerminalForensicRun[];
+  /** Known terminal manifests whose index write failed. Do not offer Resume. */
+  readonly withheldRunIds: readonly string[];
+  readonly skippedOwnedRunIds: readonly string[];
+}
+
+export function omitWithheldTerminalForensicRuns<
+  T extends { readonly runId: string },
+>(
+  runs: readonly T[],
+  withheldRunIds: readonly string[],
+): readonly T[] {
+  if (withheldRunIds.length === 0) {
+    return runs;
+  }
+  const hidden = new Set(withheldRunIds);
+  return Object.freeze(
+    runs.filter((run) => !hidden.has(run.runId)),
+  );
+}
+
+/**
+ * Closes open index lineages whose forensic history is already terminal.
+ * The caller persists the close through the Archive Index worker. Run items
+ * and the forensic manifest are not rewritten here. An actively owned run is
+ * left open. A known terminal manifest whose index write fails is withheld
+ * from Resume instead of being presented as resumable.
+ */
+export async function settleResumableRunsClosedByTerminalForensicHistory(
+  filesystem: ArchiveFileSystem,
+  gateway: TerminalForensicIndexGateway,
+  now: string,
+  options: {
+    readonly ownedRunIds?: readonly string[];
+  } = {},
+): Promise<TerminalForensicSettlementReport> {
+  const owned = new Set(options.ownedRunIds ?? []);
+  const closed: SettledTerminalForensicRun[] = [];
+  const withheldRunIds: string[] = [];
+  const skippedOwnedRunIds: string[] = [];
+  const openRuns = await gateway.listResumableRuns();
+  for (const run of openRuns) {
+    if (owned.has(run.runId)) {
+      skippedOwnedRunIds.push(run.runId);
+      continue;
+    }
+    let manifest;
+    try {
+      manifest = await readForensicRunManifest(
+        filesystem,
+        run.runId,
+      );
+    } catch {
+      continue;
+    }
+    if (manifest === null) {
+      continue;
+    }
+    const summary =
+      await readVerifiedForensicSummaryText(
+        filesystem,
+        manifest,
+      );
+    const status =
+      terminalIndexFinishForForensicClosure(
+        manifest.state,
+        summary,
+      );
+    if (status === null) {
+      continue;
+    }
+    const finish: ProductionArchiveRunFinish = {
+      runId: run.runId,
+      endedAt: forensicClosureEndedAt(
+        run.startedAt,
+        manifest.finalFlush?.flushedAt ?? null,
+        manifest.updatedAt,
+        now,
+      ),
+      status,
+    };
+    try {
+      await gateway.persistFinish(
+        run.runId + "-close-terminal-forensic",
+        finish,
+      );
+      closed.push(
+        Object.freeze({
+          runId: run.runId,
+          status,
+        }),
+      );
+    } catch {
+      withheldRunIds.push(run.runId);
+    }
+  }
+  return Object.freeze({
+    closed: Object.freeze(closed),
+    withheldRunIds: Object.freeze(withheldRunIds),
+    skippedOwnedRunIds: Object.freeze(
+      skippedOwnedRunIds,
+    ),
+  });
 }

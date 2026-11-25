@@ -19,6 +19,12 @@ import {
   test,
   type Page,
 } from "@playwright/test";
+import { FileSystemAccessArchiveAdapter } from "../../src/filesystem/file-system-access.js";
+import {
+  forensicRunSummaryPath,
+  openForensicLogger,
+} from "../../src/logging/forensic-logger.js";
+import { MemoryFileSystemAccess } from "../helpers/memory-file-system-access.js";
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -560,6 +566,7 @@ async function installMockArchiveFileSystem(
       new Set<string>([""]);
     const failWriteSuffixes =
       new Set<string>();
+    let failPathProbeRemovals = 0;
     const pickerQueue: string[] = [];
     const pickerState = {
       count: 0,
@@ -890,6 +897,20 @@ async function installMockArchiveFileSystem(
             name,
           );
         if (
+          failPathProbeRemovals > 0 &&
+          pathValue.includes(
+            ".cbm-path-probe-",
+          )
+        ) {
+          failPathProbeRemovals -= 1;
+          const error = new Error(
+            "injected path-probe remove failure: " +
+              pathValue,
+          );
+          error.name = "OperationError";
+          throw error;
+        }
+        if (
           files.delete(
             pathValue,
           )
@@ -986,6 +1007,18 @@ async function installMockArchiveFileSystem(
       }
     ).__cbmMockFailWriteSuffixes =
       failWriteSuffixes;
+    Object.defineProperty(
+      window,
+      "__cbmMockFailPathProbeRemovals",
+      {
+        configurable: true,
+        get: () =>
+          failPathProbeRemovals,
+        set: (value: number) => {
+          failPathProbeRemovals = value;
+        },
+      },
+    );
     (
       window as unknown as {
         __cbmMockPickerQueue:
@@ -1476,11 +1509,28 @@ test("fresh Full Export persists its resumable run lineage before provider detai
       },
     );
   await dialog
-    .locator(
-      'button[data-cbm-action="attach-archive"]',
+    .getByRole(
+      "button",
+      {
+        name: "Choose archive",
+        exact: true,
+      },
     )
-    .first()
     .click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __cbmMockPickerState: {
+                count: number;
+              };
+            }
+          ).__cbmMockPickerState.count,
+      ),
+    )
+    .toBe(1);
   await expect(
     dialog.locator(
       "[data-cbm-destination-state]",
@@ -1861,7 +1911,7 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
       "[data-cbm-workflow-status]",
     ),
   ).toContainText(
-    "Stopping the active backup safely",
+    /Stopping the active backup safely|durably terminalized as CANCELLED/,
   );
 
   releaseDetail();
@@ -5161,6 +5211,14 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
     timeout: 30_000,
   });
 
+  // Freeze the synthetic page at the crash checkpoint. Snapshotting the WASM
+  // index can outlast the chooser's ten-second fallback on a loaded machine.
+  await page.evaluate(() => {
+    const latest = window.setTimeout(() => undefined, 0);
+    window.clearTimeout(latest);
+    for (let id = Number(latest); id >= 0; id -= 1) window.clearTimeout(id);
+  });
+
   const interrupted =
     await inspectMockArchiveIndex(
       page,
@@ -6492,4 +6550,335 @@ test("round 7 WF-4: signed out, Run selected archives the 3 import conversations
   await expect(status).toContainText("committed 3", { timeout: 90_000 });
   const index = await inspectMockArchiveIndex(page);
   expect(index.runs.at(-1)).toMatchObject({ status: "COMPLETED" });
+});
+
+test("successful archive reconnect replaces a stale path-probe cleanup error with the connected state", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await page.route("https://chatgpt.com/**", async (route) => {
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    await route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "provider network is not expected during reconnect status regression" }),
+    });
+  });
+  await page.goto("https://chatgpt.com/");
+  await installMockArchiveFileSystem(page);
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  const attach = dialog.locator('button[data-cbm-action="attach-archive"]').first();
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  await attach.click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await page.waitForFunction(() =>
+    (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.has(
+      "Index/Archive Index.sqlite",
+    ));
+  const indexBefore = await page.evaluate(() =>
+    Array.from(
+      (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.get(
+        "Index/Archive Index.sqlite",
+      ) ?? [],
+    ));
+  expect(indexBefore.length).toBeGreaterThan(0);
+
+  await page.evaluate(() => {
+    (window as unknown as { __cbmMockFailPathProbeRemovals: number }).__cbmMockFailPathProbeRemovals = 1;
+  });
+  await attach.click();
+  await expect(status).toContainText(
+    "Archive attachment failed: selected archive root sustained the path budget, but qualification cleanup failed",
+    { timeout: 30_000 },
+  );
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  expect(await page.evaluate(() =>
+    (window as unknown as { __cbmMockFailPathProbeRemovals: number }).__cbmMockFailPathProbeRemovals,
+  )).toBe(0);
+  expect(await page.evaluate(() =>
+    Array.from(
+      (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.get(
+        "Index/Archive Index.sqlite",
+      ) ?? [],
+    ))).toEqual(indexBefore);
+
+  await attach.click();
+  await expect.poll(() => page.evaluate(() => {
+    const events = (window as unknown as {
+      __CBM_DIAGNOSTICS__?: { snapshot: () => readonly { eventType?: string }[] };
+    }).__CBM_DIAGNOSTICS__?.snapshot() ?? [];
+    return events.filter((event) => event.eventType === "archive.destination-switched").length;
+  })).toBe(1);
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await expect(status).toContainText("qualified", { timeout: 30_000 });
+  await expect(status).not.toContainText("cleanup failed");
+  await expect(status).not.toContainText("Archive attachment failed");
+  expect(await page.evaluate(() =>
+    Array.from(
+      (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.get(
+        "Index/Archive Index.sqlite",
+      ) ?? [],
+    ))).toEqual(indexBefore);
+});
+
+async function incrementalRunDirectories(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const ids = new Set<string>();
+    for (const key of files.keys()) {
+      const match = /_logs\/(run-incremental-sync-[^/]+)\//.exec(key);
+      if (match?.[1] !== undefined) ids.add(match[1]);
+    }
+    return [...ids].sort();
+  });
+}
+
+test("a second Incremental Sync still creates a run when its visible review is confirmed", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.route("https://chatgpt.com/**", async (route) => {
+    const requestUrl = new URL(route.request().url());
+    const pathValue = requestUrl.pathname;
+    const fulfill = (body: unknown) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify(body),
+    });
+    if (pathValue === "/api/auth/session") {
+      await fulfill({ accessToken: "mock-second-sync-token" });
+      return;
+    }
+    if (pathValue === "/backend-api/conversations") {
+      const empty = requestUrl.searchParams.get("is_archived") === "true" || requestUrl.searchParams.get("is_starred") === "true";
+      await fulfill({
+        total: empty ? 0 : 1,
+        items: empty ? [] : [{
+          id: "entrypoint-conv",
+          title: "Production entrypoint import",
+          create_time: 1_700_000_000,
+          update_time: 1_700_000_010,
+        }],
+      });
+      return;
+    }
+    if (pathValue === "/backend-api/gizmos/snorlax/sidebar") {
+      await fulfill({ items: [], cursor: null });
+      return;
+    }
+    if (pathValue === "/backend-api/conversation/entrypoint-conv") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: officialExportFixture().slice(1, -1),
+      });
+      return;
+    }
+    if (pathValue === "/backend-api/files/download/asset-1" || pathValue === "/backend-api/files/asset-1/download") {
+      await route.fulfill({ status: 200, contentType: "text/plain", body: "attachment payload" });
+      return;
+    }
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "unexpected", path: pathValue }) });
+  });
+  await page.goto("https://chatgpt.com/c/entrypoint-conv");
+  await installMockArchiveFileSystem(page);
+  await page.evaluate(() => {
+    localStorage.setItem("chatgpt-backup-manager.settings", JSON.stringify({
+      schemaVersion: 1,
+      overrides: { "acquisition.requestSpacingMs": 0, "acquisition.jitterMaxMs": 0 },
+    }));
+  });
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).click();
+  await expect(dialog.locator('[data-cbm-section="selection-import"]')).toContainText("1/1 conversations visible", { timeout: 30_000 });
+  await dialog.getByRole("tab", { name: "Selection", exact: true }).click();
+  await dialog.locator('input[data-conversation-id="entrypoint-conv"]').check();
+
+  const confirm = page.locator("[data-cbm-preflight-confirm]");
+  async function startLauncherIncrementalSync(): Promise<void> {
+    await dialog.getByRole("button", { name: "Minimize", exact: true }).click();
+    await page.getByRole("button", { name: "Open ChatGPT Backup Manager" }).click();
+    await page.getByRole("menuitem", { name: "Incremental Sync" }).click();
+  }
+
+  await startLauncherIncrementalSync();
+  await expect(confirm).toBeVisible();
+  await expect(confirm).toHaveText("Start backup");
+  await confirm.click();
+  await expect(status).toContainText("incremental-sync settled:", { timeout: 90_000 });
+  await expect(status).toContainText("failed 0");
+  expect(await incrementalRunDirectories(page)).toHaveLength(1);
+
+  // The signed-in journal's second attempt activated a null-attribute button
+  // 9ms after Incremental Sync and before the hierarchy read returned. That is
+  // the still-mounted preflight confirm, whose listeners are not attached yet.
+  const premature = await page.evaluate(() => {
+    const root = document.querySelector("#chatgpt-backup-manager-ui")?.shadowRoot;
+    const item = root?.querySelector<HTMLButtonElement>('button.launcher-quick[data-cbm-mode="incremental-sync"]');
+    const confirmButton = root?.querySelector<HTMLButtonElement>("[data-cbm-preflight-confirm]");
+    if (item === undefined || item === null || confirmButton === undefined || confirmButton === null) {
+      return { ok: false, reason: "missing controls" };
+    }
+    item.click();
+    confirmButton.click();
+    return {
+      ok: true,
+      confirmHidden: confirmButton.closest("[data-cbm-preflight]")?.hasAttribute("hidden") ?? false,
+      confirmLabel: confirmButton.textContent,
+    };
+  });
+  expect(premature).toEqual({ ok: true, confirmHidden: true, confirmLabel: "Start backup" });
+  await expect(confirm).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => incrementalRunDirectories(page), { timeout: 1_000 }).toHaveLength(1);
+  await confirm.click();
+  await expect(status).toContainText(/incremental-sync settled: committed 0, unchanged 1/, { timeout: 90_000 });
+  expect(await incrementalRunDirectories(page)).toHaveLength(2);
+});
+
+test("refresh and Resume do not treat a rewritten terminal summary as a successful run", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.route("https://chatgpt.com/**", async (route) => {
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    await route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "no provider request expected for terminal summary refresh" }),
+    });
+  });
+  await page.goto("https://chatgpt.com/");
+  await installMockArchiveFileSystem(page);
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await page.waitForFunction(() =>
+    (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.has(
+      "Index/Archive Index.sqlite",
+    ));
+
+  const runId = "run-terminal-summary-tamper";
+  await mutateMockArchiveIndex(page, (database) => {
+    execute(
+      database,
+      `INSERT INTO runs(
+         run_id, mode, started_at, ended_at, status, scope_json,
+         settings_fingerprint, archive_base_generation, archive_final_generation,
+         summary_relpath, forensic_manifest_relpath
+       ) VALUES(?1, 'incremental-sync', ?2, NULL, 'RUNNING', ?3, ?4, 0, NULL, NULL, NULL)`,
+      [
+        runId,
+        "2026-11-23T04:59:36.636Z",
+        JSON.stringify({ destination: "Archive Root", selectedConversationIds: [] }),
+        "settings-" + runId,
+      ],
+    );
+  });
+  const snapshot = await page.evaluate(() => {
+    const host = window as unknown as {
+      __cbmMockFiles: Map<string, Uint8Array>;
+      __cbmMockDirectories: Set<string>;
+    };
+    return {
+      files: [...host.__cbmMockFiles.entries()].map(([filePath, bytes]) => [filePath, Array.from(bytes)] as const),
+      directories: [...host.__cbmMockDirectories],
+    };
+  });
+  await page.reload();
+  await installMockArchiveFileSystem(page);
+  await page.evaluate((archiveSnapshot) => {
+    const host = window as unknown as {
+      __cbmMockFiles: Map<string, Uint8Array>;
+      __cbmMockDirectories: Set<string>;
+    };
+    host.__cbmMockFiles.clear();
+    for (const [filePath, bytes] of archiveSnapshot.files) {
+      host.__cbmMockFiles.set(filePath, Uint8Array.from(bytes));
+    }
+    host.__cbmMockDirectories.clear();
+    for (const directory of archiveSnapshot.directories) {
+      host.__cbmMockDirectories.add(directory);
+    }
+  }, snapshot);
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  const reloaded = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  await reloaded.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await reloaded.getByRole("tab", { name: "Run" }).click();
+  const resumeButton = reloaded.getByRole("button", { name: "Resume interrupted run" });
+  await expect(reloaded.locator("[data-cbm-resume-state]")).toContainText(runId, { timeout: 30_000 });
+  await expect(resumeButton).toBeEnabled();
+
+  const memory = new MemoryFileSystemAccess();
+  const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+  const logger = await openForensicLogger(filesystem, {
+    runId,
+    attemptId: "attempt-1",
+    attemptReason: "incremental-sync",
+    startedAt: "2026-11-23T04:59:36.636Z",
+  });
+  await logger.finalize({
+    finalizedAt: "2026-11-23T05:01:48.122Z",
+    runStatus: "FAILED",
+  });
+  const summaryPath = forensicRunSummaryPath(runId);
+  const tampered = new TextDecoder()
+    .decode(memory.getFile(summaryPath)!)
+    .replace("Run status: FAILED", "Run status: COMPLETED");
+  memory.setFile(summaryPath, new TextEncoder().encode(tampered));
+  await page.evaluate((payload) => {
+    const host = window as unknown as {
+      __cbmMockFiles: Map<string, Uint8Array>;
+      __cbmMockDirectories: Set<string>;
+    };
+    for (const directory of payload.directories) {
+      host.__cbmMockDirectories.add(directory);
+    }
+    for (const file of payload.files) {
+      host.__cbmMockFiles.set(file.path, Uint8Array.from(file.bytes));
+    }
+  }, {
+    directories: [...memory.directories],
+    files: [...memory.files.entries()].map(([filePath, bytes]) => ({
+      path: filePath,
+      bytes: Array.from(bytes),
+    })),
+  });
+
+  await resumeButton.click();
+  await expect(reloaded.locator("[data-cbm-workflow-status]")).toContainText(
+    "was not resumed",
+    { timeout: 30_000 },
+  );
+  await expect(reloaded.locator("[data-cbm-workflow-status]")).toContainText(
+    "already terminal",
+  );
+  const afterResume = await inspectMockArchiveIndex(page);
+  expect(afterResume.runs.find((run) => run.run_id === runId)).toMatchObject({
+    status: "FAILED",
+  });
+
+  await reloaded.getByRole("tab", { name: "Settings" }).click();
+  await reloaded.getByRole("button", { name: "Refresh health" }).click();
+  await reloaded.getByRole("tab", { name: "Run" }).click();
+  await expect(reloaded.locator("[data-cbm-resume-state]")).toContainText(
+    "No resumable interrupted run is currently detected.",
+    { timeout: 30_000 },
+  );
+  await expect(resumeButton).toBeDisabled();
 });

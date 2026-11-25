@@ -47,14 +47,24 @@ class MemoryWritable implements ArchiveWritableFileStreamLike {
   readonly #filesystem: MemoryFileSystemAccess;
   readonly #path: string;
   readonly #chunks: Uint8Array[] = [];
+  readonly #releaseExclusive: (() => void) | null;
   #aborted = false;
+  #finished = false;
 
   constructor(
     filesystem: MemoryFileSystemAccess,
     path: string,
+    releaseExclusive: (() => void) | null = null,
   ) {
     this.#filesystem = filesystem;
     this.#path = path;
+    this.#releaseExclusive = releaseExclusive;
+  }
+
+  #finish(): void {
+    if (this.#finished) return;
+    this.#finished = true;
+    this.#releaseExclusive?.();
   }
 
   async write(data: Uint8Array): Promise<void> {
@@ -89,25 +99,30 @@ class MemoryWritable implements ArchiveWritableFileStreamLike {
   }
 
   async close(): Promise<void> {
-    if (this.#filesystem.faults.failCloseFor?.has(this.#path)) {
-      throw new Error("injected close failure: " + this.#path);
-    }
+    try {
+      if (this.#filesystem.faults.failCloseFor?.has(this.#path)) {
+        throw new Error("injected close failure: " + this.#path);
+      }
 
-    const total = this.#chunks.reduce(
-      (sum, chunk) => sum + chunk.byteLength,
-      0,
-    );
-    const bytes = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of this.#chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
+      const total = this.#chunks.reduce(
+        (sum, chunk) => sum + chunk.byteLength,
+        0,
+      );
+      const bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of this.#chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      this.#filesystem.files.set(this.#path, bytes);
+    } finally {
+      this.#finish();
     }
-    this.#filesystem.files.set(this.#path, bytes);
   }
 
   async abort(): Promise<void> {
     this.#aborted = true;
+    this.#finish();
   }
 }
 
@@ -150,7 +165,27 @@ class MemoryFileHandle implements ArchiveFileHandleLike {
     return new MemoryBlob(bytes);
   }
 
-  async createWritable(): Promise<ArchiveWritableFileStreamLike> {
+  async createWritable(
+    options: {
+      readonly keepExistingData?: boolean;
+      readonly mode?: "exclusive" | "siloed";
+    } = {},
+  ): Promise<ArchiveWritableFileStreamLike> {
+    if (options.mode === "exclusive") {
+      if (this.#filesystem.exclusiveWriters.has(this.#path)) {
+        const error = new Error(
+          "exclusive writer already exists: " + this.#path,
+        );
+        error.name = "NoModificationAllowedError";
+        throw error;
+      }
+      this.#filesystem.exclusiveWriters.add(this.#path);
+      return new MemoryWritable(
+        this.#filesystem,
+        this.#path,
+        () => this.#filesystem.exclusiveWriters.delete(this.#path),
+      );
+    }
     return new MemoryWritable(this.#filesystem, this.#path);
   }
 }
@@ -318,6 +353,7 @@ class MemoryDirectoryHandle
 export class MemoryFileSystemAccess {
   readonly files = new Map<string, Uint8Array>();
   readonly directories = new Set<string>();
+  readonly exclusiveWriters = new Set<string>();
   faults: MemoryFileSystemFaults = {};
   maxObservedWriteChunkBytes = 0;
 

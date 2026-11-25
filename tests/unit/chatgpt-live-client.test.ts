@@ -2026,29 +2026,57 @@ describe("signed-in ChatGPT live client", () => {
         ),
     });
 
-    const outcome = await Promise.race([
-      client.session().then(
-        () => "resolved",
-        (error: unknown) =>
-          error instanceof Error
-            ? error.name
-            : "rejected",
-      ),
-      new Promise<string>((resolve) =>
-        setTimeout(
-          () => resolve("still-pending"),
-          100,
+    const terminalizationGuardMs = 1_000;
+    let terminalizationGuard:
+      ReturnType<typeof setTimeout> | undefined;
+    try {
+      const outcome = await Promise.race([
+        client.session().then(
+          () => ({
+            state: "resolved" as const,
+          }),
+          (error: unknown) => ({
+            state: "rejected" as const,
+            error,
+          }),
         ),
-      ),
-    ]);
-    expect(outcome).not.toBe(
-      "still-pending",
-    );
-    expect(
-      requestScheduler.snapshot()
-        .cancelled,
-    ).toBe(1);
-    requestScheduler.dispose();
+        new Promise<never>((_, reject) => {
+          terminalizationGuard = setTimeout(
+            () => {
+              reject(
+                new Error(
+                  "live client timeout test exceeded its " +
+                    String(terminalizationGuardMs) +
+                    " ms terminalization guard",
+                ),
+              );
+            },
+            terminalizationGuardMs,
+          );
+        }),
+      ]);
+      expect(outcome).toMatchObject({
+        state: "rejected",
+        error: {
+          code: "REMOTE_REQUEST_TIMEOUT",
+        },
+      });
+      const snapshot =
+        requestScheduler.snapshot();
+      expect(snapshot.cancelled).toBe(1);
+      expect(snapshot.events).toContainEqual(
+        expect.objectContaining({
+          event: "TIMEOUT_REQUESTED",
+          phase: "inventory",
+          timeoutMs: 20,
+        }),
+      );
+    } finally {
+      if (terminalizationGuard !== undefined) {
+        clearTimeout(terminalizationGuard);
+      }
+      requestScheduler.dispose();
+    }
   });
 
   it("rejects forged live permissions before provider execution", async () => {
@@ -2089,6 +2117,354 @@ describe("signed-in ChatGPT live client", () => {
   });
 });
 
+describe("GROK-FIX-LIVE-CLIENT-001 regressions", () => {
+  function clientFor(
+    runId: string,
+    fetchImpl: typeof fetch,
+    signal?: AbortSignal,
+    pageSize = 1,
+  ): {
+    readonly client: ChatGptLiveClient;
+    readonly requestScheduler: CentralRequestScheduler;
+  } {
+    const requestScheduler = scheduler();
+    return {
+      requestScheduler,
+      client: new ChatGptLiveClient({
+        scheduler: requestScheduler,
+        permission: createLiveChatGptRemoteRequestPermission({
+          runId,
+          origin: "foreground-user",
+        }),
+        fetchImpl,
+        pageSize,
+        signal,
+      }),
+    };
+  }
+
+  it("keeps embedded project identity for archived and starred listings and stamps detail raw", async () => {
+    const archivedItem = {
+      id: "fake-proj-conv",
+      title: "Fake project chat",
+      gizmo_id: "g-p-fake",
+      is_archived: true,
+    };
+    const starredItem = {
+      id: "starred-proj-conv",
+      title: "Starred project chat",
+      gizmo: { gizmo: { gizmo_id: "g-p-nested" } },
+      is_starred: true,
+    };
+    const unnamedItem = {
+      id: "unnamed-proj-conv",
+      gizmo_id: "g-p-unnamed",
+      is_archived: true,
+    };
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === "/api/auth/session") {
+        return jsonResponse({ accessToken: "token" });
+      }
+      if (url.startsWith("/backend-api/conversations?")) {
+        const parsed = new URL("https://chatgpt.test" + url);
+        if (parsed.searchParams.get("is_archived") === "true") {
+          return jsonResponse({
+            total: 2,
+            items: [archivedItem, unnamedItem],
+          });
+        }
+        if (parsed.searchParams.get("is_starred") === "true") {
+          return jsonResponse({
+            total: 1,
+            items: [starredItem],
+          });
+        }
+        return jsonResponse({ total: 0, items: [] });
+      }
+      if (url.startsWith("/backend-api/gizmos/snorlax/sidebar?")) {
+        return jsonResponse({
+          items: [{ id: "g-p-fake", name: "g-p-fake" }],
+          cursor: null,
+        });
+      }
+      if (url === "/backend-api/conversation/fake-proj-conv") {
+        return jsonResponse({
+          ...detail("fake-proj-conv"),
+          project_id: null,
+          gizmo_id: "g-p-fake",
+        });
+      }
+      throw new Error("unexpected URL " + url);
+    };
+    const { client, requestScheduler } = clientFor(
+      "run-sp-002",
+      fetchImpl,
+    );
+
+    const archived = await client.listGeneralConversations({
+      archived: true,
+    });
+    expect(archived.map((item) => [item.id, item.projectId])).toEqual([
+      ["fake-proj-conv", "g-p-fake"],
+      ["unnamed-proj-conv", "g-p-unnamed"],
+    ]);
+
+    const starredOnly = await client.inventory(["starred"]);
+    expect(starredOnly.projects).toEqual([]);
+    expect(starredOnly.starred.map((item) => item.projectId)).toEqual([
+      "g-p-nested",
+    ]);
+
+    await client.listProjects();
+    const candidate = await client.fetchCandidate("fake-proj-conv");
+    expect(candidate.rawSource).toMatchObject({
+      project_id: "g-p-fake",
+      project_name: "g-p-fake",
+      gizmo_id: "g-p-fake",
+    });
+    requestScheduler.dispose();
+  });
+
+  it("returns original JSON-family attachment bytes and does not follow an embedded download_url", async () => {
+    const encoder = new TextEncoder();
+    const samples = [
+      {
+        fileId: "file-json",
+        contentType: "application/json",
+        body: JSON.stringify({
+          name: "real-attachment",
+          download_url: "https://files.example.test/not-the-attachment",
+          payload: "KEEP-ME",
+        }),
+      },
+      {
+        fileId: "file-note",
+        contentType: "application/json; charset=utf-8",
+        body: JSON.stringify({ note: "real json attachment" }),
+      },
+      {
+        fileId: "file-jsonl",
+        contentType: "application/jsonl",
+        body: "{\"row\":1}\n{\"row\":2}\n",
+      },
+      {
+        fileId: "file-geo",
+        contentType: "application/geo+json",
+        body: JSON.stringify({
+          type: "Feature",
+          download_url: "https://files.example.test/not-the-attachment",
+          geometry: null,
+        }),
+      },
+    ];
+    for (const sample of samples) {
+      const seen: string[] = [];
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = String(input);
+        seen.push(url);
+        if (url === "/api/auth/session") {
+          return jsonResponse({ accessToken: "token" });
+        }
+        if (url === "/backend-api/files/" + sample.fileId + "/download") {
+          return new Response(sample.body, {
+            status: 200,
+            headers: { "content-type": sample.contentType },
+          });
+        }
+        if (url === "https://files.example.test/not-the-attachment") {
+          return new Response(new Uint8Array([9, 9, 9, 9]), { status: 200 });
+        }
+        throw new Error("unexpected URL " + url);
+      };
+      const { client, requestScheduler } = clientFor(
+        "run-ap-001-" + sample.fileId,
+        fetchImpl,
+      );
+      await expect(client.downloadFile({ fileId: sample.fileId })).resolves.toEqual(
+        encoder.encode(sample.body),
+      );
+      expect(seen).not.toContain("https://files.example.test/not-the-attachment");
+      requestScheduler.dispose();
+    }
+  });
+
+  it("rejects a project listing without a project array before source exhaustion", async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === "/api/auth/session") {
+        return jsonResponse({ accessToken: "token" });
+      }
+      if (url.startsWith("/backend-api/gizmos/snorlax/sidebar?")) {
+        return jsonResponse({ error: "unexpected payload" });
+      }
+      throw new Error("unexpected URL " + url);
+    };
+    const { client, requestScheduler } = clientFor(
+      "run-np-001",
+      fetchImpl,
+    );
+    const proofs: PaginationProof[] = [];
+    await expect(client.listProjects(proofs)).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+    });
+    expect(proofs[0]).toMatchObject({
+      state: "INCOMPLETE",
+      terminationReason: "UNCERTAIN_TERMINATION",
+    });
+    expect(proofs.some((proof) => proof.terminationReason === "SOURCE_EXHAUSTED")).toBe(false);
+    requestScheduler.dispose();
+  });
+
+  it("treats a non-string cursor as malformed and still follows a string cursor", async () => {
+    const malformed = [15, { token: "next" }, ""] as const;
+    for (const cursor of malformed) {
+      for (const surface of ["projects", "project-conversations"] as const) {
+        const seen: string[] = [];
+        const fetchImpl: typeof fetch = async (input) => {
+          const url = String(input);
+          seen.push(url);
+          if (url === "/api/auth/session") {
+            return jsonResponse({ accessToken: "token" });
+          }
+          if (surface === "projects" && url.startsWith("/backend-api/gizmos/snorlax/sidebar?")) {
+            return jsonResponse({
+              items: [{ id: "p1", name: "P1" }],
+              cursor,
+            });
+          }
+          if (
+            surface === "project-conversations" &&
+            url.startsWith("/backend-api/gizmos/project-1/conversations?")
+          ) {
+            return jsonResponse({
+              items: [{ id: "c1", title: "C1" }],
+              cursor,
+            });
+          }
+          throw new Error("unexpected URL " + url);
+        };
+        const { client, requestScheduler } = clientFor(
+          "run-np-002-" + surface + "-" + typeof cursor,
+          fetchImpl,
+        );
+        const proofs: PaginationProof[] = [];
+        const pending = surface === "projects"
+          ? client.listProjects(proofs)
+          : client.listProjectConversations("project-1", proofs);
+        await expect(pending).rejects.toMatchObject({
+          code: "INVALID_RESPONSE",
+        });
+        expect(proofs[0]).toMatchObject({
+          state: "INCOMPLETE",
+          terminationReason: "MALFORMED_PAGE",
+        });
+        expect(seen.filter((url) => url.startsWith("/backend-api/"))).toHaveLength(1);
+        requestScheduler.dispose();
+      }
+    }
+
+    const continued: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === "/api/auth/session") {
+        return jsonResponse({ accessToken: "token" });
+      }
+      if (url.startsWith("/backend-api/gizmos/project-1/conversations?")) {
+        const cursor = new URL("https://chatgpt.test" + url).searchParams.get("cursor");
+        continued.push(cursor ?? "");
+        return cursor === "15"
+          ? jsonResponse({
+              items: [{ id: "c2", title: "C2" }],
+              cursor: null,
+            })
+          : jsonResponse({
+              items: [{ id: "c1", title: "C1" }],
+              cursor: "15",
+            });
+      }
+      throw new Error("unexpected URL " + url);
+    };
+    const { client, requestScheduler } = clientFor(
+      "run-np-002-string-cursor",
+      fetchImpl,
+    );
+    await expect(
+      client.listProjectConversations("project-1").then((rows) =>
+        rows.map((row) => row.id),
+      ),
+    ).resolves.toEqual(["c1", "c2"]);
+    expect(continued).toEqual(["0", "15"]);
+    requestScheduler.dispose();
+  });
+
+  it("does not admit provider work for a cancelled signal or complete an in-flight last page", async () => {
+    const preAbort = new AbortController();
+    preAbort.abort();
+    const preUrls: string[] = [];
+    const preFetch: typeof fetch = async (input) => {
+      preUrls.push(String(input));
+      return jsonResponse(detail("conv-1"));
+    };
+    const pre = clientFor(
+      "run-np-003-pre",
+      preFetch,
+      preAbort.signal,
+    );
+    await expect(pre.client.fetchConversation("conv-1")).rejects.toBeTruthy();
+    expect(preUrls).toEqual([]);
+    expect(pre.requestScheduler.snapshot().totalAdmissions).toBe(0);
+    pre.requestScheduler.dispose();
+
+    const controller = new AbortController();
+    const seen: string[] = [];
+    let releasePage!: () => void;
+    let conversationsStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      conversationsStarted = resolve;
+    });
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      seen.push(url);
+      if (url === "/api/auth/session") {
+        return jsonResponse({ accessToken: "token" });
+      }
+      if (url.startsWith("/backend-api/conversations?")) {
+        conversationsStarted();
+        return new Promise((resolve) => {
+          releasePage = () => {
+            resolve(jsonResponse({
+              items: [{ id: "only", title: "Only" }],
+              total: 1,
+            }));
+          };
+        });
+      }
+      throw new Error("unexpected URL " + url);
+    };
+    const live = clientFor(
+      "run-np-003-inflight",
+      fetchImpl,
+      controller.signal,
+    );
+    const proofs: PaginationProof[] = [];
+    const pending = live.client.listGeneralConversations({}, proofs);
+    await started;
+    controller.abort();
+    releasePage();
+    await expect(pending).rejects.toBeTruthy();
+    expect(
+      proofs.some((proof) =>
+        proof.state === "COMPLETE" ||
+        proof.terminationReason === "SOURCE_EXHAUSTED"
+      ),
+    ).toBe(false);
+    expect(live.requestScheduler.snapshot().cancelled).toBeGreaterThan(0);
+    expect(seen.some((url) => url.startsWith("/backend-api/conversations?"))).toBe(true);
+    live.requestScheduler.dispose();
+  });
+});
+
 describe("BUG-R8-05 same-origin signed project-source downloads", () => {
   for (const downloadUrl of [
     "/backend-api/estuary/content?id=file_x&ts=1&sig=s",
@@ -2122,4 +2498,151 @@ describe("BUG-R8-05 same-origin signed project-source downloads", () => {
       requestScheduler.dispose();
     });
   }
+});
+
+describe("REAL-PROJECT-SOURCE-001 full success descriptor handling", () => {
+  it("follows the complete eight-field success descriptor and returns the estuary bytes", async () => {
+    const projectId = "project-synthetic";
+    const fileId = "file-synthetic-source";
+    const estuaryPath =
+      "/backend-api/estuary/content?id=synthetic-source&ts=1&sig=synthetic-signature-placeholder";
+    const finalBytes = new TextEncoder().encode(
+      "synthetic project source bytes\n",
+    );
+    const requests: {
+      url: string;
+      authorization: string | null;
+      credentials: RequestCredentials | undefined;
+      projectId: string | null;
+    }[] = [];
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission: createLiveChatGptRemoteRequestPermission({
+        runId: "run-real-project-source-001-descriptor",
+        origin: "foreground-user",
+      }),
+      retryPolicy: Object.freeze({
+        version: 1 as const,
+        immediateRetryCount: 0,
+        lateRetryRounds: 0,
+        default429CooldownMs: 1,
+        lateRetryDelayMs: 1,
+      }),
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        requests.push({
+          url,
+          authorization: headers.get("Authorization"),
+          credentials: init?.credentials,
+          projectId: headers.get("chatgpt-project-id"),
+        });
+        if (url === "/api/auth/session") {
+          return jsonResponse({ accessToken: "synthetic-token" });
+        }
+        if (
+          url ===
+          "/backend-api/files/download/" +
+            fileId +
+            "?gizmo_id=" +
+            projectId +
+            "&inline=false"
+        ) {
+          return jsonResponse({
+            status: "success",
+            download_url:
+              "https://chatgpt.com" + estuaryPath,
+            metadata: null,
+            file_name: null,
+            creation_time: null,
+            no_auth_user_upload: false,
+            mime_type: null,
+            file_size_bytes: null,
+          });
+        }
+        if (url === estuaryPath) {
+          return new Response(finalBytes, {
+            status: 200,
+            headers: { "content-type": "application/octet-stream" },
+          });
+        }
+        throw new Error("unexpected URL " + url);
+      },
+    });
+
+    await expect(
+      client.downloadFile({ fileId, projectId }),
+    ).resolves.toEqual(finalBytes);
+    const estuaryRequest = requests.find((request) => request.url === estuaryPath);
+    expect(estuaryRequest).toMatchObject({
+      authorization: "Bearer synthetic-token",
+      credentials: "include",
+      projectId,
+    });
+    expect(requests.filter((request) => request.url.includes("/estuary/"))).toHaveLength(1);
+    requestScheduler.dispose();
+  });
+
+  it("preserves JSON bytes containing download_url from the resolved estuary target", async () => {
+    const projectId = "project-synthetic-json";
+    const fileId = "file-synthetic-json-source";
+    const estuaryPath =
+      "/backend-api/estuary/content?id=synthetic-json&ts=2&sig=synthetic-signature-placeholder";
+    const nestedUrl =
+      "https://chatgpt.com/backend-api/estuary/content?id=not-a-redirect&ts=3&sig=synthetic-signature-placeholder";
+    const finalJson = JSON.stringify({
+      download_url: nestedUrl,
+      name: "synthetic JSON project source payload",
+    });
+    const finalBytes = new TextEncoder().encode(finalJson);
+    const requests: string[] = [];
+    const requestScheduler = scheduler();
+    const client = new ChatGptLiveClient({
+      scheduler: requestScheduler,
+      permission: createLiveChatGptRemoteRequestPermission({
+        runId: "run-real-project-source-001-json-payload",
+        origin: "foreground-user",
+      }),
+      retryPolicy: Object.freeze({
+        version: 1 as const,
+        immediateRetryCount: 0,
+        lateRetryRounds: 0,
+        default429CooldownMs: 1,
+        lateRetryDelayMs: 1,
+      }),
+      fetchImpl: async (input) => {
+        const url = String(input);
+        requests.push(url);
+        if (url === "/api/auth/session") {
+          return jsonResponse({ accessToken: "synthetic-token" });
+        }
+        if (
+          url ===
+          "/backend-api/files/download/" +
+            fileId +
+            "?gizmo_id=" +
+            projectId +
+            "&inline=false"
+        ) {
+          return jsonResponse({ download_url: "https://chatgpt.com" + estuaryPath });
+        }
+        if (url === estuaryPath) {
+          return new Response(finalBytes, {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        throw new Error("unexpected URL " + url);
+      },
+    });
+
+    await expect(
+      client.downloadFile({ fileId, projectId }),
+    ).resolves.toEqual(finalBytes);
+    expect(requests).toContain(estuaryPath);
+    expect(requests).not.toContain(nestedUrl);
+    expect(requests.filter((url) => url.includes("/estuary/"))).toEqual([estuaryPath]);
+    requestScheduler.dispose();
+  });
 });

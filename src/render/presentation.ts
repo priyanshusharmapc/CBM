@@ -1,5 +1,6 @@
 import type {
   NormalizedAssetReference,
+  NormalizedContentBlock,
   NormalizedConversation,
   NormalizedJsonValue,
 } from "../domain/normalized-content.js";
@@ -181,4 +182,128 @@ export function stampText(
   }
   const local = localTimeLabel(stamp.derivedUtc, zone);
   return local === null ? base : `${base}; local time: ${local}`;
+}
+
+/**
+ * Reader-facing timestamp for the standard transcripts: the readable time
+ * first (local when a zone is known, otherwise the derived UTC instant),
+ * followed by the exact provider source value, which every human-readable
+ * output must carry. The Full Fidelity transcripts keep the long-form
+ * statement with the UTC derivation spelled out.
+ */
+export function compactStampText(
+  label: string,
+  stamp: SourceTimestamp,
+  presentation: RenderPresentation | undefined,
+): string {
+  if (stamp.status === "unknown" || stamp.source === null) {
+    return `${label}: unknown`;
+  }
+  const zone = presentation?.timeZone;
+  const local =
+    stamp.derivedUtc !== null && zone !== undefined
+      ? localTimeLabel(stamp.derivedUtc, zone)
+      : null;
+  const readable = local ?? stamp.derivedUtc;
+  return readable === null
+    ? `${label}: ${stamp.source}`
+    : `${label}: ${readable} (source ${stamp.source})`;
+}
+
+/** REQ-OUT-027 reading copy: speaker label for a message role. */
+export function readingSpeaker(role: string): string {
+  switch (role) {
+    case "user":
+      return "You";
+    case "assistant":
+      return "ChatGPT";
+    case "system":
+      return "System";
+    case "tool":
+      return "Tool";
+    default:
+      return "Other";
+  }
+}
+
+/** Model slug the provider recorded for the conversation, if any. */
+export function conversationModel(conversation: NormalizedConversation): string | null {
+  const slug = topLevelExtras(conversation).default_model_slug;
+  return typeof slug === "string" && slug.trim().length > 0 ? slug.trim() : null;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * Short reading-copy date such as `21 Sep 2026` (local when a zone is known).
+ * Formatted here, not by Intl month names, so output is identical everywhere.
+ * Null when the source has no usable timestamp; a date is never invented.
+ */
+export function readingDate(
+  stamp: SourceTimestamp,
+  presentation: RenderPresentation | undefined,
+): string | null {
+  if (stamp.status === "unknown" || stamp.derivedUtc === null) {
+    return null;
+  }
+  const zone = presentation?.timeZone;
+  const local = zone === undefined ? null : localTimeLabel(stamp.derivedUtc, zone);
+  const match = /^(\d{4})-(\d{2})-(\d{2})/u.exec(local ?? stamp.derivedUtc);
+  if (match === null) {
+    return null;
+  }
+  return `${String(Number(match[3]))} ${MONTHS[Number(match[2]) - 1] ?? match[2]} ${match[1]}`;
+}
+
+/** True when two source timestamps carry the same provider value. */
+export function sameStamp(left: SourceTimestamp, right: SourceTimestamp): boolean {
+  return left.status === right.status && left.source === right.source;
+}
+
+/**
+ * Reading-copy file size such as `12.3 KB` (REQ-OUT-027). Binary units,
+ * one decimal above a kilobyte; exact byte counts stay in Full Fidelity.
+ */
+export function readableByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "size unknown";
+  }
+  if (bytes < 1024) {
+    return `${String(Math.round(bytes))} ${Math.round(bytes) === 1 ? "byte" : "bytes"}`;
+  }
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit] ?? "TB"}`;
+}
+
+/** The few facts a reading copy shows for a file: name, type and size. */
+export interface ReadingAssetFacts {
+  readonly name: string | null;
+  readonly mimeType: string | null;
+  readonly size: string | null;
+}
+
+export function readingAssetFacts(
+  asset: NormalizedAssetReference,
+  evidence: RenderAssetEvidence | null,
+): ReadingAssetFacts {
+  const bytes = asset.byteSize ?? evidence?.byteSize ?? null;
+  return {
+    name: asset.originalName ?? evidence?.originalName ?? null,
+    mimeType: asset.mimeType ?? evidence?.mimeType ?? null,
+    size: bytes === null ? null : readableByteSize(bytes),
+  };
+}
+
+/**
+ * REQ-OUT-027: a block the reading copy can show. Whitespace-only text is
+ * not reading content (Full Fidelity still records the empty message).
+ */
+export function readingBlockVisible(block: NormalizedContentBlock): boolean {
+  return block.kind !== "text" || block.text.trim().length > 0;
 }

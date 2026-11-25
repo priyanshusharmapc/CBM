@@ -497,6 +497,93 @@ describe("T040 independent DOCX package verifier", () => {
     ).toBe(false);
   });
 
+  it("accepts a faithful standalone markdown image fallback and still rejects missing ordinary text", async () => {
+    const source = normalizeProviderExposedConversation({
+      conversationId: "conv-docx-image-fallback",
+      messages: [
+        {
+          messageId: "m-image",
+          sourceRole: "assistant",
+          content: [
+            {
+              type: "text",
+              text: "Look ![diagram alt](https://example.com/a.png) here.",
+            },
+          ],
+        },
+      ],
+    });
+    const rendered = await Promise.all(
+      (["standard", "full-fidelity"] as const).map(async (profile) => ({
+        profile,
+        bytes: await renderStructuralDocx({
+          conversation: source,
+          profile,
+          title: "Image fallback",
+        }),
+      })),
+    );
+    const result = await verifyDocxPackage({
+      conversation: source,
+      title: "Image fallback",
+      documents: rendered,
+    });
+    expect(
+      result.disposition,
+      result.checks
+        .filter((item) => item.disposition !== "pass")
+        .map((item) => `${item.id}: ${item.detail}`)
+        .join(" | "),
+    ).toBe("pass");
+    expect(result.cleanFidelityAllowed).toBe(true);
+    expect(failed("text:standard", result)).toBe(false);
+    expect(failed("text:full-fidelity", result)).toBe(false);
+    expect(failed("reader-content:standard", result)).toBe(false);
+    expect(failed("reader-content:full-fidelity", result)).toBe(false);
+
+    const missingOrdinary = await verifyDocxPackage({
+      conversation: source,
+      title: "Image fallback",
+      documents: await Promise.all(
+        rendered.map(async (document) => ({
+          profile: document.profile,
+          bytes: await rewriteZip(document.bytes, (name, text) => {
+            if (name !== "word/document.xml" || text === null) {
+              return null;
+            }
+            return { text: text.replaceAll("here.", "gone.") };
+          }),
+        })),
+      ),
+    });
+    expect(failed("text:standard", missingOrdinary)).toBe(true);
+    expect(failed("reader-content:standard", missingOrdinary)).toBe(true);
+    expect(missingOrdinary.cleanFidelityAllowed).toBe(false);
+
+    const missingImage = await verifyDocxPackage({
+      conversation: source,
+      title: "Image fallback",
+      documents: await Promise.all(
+        rendered.map(async (document) => ({
+          profile: document.profile,
+          bytes: await rewriteZip(document.bytes, (name, text) => {
+            if (name !== "word/document.xml" || text === null) {
+              return null;
+            }
+            return {
+              text: text
+                .replaceAll("[Image: diagram alt]", "")
+                .replaceAll("https://example.com/a.png", ""),
+            };
+          }),
+        })),
+      ),
+    });
+    expect(failed("text:standard", missingImage)).toBe(true);
+    expect(failed("reader-content:standard", missingImage)).toBe(true);
+    expect(missingImage.cleanFidelityAllowed).toBe(false);
+  });
+
   it("fails a replaced citation, a removed image fallback, and auxiliary leakage", async () => {
     const replacedLink = await verifyDocxPackage({
       conversation: conversation(),

@@ -4,11 +4,39 @@ import type {
   ChatGptLiveClient,
   ChatGptLiveInventory,
 } from "../../src/acquisition/chatgpt-live-client.js";
+import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import {
+  storeAcceptedAttachment,
+} from "../../src/archive/attachment-store.js";
+import {
+  buildLiveInventoryFromPreparedSource,
   buildProductionLiveInventory,
   createProgressiveProductionLiveSource,
   prepareProductionLiveSource,
 } from "../../src/application/production-live-source.js";
+import {
+  attachmentLogicalIdentity,
+} from "../../src/domain/attachment-identity.js";
+import {
+  FileSystemAccessArchiveAdapter,
+} from "../../src/filesystem/file-system-access.js";
+import {
+  execute,
+  initializeArchiveIndex,
+} from "../../src/index/archive-index.js";
+import {
+  openTransientSqliteDatabase,
+  type SqliteRuntimePort,
+} from "../../src/index/sqlite-runtime.js";
+import {
+  normalizeProviderConversationRecord,
+} from "../../src/ingest/official-export.js";
+import {
+  sha256Bytes,
+} from "../../src/shared/sha256.js";
+import {
+  MemoryFileSystemAccess,
+} from "../helpers/memory-file-system-access.js";
 import type {
   PreparedImportSource,
 } from "../../src/ui/selection-import.js";
@@ -1228,5 +1256,438 @@ describe("round 6: offline mid-run (TypeError: Failed to fetch on conversation d
     });
     try { const lease = await source.acquireConversation("conversation-5xx"); await lease.release(); } catch { /* deferred */ }
     expect(source.deferredRetryController.grantNetworkRecoveryRound?.()).toBe(false);
+  });
+});
+
+describe("SP-003 prepared live inventory identity", () => {
+  function preparedCandidate(
+    id: string,
+    raw: Record<string, unknown>,
+  ) {
+    return createCanonicalIngestionCandidate({
+      conversationId: id,
+      displayTitle: "Prepared " + id,
+      rawSource: {
+        id,
+        conversation_id: id,
+        title: "Prepared " + id,
+        mapping: {},
+        ...raw,
+      },
+      normalized: normalizeProviderExposedConversation({
+        conversationId: id,
+        messages: [
+          {
+            messageId: id + "-user",
+            sourceRole: "user",
+            content: [{ type: "text", text: "hello" }],
+          },
+        ],
+      }),
+      producerType: "chatgpt-live-web",
+      producerId: "sp-003",
+      sourceRef: "chatgpt-web://" + id,
+    });
+  }
+
+  it("keeps gizmo identity and archive/star flags instead of inventing an active General chat", async () => {
+    const inventory = await buildLiveInventoryFromPreparedSource({
+      result: {
+        candidates: [
+          preparedCandidate("fake-proj-conv", {
+            project_id: "   ",
+            gizmo_id: "g-p-fake",
+            is_archived: true,
+            is_starred: true,
+          }),
+          preparedCandidate("archived-general", {
+            is_archived: true,
+            is_starred: true,
+          }),
+        ],
+      },
+    } as unknown as PreparedImportSource);
+    const projectChat = inventory.conversations.find(
+      (item) => item.identity.id === "fake-proj-conv",
+    );
+    const archivedChat = inventory.conversations.find(
+      (item) => item.identity.id === "archived-general",
+    );
+
+    expect(projectChat?.scopes).toEqual([
+      "projects",
+      "starred",
+      "archived",
+    ]);
+    expect(projectChat?.scopes).not.toContain("general");
+    expect(projectChat?.projectIds).toEqual(["g-p-fake"]);
+    expect(projectChat?.observedState).toEqual({
+      active: true,
+      starred: true,
+      archived: true,
+    });
+    expect(inventory.projects.map((item) => item.identity.id)).toEqual([
+      "g-p-fake",
+    ]);
+    expect(archivedChat?.scopes).toEqual(["starred", "archived"]);
+    expect(archivedChat?.observedState).toEqual({
+      active: false,
+      starred: true,
+      archived: true,
+    });
+    expect(archivedChat?.projectIds).toEqual([]);
+  });
+});
+
+describe("SS-002 archived and starred flag retention", () => {
+  function summary(
+    id: string,
+    flags: { readonly isArchived: boolean; readonly isStarred: boolean },
+  ) {
+    return Object.freeze({
+      id,
+      title: "Live " + id,
+      updateTime: null,
+      createTime: null,
+      isArchived: flags.isArchived,
+      isStarred: flags.isStarred,
+      projectId: null,
+      raw: {},
+    });
+  }
+
+  it("records both scopes when either listing carries the other flag", async () => {
+    const fromArchived = await buildProductionLiveInventory({
+      general: Object.freeze([]),
+      archived: Object.freeze([
+        summary("archived-and-starred", {
+          isArchived: true,
+          isStarred: true,
+        }),
+      ]),
+      starred: Object.freeze([]),
+      projects: Object.freeze([]),
+      projectConversations: new Map(),
+      paginationProofs: Object.freeze([]),
+    });
+    const fromStarred = await buildProductionLiveInventory({
+      general: Object.freeze([]),
+      archived: Object.freeze([]),
+      starred: Object.freeze([
+        summary("starred-and-archived", {
+          isArchived: true,
+          isStarred: true,
+        }),
+      ]),
+      projects: Object.freeze([]),
+      projectConversations: new Map(),
+      paginationProofs: Object.freeze([]),
+    });
+
+    expect(
+      fromArchived.conversations.find(
+        (item) => item.identity.id === "archived-and-starred",
+      ),
+    ).toMatchObject({
+      scopes: ["starred", "archived"],
+      observedState: {
+        active: false,
+        starred: true,
+        archived: true,
+      },
+    });
+    expect(
+      fromStarred.conversations.find(
+        (item) => item.identity.id === "starred-and-archived",
+      ),
+    ).toMatchObject({
+      scopes: ["starred", "archived"],
+      observedState: {
+        active: false,
+        starred: true,
+        archived: true,
+      },
+    });
+  });
+});
+
+describe("AP-002 sandbox leaf collisions", () => {
+  const PATH_A = "sandbox:/mnt/data/a/generated.csv";
+  const PATH_B = "sandbox:/mnt/data/b/generated.csv";
+  const BYTES_A = new Uint8Array([1, 2, 3]);
+  const BYTES_B = new Uint8Array([4, 5, 6]);
+  const BYTES_C = new Uint8Array([7, 8, 9]);
+
+  function sandboxConversation(
+    id: string,
+    files: readonly {
+      readonly messageId: string;
+      readonly pointer: string;
+    }[],
+  ) {
+    const mapping: Record<string, unknown> = {};
+    for (const file of files) {
+      mapping[file.messageId] = {
+        id: file.messageId,
+        parent: null,
+        children: [],
+        message: {
+          id: file.messageId,
+          author: { role: "assistant" },
+          content: {
+            content_type: "multimodal_text",
+            parts: [
+              {
+                content_type: "computer_file",
+                asset_pointer: file.pointer,
+                name: "generated.csv",
+              },
+            ],
+          },
+        },
+      };
+    }
+    return normalizeProviderConversationRecord(
+      {
+        id,
+        conversation_id: id,
+        title: "Sandbox " + id,
+        current_node: files[0]?.messageId ?? "missing",
+        mapping,
+      },
+      {
+        sourcePath: "conversation/" + id,
+        sourceRef: "chatgpt-web",
+        sourceFormat: "chatgpt-live-web",
+        producerType: "chatgpt-live-web",
+        producerId: "ap-002",
+        unresolvedAssetSource: "provider-id",
+      },
+    );
+  }
+
+  it("downloads and stores two same-leaf sandbox paths, including a second conversation", async () => {
+    const first = sandboxConversation("conv-sandbox", [
+      { messageId: "m1", pointer: PATH_A },
+      { messageId: "m2", pointer: PATH_B },
+    ]);
+    const second = sandboxConversation("conv-sandbox-b", [
+      { messageId: "m3", pointer: PATH_A },
+    ]);
+    const downloads: Array<{
+      readonly sandboxPath: string;
+      readonly conversationId: string;
+    }> = [];
+    const bytesFor = new Map<string, Uint8Array>([
+      ["conv-sandbox:" + PATH_A, BYTES_A],
+      ["conv-sandbox:" + PATH_B, BYTES_B],
+      ["conv-sandbox-b:" + PATH_A, BYTES_C],
+    ]);
+    const client = {
+      async fetchCandidate(id: string) {
+        if (id === "conv-sandbox") return first;
+        if (id === "conv-sandbox-b") return second;
+        throw new Error("unexpected candidate " + id);
+      },
+      async downloadFile() {
+        throw new Error("sandbox leaf must not use ordinary file download");
+      },
+      async downloadSandboxArtifact(input: {
+        readonly conversationId: string;
+        readonly sandboxPath: string;
+      }) {
+        downloads.push({
+          sandboxPath: input.sandboxPath,
+          conversationId: input.conversationId,
+        });
+        const bytes = bytesFor.get(
+          input.conversationId + ":" + input.sandboxPath,
+        );
+        if (bytes === undefined) {
+          throw new Error("missing sandbox bytes");
+        }
+        return bytes;
+      },
+    } as unknown as ChatGptLiveClient;
+    const selected = [
+      ...first.assetReferences,
+      ...second.assetReferences,
+    ].map((reference) => "provider:" + reference.providerId);
+
+    const source = await prepareProductionLiveSource({
+      client,
+      inventory: null,
+      conversationIds: ["conv-sandbox", "conv-sandbox-b"],
+      selectedAttachmentIds: selected,
+    });
+    const kept = source.result.candidates.flatMap((candidate) =>
+      candidate.assetReferences.map((reference) => reference.providerId),
+    );
+    expect(new Set(kept).size).toBe(3);
+    expect(kept).not.toContain("generated.csv");
+
+    const read = async (
+      candidateId: string,
+      pointer: string,
+    ) => {
+      const candidate = source.result.candidates.find(
+        (item) => item.identity.id === candidateId,
+      );
+      const reference = candidate?.assetReferences.find(
+        (item) => item.sourcePointer === pointer,
+      );
+      expect(reference?.sourceEntryPath).toBe(pointer);
+      return source.readEntryBytes(
+        reference?.sourceEntryPath ?? "",
+        1024,
+        { conversationId: candidateId },
+      );
+    };
+    await expect(read("conv-sandbox", PATH_A)).resolves.toEqual(BYTES_A);
+    await expect(read("conv-sandbox", PATH_B)).resolves.toEqual(BYTES_B);
+    await expect(read("conv-sandbox-b", PATH_A)).resolves.toEqual(BYTES_C);
+    expect(downloads).toEqual([
+      { conversationId: "conv-sandbox", sandboxPath: PATH_A },
+      { conversationId: "conv-sandbox", sandboxPath: PATH_B },
+      { conversationId: "conv-sandbox-b", sandboxPath: PATH_A },
+    ]);
+
+    const identities = await Promise.all(
+      [...first.assetReferences, ...second.assetReferences].map(
+        (reference) =>
+          attachmentLogicalIdentity({
+            providerId: reference.providerId,
+          }),
+      ),
+    );
+    expect(new Set(identities.map((item) => item.assetId)).size).toBe(3);
+
+    const runtime = (await sqlite3InitModule()) as unknown as SqliteRuntimePort;
+    const database = openTransientSqliteDatabase(runtime);
+    initializeArchiveIndex(database, {
+      archiveUuid: "archive-ap-002",
+      now: "2026-10-23T00:00:00.000Z",
+    });
+    const raw = "a".repeat(64);
+    for (const id of ["conv-sandbox", "conv-sandbox-b"]) {
+      execute(
+        database,
+        `INSERT INTO conversations(
+          conversation_id, project_id, display_title, canonical_relpath,
+          source_scope, current_revision, current_raw_sha256,
+          current_normalized_sha256, completeness_state, status,
+          first_archived_at, last_checked_at, last_accepted_at,
+          sync_check_count, increment_count, repair_count,
+          rejected_candidate_count
+        ) VALUES(
+          ?1, NULL, ?2, ?3, 'general', 1, ?4, NULL, 'COMPLETE', 'ACCEPTED',
+          '2026-10-23T00:00:00.000Z', '2026-10-23T00:00:00.000Z',
+          '2026-10-23T00:00:00.000Z', 1, 1, 0, 0
+        )`,
+        [id, "Sandbox " + id, "General/" + id + "/", raw],
+      );
+      execute(
+        database,
+        `INSERT INTO conversation_revisions(
+          conversation_id, revision_no, accepted_at, source_observed_at,
+          raw_relpath, raw_sha256, source_fingerprint, source_class,
+          completeness_state, message_count, exchange_count, asset_count,
+          previous_raw_sha256, acceptance_class, acceptance_reason,
+          run_id, is_current
+        ) VALUES(
+          ?1, 1, '2026-10-23T00:00:00.000Z', '2026-10-23T00:00:00.000Z',
+          ?2, ?3, ?4, 'STRUCTURED_COMPLETE', 'COMPLETE', 1, 1, 1,
+          NULL, 'strict continuation', 'ap-002', NULL, 1
+        )`,
+        [
+          id,
+          "General/" + id + "/Raw Conversation.json",
+          raw,
+          "fingerprint-" + id,
+        ],
+      );
+    }
+    const memory = new MemoryFileSystemAccess();
+    const filesystem = new FileSystemAccessArchiveAdapter(memory.root);
+    const stored = [];
+    const rows = [
+      {
+        conversationId: "conv-sandbox",
+        providerId: first.assetReferences[0]?.providerId ?? "",
+        bytes: BYTES_A,
+        stagedPath: "_transactions/a/generated.csv",
+        logicalRelpath: "General/conv-sandbox/Attachments/a-generated.csv",
+        messageId: "m1",
+        ordinal: 0,
+      },
+      {
+        conversationId: "conv-sandbox",
+        providerId: first.assetReferences[1]?.providerId ?? "",
+        bytes: BYTES_B,
+        stagedPath: "_transactions/b/generated.csv",
+        logicalRelpath: "General/conv-sandbox/Attachments/b-generated.csv",
+        messageId: "m2",
+        ordinal: 1,
+      },
+      {
+        conversationId: "conv-sandbox-b",
+        providerId: second.assetReferences[0]?.providerId ?? "",
+        bytes: BYTES_C,
+        stagedPath: "_transactions/c/generated.csv",
+        logicalRelpath: "General/conv-sandbox-b/Attachments/generated.csv",
+        messageId: "m3",
+        ordinal: 0,
+      },
+    ];
+    for (const row of rows) {
+      memory.setFile(row.stagedPath, row.bytes);
+      const result = await storeAcceptedAttachment(database, filesystem, {
+        conversationId: row.conversationId,
+        revisionNumber: 1,
+        providerId: row.providerId,
+        originalFilename: "generated.csv",
+        mimeType: "text/csv",
+        byteSize: row.bytes.byteLength,
+        sha256: sha256Bytes(row.bytes),
+        logicalRelpath: row.logicalRelpath,
+        stagedPath: row.stagedPath,
+        physicalDeduplication: false,
+        firstSeenAt: "2026-10-23T00:01:00.000Z",
+        role: "attachment",
+        sourceMessageId: row.messageId,
+        sourceEventPath: null,
+        occurrenceOrdinal: row.ordinal,
+      });
+      stored.push(result.attachment.sha256);
+    }
+    expect(stored).toEqual([
+      sha256Bytes(BYTES_A),
+      sha256Bytes(BYTES_B),
+      sha256Bytes(BYTES_C),
+    ]);
+    expect(new Set(stored).size).toBe(3);
+    memory.setFile("_transactions/drift/generated.csv", BYTES_C);
+    await expect(
+      storeAcceptedAttachment(database, filesystem, {
+        conversationId: "conv-sandbox",
+        revisionNumber: 1,
+        providerId: first.assetReferences[0]?.providerId ?? "",
+        originalFilename: "generated.csv",
+        mimeType: "text/csv",
+        byteSize: BYTES_C.byteLength,
+        sha256: sha256Bytes(BYTES_C),
+        logicalRelpath: "General/conv-sandbox/Attachments/a-generated.csv",
+        stagedPath: "_transactions/drift/generated.csv",
+        physicalDeduplication: false,
+        firstSeenAt: "2026-10-23T00:02:00.000Z",
+        role: "attachment",
+        sourceMessageId: "m1",
+        sourceEventPath: null,
+        occurrenceOrdinal: 0,
+      }),
+    ).rejects.toMatchObject({
+      name: "AttachmentStoreError",
+      code: "HASH_DRIFT",
+    });
   });
 });

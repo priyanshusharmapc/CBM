@@ -19,7 +19,7 @@ import type {
 } from "../ingest/source-trust.js";
 import { sha256Bytes } from "../shared/sha256.js";
 
-export const CORE_SOURCE_OUTPUT_VERIFIER_VERSION = "t038-2" as const;
+export const CORE_SOURCE_OUTPUT_VERIFIER_VERSION = "t038-3" as const;
 
 const RAW_PATH = "Raw Conversation.json";
 const NORMALIZED_PATH = "Normalized Conversation.json";
@@ -115,6 +115,9 @@ interface OpenedRecord {
   readonly transcripts: readonly RecordTranscript[];
 }
 
+/** REQ-OUT-027 reading-copy message labels ("You · #3", "ChatGPT · #4"). */
+const READING_MARKDOWN_LABEL = /^### (?:You|ChatGPT|System|Tool|Other) · #(\d+)$/;
+const READING_DOCX_LABEL = /^(?:You|ChatGPT|System|Tool|Other) · #(\d+)$/;
 const STANDARD_BLOCK_KINDS = new Set<NormalizedContentBlock["kind"]>([
   "text",
   "code",
@@ -498,6 +501,12 @@ function compareOutputs(
     .map((entry) => entry.messageNumber);
   const regions = representativeIndexes(numbered.length);
   const needles = coverageNeedles(normalized, selected.messages);
+  const readingEvidence = needles
+    .filter((needle) => needle.profiles.includes("standard"))
+    .map((needle) => needle.text);
+  if (title !== null) {
+    readingEvidence.push(title);
+  }
 
   for (const output of humans.values()) {
     const key = `${output.profile}:${output.format}`;
@@ -505,12 +514,18 @@ function compareOutputs(
       ? unescapeMarkdown(output.text)
       : output.text;
     const messageNumbers = output.format === "markdown"
-      ? markdownNumbers(output.text, /^### Message (\d+)$/)
-      : paragraphNumbers(output.paragraphs, /^Message (\d+)$/);
+      ? markdownNumbers(output.text, output.profile === "standard" ? READING_MARKDOWN_LABEL : /^### Message (\d+)$/)
+      : paragraphNumbers(output.paragraphs, output.profile === "standard" ? READING_DOCX_LABEL : /^Message (\d+)$/);
     const promptNumbers = output.format === "markdown"
       ? markdownNumbers(output.text, /^### Prompt for message (\d+)$/)
       : paragraphNumbers(output.paragraphs, /^Prompt for message (\d+)$/);
-    if (!sameNumbers(messageNumbers, numbered.map((entry) => entry.messageNumber))) {
+    const expectedNumbers = (output.profile === "standard"
+      ? numbered.filter((entry) => entry.message.content.some((block) =>
+          STANDARD_BLOCK_KINDS.has(block.kind) &&
+          // REQ-OUT-027: whitespace-only text is not reading content.
+          (block.kind !== "text" || block.text.trim().length > 0)))
+      : numbered).map((entry) => entry.messageNumber);
+    if (!sameNumbers(messageNumbers, expectedNumbers)) {
       checks.push(check(
         `count:messages:${key}`,
         "fail",
@@ -523,7 +538,7 @@ function compareOutputs(
         `rendered message count matches selected source messages (${String(numbered.length)})`,
       ));
     }
-    if (!sameNumbers(promptNumbers, userNumbers)) {
+    if (!sameNumbers(promptNumbers, output.profile === "standard" ? [] : userNumbers)) {
       checks.push(check(
         `count:prompts:${key}`,
         "fail",
@@ -537,30 +552,43 @@ function compareOutputs(
       ));
     }
 
+    // The Standard reading copy identifies messages by their "#N" label
+    // rather than by provider message ids (REQ-OUT-027), so presence is
+    // judged by the rendered message number for that profile.
+    const reading = output.profile === "standard";
+    const expectedSet = new Set(expectedNumbers);
+    const renderedSet = new Set(messageNumbers);
+    const isPresent = (entry: { readonly message: NormalizedMessage; readonly messageNumber: number }): boolean =>
+      reading
+        ? !expectedSet.has(entry.messageNumber) || renderedSet.has(entry.messageNumber)
+        : containsIdToken(searchable, entry.message.messageId);
+    const describe = (entry: { readonly message: NormalizedMessage; readonly messageNumber: number }): string =>
+      reading ? `#${String(entry.messageNumber)}` : entry.message.messageId;
+
     for (const region of regions) {
       const entry = numbered[region.index];
       if (entry === undefined) {
         continue;
       }
-      const present = containsIdToken(searchable, entry.message.messageId);
+      const present = isPresent(entry);
       checks.push(check(
         `region:${region.name}:${key}`,
         present ? "pass" : "fail",
         present
-          ? `${region.name} message ${entry.message.messageId} is present`
-          : `${region.name} message ${entry.message.messageId} is absent; a leading prefix or recent-turn excerpt is not full coverage`,
+          ? `${region.name} message ${describe(entry)} is present`
+          : `${region.name} message ${describe(entry)} is absent; a leading prefix or recent-turn excerpt is not full coverage`,
       ));
     }
 
-    const missingIds = numbered.filter(
-      (entry) => !containsIdToken(searchable, entry.message.messageId),
-    );
+    const missingIds = numbered.filter((entry) => !isPresent(entry));
     checks.push(check(
       `coverage:message-ids:${key}`,
       missingIds.length === 0 ? "pass" : "fail",
       missingIds.length === 0
-        ? "every selected message id is present"
-        : `missing selected message ids: ${missingIds.map((entry) => entry.message.messageId).join(", ")}`,
+        ? reading
+          ? "every selected reading-copy message label is present"
+          : "every selected message id is present"
+        : `missing selected message ${reading ? "labels" : "ids"}: ${missingIds.map(describe).join(", ")}`,
     ));
 
     const applicable = needles.filter((needle) =>
@@ -578,17 +606,25 @@ function compareOutputs(
     ));
 
     if (output.profile === "standard") {
-      const leaks = needles.filter(
-        (needle) =>
-          needle.profiles.length === 1 &&
-          needle.profiles[0] === "full-fidelity" &&
-          containsNeedle(output, needle.text) &&
-          !needles.some(
-            (other) =>
-              other.profiles.includes("standard") &&
-              other.text === needle.text,
-          ),
-      );
+      // Positive coverage tolerates renderer transformations and treats
+      // punctuation-only source as covered. Neither proves an auxiliary leak.
+      const outputText = normalizeEvidenceText(output.text);
+      const unescapedText = output.format === "markdown"
+        ? normalizeEvidenceText(unescapeMarkdown(output.text))
+        : outputText;
+      const leaks = needles.filter((needle) => {
+        if (needle.identifier === true || needle.profiles.length !== 1 ||
+            needle.profiles[0] !== "full-fidelity") return false;
+        const literal = normalizeEvidenceText(output.format === "docx"
+          ? xmlSafeText(needle.text)
+          : needle.text);
+        if (lettersAndDigits(literal).length === 0 ||
+            (!outputText.includes(literal) && !unescapedText.includes(literal))) return false;
+        // An answer may legitimately quote text also present in tool output.
+        return !readingEvidence.some((text) =>
+          normalizeEvidenceText(text).includes(literal) ||
+          normalizeEvidenceText(visibleMarkdownText(text)).includes(literal));
+      });
       if (leaks.length > 0) {
         checks.push(check(
           `profile:auxiliary-leak:${key}`,
@@ -618,6 +654,8 @@ interface CoverageNeedle {
   readonly label: string;
   readonly text: string;
   readonly profiles: readonly HumanProfile[];
+  /** Provider identifiers (message ids): short tokens that are not auxiliary content. */
+  readonly identifier?: boolean;
 }
 
 function coverageNeedles(
@@ -638,7 +676,9 @@ function coverageNeedles(
   const both: readonly HumanProfile[] = ["standard", "full-fidelity"];
   const full: readonly HumanProfile[] = ["full-fidelity"];
   for (const message of selected) {
-    push(`message ${message.messageId}`, message.messageId, both);
+    if (message.messageId.length > 0) {
+      needles.push({ label: `message ${message.messageId}`, text: message.messageId, profiles: full, identifier: true });
+    }
     for (const [index, block] of message.content.entries()) {
       pushBlock(needles, `${message.messageId}#${String(index)}`, block);
     }
@@ -699,7 +739,9 @@ function pushBlock(
     case "image":
     case "video-realtime-media-reference":
       push("asset", block.asset.originalName);
-      push("asset-id", block.asset.sourceId);
+      if (block.asset.sourceId !== null && block.asset.sourceId.length > 0) {
+        needles.push({ label: `${label} asset-id`, text: block.asset.sourceId, profiles: full, identifier: true });
+      }
       break;
     case "audio-transcription":
       if (block.transcript !== null) {
@@ -714,7 +756,9 @@ function pushBlock(
       break;
     case "citation-reference":
       push("citation-title", block.reference.title);
-      push("citation-id", block.reference.sourceId);
+      if (block.reference.sourceId !== null && block.reference.sourceId.length > 0) {
+        needles.push({ label: `${label} citation-id`, text: block.reference.sourceId, profiles: full, identifier: true });
+      }
       break;
     case "search-source-group":
       push("query", block.query);
@@ -1030,13 +1074,15 @@ function pushTimestamp(
       needles.push({
         label: `${messageId} ${key}`,
         text: Object.is(value, -0) ? "-0" : String(value),
-        profiles: ["standard", "full-fidelity"],
+        profiles: ["full-fidelity"],
+        identifier: true,
       });
     } else if (typeof value === "string" && value.length > 0) {
       needles.push({
         label: `${messageId} ${key}`,
         text: value,
-        profiles: ["standard", "full-fidelity"],
+        profiles: ["full-fidelity"],
+        identifier: true,
       });
     }
   }

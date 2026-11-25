@@ -12,7 +12,7 @@ intentionally inlined minified asset.
 | @zip.js/zip.js | 2.23.0 | Independent DOCX/ZIP package reading and archive packaging | src/verify/docx-package-verifier.ts; src/render/archive-packaging.ts | No |
 | docx | 9.8.1 | Direct structural WordprocessingML/DOCX generation | src/render/structural-docx.ts | No |
 | docx-preview | 0.4.1 | Independent DOCX browser rendering/readability check | src/verify/docx-package-verifier.ts; tests/visual/readability.ts | No |
-| dompurify | 3.4.16 | Sanitization for optional derived reader/share output | src/render/offline-reader.ts; src/application/optional-derived-production.ts | Yes: dist/purify.min.js is intentionally inlined |
+| dompurify | 3.4.17 | Sanitization for optional derived reader/share output | src/render/offline-reader.ts; src/application/optional-derived-production.ts | Yes: dist/purify.min.js is intentionally inlined |
 | katex | 0.19.0 | Local math rendering for optional derived reader/share output | src/render/offline-reader.ts; src/application/optional-derived-production.ts | Yes: dist/katex.min.js and katex CSS are intentionally inlined; fonts are binary assets |
 | mammoth | 1.13.0 | Independent semantic DOCX extraction | src/verify/docx-package-verifier.ts; scripts/t049-cross-reader.mjs | No |
 | mdast-util-from-markdown | 2.0.3 | Markdown AST parsing for DOCX and source verification | src/render/docx-markdown.ts; src/verify/core-source-output-verifier.ts | No |

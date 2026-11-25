@@ -173,8 +173,6 @@ describe("T033 structural DOCX renderer", () => {
     expect(contentTypes).not.toContain("text/html");
     expect(document).not.toContain("<html");
     expect(document).toContain("DOCX fixture");
-    expect(document).toContain("conv-docx");
-    expect(document).toContain("DOCX profile: standard");
     expect(document).toContain("$x^2$");
     expect(document).toContain("$$E=mc^2$$");
     expect(document).toContain("Price $5");
@@ -189,38 +187,63 @@ describe("T033 structural DOCX renderer", () => {
     expect(document).toContain("- alpha item");
     expect(document).toContain("1. first item");
     expect(document).toContain("w:numPr");
-    expect(document).toContain("print(&apos;hi&apos;)");
+    // Code is split into coloured runs; its text is unchanged.
+    expect(document.replace(/<[^>]+>/gu, "")).toContain("print(&apos;hi&apos;)");
     expect(document).toContain("````");
     expect(document).toContain("still code");
     expect(document).toContain("Spec part");
     expect(relationships).toContain("https://example.com/spec");
     expect(document).toContain("No destination");
-    expect(document).toContain("missing-url");
     expect(document).toContain("No destination was invented");
     expect(document).not.toContain("https://example.invalid");
     expect(document).toContain("diagram.png");
     expect(document).toContain("Image bytes are not embedded");
     expect(document).toContain("notes.txt");
-    expect(document).toContain(SHA);
     expect(document).not.toContain("web.run");
     expect(document).not.toContain("future-widget");
-    expect(document).toContain(
-      "Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.",
-    );
     expect(document).toContain("w:sectPr");
     expect(document).toContain("w:pgSz");
     expect(document).toContain("w:pgMar");
     expect(document).toContain("w:keepNext");
     expect(files.has("word/footer1.xml")).toBe(true);
-    expect(document).toContain("Prompt Index");
-    expect(document).toContain("Message Number: 1");
-    expect(document).toContain("Exchange Number: 1");
-    expect(document).toContain("Created: unknown");
-    expect(document).toContain("Updated: unknown");
-    expect(document).toContain("Active path: not designated.");
+    // Runs without an explicit face inherit Calibri, never a serif fallback.
+    expect(files.get("word/styles.xml") ?? "").toMatch(/<w:docDefaults>[\s\S]*Calibri/);
     expect(document).toContain("w:bookmarkStart");
-    expect(document).toContain('w:anchor="message1"');
     expect(document).not.toContain("1970-");
+    // REQ-OUT-027: the Standard DOCX is a reading copy.
+    expect(document).toContain("You · #1");
+    for (const absent of [
+      "conv-docx",
+      "DOCX profile",
+      "missing-url",
+      SHA,
+      "Prompt Index",
+      "Message ID",
+      "Exchange 1",
+      "Created:",
+      "Updated:",
+      "Active path",
+      "Provider-exposed auxiliary content",
+      'w:anchor="message1"',
+    ]) {
+      expect(document, absent).not.toContain(absent);
+    }
+    const fullFiles = await packageXml(
+      await renderStructuralDocx({ ...input, profile: "full-fidelity" }),
+    );
+    const fullDocument = fullFiles.get("word/document.xml") ?? "";
+    const fullText = fullDocument.replace(/<[^>]+>/gu, "");
+    expect(fullDocument).toContain("conv-docx");
+    expect(fullText).toContain("DOCX profile: full-fidelity");
+    expect(fullDocument).toContain("missing-url");
+    expect(fullDocument).toContain(SHA);
+    expect(fullDocument).toContain("Prompt Index");
+    expect(fullText).toContain("Exchange 1 · Message ID:");
+    expect(fullText).toContain("Created: unknown");
+    expect(fullText).toContain("Updated: unknown");
+    expect(fullText).toContain("Active path: not designated.");
+    expect(fullDocument).toContain('w:anchor="message1"');
+    expect(fullDocument).not.toContain("1970-");
   });
 
   it("restores Date and Math.random before asynchronous packing settles", async () => {
@@ -244,6 +267,74 @@ describe("T033 structural DOCX renderer", () => {
     expect(Array.from(first)).toEqual(Array.from(second));
     expect(globalThis.Date).toBe(originalDate);
     expect(Math.random).toBe(originalRandom);
+  });
+
+  describe("Standard image groups", () => {
+    // Real PNGs with rendered heights of 2px and 480px, respectively.
+    const compactImage = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACAQAAAABazTCJAAAADElEQVR4nGM4wMQAAAJIAMOA19R5AAAAAElFTkSuQmCC",
+      "base64",
+    );
+    const tallImage = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAEAAAAHgAQAAAAA9eVYpAAAAJUlEQVR4nO3GsQ0AAAgDoOr/P+vgFSYwUZPTERERERERERF5mQWF0QS/YuiVigAAAABJRU5ErkJggg==",
+      "base64",
+    );
+    it.each([
+      { name: "compact image", bytes: compactImage, altText: "Chart alt", hasDrawing: true, keepsGroup: true },
+      { name: "tall image", bytes: tallImage, altText: "Chart alt", hasDrawing: true, keepsGroup: false },
+      { name: "long metadata", bytes: compactImage, altText: "Chart alt ".repeat(40), hasDrawing: true, keepsGroup: false },
+      { name: "multiline metadata", bytes: compactImage, altText: "Chart alt\nSecond line", hasDrawing: true, keepsGroup: false },
+      { name: "unrecognized bytes", bytes: Buffer.from("not an image"), altText: "Chart alt", hasDrawing: false, keepsGroup: false },
+      { name: "missing bytes", bytes: undefined, altText: "Chart alt", hasDrawing: false, keepsGroup: false },
+    ])("uses bounded pagination for $name", async ({ bytes, altText, hasDrawing, keepsGroup }) => {
+      const relpath = "Attachments/test chart.png";
+      const fixture = normalizeProviderExposedConversation({
+        conversationId: "image-pagination",
+        messages: [{
+          messageId: "image-message",
+          sourceRole: "assistant",
+          content: [
+            {
+              type: "image",
+              altText,
+              caption: "Test chart caption",
+              asset: { sourceId: "test-chart", originalName: "test chart.png", mimeType: "image/png", sourceCategory: "image" },
+            },
+            { type: "text", text: "This following block must remain free to flow." },
+          ],
+        }],
+      });
+      const files = await packageXml(await renderStructuralDocx({
+        conversation: fixture,
+        profile: "standard",
+        title: "Image pagination",
+        presentation: { assets: new Map([["test-chart", {
+          relpath,
+          originalName: "test chart.png",
+          mimeType: "image/png",
+          byteSize: bytes?.length ?? 0,
+          sha256: SHA,
+          ...(bytes === undefined ? {} : { bytes }),
+        }]]) },
+      }));
+      const document = files.get("word/document.xml") ?? "";
+      const paragraphs = document.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/gu) ?? [];
+      const caption = paragraphs.findIndex((paragraph) => paragraph.includes("Caption: Test chart caption"));
+      const fields = paragraphs.slice(caption - 2, caption + 1);
+      expect(caption).toBeGreaterThanOrEqual(2);
+      expect(fields[0]).toContain("open file");
+      expect(fields[1]).toContain("Alt text: Chart alt");
+      expect(files.get("word/_rels/document.xml.rels")).toContain("Attachments/test%20chart.png");
+      const drawing = paragraphs.findIndex((paragraph) => paragraph.includes("<w:drawing>"));
+      expect(drawing).toBe(hasDrawing ? caption - 3 : -1);
+      expect(paragraphs[drawing]?.includes("<w:keepNext/>") ?? false).toBe(keepsGroup);
+      expect(fields.map((paragraph) => paragraph.includes("<w:keepNext/>")))
+        .toEqual([keepsGroup, keepsGroup, false]);
+      expect(fields.map((paragraph) => paragraph.includes("<w:keepLines/>")))
+        .toEqual([keepsGroup, keepsGroup, keepsGroup]);
+      expect(document.includes("Image bytes are not embedded")).toBe(!hasDrawing);
+      expect(document).toContain("This following block must remain free to flow.");
+    });
   });
 
   it("keeps the quote border on every paragraph of a quoted list", async () => {
@@ -322,7 +413,7 @@ describe("T033 structural DOCX renderer", () => {
     });
     const files = await packageXml(full);
     const document = files.get("word/document.xml") ?? "";
-    expect(document).toContain("DOCX profile: full-fidelity");
+    expect(document.replace(/<[^>]+>/gu, "")).toContain("DOCX profile: full-fidelity");
     expect(document).toContain("web.run");
     expect(document).toContain("future-widget");
     expect(document).toContain("UNKNOWN_PROVIDER_CONTENT");
@@ -333,5 +424,125 @@ describe("T033 structural DOCX renderer", () => {
       "Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.",
     );
     expect(document).not.toContain("altChunk");
+  });
+
+  it("OD-05 renders canmore create and update textdocs in both DOCX profiles", async () => {
+    const documentJson =
+      '{"name":"Fake Doc","type":"document","content":"# Canvas title\\n\\nCanvas body with **bold**."}';
+    const codeJson =
+      '{"name":"Snippet","type":"code","content":"# not a heading\\nprint(1)","language":"python"}';
+    for (const recipient of [
+      "canmore.create_textdoc",
+      "canmore.update_textdoc",
+    ] as const) {
+      for (const profile of ["standard", "full-fidelity"] as const) {
+        const files = await packageXml(
+          await renderStructuralDocx({
+            conversation: normalizeProviderExposedConversation({
+              conversationId: `canmore-docx-${profile}`,
+              messages: [
+                {
+                  messageId: "doc",
+                  sourceRole: "assistant",
+                  sourceExtras: { recipient },
+                  content: [
+                    { type: "code", language: "json", code: documentJson },
+                  ],
+                },
+                {
+                  messageId: "code-doc",
+                  sourceRole: "assistant",
+                  sourceExtras: { recipient },
+                  content: [
+                    { type: "code", language: "json", code: codeJson },
+                  ],
+                },
+              ],
+            }),
+            profile,
+            title: "Canmore",
+          }),
+        );
+        const document = files.get("word/document.xml") ?? "";
+        const label = recipient + " " + profile;
+        expect(document, label).toMatch(
+          /<w:pStyle w:val="Heading4"[\s\S]{0,500}Fake Doc/,
+        );
+        expect(document, label).toMatch(
+          /<w:pStyle w:val="Heading5"[\s\S]{0,500}Canvas title/,
+        );
+        expect(document, label).toMatch(/<w:b\/>[\s\S]{0,300}bold/);
+        expect(document, label).toContain("**bold**.");
+        expect(document, label).toContain("Technical structure");
+        expect(document, label).toContain("Code · python");
+        expect(document, label).toContain("print(1)");
+        expect(document, label).not.toMatch(
+          /<w:pStyle w:val="Heading5"[\s\S]{0,300}not a heading/,
+        );
+        expect(document, label).toContain("Code · json");
+      }
+    }
+  });
+
+  it("keeps the Full Fidelity transcript on the prompt-index page when room remains", async () => {
+    const prompts = [
+      "First prompt fills the index with several ordinary lines.\n".repeat(8),
+      "Second prompt continues the index without leaving the canonical path.\n".repeat(8),
+      "Third prompt is still part of the index and stays with its jump link.\n".repeat(6),
+      "Blue square",
+    ];
+    const conversation = normalizeProviderExposedConversation({
+      conversationId: "page-break-conv",
+      messages: prompts.flatMap((text, index) => [
+        {
+          messageId: `user-${String(index + 1)}`,
+          sourceRole: "user" as const,
+          content: [{ type: "text" as const, text }],
+        },
+        {
+          messageId: `assistant-${String(index + 1)}`,
+          sourceRole: "assistant" as const,
+          content: [{
+            type: "text" as const,
+            text: `Reply ${String(index + 1)} stays in the transcript after the prompt index.`,
+          }],
+        },
+      ]),
+    });
+    const fullFiles = await packageXml(
+      await renderStructuralDocx({
+        conversation,
+        profile: "full-fidelity",
+        title: "Page break fixture",
+      }),
+    );
+    const fullDocument = fullFiles.get("word/document.xml") ?? "";
+    const fullText = fullDocument.replace(/<[^>]+>/gu, "");
+    expect(fullDocument).not.toMatch(/<w:br\b[^>]*w:type="page"/);
+    expect(fullText).toContain("Prompt Index");
+    expect(fullText).toContain("Prompt for message 7");
+    expect(fullText).toContain("Blue square");
+    expect(fullText).toContain("Jump to message 7");
+    expect(fullDocument).toContain('w:anchor="message7"');
+    expect(fullDocument).toContain('w:name="message7"');
+    const promptAt = fullText.indexOf("Prompt for message 7");
+    const transcriptAt = fullText.indexOf("Transcript");
+    expect(promptAt).toBeGreaterThan(-1);
+    expect(transcriptAt).toBeGreaterThan(promptAt);
+    expect(fullText.indexOf("Reply 1 stays in the transcript")).toBeGreaterThan(transcriptAt);
+
+    const standardFiles = await packageXml(
+      await renderStructuralDocx({
+        conversation,
+        profile: "standard",
+        title: "Page break fixture",
+      }),
+    );
+    const standardDocument = standardFiles.get("word/document.xml") ?? "";
+    const standardText = standardDocument.replace(/<[^>]+>/gu, "");
+    expect(standardDocument).not.toMatch(/<w:br\b[^>]*w:type="page"/);
+    expect(standardText).not.toContain("Prompt Index");
+    expect(standardText).toContain("Blue square");
+    expect(standardText).toContain("Reply 1 stays in the transcript");
   });
 });

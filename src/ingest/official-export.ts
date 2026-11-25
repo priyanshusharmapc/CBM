@@ -819,6 +819,32 @@ function providerIdFromAssetPointer(
   return tail.length > 0 ? tail : null;
 }
 
+let sandboxIdentityConversationId: string | null = null;
+
+function isSandboxAssetPointer(pointer: string): boolean {
+  return /^sandbox:/i.test(pointer);
+}
+
+function sandboxProviderIdentity(
+  pointer: string,
+  conversationId: string,
+): string {
+  return "sandbox:" + conversationId + ":" + pointer;
+}
+
+function assignedProviderId(pointer: string): string | null {
+  if (
+    isSandboxAssetPointer(pointer) &&
+    sandboxIdentityConversationId !== null
+  ) {
+    return sandboxProviderIdentity(
+      pointer,
+      sandboxIdentityConversationId,
+    );
+  }
+  return providerIdFromAssetPointer(pointer);
+}
+
 function assetMatchCandidates(
   providerId: string | null,
   pointer: string,
@@ -855,11 +881,11 @@ function resolveAssetReference(
   catalog: readonly OfficialExportAssetCatalogEntry[],
   diagnostics: CanonicalIngestionDiagnostic[],
 ): CanonicalIngestionAssetReference {
-  const providerId = providerIdFromAssetPointer(
+  const providerId = assignedProviderId(
     input.pointer,
   );
   const matches = assetMatchCandidates(
-    providerId,
+    providerIdFromAssetPointer(input.pointer),
     input.pointer,
     catalog,
   );
@@ -920,6 +946,15 @@ let currentMessageAttachments: readonly Record<string, unknown>[] = [];
 function attachmentForPointer(
   pointer: string,
 ): Record<string, unknown> | null {
+  if (isSandboxAssetPointer(pointer)) {
+    for (const entry of currentMessageAttachments) {
+      const id = optionalString(entry.id);
+      if (id === pointer) {
+        return entry;
+      }
+    }
+    return null;
+  }
   const providerId = providerIdFromAssetPointer(pointer);
   if (providerId === null) {
     return null;
@@ -1623,6 +1658,14 @@ function seenProviderIds(
     if (reference.providerId !== null) {
       seen.add(reference.providerId);
     }
+    if (isSandboxAssetPointer(reference.sourcePointer)) {
+      const leaf = providerIdFromAssetPointer(
+        reference.sourcePointer,
+      );
+      if (leaf !== null) {
+        seen.add(leaf);
+      }
+    }
   }
   return seen;
 }
@@ -1632,6 +1675,7 @@ function attachmentsFromMessageMetadata(
   catalog: readonly OfficialExportAssetCatalogEntry[],
   assetReferences: CanonicalIngestionAssetReference[],
   diagnostics: CanonicalIngestionDiagnostic[],
+  executionScratchFiles: readonly Record<string, unknown>[],
 ): readonly ProviderExposedContentBlock[] {
 
   const metadata = isRecord(rawMessage.metadata)
@@ -1645,7 +1689,7 @@ function attachmentsFromMessageMetadata(
   const blocks: ProviderExposedContentBlock[] = [];
 
   for (const entry of metadata.attachments) {
-    if (!isRecord(entry)) {
+    if (!isRecord(entry) || executionScratchFiles.includes(entry)) {
       continue;
     }
     const id = optionalString(entry.id);
@@ -1713,6 +1757,7 @@ function messageInputFromNode(
   catalog: readonly OfficialExportAssetCatalogEntry[],
   assetReferences: CanonicalIngestionAssetReference[],
   diagnostics: CanonicalIngestionDiagnostic[],
+  liveProviderSource: boolean,
 ): ProviderExposedMessageInput | null {
   const rawMessage = node.node.message;
   if (rawMessage === null || rawMessage === undefined) {
@@ -1746,6 +1791,18 @@ function messageInputFromNode(
     rawMetadata !== null && Array.isArray(rawMetadata.attachments)
       ? rawMetadata.attachments.filter(isRecord)
       : [];
+  const contentType = isRecord(rawMessage.content)
+    ? contentTypeOf(rawMessage.content)
+    : null;
+  // The live provider lists execution scratch files as tool metadata.
+  // Preserve their provenance without treating them as file downloads.
+  const executionScratchFiles = liveProviderSource && sourceRole === "tool" &&
+      (contentType === "execution_output" || contentType === "execution-output")
+    ? currentMessageAttachments.filter((entry) =>
+        /^user-[^/]+\/[^/]+\/tmp\/.+/i.test(
+          optionalString(entry.name) ?? optionalString(entry.filename) ?? "",
+        ))
+    : [];
   let partBlocks: readonly ProviderExposedContentBlock[];
   try {
     partBlocks = contentToBlocks(
@@ -1764,6 +1821,7 @@ function messageInputFromNode(
       catalog,
       assetReferences,
       diagnostics,
+      executionScratchFiles,
     ),
   ];
 
@@ -1771,10 +1829,13 @@ function messageInputFromNode(
     messageId,
     sourceRole,
     content: Object.freeze(contentBlocks),
-    sourceExtras: messageSourceExtras(
-      node,
-      rawMessage,
-    ),
+    sourceExtras: {
+      ...messageSourceExtras(node, rawMessage),
+      ...(executionScratchFiles.length === 0 ? {} : {
+        providerExecutionAttachments: executionScratchFiles.map((entry) =>
+          redactAccountIdentifiers(asJsonObject(entry))),
+      }),
+    },
   };
 }
 
@@ -1896,20 +1957,29 @@ export function normalizeProviderConversationRecord(
     [];
   const conversationId =
     conversationIdFromRecord(conversation);
-  const displayTitle = titleFromRecord(
-    conversation,
-    diagnostics,
-  );
-  const nodes = mappingNodes(conversation.mapping);
-  const messages = nodes.flatMap((node) => {
-    const message = messageInputFromNode(
-      node,
-      input.catalog ?? [],
-      assetReferences,
+  sandboxIdentityConversationId = conversationId;
+  let displayTitle: string;
+  let nodes: ReturnType<typeof mappingNodes>;
+  let messages: ProviderExposedMessageInput[];
+  try {
+    displayTitle = titleFromRecord(
+      conversation,
       diagnostics,
     );
-    return message === null ? [] : [message];
-  });
+    nodes = mappingNodes(conversation.mapping);
+    messages = nodes.flatMap((node) => {
+      const message = messageInputFromNode(
+        node,
+        input.catalog ?? [],
+        assetReferences,
+        diagnostics,
+        input.sourceFormat === "chatgpt-live-web",
+      );
+      return message === null ? [] : [message];
+    });
+  } finally {
+    sandboxIdentityConversationId = null;
+  }
 
   const topLevelExtras = redactAccountIdentifiers(cloneUnknownExtras(
     conversation,
@@ -1950,7 +2020,11 @@ export function normalizeProviderConversationRecord(
               sourceEntryPath:
                 reference
                   .sourceEntryPath ??
-                reference.providerId,
+                (isSandboxAssetPointer(
+                  reference.sourcePointer,
+                )
+                  ? reference.sourcePointer
+                  : reference.providerId),
             }),
         )
       : assetReferences;

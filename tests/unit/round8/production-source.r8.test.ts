@@ -39,7 +39,7 @@ describe("r8 production import inventory", () => {
     const p = inv.conversations.find((x) => x.identity.id === IDS.project)!;
     expect([p.scopes, p.projectIds, p.observedState.archived]).toEqual([["projects", "archived"], [IDS.projectId], true]);
   });
-  it.each([["/c/fake-conv-1", "fake-conv-1"], ["/c/a%20b?x=1", "a b"], ["/c/", null], ["/g/x/c/y", null], ["/c/%20", " "]])("currentChatConversationId(%s)", (path, id) => {
+  it.each([["/c/fake-conv-1", "fake-conv-1"], ["/c/a%20b?x=1", "a b"], ["/c/", null], ["/g/x/c/y", null], ["/c/%20", " "], ["/c/%", null], ["/c/%E0%A4", null]])("currentChatConversationId(%s)", (path, id) => {
     expect(currentChatConversationId({ pathname: path })).toBe(id);
   });
 });

@@ -31,6 +31,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 
+import { highlightCode, type CodeTokenKind } from "./code-highlight.js";
 import { prepareProviderMarkdown } from "./provider-markdown.js";
 
 export type DocxBlock = Paragraph | Table;
@@ -74,6 +75,7 @@ interface RunStyle {
   readonly bold?: boolean;
   readonly italics?: boolean;
   readonly strike?: boolean;
+  readonly inLink?: boolean;
 }
 
 interface Ctx {
@@ -123,11 +125,17 @@ export function createDocxNumbering(): DocxNumberingState {
   };
 }
 
-function nextOrdered(state: DocxNumberingState, start: number): string {
+function nextOrdered(
+  state: DocxNumberingState,
+  start: number,
+  listLevel = 0,
+): string {
   const reference = `structural-ordered-${String(state.orderedSerial)}`;
   state.orderedSerial += 1;
+  // A nested ordered list uses its own reference at its own level, so the
+  // start value belongs on that level (not level 0).
   const levels = listLevels(true).map((level, index) =>
-    index === 0 && start !== 1 ? { ...level, start } : level,
+    index === listLevel && start !== 1 ? { ...level, start } : level,
   );
   state.config.push({ reference, levels });
   return reference;
@@ -235,17 +243,15 @@ function inlines(
         break;
       case "link": {
         const url = node.url ?? "";
-        const label = inlines(node.children ?? [], style, ctx);
         if (isSafeHyperlink(url)) {
           runs.push(
             new ExternalHyperlink({
               link: url,
-              children: plainOf(node).length === 0
-                ? [new TextRun({ text: xmlSafeText(url), style: "Hyperlink" })]
-                : [new TextRun({ text: xmlSafeText(plainOf(node)), style: "Hyperlink", ...style })],
+              children: safeHyperlinkChildren(node, style, ctx),
             }),
           );
         } else {
+          const label = inlines(node.children ?? [], style, ctx);
           runs.push(...label);
           if (url.length > 0 && url !== plainOf(node)) {
             runs.push(new TextRun({ text: xmlSafeText(` (${url})`), font: BODY_FONT, size: 22 }));
@@ -257,10 +263,15 @@ function inlines(
         const url = node.url ?? "";
         const alt = node.alt ?? "";
         runs.push(new TextRun({ text: xmlSafeText(`[Image: ${alt}] `), italics: true, font: BODY_FONT, size: 22 }));
-        if (isSafeHyperlink(url)) {
-          runs.push(new ExternalHyperlink({ link: url, children: [new TextRun({ text: xmlSafeText(url), style: "Hyperlink" })] }));
+        if (isSafeHyperlink(url) && style.inLink !== true) {
+          runs.push(new ExternalHyperlink({ link: url, children: [hyperlinkRun(url)] }));
         } else if (url.length > 0) {
-          runs.push(new TextRun({ text: xmlSafeText(url), font: BODY_FONT, size: 22 }));
+          runs.push(new TextRun({
+            text: xmlSafeText(url),
+            font: BODY_FONT,
+            size: 22,
+            ...(isSafeHyperlink(url) ? { style: "Hyperlink" } : {}),
+          }));
         }
         break;
       }
@@ -288,29 +299,115 @@ function plainOf(node: MdNode): string {
   return (node.children ?? []).map(plainOf).join("");
 }
 
-export function codeBlocks(code: string, language: string | null): DocxBlock[] {
+function linkLabelNeedsStructure(node: MdNode, ctx: Ctx): boolean {
+  if (node.type === "image") {
+    return true;
+  }
+  if (
+    node.value !== undefined &&
+    (node.value.includes(ctx.open) || node.value.includes(ctx.close))
+  ) {
+    return true;
+  }
+  return (node.children ?? []).some((child) => linkLabelNeedsStructure(child, ctx));
+}
+
+/**
+ * Hyperlink text run. The font and size are explicit so a link never falls
+ * back to the reader's default face (LibreOffice showed Times New Roman).
+ */
+export function hyperlinkRun(text: string, style: RunStyle = {}): TextRun {
+  return new TextRun({
+    text: xmlSafeText(text),
+    style: "Hyperlink",
+    font: BODY_FONT,
+    size: 22,
+    ...(style.bold === true ? { bold: true } : {}),
+    ...(style.italics === true ? { italics: true } : {}),
+    ...(style.strike === true ? { strike: true } : {}),
+  });
+}
+
+function safeHyperlinkChildren(
+  node: MdNode,
+  style: RunStyle,
+  ctx: Ctx,
+): ParagraphChild[] {
+  const url = node.url ?? "";
+  const structured = inlines(node.children ?? [], { ...style, inLink: true }, ctx);
+  if (!linkLabelNeedsStructure(node, ctx)) {
+    const plain = plainOf(node);
+    return plain.length === 0
+      ? [hyperlinkRun(url)]
+      : [hyperlinkRun(plain, style)];
+  }
+  if (structured.length === 0) {
+    return [hyperlinkRun(url)];
+  }
+  return structured;
+}
+
+export function codeBlocks(
+  code: string,
+  language: string | null,
+  indentLeft?: number,
+): DocxBlock[] {
+  const indent = indentLeft === undefined || indentLeft <= 0
+    ? {}
+    : { indent: { left: indentLeft } };
   const label = language === null || language.trim().length === 0 ? "Code" : `Code · ${language}`;
   const runs: TextRun[] = [];
-  code.split("\n").forEach((line, index) => {
-    if (index > 0) {
-      runs.push(new TextRun({ break: 1 }));
-    }
-    runs.push(new TextRun({ text: xmlSafeText(line), font: CODE_FONT, size: 20 }));
-  });
+  // Syntax colouring is presentation only; the run texts concatenate back to
+  // the exact code.
+  for (const token of highlightCode(code, language)) {
+    token.text.split("\n").forEach((line, index) => {
+      if (index > 0) {
+        runs.push(new TextRun({ break: 1 }));
+      }
+      if (line.length > 0) {
+        runs.push(
+          new TextRun({
+            text: xmlSafeText(line),
+            font: CODE_FONT,
+            size: 19,
+            color: CODE_COLORS[token.kind],
+            ...(token.kind === "comment" ? { italics: true } : {}),
+          }),
+        );
+      }
+    });
+  }
+  if (runs.length === 0) {
+    runs.push(new TextRun({ text: "", font: CODE_FONT, size: 19 }));
+  }
   return [
     new Paragraph({
-      spacing: { before: 120, after: 0 },
+      spacing: { before: 160, after: 0 },
       keepNext: true,
-      children: [new TextRun({ text: xmlSafeText(label), bold: true, font: BODY_FONT, size: 18, color: "555555" })],
+      ...indent,
+      shading: { type: "clear", fill: "EAEEF2" },
+      border: { top: CODE_BORDER, left: CODE_BORDER, right: CODE_BORDER },
+      children: [new TextRun({ text: xmlSafeText(label), bold: true, font: BODY_FONT, size: 16, color: "57606A" })],
     }),
     new Paragraph({
-      shading: { type: "clear", fill: "F4F4F4" },
-      border: { top: THIN, bottom: THIN, left: THIN, right: THIN },
-      spacing: { before: 0, after: 160 },
+      ...indent,
+      shading: { type: "clear", fill: "F6F8FA" },
+      border: { bottom: CODE_BORDER, left: CODE_BORDER, right: CODE_BORDER },
+      spacing: { before: 0, after: 200, line: 264 },
       children: runs,
     }),
   ];
 }
+
+const CODE_BORDER = { style: BorderStyle.SINGLE, size: 4, color: "D0D7DE", space: 4 } as const;
+const CODE_COLORS: Record<CodeTokenKind, string> = {
+  plain: "24292F",
+  comment: "6E7781",
+  string: "0A3069",
+  keyword: "CF222E",
+  number: "0550AE",
+  literal: "0550AE",
+};
 
 function displayMathIndex(node: MdNode, ctx: Ctx): number | null {
   const children = node.children ?? [];
@@ -347,18 +444,23 @@ function paragraphFor(
     ...(decoration.numbering === undefined ? {} : { numbering: decoration.numbering }),
     ...(decoration.indentLeft === undefined ? {} : { indent: { left: decoration.indentLeft } }),
     ...(decoration.quote === true
-      ? { border: { left: { style: BorderStyle.SINGLE, size: 12, color: "BBBBBB", space: 8 } } }
+      ? {
+          border: { left: { style: BorderStyle.SINGLE, size: 18, color: "D0D7DE", space: 10 } },
+          shading: { type: "clear" as const, fill: "F8FAFC" },
+        }
       : {}),
     children: children.length === 0 ? [new TextRun({ text: "", font: BODY_FONT })] : children,
   });
 }
 
-function table(node: MdNode, ctx: Ctx): Table {
+function table(node: MdNode, ctx: Ctx, indentLeft?: number): Table {
   const rows = node.children ?? [];
   // BUG-R9-20: GFM fixes the column count from the header row; excess body
   // cells are ignored and missing ones are empty.
   const width = Math.max(1, (rows[0]?.children ?? []).length);
-  const columnWidth = Math.max(1, Math.floor(CONTENT_WIDTH_DXA / width));
+  const indent = indentLeft === undefined || indentLeft <= 0 ? 0 : indentLeft;
+  const tableWidth = CONTENT_WIDTH_DXA - indent;
+  const columnWidth = Math.max(1, Math.floor(tableWidth / width));
   const align = node.align ?? [];
   const alignment = (index: number) =>
     align[index] === "center"
@@ -367,7 +469,8 @@ function table(node: MdNode, ctx: Ctx): Table {
         ? AlignmentType.RIGHT
         : AlignmentType.LEFT;
   return new Table({
-    width: { size: CONTENT_WIDTH_DXA, type: WidthType.DXA },
+    width: { size: tableWidth, type: WidthType.DXA },
+    ...(indent === 0 ? {} : { indent: { size: indent, type: WidthType.DXA } }),
     columnWidths: Array.from({ length: width }, () => columnWidth),
     rows: rows.map((row, rowIndex) => {
       const cells = [...(row.children ?? [])].slice(0, width);
@@ -381,8 +484,13 @@ function table(node: MdNode, ctx: Ctx): Table {
           new TableCell({
             width: { size: columnWidth, type: WidthType.DXA },
             margins: { top: 60, bottom: 60, left: 80, right: 80 },
-            ...(rowIndex === 0 ? { shading: { type: "clear" as const, fill: "E8EEF4" } } : {}),
-            borders: { top: THIN, bottom: THIN, left: THIN, right: THIN },
+            // Header row tinted; body rows banded for easier scanning.
+            ...(rowIndex === 0
+              ? { shading: { type: "clear" as const, fill: "EAEEF2" } }
+              : rowIndex % 2 === 0
+                ? { shading: { type: "clear" as const, fill: "F6F8FA" } }
+                : {}),
+            borders: { top: CODE_BORDER, bottom: CODE_BORDER, left: CODE_BORDER, right: CODE_BORDER },
             children: [
               new Paragraph({
                 alignment: alignment(cellIndex),
@@ -414,6 +522,10 @@ function blocks(
         : context.quote
           ? { indentLeft: 360, quote: true }
           : {};
+    // Block content (code, tables, display math) nested in a list item or
+    // quote lines up with that item's text instead of the page margin.
+    const blockIndent =
+      context.listLevel > 0 ? 720 * context.listLevel : context.quote ? 360 : undefined;
     switch (node.type) {
       case "heading":
         out.push(
@@ -428,12 +540,22 @@ function blocks(
       case "paragraph": {
         const mathIndex = displayMathIndex(node, ctx);
         if (mathIndex !== null) {
+          const math = mathRun(ctx.maths[mathIndex]?.tex ?? "");
           out.push(
-            new Paragraph({
-              alignment: AlignmentType.CENTER,
-              spacing: { before: 120, after: 120 },
-              children: [mathRun(ctx.maths[mathIndex]?.tex ?? "")],
-            }),
+            decoration.numbering !== undefined
+              ? // A list item whose first block is an equation keeps its
+                // bullet/number; the equation sits on the item line.
+                new Paragraph({
+                  numbering: decoration.numbering,
+                  spacing: { after: 60 },
+                  children: [math],
+                })
+              : new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  spacing: { before: 120, after: 120 },
+                  ...(blockIndent === undefined ? {} : { indent: { left: blockIndent } }),
+                  children: [math],
+                }),
           );
         } else {
           out.push(paragraphFor(node, ctx, decoration));
@@ -442,8 +564,8 @@ function blocks(
       }
       case "list": {
         const ordered = node.ordered === true;
-        const reference = ordered ? nextOrdered(ctx.numbering, node.start ?? 1) : BULLET_REFERENCE;
         const level = Math.min(LIST_LEVELS - 1, context.listLevel);
+        const reference = ordered ? nextOrdered(ctx.numbering, node.start ?? 1, level) : BULLET_REFERENCE;
         for (const item of node.children ?? []) {
           const prefix =
             item.checked === true ? "☑ " : item.checked === false ? "☐ " : undefined;
@@ -466,13 +588,13 @@ function blocks(
         break;
       }
       case "code":
-        out.push(...codeBlocks(node.value ?? "", node.lang === undefined || node.lang === null || node.lang.toLowerCase() === "unknown" ? null : node.lang));
+        out.push(...codeBlocks(node.value ?? "", node.lang === undefined || node.lang === null || node.lang.toLowerCase() === "unknown" ? null : node.lang, blockIndent));
         break;
       case "blockquote":
         blocks(node.children ?? [], ctx, out, { listLevel: context.listLevel, quote: true });
         break;
       case "table":
-        out.push(table(node, ctx));
+        out.push(table(node, ctx, blockIndent));
         break;
       case "thematicBreak":
         out.push(
@@ -512,6 +634,7 @@ function blocks(
 export function markdownToDocxBlocks(
   text: string,
   numbering: DocxNumberingState,
+  options: { readonly headingOffset?: number } = {},
 ): DocxBlock[] {
   const maths: { tex: string; display: boolean }[] = [];
   let open = "\uE010";
@@ -521,6 +644,7 @@ export function markdownToDocxBlocks(
     close = "\uE011\uE012";
   }
   const prepared = prepareProviderMarkdown(text, {
+    ...(options.headingOffset === undefined ? {} : { headingOffset: options.headingOffset }),
     mathToken: (tex, display) => {
       maths.push({ tex, display });
       return `${open}${String(maths.length - 1)}${close}`;
@@ -535,8 +659,25 @@ export function markdownToDocxBlocks(
   return out;
 }
 
-/** Literal typed text: paragraphs split on blank lines, line breaks kept. */
-export function plainTextToDocxBlocks(text: string): DocxBlock[] {
+/**
+ * Literal typed text: paragraphs split on blank lines, line breaks kept.
+ * `box` draws the user's prompt as a tinted block with an accent bar, so
+ * prompts stand apart from assistant replies.
+ */
+export function plainTextToDocxBlocks(
+  text: string,
+  options: { readonly box?: boolean } = {},
+): DocxBlock[] {
+  const boxed =
+    options.box === true
+      ? {
+          shading: { type: "clear" as const, fill: "E6F4EA" },
+          border: {
+            left: { style: BorderStyle.SINGLE, size: 18, color: "2E7D4F", space: 10 },
+          },
+          indent: { left: 160, right: 160 },
+        }
+      : {};
   const normalized = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
   const out: DocxBlock[] = [];
   for (const paragraph of normalized.split(/\n[ \t]*\n/)) {
@@ -550,7 +691,7 @@ export function plainTextToDocxBlocks(text: string): DocxBlock[] {
       }
       runs.push(new TextRun({ text: xmlSafeText(line), font: BODY_FONT, size: 22 }));
     });
-    out.push(new Paragraph({ spacing: { after: 160 }, children: runs }));
+    out.push(new Paragraph({ spacing: { after: 160 }, ...boxed, children: runs }));
   }
   return out;
 }

@@ -57,9 +57,14 @@ describe("r8 fake-account pipeline", () => {
     expect(b.branchNodeIds.length).toBe(8);
     expect(b.activePathNodeIds.length).toBe(5);
     expect(c.normalized.messages.length).toBe(7);
-    const md = text(b.artifacts.find((x) => x.relativePath === "Conversation.md")!.bytes);
+    // Message ids are Full Fidelity detail (REQ-OUT-027); the reading copy
+    // must still show exactly the active-path messages.
+    const md = text(b.artifacts.find((x) => x.relativePath === "Conversation - Full Fidelity.md")!.bytes);
     for (const on of ["m-u1e", "m-a2r", "m-u3", "m-a3"]) expect(md).toContain(`\`${on}\``);
     for (const off of ["m-u1", "m-a1", "m-a2"]) expect(md).not.toContain(`\`${off}\``);
+    const reading = text(b.artifacts.find((x) => x.relativePath === "Conversation.md")!.bytes);
+    expect(reading.match(/^### (?:You|ChatGPT) · #\d+$/gmu)?.length).toBe(md.match(/^### Message \d+$/gmu)?.length);
+    for (const id of ["m-u1e", "m-a2r", "m-u3", "m-a3", "m-u1", "m-a1", "m-a2"]) expect(reading).not.toContain(`\`${id}\``);
   });
 
   it("long chat keeps all 120 messages; attachment chat resolves both files", async () => {

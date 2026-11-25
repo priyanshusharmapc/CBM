@@ -136,19 +136,30 @@ describe("T034 shared human-readable path", () => {
       expect(markdown).not.toContain("notes.txt");
       expect(markdown).not.toContain("Prompt text: absent");
       expect(markdown).not.toContain("1970-01-01T00:00:10.000Z");
-      expect(markdown).toContain("Created: 1700000000; UTC derived from source seconds: 2023-11-14T22:13:20.000Z");
-      expect(markdown).toContain("Created: source-clock");
-      expect(markdown).toContain("Created: unknown");
-      expect(markdown).not.toContain("…");
+      expect(markdown).not.toContain("\u2026");
       expect(markdown).not.toContain("...");
-      expect(markdown.split("### Message ").length - 1).toBe(3);
-      expect(markdown.split("Role: Assistant").length - 1).toBe(1);
       expect(markdown).toContain("answer\u0000tail");
     }
-    expect(standard).toContain("Message Number: 3");
-    expect(full).toContain("Message Number: 3");
-    expect(standard).toContain("Exchange Number: 1");
-    expect(full).toContain("Exchange Number: 1");
+    // Full Fidelity keeps message headings, roles, exchange numbers, ids and
+    // every source timestamp in long form.
+    expect(full.split("### Message ").length - 1).toBe(3);
+    expect(full.split("Role: Assistant").length - 1).toBe(1);
+    expect(full).toContain("### Message 3");
+    expect(full).toContain("Exchange 1 · Message ID:");
+    expect(full).toContain("1700000000");
+    expect(full).toContain("Created: source-clock");
+    expect(full).toContain("Created: unknown");
+    expect(full).toContain("Created: 1700000000; UTC derived from source seconds: 2023-11-14T22:13:20.000Z");
+    // REQ-OUT-027: the reading copy numbers the same three messages and
+    // carries no ids, exchange numbers or per-message timestamps.
+    expect(standard.match(/^### (You|ChatGPT) · #\d+$/gmu)).toEqual([
+      "### You · #1",
+      "### You · #2",
+      "### ChatGPT · #3",
+    ]);
+    for (const absent of ["Message ID", "Exchange", "Created:", "Updated:", "1700000000", "source-clock", "Role:"]) {
+      expect(standard, absent).not.toContain(absent);
+    }
   });
 
   it("does not invent a path or a timestamp when evidence is absent or unusable", () => {
@@ -171,10 +182,18 @@ describe("T034 shared human-readable path", () => {
       profile: "standard",
       title: null,
     });
-    expect(plainMarkdown).toContain("Active path: not designated.");
-    expect(plainMarkdown).toContain("No canonical-path user prompts are present.");
-    expect(plainMarkdown).toContain("Created: unknown");
+    // REQ-OUT-027: path notes and timestamps are Full Fidelity detail.
+    expect(plainMarkdown).not.toContain("Active path");
+    expect(plainMarkdown).not.toContain("Created:");
     expect(plainMarkdown).toContain("kept");
+    const plainFull = renderCanonicalMarkdown({
+      conversation: plain,
+      profile: "full-fidelity",
+      title: null,
+    });
+    expect(plainFull).toContain("Active path: not designated.");
+    expect(plainFull).toContain("No canonical-path user prompts are present.");
+    expect(plainFull).toContain("Created: unknown");
 
     const unusable = normalizeProviderExposedConversation({
       conversationId: "conv-bad",
@@ -225,8 +244,8 @@ describe("T034 DOCX uses the same path projection", () => {
     expect(xml).not.toContain(OFF_PATH);
     expect(xml).not.toContain("notes.txt");
     expect(xml).toContain("Prompt Index");
-    expect(xml).toContain("Message Number: 1");
-    expect(xml).toContain("Exchange Number: 1");
+    expect(xml).toContain("Exchange 1 · ");
+    expect(xml).toContain("Message ID: m-a");
     expect(xml).toContain("Created: 1700000000; UTC derived from source seconds: 2023-11-14T22:13:20.000Z");
     expect(xml).toContain("Created: unknown");
     expect(xml).not.toContain("1970-01-01T00:00:10.000Z");

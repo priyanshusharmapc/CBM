@@ -31,6 +31,121 @@ export interface WebStorageLike {
   removeItem(key: string): void;
 }
 
+const mutationTails =
+  new WeakMap<object, Promise<void>>();
+const storageKeyScopes =
+  new Map<string, object>();
+const portMutationScopes =
+  new WeakMap<SettingsPersistencePort, object>();
+const portLockNames =
+  new WeakMap<SettingsPersistencePort, string>();
+
+function scopeForStorageKey(
+  key: string,
+): object {
+  const existing =
+    storageKeyScopes.get(key);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const created = Object.freeze({});
+  storageKeyScopes.set(key, created);
+  return created;
+}
+
+function bindPersistenceScope(
+  port: SettingsPersistencePort,
+  key: string,
+): void {
+  portMutationScopes.set(
+    port,
+    scopeForStorageKey(key),
+  );
+  portLockNames.set(port, key);
+}
+
+function mutationScopeFor(
+  port: SettingsPersistencePort,
+): object {
+  return (
+    portMutationScopes.get(port) ?? port
+  );
+}
+
+function lockNameFor(
+  port: SettingsPersistencePort,
+): string | null {
+  return portLockNames.get(port) ?? null;
+}
+
+interface DurableLockManager {
+  request<T>(
+    name: string,
+    callback: () => Promise<T>,
+  ): Promise<T>;
+}
+
+function durableLockManager():
+  DurableLockManager | null {
+  const candidate: unknown =
+    globalThis.navigator;
+  if (
+    typeof candidate !== "object" ||
+    candidate === null ||
+    !("locks" in candidate)
+  ) {
+    return null;
+  }
+  const locks: unknown = candidate.locks;
+  if (
+    typeof locks !== "object" ||
+    locks === null ||
+    !("request" in locks) ||
+    typeof locks.request !== "function"
+  ) {
+    return null;
+  }
+  return locks as DurableLockManager;
+}
+
+function withDurableLock<T>(
+  name: string | null,
+  mutation: () => Promise<T>,
+): Promise<T> {
+  if (name === null) {
+    return mutation();
+  }
+  const locks = durableLockManager();
+  if (locks === null) {
+    return mutation();
+  }
+  return locks.request(name, mutation);
+}
+
+function enqueueSharedMutation<T>(
+  port: SettingsPersistencePort,
+  mutation: () => Promise<T>,
+): Promise<T> {
+  const scope = mutationScopeFor(port);
+  const tail =
+    mutationTails.get(scope) ??
+    Promise.resolve();
+  const result = tail.then(() =>
+    withDurableLock(
+      lockNameFor(port),
+      mutation,
+    ),
+  );
+  mutationTails.set(
+    scope,
+    result.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return result;
+}
+
 export class WebStorageSettingsPersistence
   implements SettingsPersistencePort
 {
@@ -43,6 +158,7 @@ export class WebStorageSettingsPersistence
   ) {
     this.#storage = storage;
     this.#key = key;
+    bindPersistenceScope(this, key);
   }
 
   async read(): Promise<string | null> {
@@ -255,18 +371,90 @@ function normalizeLegacyValues(
   return normalizeSettingsValues(overrides);
 }
 
+type SettingsMergeBase =
+  | { readonly kind: "empty" }
+  | { readonly kind: "invalid" }
+  | {
+      readonly kind: "overrides";
+      readonly overrides: Partial<
+        Record<SettingId, SettingValue>
+      >;
+    };
+
+function copyOverrides(
+  overrides: Partial<
+    Record<SettingId, SettingValue>
+  >,
+): Partial<Record<SettingId, SettingValue>> {
+  const copy: Partial<
+    Record<SettingId, SettingValue>
+  > = {};
+  for (const id of SETTING_IDS) {
+    const value = overrides[id];
+    if (value !== undefined) {
+      copy[id] = cloneSettingValue(value);
+    }
+  }
+  return copy;
+}
+
+async function readMergeBase(
+  port: SettingsPersistencePort,
+): Promise<SettingsMergeBase> {
+  const serialized = await port.read();
+  if (serialized === null) {
+    return { kind: "empty" };
+  }
+  try {
+    const envelope = parseEnvelope(serialized);
+    const normalized =
+      envelope.schemaVersion === 0
+        ? normalizeLegacyValues(envelope.values)
+        : normalizeSettingsValues(
+            envelope.overrides,
+          );
+    return {
+      kind: "overrides",
+      overrides: copyOverrides(
+        normalized.acceptedOverrides,
+      ),
+    };
+  } catch {
+    return { kind: "invalid" };
+  }
+}
+
+function mergeUntouchedOverrides(
+  latest: Partial<
+    Record<SettingId, SettingValue>
+  >,
+  touched: ReadonlySet<SettingId>,
+  intended: Partial<
+    Record<SettingId, SettingValue>
+  >,
+): Partial<Record<SettingId, SettingValue>> {
+  const merged = copyOverrides(latest);
+  for (const id of SETTING_IDS) {
+    if (!touched.has(id)) {
+      continue;
+    }
+    const value = intended[id];
+    if (value === undefined) {
+      delete merged[id];
+    } else {
+      merged[id] = cloneSettingValue(value);
+    }
+  }
+  return merged;
+}
+
 export class SettingsStore {
   readonly #persistence: SettingsPersistencePort;
   #values: Readonly<
     Record<SettingId, SettingValue>
   > = defaultSettingsValues();
-  #overrides: Readonly<
-    Partial<Record<SettingId, SettingValue>>
-  > = Object.freeze({});
   #loadStatus: SettingsLoadStatus = "DEFAULTS";
   #recoveryError: string | null = null;
-  #mutationTail: Promise<void> =
-    Promise.resolve();
 
   constructor(persistence: SettingsPersistencePort) {
     this.#persistence = persistence;
@@ -275,16 +463,10 @@ export class SettingsStore {
   #enqueueMutation<T>(
     mutation: () => Promise<T>,
   ): Promise<T> {
-    const result =
-      this.#mutationTail.then(
-        mutation,
-      );
-    this.#mutationTail =
-      result.then(
-        () => undefined,
-        () => undefined,
-      );
-    return result;
+    return enqueueSharedMutation(
+      this.#persistence,
+      mutation,
+    );
   }
 
   snapshot(): SettingsSnapshot {
@@ -300,10 +482,16 @@ export class SettingsStore {
   }
 
   async load(): Promise<SettingsLoadResult> {
-    const serialized = await this.#persistence.read();
+    return this.#enqueueMutation(() =>
+      this.#loadFromPort(),
+    );
+  }
+
+  async #loadFromPort(): Promise<SettingsLoadResult> {
+    const serialized =
+      await this.#persistence.read();
     if (serialized === null) {
       this.#values = defaultSettingsValues();
-      this.#overrides = Object.freeze({});
       this.#loadStatus = "DEFAULTS";
       this.#recoveryError = null;
       return Object.freeze({
@@ -318,20 +506,7 @@ export class SettingsStore {
     try {
       envelope = parseEnvelope(serialized);
     } catch (error) {
-      const failure =
-        error instanceof Error
-          ? error
-          : new Error(String(error));
-      this.#values = defaultSettingsValues();
-      this.#overrides = Object.freeze({});
-      this.#loadStatus = "RECOVERED_DEFAULTS";
-      this.#recoveryError = failure.message;
-      return Object.freeze({
-        status: this.#loadStatus,
-        snapshot: this.snapshot(),
-        droppedKeys: Object.freeze([]),
-        recoveryError: failure.message,
-      });
+      return this.#recoverDefaults(error);
     }
 
     let normalized: ReturnType<
@@ -345,20 +520,7 @@ export class SettingsStore {
               envelope.overrides,
             );
     } catch (error) {
-      const failure =
-        error instanceof Error
-          ? error
-          : new Error(String(error));
-      this.#values = defaultSettingsValues();
-      this.#overrides = Object.freeze({});
-      this.#loadStatus = "RECOVERED_DEFAULTS";
-      this.#recoveryError = failure.message;
-      return Object.freeze({
-        status: this.#loadStatus,
-        snapshot: this.snapshot(),
-        droppedKeys: Object.freeze([]),
-        recoveryError: failure.message,
-      });
+      return this.#recoverDefaults(error);
     }
 
     const serializedNormalized =
@@ -369,16 +531,47 @@ export class SettingsStore {
       envelope.schemaVersion === 0 ||
       normalized.droppedKeys.length > 0 ||
       serializedNormalized !== serialized;
+    const droppedKeys =
+      normalized.droppedKeys;
 
     if (needsRewrite) {
+      const latest = await readMergeBase(
+        this.#persistence,
+      );
+      if (latest.kind === "invalid") {
+        return this.#recoverDefaults(
+          new SettingsPersistenceError(
+            "INVALID_ENVELOPE",
+            "persisted settings envelope is invalid",
+          ),
+        );
+      }
+      const touched = new Set<SettingId>(
+        SETTING_IDS.filter(
+          (id) =>
+            normalized.acceptedOverrides[id] !==
+            undefined,
+        ),
+      );
+      const merged =
+        mergeUntouchedOverrides(
+          latest.kind === "overrides"
+            ? latest.overrides
+            : {},
+          touched,
+          normalized.acceptedOverrides,
+        );
+      normalized = normalizeSettingsValues(
+        merged,
+      );
       await this.#persistence.write(
-        serializedNormalized,
+        serializeEnvelope(
+          normalized.acceptedOverrides,
+        ),
       );
     }
 
     this.#values = normalized.values;
-    this.#overrides =
-      normalized.acceptedOverrides;
     this.#recoveryError = null;
     this.#loadStatus =
       needsRewrite ? "MIGRATED" : "LOADED";
@@ -386,8 +579,26 @@ export class SettingsStore {
     return Object.freeze({
       status: this.#loadStatus,
       snapshot: this.snapshot(),
-      droppedKeys: normalized.droppedKeys,
+      droppedKeys,
       recoveryError: null,
+    });
+  }
+
+  #recoverDefaults(
+    error: unknown,
+  ): SettingsLoadResult {
+    const failure =
+      error instanceof Error
+        ? error
+        : new Error(String(error));
+    this.#values = defaultSettingsValues();
+    this.#loadStatus = "RECOVERED_DEFAULTS";
+    this.#recoveryError = failure.message;
+    return Object.freeze({
+      status: this.#loadStatus,
+      snapshot: this.snapshot(),
+      droppedKeys: Object.freeze([]),
+      recoveryError: failure.message,
     });
   }
 
@@ -404,29 +615,36 @@ export class SettingsStore {
 
     return this.#enqueueMutation(
       async () => {
-        const nextOverrides = {
-          ...this.#overrides,
-        } as Partial<Record<SettingId, SettingValue>>;
-
+        const latest = await readMergeBase(
+          this.#persistence,
+        );
+        const base =
+          latest.kind === "overrides"
+            ? latest.overrides
+            : {};
+        const intended: Partial<
+          Record<SettingId, SettingValue>
+        > = {};
         if (
-          JSON.stringify(value) ===
+          JSON.stringify(value) !==
           JSON.stringify(definition.defaultValue)
         ) {
-          delete nextOverrides[id];
-        } else {
-          nextOverrides[id] = value;
+          intended[id] = value;
         }
-
         const normalized =
-          normalizeSettingsValues(nextOverrides);
+          normalizeSettingsValues(
+            mergeUntouchedOverrides(
+              base,
+              new Set<SettingId>([id]),
+              intended,
+            ),
+          );
         await this.#persistence.write(
           serializeEnvelope(
             normalized.acceptedOverrides,
           ),
         );
         this.#values = normalized.values;
-        this.#overrides =
-          normalized.acceptedOverrides;
         this.#loadStatus = "LOADED";
         this.#recoveryError = null;
         return this.snapshot();
@@ -444,21 +662,27 @@ export class SettingsStore {
 
     return this.#enqueueMutation(
       async () => {
-        const nextOverrides = {
-          ...this.#overrides,
-        } as Partial<Record<SettingId, SettingValue>>;
-        delete nextOverrides[id];
-
+        const latest = await readMergeBase(
+          this.#persistence,
+        );
+        const base =
+          latest.kind === "overrides"
+            ? latest.overrides
+            : {};
         const normalized =
-          normalizeSettingsValues(nextOverrides);
+          normalizeSettingsValues(
+            mergeUntouchedOverrides(
+              base,
+              new Set<SettingId>([id]),
+              {},
+            ),
+          );
         await this.#persistence.write(
           serializeEnvelope(
             normalized.acceptedOverrides,
           ),
         );
         this.#values = normalized.values;
-        this.#overrides =
-          normalized.acceptedOverrides;
         this.#loadStatus = "LOADED";
         this.#recoveryError = null;
         return this.snapshot();
@@ -471,7 +695,6 @@ export class SettingsStore {
       async () => {
         await this.#persistence.remove();
         this.#values = defaultSettingsValues();
-        this.#overrides = Object.freeze({});
         this.#loadStatus = "DEFAULTS";
         this.#recoveryError = null;
         return this.snapshot();

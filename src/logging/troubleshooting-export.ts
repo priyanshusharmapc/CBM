@@ -40,8 +40,8 @@ export const TROUBLESHOOTING_SECRET_PATTERNS: readonly RegExp[] =
     /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/giu,
     /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/gu,
     /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/gu,
+    /(?:__Secure-|__Host-)[A-Za-z0-9._-]+=[^\s";]+/gu,
     /(?:X-Amz-(?:Credential|Signature|Security-Token)|sig|signature|token|access_token|refresh_token|session|cookie|authorization)=([^\s"&]+)/giu,
-    /__Secure-[A-Za-z0-9._-]+=[^\s";]+/gu,
     /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/gu,
   ]);
 

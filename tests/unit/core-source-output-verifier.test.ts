@@ -395,7 +395,9 @@ describe("T038 independent core source/output verifier", () => {
       new TextDecoder()
         .decode(markdown.bytes)
         .replaceAll("TRAILING-TOKEN prompt", "This transcript looks complete.")
-        .replaceAll("m-e", "omitted-tail"),
+        .replaceAll("m-e", "omitted-tail")
+        // REQ-OUT-027: the reading copy names the trailing message by its label.
+        .replace(/^### (You|ChatGPT) · #5$/mu, "### Summary"),
     );
     artifacts = replaceArtifact(artifacts, markdownPath, truncated);
     const docxPath = "Conversation.docx";
@@ -406,7 +408,8 @@ describe("T038 independent core source/output verifier", () => {
     const truncatedDocx = await replaceDocumentXml(docx.bytes, (xml) =>
       xml
         .replaceAll("TRAILING-TOKEN prompt", "This transcript looks complete.")
-        .replaceAll("m-e", "omitted-tail"),
+        .replaceAll("m-e", "omitted-tail")
+        .replace(/(You|ChatGPT) · #5</u, "Summary<"),
     );
     artifacts = refreshRecord(replaceArtifact(artifacts, docxPath, truncatedDocx));
     const result = await verifyCoreSourceOutput({
@@ -628,18 +631,62 @@ describe("T038 independent core source/output verifier", () => {
 });
 
 describe("R8 auxiliary-leak warning (mutation gap)", () => {
-  it("warns when standard Markdown contains full-fidelity-only reasoning text", async () => {
+  it.each(["INVOICE-4815", "[]"])(
+    "accepts a reading copy when auxiliary output %s does not establish a leak",
+    async (executionOutput) => {
+      const raw = rawConversation(["a", "b", "e"], "e");
+      const normalized = normalizeProviderExposedConversation({
+        conversationId: raw.conversation_id,
+        messages: [
+          {
+            messageId: "m-a",
+            sourceRole: "user",
+            content: [{ type: "text", text: "Find the invoice number." }],
+            sourceExtras: { sourceNodeId: "a" },
+          },
+          {
+            messageId: "m-b",
+            sourceRole: "tool",
+            content: [{ type: "execution-output", output: executionOutput, stream: "stdout" }],
+            sourceExtras: { sourceNodeId: "b" },
+          },
+          {
+            messageId: "m-e",
+            sourceRole: "assistant",
+            content: [{ type: "text", text: "The invoice number is **INVOICE-4815**." }],
+            sourceExtras: { sourceNodeId: "e" },
+          },
+        ],
+      });
+      const baseline = await buildRawNormalizedBaseline({
+        raw: { authority: "canonical-object", value: raw as NormalizedJsonValue },
+        normalized,
+      });
+      const result = await verifyCoreSourceOutput({
+        artifacts: baseline.artifacts,
+        sourceCompleteness: COMPLETE,
+      });
+      expect(result.checks.filter((check) => check.id.startsWith("profile:auxiliary-leak:"))).toEqual([]);
+      expect(result.disposition).toBe("pass");
+    },
+  );
+
+  it("warns when Standard Markdown and DOCX contain full-fidelity-only reasoning text", async () => {
     let artifacts = await producedArtifacts(["a", "b", "c", "d", "e"]);
-    const paths = artifacts.map((a) => a.relativePath);
-    const standardMd = paths.find((p) => p.endsWith(".md") && !/full/i.test(p));
-    expect(standardMd).toBeDefined();
-    const md = artifacts.find((a) => a.relativePath === standardMd)!;
+    const md = artifacts.find((a) => a.relativePath === "Conversation.md")!;
+    const docx = artifacts.find((a) => a.relativePath === "Conversation.docx")!;
     const text = new TextDecoder().decode(md.bytes);
     expect(text.includes("reasoning-unique-zeta")).toBe(false);
-    artifacts = refreshRecord(replaceArtifact(artifacts, standardMd!, new TextEncoder().encode(text + "\n\nreasoning-unique-zeta\n")));
+    artifacts = replaceArtifact(artifacts, md.relativePath, new TextEncoder().encode(text + "\n\nreasoning-unique-zeta\n"));
+    const leakedDocx = await replaceDocumentXml(docx.bytes, (xml) =>
+      xml.replace("<w:sectPr", "<w:p><w:r><w:t>reasoning-unique-zeta</w:t></w:r></w:p><w:sectPr"));
+    artifacts = refreshRecord(replaceArtifact(artifacts, docx.relativePath, leakedDocx));
     const result = await verifyCoreSourceOutput({ artifacts, sourceCompleteness: COMPLETE });
     const leaks = result.checks.filter((c) => c.id.startsWith("profile:auxiliary-leak:"));
-    expect(leaks.map((c) => c.disposition)).toEqual(["warn"]);
-    expect(leaks[0]!.detail).toContain("reasoning");
+    expect(leaks.map((c) => c.id)).toEqual([
+      "profile:auxiliary-leak:standard:markdown",
+      "profile:auxiliary-leak:standard:docx",
+    ]);
+    expect(leaks.every((check) => check.disposition === "warn" && check.detail.includes("reasoning"))).toBe(true);
   });
 });
