@@ -4,6 +4,7 @@ import {
   type SqliteDatabasePort,
 } from "./archive-index.js";
 import { registerAcceptedSemanticRevision } from "./semantic-work.js";
+import { OUTPUT_FORMAT_VERSION } from "../domain/output-format-version.js";
 
 export const REVISION_LEDGER_SCHEMA_VERSION = 1 as const;
 export const REJECTED_CANDIDATE_PROBLEM_CATEGORY =
@@ -804,10 +805,12 @@ export function recordInitialAcceptedRevisionLedger(
          sync_check_count,
          increment_count,
          repair_count,
-         rejected_candidate_count
+         rejected_candidate_count,
+         output_format_version
        ) VALUES(
          ?1, ?2, ?3, ?4, ?5, 1, ?6, NULL, ?7,
-         'ACCEPTED', ?8, ?9, ?10, ?11, ?12, ?13, 1, 0, 0, 0
+         'ACCEPTED', ?8, ?9, ?10, ?11, ?12, ?13, 1, 0, 0, 0,
+         ${String(OUTPUT_FORMAT_VERSION)}
        )`,
       [
         input.conversationId,
@@ -853,11 +856,12 @@ export function recordInitialAcceptedRevisionLedger(
          acceptance_class,
          acceptance_reason,
          run_id,
-         is_current
+         is_current,
+         output_format_version
        ) VALUES(
          ?1, 1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
          ?9, ?10, ?11, NULL, 'initial',
-         ?13, ?12, 1
+         ?13, ?12, 1, ${String(OUTPUT_FORMAT_VERSION)}
        )`,
       [
         input.conversationId,
@@ -1176,10 +1180,12 @@ export function recordAcceptedRevisionLedger(
        acceptance_class,
        acceptance_reason,
        run_id,
-       is_current
+       is_current,
+       output_format_version
      ) VALUES(
        ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-       ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1
+       ?10, ?11, ?12, ?13, ?14, ?15, ?16, 1,
+       ${String(OUTPUT_FORMAT_VERSION)}
      )`,
       [
         input.conversationId,
@@ -1210,6 +1216,7 @@ export function recordAcceptedRevisionLedger(
       "sync_check_count = sync_check_count + 1",
       "increment_count = increment_count + 1",
       "repair_count = repair_count + ?6",
+      `output_format_version = ${String(OUTPUT_FORMAT_VERSION)}`,
     ];
     const bindings: Array<string | number | null> = [
       currentRevision + 1,

@@ -43,6 +43,7 @@ export const SETTING_IDS = Object.freeze([
   "outputs.normalizedJson",
   "outputs.markdown",
   "outputs.docx",
+  "outputs.offlineReader",
   "archive.pathProfile",
   "archive.rejectedCandidateRetention",
   "archive.verifyAfterRun",
@@ -482,6 +483,17 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] =
       mutable: false,
       defaultValue: true,
       runtimeConsumer: "outputs.docx",
+    }),
+    boolDefinition({
+      id: "outputs.offlineReader",
+      group: "outputs",
+      label: "Offline Reader",
+      description:
+        "Generate the derived archive-level Offline Reader (Derived/Offline Reader/index.html) after each run that changed the archive. Switching it off stops generation; it never affects canonical outputs.",
+      control: "checkbox",
+      mutable: true,
+      defaultValue: true,
+      runtimeConsumer: "outputs.offline-reader",
     }),
     enumDefinition({
       id: "archive.pathProfile",

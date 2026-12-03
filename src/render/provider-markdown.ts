@@ -425,6 +425,88 @@ export function escapePlainText(text: string): string {
     .join("\n");
 }
 
+const DELIMITER_ROW = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/;
+
+/**
+ * Output Set v2 reading copy (REQ-OUT-033, noise category N5): the user's
+ * prompt renders exactly as typed, but only characters that would otherwise
+ * create formatting are escaped, so the Markdown source stays clean. Line
+ * breaks are kept with two trailing spaces (invisible) instead of a visible
+ * backslash.
+ */
+export function escapeUserLiteral(text: string): string {
+  const normalized = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  const sourceLines = normalized.split("\n");
+  const tableLike = sourceLines.some((line) => line.includes("|") && DELIMITER_ROW.test(line));
+  const linkLike = /\]\(|\]\[|\[\^/.test(normalized);
+  const rendered = sourceLines.map((line) => escapeUserLine(line.replace(/[ \t]+$/, ""), tableLike, linkLike));
+  return rendered
+    .map((line, index) => {
+      const next = rendered[index + 1];
+      return line.length > 0 && next !== undefined && next.length > 0 ? `${line}  ` : line;
+    })
+    .join("\n");
+}
+
+function isWordCharacter(character: string | undefined): boolean {
+  return character !== undefined && /[\p{L}\p{N}]/u.test(character);
+}
+
+function escapeUserLine(line: string, tableLike: boolean, linkLike: boolean): string {
+  if (line.trim().length === 0) {
+    return "";
+  }
+  const leading = /^[ \t]*/.exec(line)?.[0] ?? "";
+  const body = line.slice(leading.length);
+  const characters = [...body];
+  let escaped = "";
+  for (let index = 0; index < characters.length; index += 1) {
+    const character = characters[index]!;
+    const previous = characters[index - 1];
+    const next = characters[index + 1];
+    switch (character) {
+      case "\\":
+        escaped += next !== undefined && /[!-/:-@[-`{-~]/.test(next) ? "\\\\" : "\\";
+        break;
+      case "`":
+      case "*":
+      case "$":
+        escaped += `\\${character}`;
+        break;
+      case "_":
+        escaped += isWordCharacter(previous) && isWordCharacter(next) ? "_" : "\\_";
+        break;
+      case "~":
+        escaped += next === "~" || previous === "~" ? "\\~" : "~";
+        break;
+      case "[":
+      case "]":
+        escaped += linkLike ? `\\${character}` : character;
+        break;
+      case "|":
+        escaped += tableLike ? "\\|" : "|";
+        break;
+      case "<":
+        escaped += next !== undefined && /[A-Za-z/!?]/.test(next) ? "\\<" : "<";
+        break;
+      case "&":
+        escaped += /^&(#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);/i.test(characters.slice(index).join("")) ? "\\&" : "&";
+        break;
+      default:
+        escaped += character;
+    }
+  }
+  // Block markers only matter at the start of a line.
+  escaped = escaped
+    .replace(/^(#{1,6})(?=\s|$)/, "\\$1")
+    .replace(/^>/, "\\>")
+    .replace(/^([-+])(?=\s|$)/, "\\$1")
+    .replace(/^(=+|-+)$/, "\\$1")
+    .replace(/^(\d{1,9})([.)])(?=\s|$)/, "$1\\$2");
+  const indent = leading.replaceAll("\t", "    ").replaceAll(" ", "&#160;");
+  return indent + escaped;
+}
+
 export function escapePlainLine(line: string): string {
   if (line.trim().length === 0) {
     return "";

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import net from "node:net";
 import { createQaArchiveServer, qaArchiveRoot } from "../../scripts/qa-archive-server.mjs";
 import { connectLocalQaArchive, createLocalQaFetch, LOCAL_QA_ARCHIVE_URL, type LocalQaXmlHttpRequest } from "../../src/filesystem/local-qa-archive.js";
 import { FileSystemAccessArchiveAdapter, qualifyWritableDirectory } from "../../src/filesystem/file-system-access.js";
@@ -148,7 +149,12 @@ describe("fixed-root local QA archive", () => {
   });
 
   it("expires an abandoned stream after reload without changing accepted bytes or blocking recovery", async () => {
-    const expiring = await createQaArchiveServer({ port: 0, streamTimeoutMs: 50 });
+    // The server timer starts at "open" and every accepted "write" restarts it.
+    // It must comfortably exceed the open->first-write latency (observed up to
+    // ~280 ms on a loaded machine) so the first write lands on a live stream;
+    // expiry is then awaited explicitly by the poll below.
+    const streamTimeoutMs = 2000;
+    const expiring = await createQaArchiveServer({ port: 0, streamTimeoutMs });
     try {
       const transport: typeof fetch = (_input, init) => fetch(expiring.url, {
         ...init, headers: { ...init?.headers, Origin: "https://chatgpt.com" },
@@ -157,17 +163,76 @@ describe("fixed-root local QA archive", () => {
       await root.filesystem.writeBytes("expiry.bin", new Uint8Array([17]));
       const file = await root.getFileHandle("expiry.bin");
       const abandoned = await file.createWritable();
+      const abandonedAt = Date.now();
       await abandoned.write(new Uint8Array([99]));
+      expect(Date.now() - abandonedAt).toBeLessThan(streamTimeoutMs);
       await expect.poll(async () => {
         try {
           const next = await file.createWritable();
           await next.abort?.();
           return true;
         } catch { return false; }
-      }, { interval: 20, timeout: 2000 }).toBe(true);
+      }, { interval: 50, timeout: streamTimeoutMs + 8000 }).toBe(true);
       expect(await root.filesystem.readAllBytes("expiry.bin")).toEqual(new Uint8Array([17]));
       await expect(abandoned.close()).rejects.toThrow();
     } finally { await expiring.close(); }
+  });
+
+  it("never lets an idle keep-alive socket go stale: the server outlives every client reuse window", async () => {
+    const post = ["POST /cbm-qa HTTP/1.1", "Host: HOST", "Content-Type: application/json", "X-CBM-QA: local-development",
+      "Origin: https://chatgpt.com", "Content-Length: BODY_LENGTH", "", "BODY"].join("\r\n");
+    const send = (server: { url: string }, body: string) => post
+      .replace("HOST", new URL(server.url).host).replace("BODY_LENGTH", String(body.length)).replace("BODY", body);
+    // Drives one keep-alive connection by hand. The client stops reading while
+    // idle, so it cannot observe a server-side close before its next write:
+    // exactly the stale-socket window a real client has between its idle
+    // check and its write.
+    async function staleReuse(server: { url: string }): Promise<{ firstOk: boolean; hint: string; serverClosedWhileIdle: boolean; secondOutcome: string }> {
+      const body = JSON.stringify({ op: "connect", area });
+      const socket = net.connect({ host: "127.0.0.1", port: Number(new URL(server.url).port) });
+      socket.on("error", () => undefined);
+      await new Promise((resolve) => socket.once("connect", resolve));
+      let received = "";
+      socket.on("data", (chunk) => { received += chunk.toString(); });
+      socket.write(send(server, body));
+      await expect.poll(() => received.includes('"value"')).toBe(true);
+      const hint = /keep-alive: (timeout=\d+)/i.exec(received)?.[1] ?? "";
+      const firstOk = received.startsWith("HTTP/1.1 200");
+      received = "";
+      socket.pause();
+      let closedByServer = false;
+      socket.once("end", () => { closedByServer = true; });
+      // Idle past the server's keep-alive window (plus Node's 1 s buffer).
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      socket.write(send(server, body));
+      socket.resume();
+      // Either a complete 200 answer arrives, or the connection dies (reset /
+      // end of stream) with no answer: a failed RPC.
+      const deadline = Date.now() + 2000;
+      while (!received.includes('"value"') && !socket.destroyed && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const outcome = received.includes('"value"') ? "ok" : "dead";
+      socket.destroy();
+      return { firstOk, hint, serverClosedWhileIdle: closedByServer, secondOutcome: outcome };
+    }
+    // The shipped default advertises and honours a window above any client reuse.
+    const stable = await createQaArchiveServer({ port: 0 });
+    try {
+      const result = await staleReuse(stable);
+      expect(result.firstOk).toBe(true);
+      // Advertised idle window (Node's default is timeout=5); >= Chrome's 5 min reuse.
+      expect(Number(/\d+/.exec(result.hint)?.[0])).toBeGreaterThanOrEqual(600);
+      expect(result.secondOutcome).toBe("ok");
+    } finally { await stable.close(); }
+    // Reproduction of the failure mode: a server that closes idle sockets
+    // (what Node's 5 s default does) turns the next RPC into a reset.
+    const shortLived = await createQaArchiveServer({ port: 0, keepAliveTimeoutMs: 100 });
+    try {
+      const result = await staleReuse(shortLived);
+      expect(result.firstOk).toBe(true);
+      expect(result.secondOutcome).toBe("dead");
+    } finally { await shortLived.close(); }
   });
 
   it("rejects traversal, absolute/UNC paths, Windows aliases and unapproved origins", async () => {

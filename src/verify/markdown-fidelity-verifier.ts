@@ -3,6 +3,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type {
+  NormalizedAssetReference,
   NormalizedCitationReference,
   NormalizedContentBlock,
   NormalizedConversation,
@@ -19,6 +20,20 @@ export const MARKDOWN_PARSER_PACKAGES = Object.freeze([
   Object.freeze({ name: "remark-parse", version: "11.0.0", license: "MIT" }),
   Object.freeze({ name: "remark-gfm", version: "4.0.1", license: "MIT" }),
 ]);
+
+import {
+  expectReadingCopy,
+  type ExpectedReadingEntry,
+  expectedCanvasContent,
+  expectedReadingBlock,
+  expectedReplyText,
+  READING_NOISE_PATTERNS,
+  citationEventProblems,
+  citationPosition,
+  expectedSourceUrl,
+  readingCitationEvents,
+  type ReadingCitationEvent,
+} from "./reading-expectations.js";
 
 const PARSER_ID = "unified/remark-parse+remark-gfm" as const;
 
@@ -83,6 +98,12 @@ export interface MarkdownFidelityInput {
   readonly conversation: NormalizedConversation;
   readonly title: string | null;
   readonly documents: readonly MarkdownFidelityDocument[];
+  /**
+   * Optional stored-file evidence: path of each stored attachment relative to
+   * the conversation folder, keyed by provider id or source id. When given,
+   * the reading-copy attachment card must link to that stored file.
+   */
+  readonly storedAssetPaths?: ReadonlyMap<string, string>;
 }
 
 export interface MarkdownFidelityCheck {
@@ -111,6 +132,9 @@ export interface MarkdownFidelityResult {
 
 interface MdNode {
   readonly type: string;
+  readonly position?: { readonly start: { readonly offset: number }; readonly end: { readonly offset: number } };
+  readonly ordered?: boolean;
+  readonly start?: number;
   readonly value?: string;
   readonly url?: string;
   readonly identifier?: string;
@@ -295,28 +319,25 @@ function compareProfile(
     blocks: message.content.filter((block) => includedInProfile(block.kind, profile)),
   }));
 
-  checkIdentity(profile, input, parsed, checks);
   if (profile === "standard") {
-    // REQ-OUT-027: reading copy - speaker labels, no ids, no Prompt Index.
-    checkReadingMessages(included, transcript, checks);
-    pushGroup(checks, "prompts:standard", [], "reading copy carries no Prompt Index");
+    checkReadingCopy(input, selected.messages, parsed, markdown, checks);
+    checkOmitted(profile, selected.omittedMessageIds, parsed, checks);
   } else {
+    checkIdentity(profile, input, parsed, checks);
     checkMessages(profile, included.map((item) => item.message), transcript, parsed, checks);
     checkPrompts(profile, selected.messages, prompt, checks);
-  }
-  checkOmitted(profile, selected.omittedMessageIds, parsed, checks);
-  checkFences(profile, included, transcript, checks);
-  checkTables(profile, included, transcript, checks);
-  checkLinks(profile, included, parsed, checks);
-  checkMath(profile, included, markdown, checks);
-  checkPlainText(profile, included, transcript, checks);
-  checkAssets(profile, included, transcript, checks);
-  checkArtifacts(profile, included, transcript, checks);
-  checkAuxiliary(profile, selected.messages, included, transcript, checks);
-  checkObjects(profile, input.conversation, objects, checks);
-  if (profile === "standard") {
-    checkReadingCoverage(included, transcript, checks);
-  } else {
+    checkFullFidelityNumbers(selected.messages, parsed, checks);
+    checkBranchAppendix(input.conversation, selected.messages, parsed, checks);
+    checkOmitted(profile, selected.omittedMessageIds, parsed, checks);
+    checkFences(profile, included, transcript, checks);
+    checkTables(profile, included, transcript, checks);
+    checkLinks(profile, included, parsed, checks);
+    checkMath(profile, included, markdown, checks);
+    checkPlainText(profile, included, transcript, checks);
+    checkAssets(profile, included, transcript, checks);
+    checkArtifacts(profile, included, transcript, checks);
+    checkAuxiliary(profile, selected.messages, included, transcript, checks);
+    checkObjects(profile, input.conversation, objects, checks);
     checkCoverage(profile, selected.messages, parsed, checks);
   }
   checks.push(check(
@@ -355,57 +376,457 @@ function checkIdentity(
   if (profile === "full-fidelity" && !parsed.inlineCodes.includes(input.conversation.conversationId)) {
     problems.push("conversation id is missing from parsed inline code");
   }
-  const profileItem = parsed.listItems.find((item) =>
-    item.startsWith("Markdown profile:"),
-  );
-  if (profile === "full-fidelity" && profileItem !== `Markdown profile: ${profile}`) {
-    problems.push("markdown profile marker does not match the document profile");
-  }
-  pushGroup(checks, `identity:${profile}`, problems, "title, id, and profile marker match");
+  pushGroup(checks, `identity:${profile}`, problems, "title and conversation id match");
 }
 
-const READING_LABEL = /^(You|ChatGPT|System|Tool|Other) · #(\d+)$/u;
-const READING_SPEAKERS: Readonly<Record<string, string>> = {
-  user: "You",
-  assistant: "ChatGPT",
-  system: "System",
-  tool: "Tool",
-  other: "Other",
-};
-
-/** REQ-OUT-027: expected reading-copy labels for messages with visible content. */
-function expectedReadingLabels(
-  included: readonly { readonly message: NormalizedMessage; readonly blocks: readonly NormalizedContentBlock[] }[],
-): string[] {
-  return included.flatMap((item, index) =>
-    !item.blocks.some(shownInReadingCopy)
-      ? []
-      : [`${READING_SPEAKERS[item.message.role.role] ?? "Other"} · #${String(index + 1)}`],
-  );
-}
 /**
- * REQ-OUT-027 (verifier copy, independent of the renderer): whitespace-only
- * text is not reading content, so a message made only of it has no label.
+ * Output Set v2 reading copy (spec 05 section 43.6, REQ-OUT-028/033/036),
+ * judged against expectations derived independently of the renderer.
  */
-function shownInReadingCopy(block: NormalizedContentBlock): boolean {
-  return block.kind !== "text" || block.text.trim().length > 0;
+function markdownCitationReadback(markdown: string): { events: ReadingCitationEvent[]; prose: string } {
+  const ast = parseMarkdown(markdown);
+  const events: ReadingCitationEvent[] = [];
+  const remove: { start: number; end: number }[] = [];
+  const markerNumber = (node: MdNode): string | undefined => {
+    const span = node.position;
+    return node.type === "link" && span !== undefined &&
+      markdown.slice(span.start.offset, span.end.offset).startsWith("[\\[")
+      ? /^\[(\d+)\]$/.exec(plain(node))?.[1] : undefined;
+  };
+  function visit(node: MdNode): void {
+    if (node.type !== "heading" && node.type !== "paragraph" && node.type !== "tableCell") {
+      node.children?.forEach(visit);
+      return;
+    }
+    let text = "";
+    const markers: { offset: number; number: string; url: string }[] = [];
+    function inline(part: MdNode): void {
+      const span = part.position;
+      const number = markerNumber(part);
+      if (number !== undefined && part.url !== undefined && span !== undefined) {
+        markers.push({ offset: text.length, number, url: part.url });
+        remove.push({ start: span.start.offset, end: span.end.offset });
+      } else if (part.type === "text" || part.type === "inlineCode" || part.type === "html") {
+        text += part.value ?? "";
+      } else {
+        part.children?.forEach(inline);
+      }
+    }
+    inline(node);
+    for (const marker of markers) {
+      events.push({ kind: "marker", number: marker.number, urls: [marker.url],
+        position: citationPosition(text.slice(0, marker.offset), text.slice(marker.offset)) });
+    }
+  }
+  const top = ast.children ?? [];
+  for (let index = 0; index < top.length; index += 1) {
+    const node = top[index]!;
+    const turn = node.type === "heading" && node.depth === 2 ? /^You · (\d+)$/u.exec(plain(node)) : null;
+    if (turn !== null) {
+      events.push({ kind: "turn", number: Number(turn[1]) });
+      continue;
+    }
+    const label = node.type === "paragraph" && node.children?.length === 1 && node.children[0]?.type === "emphasis";
+    const list = top[index + 1];
+    if (label && plain(node) === "Sources" && list?.type === "list" && list.ordered === true) {
+      const links = (list.children ?? []).map((item) => {
+        const row = item.children?.length === 1 ? item.children[0] : undefined;
+        const link = row?.children?.length === 1 ? row.children[0] : undefined;
+        return link?.type === "link" ? link : null;
+      });
+      events.push({ kind: "sources", start: list.start ?? 0,
+        urls: links.map((link) => link?.url ?? ""), labels: links.map((link) => link === null ? "" : plain(link)) });
+      index += 1;
+      continue;
+    }
+    visit(node);
+  }
+  let prose = markdown;
+  for (const span of remove.reverse()) {
+    prose = prose.slice(0, span.start) + prose.slice(span.end);
+  }
+  return { events, prose };
 }
-function checkReadingMessages(
-  included: readonly { readonly message: NormalizedMessage; readonly blocks: readonly NormalizedContentBlock[] }[],
-  transcript: SectionFacts,
+
+function checkReadingCopy(
+  input: MarkdownFidelityInput,
+  messages: readonly NormalizedMessage[],
+  parsed: ParsedDocument,
+  markdown: string,
   checks: MarkdownFidelityCheck[],
 ): void {
-  const labels = transcript.headings.filter((text) => READING_LABEL.test(text));
-  const expected = expectedReadingLabels(included);
+  const expected = expectReadingCopy(messages);
+  const expectedCitations = readingCitationEvents(expected.entries, "markdown");
+  const readback = markdownCitationReadback(markdown);
+  pushGroup(checks, "citations:standard", citationEventProblems(expectedCitations, readback.events),
+    "inline citation positions, numbers, destinations, and message source lists match");
+  markdown = readback.prose;
+  parsed = inspect(parseMarkdown(markdown));
+  const transcript = section(parsed, "transcript");
+  const preamble = section(parsed, "preamble");
+
+  const identity: string[] = [];
+  const heading = parsed.headings.find((item) => item.depth === 1);
+  const expectedTitle = (input.title === null ? input.conversation.conversationId : input.title)
+    .replace(/\s+/g, " ")
+    .trim();
+  if (heading === undefined || heading.text !== expectedTitle) {
+    identity.push("title heading does not match source title");
+  }
+  const turnPhrase = `${String(expected.turnCount)} ${expected.turnCount === 1 ? "turn" : "turns"}`;
+  if (!preamble.text.includes(turnPhrase)) {
+    identity.push(`header line does not state "${turnPhrase}"`);
+  }
+  pushGroup(checks, "identity:standard", identity, "title and header line match");
+
+  const turns = transcript.headings.filter((text) => READING_TURN.test(text));
+  const expectedTurns = Array.from({ length: expected.turnCount }, (_, index) => `You · ${String(index + 1)}`);
   pushGroup(
     checks,
     "messages:standard",
-    labels.join("\n") === expected.join("\n")
+    turns.join("\n") === expectedTurns.join("\n")
       ? []
-      : [`reading-copy labels ${JSON.stringify(labels)} do not match ${JSON.stringify(expected)}`],
-    "reading-copy speakers and message numbers match",
+      : [`reading-copy turns ${JSON.stringify(turns)} do not match ${JSON.stringify(expectedTurns)}`],
+    "turn headings run 1..N in order",
   );
+  pushGroup(checks, "prompts:standard", [], "reading copy carries no Prompt Index");
+
+  // The visible blocks a reader sees, in the form the reading copy shows them.
+  const included = expected.entries
+    .filter((entry) => entry.visible)
+    .map((entry) => ({
+      message: entry.message,
+      blocks: entry.message.content
+        .filter((block) => expectedReadingBlock(entry.message, block))
+        .map((block): NormalizedContentBlock => {
+          if (block.kind === "text" && entry.message.role.role !== "user") {
+            return { ...block, text: expectedReplyText(block.text) };
+          }
+          if (block.kind === "code") {
+            return { kind: "text", text: expectedCanvasContent(entry.message, block) ?? "", sourceExtras: null };
+          }
+          return block;
+        }),
+    }));
+  checkFences("standard", included, transcript, checks);
+  checkTables("standard", included, transcript, checks);
+  checkLinks("standard", included, parsed, checks, expectedCitations);
+  checkMath("standard", included, markdown, checks);
+  checkPlainText("standard", included, transcript, checks);
+  checkTurnContent(expected.entries, markdown, checks);
+
+  const assets: string[] = [];
+  const cardAssets: NormalizedAssetReference[] = [];
+  for (const entry of included) {
+    for (const block of entry.blocks) {
+      const asset = assetOf(block);
+      const name = asset?.originalName ?? null;
+      if (name !== null && name.length > 0 && !markdown.includes(name) && !markdown.includes(escapeLinkText(name))) {
+        assets.push(`file ${name} is not named in the reading copy`);
+      } else if (block.kind === "file-attachment" && name !== null && name.length > 0) {
+        cardAssets.push(block.asset);
+      }
+    }
+  }
+  assets.push(...attachmentCardProblems(cardAssets, markdown, input.storedAssetPaths));
+  pushGroup(checks, "assets:standard", assets, "every visible file and image is named");
+
+  const research: string[] = [];
+  for (const entry of included) {
+    for (const block of entry.blocks) {
+      if (block.kind !== "deep-research") {
+        continue;
+      }
+      if (block.title !== null && !transcript.headings.includes(block.title)) {
+        research.push("deep research title is missing");
+      }
+      if (block.content !== null) {
+        const pieces = splitResearch(block.content);
+        for (const headingText of pieces.headings) {
+          if (!transcript.headings.includes(headingText)) {
+            research.push("deep research heading is missing");
+          }
+        }
+        for (const line of pieces.prose) {
+          if (!transcript.text.includes(line)) {
+            research.push("deep research prose is missing");
+          }
+        }
+      }
+    }
+  }
+  pushGroup(checks, "auxiliary:standard", research, "Deep Research reports are complete");
+  pushGroup(checks, "objects:standard", [], "non-message objects are not required for the reading copy");
+
+  const noise = READING_NOISE_PATTERNS.filter((entry) => entry.pattern.test(entry.label === "provider citation marker" ? parsed.text : markdown)).map((entry) => entry.label);
+  noise.push(...hiddenTokenLeaks(messages, included, markdown, expectedTitle));
+  for (const message of messages) {
+    if (message.messageId.length >= 8 && (parsed.inlineCodes.includes(message.messageId) || markdown.includes(message.messageId))) {
+      noise.push(`message identifier ${message.messageId}`);
+    }
+  }
+  pushGroup(checks, "noise:standard", noise, "no catalogued noise in the reading copy");
+
+  const coverage: string[] = [];
+  if (expected.turnCount > 0) {
+    const picks = new Set([1, expected.turnCount, Math.ceil(expected.turnCount / 2)]);
+    for (const turn of picks) {
+      if (!turns.includes(`You · ${String(turn)}`)) {
+        coverage.push(`representative turn ${String(turn)} is missing`);
+      }
+    }
+  }
+  pushGroup(checks, "coverage:standard", coverage, "opening, middle, and trailing turns are present");
 }
+
+const READING_TURN = /^You · \d+$/u;
+
+/**
+ * Spec 05 43.6/43.7 attachment card facts, derived here from the normalized
+ * asset alone (never from a renderer): a readable type label and a readable
+ * size. When the normalized asset carries no byte size or MIME type, the
+ * stored-file evidence the producer had cannot be known, so only the forms it
+ * could have written are accepted.
+ */
+interface AttachmentCardFacts {
+  /** Every acceptable "<type> · <size>" detail string; "" means no details. */
+  readonly options: readonly string[];
+  /** True when the size is not in the normalized asset and any readable size is accepted. */
+  readonly sizeFree: boolean;
+}
+
+const CARD_TRAILING_SIZE = /(?:^| · )(?:size unknown|\d+ bytes?|\d+(?:\.\d)? (?:KB|MB|GB|TB))$/u;
+
+function cardReadableSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "size unknown";
+  }
+  if (bytes < 1024) {
+    const whole = Math.round(bytes);
+    return `${String(whole)} ${whole === 1 ? "byte" : "bytes"}`;
+  }
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit] ?? "TB"}`;
+}
+
+function cardTypeLabels(name: string, mimeType: string | null): (string | null)[] {
+  const extension = /\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1]?.toUpperCase() ?? null;
+  if (mimeType === null) {
+    return extension === null ? [null] : [extension, `${extension} image`];
+  }
+  if (mimeType.startsWith("image/")) {
+    return [`${extension ?? mimeType.slice(6).toUpperCase()} image`];
+  }
+  if (extension !== null) {
+    return [extension];
+  }
+  const subtype = mimeType.split("/")[1] ?? mimeType;
+  return [subtype.length <= 12 ? subtype.toUpperCase() : null];
+}
+
+function attachmentCardFacts(asset: {
+  readonly originalName: string | null;
+  readonly mimeType: string | null;
+  readonly byteSize: number | null;
+}): AttachmentCardFacts {
+  const sizes = asset.byteSize === null ? [null] : [cardReadableSize(asset.byteSize)];
+  const options = new Set<string>();
+  for (const type of cardTypeLabels(asset.originalName ?? "", asset.mimeType)) {
+    for (const size of sizes) {
+      options.add([type, size].filter((part): part is string => part !== null).join(" · "));
+    }
+  }
+  return { options: [...options], sizeFree: asset.byteSize === null };
+}
+
+/** Whether the card's details (the text after the name) are one the normalized asset allows. */
+function cardDetailsAllowed(details: string, facts: AttachmentCardFacts): boolean {
+  if (facts.options.includes(details)) {
+    return true;
+  }
+  return facts.sizeFree && facts.options.includes(details.replace(CARD_TRAILING_SIZE, "").trim());
+}
+
+/**
+ * Spec 05 43.6: an attachment card is one line, "*Attachment:* [name](path) ·
+ * TYPE · size". The name alone is not enough: a wrong type label or a wrong
+ * readable size misdescribes the file, so the whole line is checked against
+ * facts derived from the normalized asset. Cards are matched to lines
+ * one-to-one by name.
+ */
+function attachmentCardProblems(
+  assets: readonly NormalizedAssetReference[],
+  markdown: string,
+  storedPaths: ReadonlyMap<string, string> | undefined,
+): string[] {
+  const problems: string[] = [];
+  const prefix = "*Attachment:* ";
+  const lines = markdown.split("\n").filter((line) => line.startsWith(prefix)).map((line) => line.slice(prefix.length));
+  const used = new Set<number>();
+  for (const asset of assets) {
+    const name = asset.originalName ?? "";
+    const facts = attachmentCardFacts(asset);
+    let found = false;
+    let matched = false;
+    let seen = "";
+    lines.forEach((line, index) => {
+      if (matched || used.has(index) || (!line.includes(name) && !line.includes(escapeLinkText(name)))) {
+        return;
+      }
+      found = true;
+      seen = line;
+      if (cardLineAllowed(line, name, facts)) {
+        matched = true;
+        used.add(index);
+      }
+    });
+    if (!matched) {
+      problems.push(
+        found
+          ? `attachment card for ${name} shows "${seen}" but the file is ${JSON.stringify(facts.options)}`
+          : `attachment card for ${name} is missing`,
+      );
+      continue;
+    }
+    const stored = storedPaths === undefined ? undefined : [asset.providerId, asset.sourceId]
+      .map((key) => (key === null ? undefined : storedPaths.get(key)))
+      .find((value) => value !== undefined);
+    if (stored !== undefined) {
+      const destination = stored.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+      if (!lines.some((line) => line.includes(`](${destination})`) && (line.includes(name) || line.includes(escapeLinkText(name))))) {
+        problems.push(`attachment ${name} does not link to its stored file ${destination}`);
+      }
+    }
+  }
+  return problems;
+}
+
+/**
+ * Hidden-activity tokens (tool name, execution output, reasoning) of at least
+ * this many compact characters are looked for anywhere in the reading copy.
+ */
+const MIN_LEAK_TOKEN_LENGTH = 6;
+/**
+ * Shorter tokens (a tool named "bio") occur inside ordinary words, so they are
+ * only a leak as a whole word in the turns, and only when that word is not
+ * ordinary reading content too. A single character cannot prove a leak.
+ */
+const MIN_SHORT_LEAK_TOKEN_LENGTH = 2;
+
+function wholeWord(token: string): RegExp {
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "u");
+}
+
+function hiddenActivityTokens(messages: readonly NormalizedMessage[]): string[] {
+  const tokens: string[] = [];
+  for (const message of messages) {
+    for (const block of message.content) {
+      if (includedInProfile(block.kind, "standard")) {
+        continue;
+      }
+      if (block.kind === "tool-call" || block.kind === "tool-result") {
+        tokens.push(block.toolName);
+      } else if (block.kind === "execution-output") {
+        tokens.push(block.output);
+      } else if (block.kind === "reasoning-summary") {
+        tokens.push(block.summary);
+      } else if (block.kind === "unknown") {
+        tokens.push(block.sourceType);
+      }
+    }
+  }
+  return tokens.filter((token) => token.length > 0);
+}
+
+/**
+ * Spec 05 43.5 N1: hidden-by-default activity must not reach the reading copy.
+ * A token of MIN_LEAK_TOKEN_LENGTH compact characters or more is a leak
+ * wherever it appears and is not ordinary reading text. A shorter token is a
+ * leak only as a whole word inside the turns, and only when no ordinary
+ * reading text contains it as a whole word: "biography" in a reply neither
+ * hides a stray "bio" line nor makes the reply a false positive.
+ */
+function hiddenTokenLeaks(
+  messages: readonly NormalizedMessage[],
+  included: readonly { readonly blocks: readonly NormalizedContentBlock[] }[],
+  markdown: string,
+  title: string,
+): string[] {
+  const problems: string[] = [];
+  const ordinary: string[] = [title];
+  for (const entry of included) {
+    for (const block of entry.blocks) {
+      if (block.kind === "text") {
+        ordinary.push(block.text);
+      } else if (block.kind === "code") {
+        ordinary.push(block.code);
+      } else {
+        ordinary.push(assetOf(block)?.originalName ?? "");
+      }
+    }
+  }
+  const lines = markdown.split("\n").map((line) => line.trim());
+  const firstTurn = lines.findIndex((line) => /^## You · 1$/u.test(line));
+  const turnLines = firstTurn < 0 ? lines : lines.slice(firstTurn);
+  const compactMarkdown = markdown.replace(/\s+/g, "");
+  for (const whole of hiddenActivityTokens(messages)) {
+    // Multi-line output (execution results, reasoning) leaks line by line,
+    // so each line is a token of its own as well as the whole text.
+    for (const token of new Set([whole, ...whole.split(/\r\n|\r|\n/)].map((item) => item.trim()))) {
+      const compactToken = token.replace(/\s+/g, "");
+      if (compactToken.length < MIN_SHORT_LEAK_TOKEN_LENGTH || !/\p{L}/u.test(compactToken)) {
+        // A bare "1" of execution output occurs in "1 turn"; it proves nothing.
+        continue;
+      }
+      if (compactToken.length >= MIN_LEAK_TOKEN_LENGTH) {
+        if (!ordinary.some((piece) => piece.includes(token)) && compactMarkdown.includes(compactToken)) {
+          problems.push(`reading copy includes hidden activity ${token}`);
+        }
+        continue;
+      }
+      const word = wholeWord(token);
+      if (ordinary.some((piece) => word.test(piece))) {
+        continue;
+      }
+      if (turnLines.some((line) => line === token || word.test(line))) {
+        problems.push(`reading copy includes hidden activity ${token}`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** The line is the name part followed by one of the allowed " · type · size" tails and nothing else. */
+function cardLineAllowed(line: string, name: string, facts: AttachmentCardFacts): boolean {
+  const heads = facts.sizeFree ? [line, line.replace(CARD_TRAILING_SIZE, "")] : [line];
+  for (const text of heads) {
+    for (const option of facts.options) {
+      const tail = option === "" ? "" : ` · ${option}`;
+      if (!text.endsWith(tail)) {
+        continue;
+      }
+      const head = text.slice(0, text.length - tail.length);
+      const namesFile = head.includes(name) || head.includes(escapeLinkText(name));
+      const oneNamePart = name.includes(" · ") || !head.includes(" · ");
+      if (head.length > 0 && namesFile && oneNamePart) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function escapeLinkText(text: string): string {
+  return text.replace(/([\\[\]])/g, "\\$1");
+}
+
 function checkMessages(
   profile: MarkdownFidelityProfile,
   messages: readonly NormalizedMessage[],
@@ -449,8 +870,9 @@ function transcriptListRoles(
     if (!inTranscript || item.section !== "transcript") {
       continue;
     }
-    if (item.text.startsWith("Role: ")) {
-      roles.push(item.text);
+    const facts = item.text.split(" · ");
+    if (facts.length >= 2 && /^(Turn \d+|Before first turn)$/.test(facts[0] ?? "")) {
+      roles.push(`Role: ${facts[1] ?? ""}`);
     }
   }
   void transcript;
@@ -471,12 +893,12 @@ function checkPrompts(
     }
     userIndex += 1;
     const number = index + 1;
-    const heading = `Prompt for message ${String(number)}`;
-    if (!prompt.headings.includes(heading)) {
-      problems.push(`${heading} is missing`);
+    const heading = `Message ${String(number)}`;
+    if (!prompt.headings.some((text) => /^(Turn \d+|Before first turn) · Message \d+$/.test(text) && text.endsWith(` · ${heading}`))) {
+      problems.push(`Prompt Index entry for ${heading} is missing`);
     }
     const jump = prompt.links.some((link) =>
-      link.text === `Jump to message ${String(number)}` &&
+      link.text === heading &&
       link.url.startsWith("#"),
     );
     if (!jump) {
@@ -499,10 +921,304 @@ function checkPrompts(
       }
     }
   });
-  if (userIndex === 0 && prompt.headings.some((text) => text.startsWith("Prompt for message"))) {
+  if (userIndex === 0 && prompt.headings.some((text) => /· Message \d+$/.test(text))) {
     problems.push("prompt headings exist without user messages");
   }
   pushGroup(checks, `prompts:${profile}`, problems, "prompt index preserves every user text block");
+}
+
+/**
+ * Spec 05 43.9: Full Fidelity shows both numbers. Every active-path message
+ * names its Turn (the reading copies' turn number, or "Before first turn"),
+ * and every Prompt Index heading pairs the right Turn with the right Message.
+ * Expectations come from the normalized conversation alone.
+ */
+function checkFullFidelityNumbers(
+  messages: readonly NormalizedMessage[],
+  parsed: ParsedDocument,
+  checks: MarkdownFidelityCheck[],
+): void {
+  const problems: string[] = [];
+  const entries = expectReadingCopy(messages).entries;
+  const turnLabel = (turn: number | null): string => (turn === null ? "Before first turn" : `Turn ${String(turn)}`);
+
+  const metadataTurns: string[] = [];
+  let inTranscript = false;
+  for (const item of parsed.orderedListItems) {
+    if (item.section === "transcript") {
+      inTranscript = true;
+    }
+    if (!inTranscript || item.section !== "transcript") {
+      continue;
+    }
+    const first = item.text.split(" · ")[0] ?? "";
+    if (/^(Turn \d+|Before first turn)$/u.test(first)) {
+      metadataTurns.push(first);
+    }
+  }
+  const expectedTurns = entries.map((entry) => turnLabel(entry.turnNumber));
+  if (metadataTurns.join("\n") !== expectedTurns.join("\n")) {
+    problems.push(
+      `message turn numbers ${JSON.stringify(metadataTurns)} do not match ${JSON.stringify(expectedTurns)}`,
+    );
+  }
+
+  const indexHeadings = section(parsed, "prompt").headings.filter((text) =>
+    /^(Turn \d+|Before first turn) · Message \d+$/u.test(text),
+  );
+  const expectedIndex = entries
+    .filter((entry) => entry.message.role.role === "user")
+    .map((entry) => `${turnLabel(entry.turnNumber)} · Message ${String(entry.messageNumber)}`);
+  if (indexHeadings.join("\n") !== expectedIndex.join("\n")) {
+    problems.push(
+      `Prompt Index headings ${JSON.stringify(indexHeadings)} do not match ${JSON.stringify(expectedIndex)}`,
+    );
+  }
+  pushGroup(checks, "numbers:full-fidelity", problems, "message and turn numbers match the reading copies");
+}
+
+interface ExpectedBranch {
+  readonly kind: string;
+  readonly from: number | null;
+  readonly messages: number;
+}
+
+/**
+ * Alternate branches re-derived from the normalized tree linkage: each subtree
+ * that leaves the provider-designated active path, hanging from a message
+ * number on that path (or from the start of the conversation).
+ */
+function expectedBranches(
+  conversation: NormalizedConversation,
+  activeMessages: readonly NormalizedMessage[],
+): ExpectedBranch[] {
+  const designation = readDesignation(conversation.sourceExtras);
+  if (designation.status !== "provider-designated") {
+    return [];
+  }
+  const extra = (message: NormalizedMessage, key: string): string | null =>
+    message.sourceExtras === null ? null : optionalString(message.sourceExtras[key]);
+  const active = new Set(designation.activePathNodeIds);
+  const byNode = new Map<string, NormalizedMessage>();
+  for (const message of conversation.messages) {
+    const nodeId = extra(message, "sourceNodeId");
+    if (nodeId !== null) {
+      byNode.set(nodeId, message);
+    }
+  }
+  const numberByNode = new Map<string, number>();
+  activeMessages.forEach((message, index) => {
+    const nodeId = extra(message, "sourceNodeId");
+    if (nodeId !== null && !numberByNode.has(nodeId)) {
+      numberByNode.set(nodeId, index + 1);
+    }
+  });
+  const children = (message: NormalizedMessage): string[] => {
+    const value = message.sourceExtras?.childNodeIds;
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  };
+  const branches: ExpectedBranch[] = [];
+  for (const [nodeId, root] of byNode) {
+    const parent = extra(root, "parentNodeId");
+    if (active.has(nodeId) || !(parent === null || active.has(parent) || !byNode.has(parent))) {
+      continue;
+    }
+    const seen = new Set<string>();
+    const visit = (id: string): void => {
+      const message = byNode.get(id);
+      if (message === undefined || seen.has(id) || active.has(id)) {
+        return;
+      }
+      seen.add(id);
+      for (const child of children(message)) {
+        visit(child);
+      }
+    };
+    visit(nodeId);
+    const role = root.role.role;
+    branches.push({
+      kind: role === "user" ? "edited prompt" : role === "assistant" ? "regenerated reply" : "alternative",
+      from: parent === null ? null : numberByNode.get(parent) ?? null,
+      messages: seen.size,
+    });
+  }
+  return branches;
+}
+
+/**
+ * Spec 05 43.9 appendix "Other versions": each alternate branch has a heading
+ * "Branch <b> · <edited prompt | regenerated reply> after Message <m>" (or "at
+ * the start of the conversation") and its messages are numbered "Branch <b> ·
+ * <k>". Branch numbers run 1..B in document order, message numbers 1..k inside
+ * each branch, branches follow the active path order, and a conversation
+ * without branches has no appendix.
+ */
+function checkBranchAppendix(
+  conversation: NormalizedConversation,
+  activeMessages: readonly NormalizedMessage[],
+  parsed: ParsedDocument,
+  checks: MarkdownFidelityCheck[],
+): void {
+  const problems: string[] = [];
+  const expected = expectedBranches(conversation, activeMessages);
+  const headings = section(parsed, "branches").headings;
+  const hasAppendix = parsed.headings.some((item) => item.depth === 2 && item.text === "Other versions");
+  if (expected.length === 0) {
+    if (hasAppendix) {
+      problems.push("the Other versions appendix is present but the conversation has no alternate branch");
+    }
+    pushGroup(checks, "branches:full-fidelity", problems, "alternate-branch appendix matches the conversation tree");
+    return;
+  }
+  if (!hasAppendix) {
+    problems.push(`the Other versions appendix is missing (${String(expected.length)} alternate branch(es))`);
+    pushGroup(checks, "branches:full-fidelity", problems, "alternate-branch appendix matches the conversation tree");
+    return;
+  }
+  const actual: { kind: string; from: number | null; messages: number }[] = [];
+  let branchNumber = 0;
+  for (const heading of headings) {
+    const branch = /^Branch (\d+) · (edited prompt|regenerated reply|alternative) (?:at the start of the conversation|after Message (\d+))$/u.exec(heading);
+    if (branch !== null) {
+      branchNumber += 1;
+      if (Number(branch[1]) !== branchNumber) {
+        problems.push(`branch heading "${heading}" is out of sequence (expected Branch ${String(branchNumber)})`);
+      }
+      actual.push({
+        kind: branch[2] ?? "",
+        from: branch[3] === undefined ? null : Number(branch[3]),
+        messages: 0,
+      });
+      continue;
+    }
+    const message = /^Branch (\d+) · (\d+)$/u.exec(heading);
+    const current = actual[actual.length - 1];
+    if (message === null || current === undefined) {
+      continue;
+    }
+    current.messages += 1;
+    if (Number(message[1]) !== branchNumber || Number(message[2]) !== current.messages) {
+      problems.push(
+        `branch message heading "${heading}" should be "Branch ${String(branchNumber)} · ${String(current.messages)}"`,
+      );
+    }
+  }
+  const describe = (item: ExpectedBranch): string =>
+    `${item.kind} ${item.from === null ? "at start" : `after Message ${String(item.from)}`} (${String(item.messages)} message(s))`;
+  const sorted = (items: readonly ExpectedBranch[]): string[] => items.map(describe).sort();
+  if (sorted(actual).join("\n") !== sorted(expected).join("\n")) {
+    problems.push(
+      `alternate branches ${JSON.stringify(sorted(actual))} do not match the tree ${JSON.stringify(sorted(expected))}`,
+    );
+  }
+  let previous = -1;
+  for (const item of actual) {
+    const position = item.from === null ? 0 : item.from;
+    if (position < previous) {
+      problems.push("alternate branches are not in active-path order");
+      break;
+    }
+    previous = position;
+  }
+  pushGroup(checks, "branches:full-fidelity", problems, "alternate-branch appendix matches the conversation tree");
+}
+
+/**
+ * Spec 05 43.6 (REQ-OUT-028/036): the reading copy carries every visible
+ * prompt and reply in full, under the turn the reader saw them in. The
+ * conversation is cut at the "## You · N" headings and each turn's section is
+ * parsed on its own, so a prompt or reply that is dropped, truncated or moved
+ * to another turn is a failure; only the position inside a turn is left to the
+ * block checks (fences, tables, links, math, assets).
+ */
+function checkTurnContent(
+  entries: readonly ExpectedReadingEntry[],
+  markdown: string,
+  checks: MarkdownFidelityCheck[],
+): void {
+  const problems: string[] = [];
+  const buckets = new Map<number | null, string[]>();
+  let current: number | null = null;
+  for (const line of markdown.split("\n")) {
+    const heading = /^## You · (\d+)$/u.exec(line);
+    if (heading !== null) {
+      current = Number(heading[1]);
+    }
+    const bucket = buckets.get(current);
+    if (bucket === undefined) {
+      buckets.set(current, [line]);
+    } else {
+      bucket.push(line);
+    }
+  }
+  const sectionTexts = new Map<number | null, { readonly plain: string; readonly letters: string }>();
+  const textOf = (turn: number | null): { readonly plain: string; readonly letters: string } => {
+    const cached = sectionTexts.get(turn);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const lines = turn === null ? [...(buckets.get(null) ?? [])] : buckets.get(turn) ?? [];
+    // A reply that precedes the first turn is part of the preamble bucket.
+    const tree = parseMarkdown(lines.join("\n"));
+    // Prompt lines are compared on the paragraph text; replies on every word of the turn (headings included).
+    const value = { plain: inspect(tree).text.replaceAll(" ", " "), letters: lettersOnly(plain(tree)) };
+    sectionTexts.set(turn, value);
+    return value;
+  };
+
+  for (const entry of entries) {
+    if (!entry.visible) {
+      continue;
+    }
+    const where = entry.turnNumber === null ? "before the first turn" : `in turn ${String(entry.turnNumber)}`;
+    const section = textOf(entry.turnNumber);
+    for (const block of entry.message.content) {
+      if (!expectedReadingBlock(entry.message, block)) {
+        continue;
+      }
+      if (block.kind === "text" && entry.message.role.role === "user") {
+        for (const line of block.text.replaceAll("\r\n", "\n").split("\n")) {
+          const expected = line.replace(/\s+$/u, "").replaceAll("\t", "    ");
+          if (expected.trim().length > 0 && !section.plain.includes(expected)) {
+            problems.push(`prompt line ${JSON.stringify(expected.slice(0, 60))} is not ${where}`);
+          }
+        }
+      } else if (block.kind === "text" || block.kind === "code") {
+        const body =
+          block.kind === "text" ? expectedReplyText(block.text) : expectedCanvasContent(entry.message, block) ?? "";
+        for (const paragraph of proseParagraphs(parseMarkdown(body))) {
+          const letters = lettersOnly(paragraph);
+          if (letters.length > 0 && !section.letters.includes(letters)) {
+            problems.push(`reply text ${JSON.stringify(paragraph.slice(0, 60))} is not ${where}`);
+          }
+        }
+      }
+    }
+  }
+  pushGroup(checks, "turn-content:standard", problems, "every visible prompt and reply sits in its own turn");
+}
+
+/** Paragraph, heading and list-item texts of a Markdown tree; code and tables have their own checks. */
+function proseParagraphs(node: MdNode): string[] {
+  if (node.type === "code" || node.type === "table" || node.type === "html" || node.type === "yaml") {
+    return [];
+  }
+  if (node.type === "paragraph" || node.type === "heading") {
+    const text = plainKeepingHtml(node).trim();
+    return text.length > 0 ? [text] : [];
+  }
+  return (node.children ?? []).flatMap((child) => proseParagraphs(child));
+}
+
+/** Inline HTML typed in a reply is shown as literal text by the reading copy, so it counts as words. */
+function plainKeepingHtml(node: MdNode): string {
+  if (node.type === "html") {
+    return node.value ?? "";
+  }
+  if (node.type === "text" || node.type === "inlineCode") {
+    return node.value ?? "";
+  }
+  return (node.children ?? []).map((child) => plainKeepingHtml(child)).join("");
 }
 
 function checkOmitted(
@@ -512,16 +1228,23 @@ function checkOmitted(
   checks: MarkdownFidelityCheck[],
 ): void {
   const problems: string[] = [];
+  const transcript = section(parsed, "transcript");
+  const branches = section(parsed, "branches");
   for (const messageId of omittedIds) {
-    if (parsed.inlineCodes.includes(messageId)) {
-      problems.push(`off-path message ${messageId} appears in the parsed markdown`);
+    if (transcript.inlineCodes.includes(messageId) || (profile === "standard" && parsed.inlineCodes.includes(messageId))) {
+      problems.push(`off-path message ${messageId} appears on the current path`);
+    }
+    if (profile === "full-fidelity" && !branches.inlineCodes.includes(messageId)) {
+      problems.push(`off-path message ${messageId} is missing from Other versions`);
     }
   }
   pushGroup(
     checks,
     `active-path:${profile}`,
     problems,
-    "off-path message ids are absent",
+    profile === "full-fidelity"
+      ? "off-path messages are listed only under Other versions"
+      : "off-path message ids are absent",
   );
 }
 
@@ -622,12 +1345,13 @@ function checkLinks(
   }[],
   parsed: ParsedDocument,
   checks: MarkdownFidelityCheck[],
+  readingCitations?: readonly ReadingCitationEvent[],
 ): void {
   const problems: string[] = [];
-  const citations = collectCitations(included);
-  const expectedUrls: string[] = [];
+  const citations = collectCitations(included).filter((citation) => profile !== "standard" || expectedSourceUrl(citation.url));
+  const expectedUrls: string[] = readingCitations?.flatMap((event) => event.kind === "sources" ? event.urls : []) ?? [];
   for (const citation of citations) {
-    if (citation.url !== null && destinationSafe(citation.url)) {
+    if (readingCitations === undefined && citation.url !== null && destinationSafe(citation.url)) {
       expectedUrls.push(citation.url);
     }
   }
@@ -684,7 +1408,7 @@ function checkLinks(
         problems.push("unsafe citation destination is missing from inline code");
       }
     }
-    if (citation.title !== null && !parsed.inlineCodes.includes(citation.title) &&
+    if (profile === "full-fidelity" && citation.title !== null && !parsed.inlineCodes.includes(citation.title) &&
       !parsed.text.includes(citation.title)) {
       problems.push("citation title is missing");
     }
@@ -707,17 +1431,25 @@ function checkMath(
 ): void {
   const problems: string[] = [];
   // REQ-OUT-027: the reading copy's transcript section is "## Conversation".
-  const transcriptMarker = profile === "standard" ? "## Conversation" : "## Transcript";
-  const transcriptStart = markdown.indexOf(transcriptMarker);
-  const transcriptTail =
-    transcriptStart < 0
-      ? ""
-      : markdown.slice(transcriptStart + transcriptMarker.length);
-  const nextSection = /\n##\s+/.exec(transcriptTail);
-  const rawTranscript =
-    nextSection === null
-      ? transcriptTail
-      : transcriptTail.slice(0, nextSection.index);
+  let rawTranscript: string;
+  if (profile === "standard") {
+    // A reply before the first prompt (or a conversation without one) opens
+    // with its "**ChatGPT**" label instead of a "## You · N" turn heading.
+    const firstTurn = markdown.search(/\n(?:## You · \d+|\*\*ChatGPT\*\*)\n/);
+    rawTranscript = firstTurn < 0 ? "" : markdown.slice(firstTurn);
+  } else {
+    const transcriptMarker = "## Transcript";
+    const transcriptStart = markdown.indexOf(transcriptMarker);
+    const transcriptTail =
+      transcriptStart < 0
+        ? ""
+        : markdown.slice(transcriptStart + transcriptMarker.length);
+    const nextSection = /\n##\s+/.exec(transcriptTail);
+    rawTranscript =
+      nextSection === null
+        ? transcriptTail
+        : transcriptTail.slice(0, nextSection.index);
+  }
   const expected = new Map<string, number>();
 
   for (const entry of included) {
@@ -1047,41 +1779,6 @@ function checkCoverage(
   pushGroup(checks, `coverage:${profile}`, problems, "opening, middle, and trailing messages are present");
 }
 
-/**
- * REQ-OUT-027: the reading copy has no message ids, so the opening, middle
- * and trailing messages with visible content are found by their "#N" label.
- */
-function checkReadingCoverage(
-  included: readonly { readonly message: NormalizedMessage; readonly blocks: readonly NormalizedContentBlock[] }[],
-  transcript: SectionFacts,
-  checks: MarkdownFidelityCheck[],
-): void {
-  const problems: string[] = [];
-  const rendered = new Set(
-    transcript.headings
-      .map((text) => READING_LABEL.exec(text)?.[2])
-      .filter((value): value is string => value !== undefined),
-  );
-  const visible = included
-    .map((item, index) => ({ blocks: item.blocks, number: index + 1 }))
-    .filter((entry) => entry.blocks.some(shownInReadingCopy));
-  if (visible.length === 0) {
-    pushGroup(checks, "coverage:standard", problems, "no messages to sample");
-    return;
-  }
-  const picks = new Set<number>([0, visible.length - 1]);
-  if (visible.length >= 3) {
-    picks.add(Math.floor((visible.length - 1) / 2));
-  }
-  for (const index of picks) {
-    const entry = visible[index];
-    if (entry !== undefined && !rendered.has(String(entry.number))) {
-      problems.push(`representative message #${String(entry.number)} is missing`);
-    }
-  }
-  pushGroup(checks, "coverage:standard", problems, "opening, middle, and trailing messages are present");
-}
-
 function collectCitations(
   included: readonly {
     readonly message?: NormalizedMessage;
@@ -1297,6 +1994,15 @@ function inspect(tree: MdNode): ParsedDocument {
       const current = ensure(sectionName);
       current.headings.push(text);
       headings.push({ depth: node.depth ?? 0, text });
+    } else if (
+      node.type === "paragraph" &&
+      sectionName === "preamble" &&
+      (node.children ?? []).length === 1 &&
+      (node.children ?? [])[0]?.type === "strong"
+    ) {
+      // The "**ChatGPT**" reply label of a reply that precedes the first turn
+      // (spec 05 section 43.6) opens the transcript, as a turn heading would.
+      sectionName = "transcript";
     } else if (node.type === "listItem") {
       orderedListItems.push({ section: sectionName, text: plain(node) });
     } else if (node.type === "code") {
@@ -1365,8 +2071,11 @@ function sectionForHeading(text: string, current: string): string {
   if (text === "Prompt Index") {
     return "prompt";
   }
-  if (text === "Transcript" || text === "Conversation") {
+  if (text === "Transcript" || text === "Conversation" || READING_TURN.test(text)) {
     return "transcript";
+  }
+  if (text === "Other versions") {
+    return "branches";
   }
   if (text === "Non-message objects") {
     return "objects";
@@ -1374,7 +2083,7 @@ function sectionForHeading(text: string, current: string): string {
   if (text === "Citation references") {
     return "citations";
   }
-  if (text === "Conversation metadata") {
+  if (text === "Conversation metadata" || text === "Conversation details") {
     return "metadata";
   }
   return current;
@@ -1899,6 +2608,11 @@ function sourceMarkdownFacts(text: string): SourceMarkdownFacts {
   };
   visitTables(parseMarkdown(canonicalizeSourceMath(text)));
   return { codes, tables, urls };
+}
+
+/** Letters and digits only: formatting, punctuation and markers are not content. */
+function lettersOnly(value: string): string {
+  return value.replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
 function normalizePlainCompare(text: string): string {

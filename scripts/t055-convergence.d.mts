@@ -8,12 +8,16 @@ export declare function fingerprintDigestMatches(
   storedDigests: readonly unknown[],
 ): boolean;
 
-export declare function blockerLedgerMatchesHead(
-  blockers: {
-    observedAgainstMainCommit?: unknown;
+export declare function blockerObservationFailure(
+  observation: unknown,
+  candidate: {
+    head: string;
+    sourceTree: string;
+    committedAtMs: number;
+    repository: string;
   },
-  head: unknown,
-): boolean;
+  now?: number,
+): string | null;
 
 export declare function collectConvergenceHashGateFailures(
   input: Record<string, unknown>,

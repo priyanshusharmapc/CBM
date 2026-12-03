@@ -57,14 +57,31 @@ describe("r8 fake-account pipeline", () => {
     expect(b.branchNodeIds.length).toBe(8);
     expect(b.activePathNodeIds.length).toBe(5);
     expect(c.normalized.messages.length).toBe(7);
-    // Message ids are Full Fidelity detail (REQ-OUT-027); the reading copy
-    // must still show exactly the active-path messages.
+    // Spec 05 s43.9: the Full Fidelity transcript lists only the active path.
+    // Off-path messages appear only (a) by id in the header's omitted-messages
+    // note and (b) in the "Other versions" appendix, the legitimate home of
+    // alternate branches. They never appear in the transcript itself.
     const md = text(b.artifacts.find((x) => x.relativePath === "Conversation - Full Fidelity.md")!.bytes);
-    for (const on of ["m-u1e", "m-a2r", "m-u3", "m-a3"]) expect(md).toContain(`\`${on}\``);
-    for (const off of ["m-u1", "m-a1", "m-a2"]) expect(md).not.toContain(`\`${off}\``);
+    const transcriptStart = md.indexOf("\n## Transcript\n");
+    const appendixStart = md.indexOf("\n## Other versions\n");
+    expect(transcriptStart).toBeGreaterThan(0);
+    expect(appendixStart).toBeGreaterThan(transcriptStart);
+    const transcript = md.slice(transcriptStart, appendixStart);
+    const appendix = md.slice(appendixStart);
+    for (const on of ["m-u1e", "m-a2r", "m-u3", "m-a3"]) expect(transcript).toContain(`ID \`${on}\``);
+    for (const off of ["m-u1", "m-a1", "m-a2"]) {
+      expect(transcript).not.toContain(`\`${off}\``);
+      expect(appendix).toContain(`ID \`${off}\``);
+    }
+    expect(md.slice(0, transcriptStart)).toContain("Off-path or unlinked messages omitted from this transcript: 3 (m-u1, m-a1, m-a2)");
+    expect(md.match(/^### Message \d+$/gmu)?.length).toBe(4);
     const reading = text(b.artifacts.find((x) => x.relativePath === "Conversation.md")!.bytes);
-    expect(reading.match(/^### (?:You|ChatGPT) · #\d+$/gmu)?.length).toBe(md.match(/^### Message \d+$/gmu)?.length);
-    for (const id of ["m-u1e", "m-a2r", "m-u3", "m-a3", "m-u1", "m-a1", "m-a2"]) expect(reading).not.toContain(`\`${id}\``);
+    // Reading copy: turns only (2 turns, 2 replies), no ids, no off-path text, no appendix.
+    expect(reading.match(/^## You · \d+$/gmu)?.length).toBe(2);
+    expect(reading.match(/^\*\*ChatGPT\*\*$/gmu)?.length).toBe(2);
+    expect(reading).not.toContain("Other versions");
+    for (const id of ["m-u1e", "m-a2r", "m-u3", "m-a3", "m-u1", "m-a1", "m-a2"]) expect(reading).not.toContain(id);
+    for (const offText of ["Fake question v1", "Red, green, blue.", "Apple, pear, plum."]) expect(reading).not.toContain(offText);
   });
 
   it("long chat keeps all 120 messages; attachment chat resolves both files", async () => {

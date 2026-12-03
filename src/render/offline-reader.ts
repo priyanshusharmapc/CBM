@@ -5,13 +5,14 @@ import {
   conversationIdentity,
   projectIdentity,
 } from "../domain/identity.js";
-import type {
-  NormalizedConversation,
-  NormalizedJsonObject,
-  NormalizedJsonValue,
+import {
+  serializeNormalizedConversation,
+  type NormalizedConversation,
+  type NormalizedJsonObject,
+  type NormalizedJsonValue,
 } from "../domain/normalized-content.js";
 import { serializeCanonicalJson } from "../ingest/canonical-candidate.js";
-import { sha256Bytes } from "../shared/sha256.js";
+import { IncrementalSha256, sha256Text } from "../shared/sha256.js";
 import {
   activePathStatement,
   projectHumanReadablePath,
@@ -21,10 +22,23 @@ import {
   type DerivedFile,
 } from "./redacted-share-copy.js";
 
-export const OFFLINE_READER_VERSION = "t036-1" as const;
+export const OFFLINE_READER_VERSION = "t036-4" as const;
 
 export const OFFLINE_READER_DIRECTORY =
   "Derived/Offline Reader" as const;
+
+export const OFFLINE_READER_INDEX_PATH =
+  "Derived/Offline Reader/index.html" as const;
+
+export const OFFLINE_READER_DATA_PATH =
+  "Derived/Offline Reader/reader-data.json" as const;
+
+export const OFFLINE_READER_MANIFEST_PATH =
+  "Derived/Offline Reader/reader-manifest.json" as const;
+
+/** Per-conversation data files, loaded on demand as scripts (file:// safe). */
+export const OFFLINE_READER_CONVERSATION_DIRECTORY =
+  "Derived/Offline Reader/data" as const;
 
 export const OFFLINE_READER_CACHE_DIRECTORY =
   "Derived/Offline Reader/reader-cache" as const;
@@ -79,9 +93,23 @@ export interface OfflineReaderVendors {
   readonly katexWoff2: readonly OfflineReaderFont[];
 }
 
+/** A conversation data file from a previous generation, reusable as is. */
+export interface OfflineReaderReusableConversation {
+  readonly inputSha256: string;
+  readonly script: Uint8Array;
+}
+
 export interface OfflineReaderInput {
   readonly conversations: readonly OfflineReaderConversationInput[];
   readonly vendors: OfflineReaderVendors;
+  /**
+   * Previously generated conversation data files by canonical conversation
+   * id. A file is kept only when its input key is unchanged and its payload
+   * self-hash still matches the bytes. Omit to rebuild everything.
+   */
+  readonly reuse?: ReadonlyMap<string, OfflineReaderReusableConversation>;
+  /** Called only when a conversation data file is rendered, not when reused. */
+  readonly onConversationRendered?: (canonicalConversationId: string) => void;
 }
 
 export interface OfflineReaderResult {
@@ -97,28 +125,207 @@ interface SearchRecord {
   readonly projectId: string | null;
   readonly field:
     | "title"
-    | "prompt"
     | "standard-markdown"
-    | "full-fidelity-markdown";
+    | "attachment"
+    | "off-path";
   readonly anchor: string | null;
   readonly text: string;
+}
+
+const CONVERSATION_SCRIPT_PATTERN =
+  /^window\.CBM_READER_DATA=window\.CBM_READER_DATA\|\|\{\};\nwindow\.CBM_READER_DATA\[("(?:[^"\\]|\\.)*")\]=([\s\S]*);\n$/u;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * SHA-256 of the conversation payload with `source.payloadSha256` removed.
+ * The verifier repeats this exact algorithm and does not import this module.
+ * `serializeCanonicalJson` is `stringifyDeterministicJson`.
+ */
+function conversationPayloadSha256(
+  data: Record<string, unknown>,
+): string | null {
+  if (!isRecord(data.source)) {
+    return null;
+  }
+  const source = { ...data.source };
+  delete source.payloadSha256;
+  return sha256Text(
+    serializeCanonicalJson({ ...data, source } as NormalizedJsonValue),
+  );
+}
+
+interface ParsedReaderScript {
+  readonly id: string;
+  readonly data: Record<string, unknown>;
+}
+
+function parseReaderScript(script: Uint8Array): ParsedReaderScript | null {
+  try {
+    const match = CONVERSATION_SCRIPT_PATTERN.exec(
+      new TextDecoder("utf-8", { fatal: true }).decode(script),
+    );
+    if (match === null) {
+      return null;
+    }
+    const id = JSON.parse(match[1] ?? "") as unknown;
+    const data = JSON.parse(match[2] ?? "") as unknown;
+    if (typeof id !== "string" || !isRecord(data)) {
+      return null;
+    }
+    return { id, data };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The input key a conversation data file was generated from, or null when
+ * the file is not an intact reader data script. A structurally valid script
+ * whose payload self-hash does not match its bytes is not intact, so it is
+ * rendered again instead of reused.
+ */
+export function readOfflineReaderInputKey(
+  script: Uint8Array,
+): string | null {
+  const parsed = parseReaderScript(script);
+  if (parsed === null || !isRecord(parsed.data.source)) {
+    return null;
+  }
+  const key = parsed.data.source.inputSha256;
+  const stored = parsed.data.source.payloadSha256;
+  const recomputed = conversationPayloadSha256(parsed.data);
+  return parsed.data.canonicalConversationId === parsed.id &&
+    typeof key === "string" &&
+    /^[0-9a-f]{64}$/u.test(key) &&
+    typeof stored === "string" &&
+    stored === recomputed
+    ? key
+    : null;
+}
+
+/** Stable, file-name-safe data file path for one canonical conversation. */
+export function offlineReaderConversationDataPath(
+  canonicalConversationId: string,
+): string {
+  return (
+    OFFLINE_READER_CONVERSATION_DIRECTORY +
+    "/c-" +
+    sha256Text(canonicalConversationId).slice(0, 32) +
+    ".js"
+  );
+}
+
+function conversationDataFile(
+  conversation: PreparedConversation,
+  input: OfflineReaderInput,
+): DerivedFile {
+  const reusable = input.reuse?.get(conversation.canonicalConversationId);
+  const path = offlineReaderConversationDataPath(
+    conversation.canonicalConversationId,
+  );
+  if (
+    reusable !== undefined &&
+    reusable.inputSha256 === conversation.inputSha256 &&
+    readOfflineReaderInputKey(reusable.script) === conversation.inputSha256
+  ) {
+    return Object.freeze({
+      relativePath: path,
+      mediaType: "text/javascript",
+      bytes: reusable.script,
+    });
+  }
+  input.onConversationRendered?.(conversation.canonicalConversationId);
+  return textFile(path, "text/javascript", conversationScript(conversation));
+}
+
+/** Yield so a long reader build does not stay one task on the page thread. */
+export function yieldToEventLoop(): Promise<void> {
+  const scheduler = (
+    globalThis as {
+      scheduler?: { yield?: () => Promise<void> };
+    }
+  ).scheduler;
+  if (typeof scheduler?.yield === "function") {
+    return scheduler.yield();
+  }
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 export function generateOfflineReader(
   input: OfflineReaderInput,
 ): OfflineReaderResult {
+  const work = offlineReaderWork(input);
+  let step = work.next();
+  while (!step.done) {
+    step = work.next();
+  }
+  return step.value;
+}
+
+/**
+ * Same bytes as {@link generateOfflineReader}. Yields during input
+ * preparation, conversation rendering, and final index/cache construction.
+ */
+export async function generateOfflineReaderYielding(
+  input: OfflineReaderInput,
+  yieldBetween: () => Promise<void> = yieldToEventLoop,
+): Promise<OfflineReaderResult> {
+  const work = offlineReaderWork(input);
+  let step = work.next();
+  while (!step.done) {
+    await yieldBetween();
+    step = work.next();
+  }
+  return step.value;
+}
+
+function* offlineReaderWork(
+  input: OfflineReaderInput,
+): Generator<void, OfflineReaderResult> {
   const vendors = validateVendors(input.vendors);
-  const prepared = prepareConversations(input.conversations);
+  const prepared = yield* prepareConversations(input.conversations);
+  const conversationFiles: DerivedFile[] = [];
+  for (const conversation of prepared) {
+    yield;
+    conversationFiles.push(conversationDataFile(conversation, input));
+  }
+  yield;
+  return yield* finishOfflineReader(vendors, prepared, conversationFiles);
+}
+
+function* finishOfflineReader(
+  vendors: ReturnType<typeof validateVendors>,
+  prepared: readonly PreparedConversation[],
+  conversationFiles: readonly DerivedFile[],
+): Generator<void, OfflineReaderResult> {
   const searchRecords = buildSearchRecords(prepared);
-  const readerData = readerDataObject(prepared, searchRecords);
-  const readerDataText = serializeCanonicalJson(readerData) + "\n";
+  const indexDocument = readerIndexDocument(prepared, searchRecords);
+  const indexText = serializeCanonicalJson(indexDocument) + "\n";
+  yield;
+  const indexFile = textFile(
+    OFFLINE_READER_INDEX_PATH,
+    "text/html",
+    renderIndexHtml(indexText),
+  );
+  yield;
+  const searchRecordBytes = new TextEncoder().encode(
+    serializeCanonicalJson(searchRecordObjects(searchRecords)),
+  );
+  yield;
+  const searchRecordsSha256 = yield* hashReaderBytes(searchRecordBytes);
+  const listText =
+    serializeCanonicalJson(readerListDocument(prepared, searchRecordsSha256)) +
+    "\n";
+  yield;
   const cacheText = cacheTextFor(searchRecords);
+  yield;
   const files: DerivedFile[] = [
-    textFile(
-      OFFLINE_READER_DIRECTORY + "/index.html",
-      "text/html",
-      renderIndexHtml(readerDataText),
-    ),
+    indexFile,
     textFile(
       OFFLINE_READER_DIRECTORY + "/reader.js",
       "text/javascript",
@@ -130,9 +337,9 @@ export function generateOfflineReader(
       READER_CSS,
     ),
     textFile(
-      OFFLINE_READER_DIRECTORY + "/reader-data.json",
+      OFFLINE_READER_DATA_PATH,
       "application/json",
-      readerDataText,
+      listText,
     ),
     textFile(
       OFFLINE_READER_CACHE_DIRECTORY +
@@ -157,6 +364,9 @@ export function generateOfflineReader(
       vendors.katexStylesheet,
     ),
   ];
+  for (const conversationFile of conversationFiles) {
+    files.push(conversationFile);
+  }
   for (const font of vendors.katexWoff2) {
     files.push(
       Object.freeze({
@@ -169,17 +379,25 @@ export function generateOfflineReader(
       }),
     );
   }
-  const listed = files
-    .map((file) => fileRecord(file))
-    .sort((left, right) =>
-      String(left.relativePath).localeCompare(
-        String(right.relativePath),
-      ),
-    );
+  const listed: NormalizedJsonObject[] = [];
+  let bytesSinceYield = 0;
+  for (const file of files) {
+    if (bytesSinceYield + file.bytes.byteLength >= READER_HASH_BATCH_BYTES) {
+      yield;
+      bytesSinceYield = 0;
+    }
+    listed.push(fileRecord(file, yield* hashReaderBytes(file.bytes)));
+    bytesSinceYield += file.bytes.byteLength % READER_HASH_BATCH_BYTES;
+  }
+  listed.sort((left, right) =>
+    String(left.relativePath).localeCompare(String(right.relativePath)),
+  );
   const manifest: NormalizedJsonObject = {
     schemaVersion: OFFLINE_READER_VERSION,
     task: "T036",
     kind: "offline-reader",
+    scope: "archive",
+    entryPoint: OFFLINE_READER_INDEX_PATH,
     archiveAuthority: false,
     readOnly: true,
     canonicalMutationAllowed: false,
@@ -196,6 +414,9 @@ export function generateOfflineReader(
     math: "katex",
     assets: "local-bundled",
     remoteCdnRequired: false,
+    networkRequestsAllowed: false,
+    conversationDataLoading: "on-demand-script-files",
+    conversationCount: prepared.length,
     cachePath:
       OFFLINE_READER_CACHE_DIRECTORY +
       "/" +
@@ -203,9 +424,9 @@ export function generateOfflineReader(
     verificationStatus: "not-independently-verified",
     displayHtmlIsCanonical: false,
     limitations: [
-      "Display HTML is a disposable view of accepted Markdown, not a canonical transcript.",
+      "Display HTML is a disposable view of the accepted Markdown outputs, not a canonical transcript.",
+      "Search covers titles, project names, reading-copy text, attachment names and alternate-branch text. It does not cover Full Fidelity-only detail.",
       "No PDF file is emitted. Print uses the local print stylesheet.",
-      "Branch view highlights the provider active path. Richer timelines are deferred.",
       "The reader is not redacted and is not a share copy.",
       "Optional outputs do not upgrade canonical completeness.",
     ],
@@ -213,7 +434,7 @@ export function generateOfflineReader(
   };
   files.push(
     textFile(
-      OFFLINE_READER_DIRECTORY + "/reader-manifest.json",
+      OFFLINE_READER_MANIFEST_PATH,
       "application/json",
       serializeCanonicalJson(manifest) + "\n",
     ),
@@ -221,6 +442,8 @@ export function generateOfflineReader(
   files.sort((left, right) =>
     left.relativePath.localeCompare(right.relativePath),
   );
+  // Give the last manifest work its own turn before production verification.
+  yield;
   return Object.freeze({
     files: Object.freeze(files),
     manifest,
@@ -247,27 +470,58 @@ export function withoutOfflineReaderCache(
   );
 }
 
+function searchRecordsFromReaderFiles(
+  files: readonly DerivedFile[],
+): readonly SearchRecord[] | null {
+  const index = files.find(
+    (file) => file.relativePath === OFFLINE_READER_INDEX_PATH,
+  );
+  if (index !== undefined) {
+    const html = new TextDecoder().decode(index.bytes);
+    const match =
+      /<script id="reader-data" type="application\/json">([\s\S]*?)<\/script>/u.exec(
+        html,
+      );
+    if (match !== null) {
+      try {
+        const parsed = JSON.parse(match[1] ?? "") as {
+          readonly searchRecords?: unknown;
+        };
+        if (Array.isArray(parsed.searchRecords)) {
+          return parsed.searchRecords as readonly SearchRecord[];
+        }
+      } catch {
+        // Fall through to a legacy reader-data.json that still embeds search.
+      }
+    }
+  }
+  const dataFile = files.find(
+    (file) => file.relativePath === OFFLINE_READER_DATA_PATH,
+  );
+  if (dataFile === undefined) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(dataFile.bytes)) as {
+      readonly searchRecords?: unknown;
+    };
+    return Array.isArray(parsed.searchRecords)
+      ? (parsed.searchRecords as readonly SearchRecord[])
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function rebuildOfflineReaderCache(
   files: readonly DerivedFile[],
 ): readonly DerivedFile[] {
   const kept = withoutOfflineReaderCache(files);
-  const dataPath = OFFLINE_READER_DIRECTORY + "/reader-data.json";
-  const dataFile = kept.find(
-    (file) => file.relativePath === dataPath,
-  );
-  if (dataFile === undefined) {
+  const records = searchRecordsFromReaderFiles(kept);
+  if (records === null) {
     throw new OfflineReaderError(
       "MISSING_READER_DATA",
-      "reader cache can be rebuilt only from derived reader data",
-    );
-  }
-  const parsed = JSON.parse(
-    new TextDecoder().decode(dataFile.bytes),
-  ) as { readonly searchRecords?: unknown };
-  if (!Array.isArray(parsed.searchRecords)) {
-    throw new OfflineReaderError(
-      "MISSING_READER_DATA",
-      "reader data is missing search records",
+      "reader cache can be rebuilt only from the index search data",
     );
   }
   const cache = textFile(
@@ -275,7 +529,7 @@ export function rebuildOfflineReaderCache(
       "/" +
       OFFLINE_READER_CACHE_FILENAME,
     "application/json",
-    cacheTextFor(parsed.searchRecords as readonly SearchRecord[]),
+    cacheTextFor(records),
   );
   return Object.freeze(
     [...kept, cache].sort((left, right) =>
@@ -325,7 +579,7 @@ function decodePathSegments(value: string): string {
   }
 }
 
-function rebaseReaderAssetDestinations(
+function bindReaderAssetDestinations(
   html: string,
   archivePaths: readonly string[],
 ): string {
@@ -345,21 +599,43 @@ function rebaseReaderAssetDestinations(
       href,
     );
   }
-  if (byDestination.size === 0) {
-    return html;
+  function attachmentHref(destination: string): string | undefined {
+    const htmlDecoded = decodeHtmlAttribute(destination);
+    return (
+      byDestination.get(destination) ??
+      byDestination.get(htmlDecoded) ??
+      byDestination.get(decodePathSegments(htmlDecoded))
+    );
   }
-  return html.replace(
-    /(\s)(href|src)="([^"]*)"/g,
-    (match, space: string, attr: string, destination: string) => {
-      const htmlDecoded = decodeHtmlAttribute(destination);
-      const href =
-        byDestination.get(destination) ??
-        byDestination.get(htmlDecoded) ??
-        byDestination.get(decodePathSegments(htmlDecoded));
-      if (href === undefined) {
-        return match;
+
+  // Raw HTML is escaped by micromark. Filter its generated image tags before
+  // the browser parses them so only known archive files can load automatically.
+  const imagesBound = html.replace(
+    /<img src="([^"]*)" alt="([^"]*)"( title="([^"]*)")? \/>/gu,
+    (
+      _match,
+      destination: string,
+      alt: string,
+      titleAttribute: string | undefined,
+      title: string | undefined,
+    ) => {
+      const href = attachmentHref(destination);
+      if (href !== undefined) {
+        return `<img src="${href}" alt="${alt}"${titleAttribute ?? ""} />`;
       }
-      return `${space}${attr}="${href}"`;
+      // Micromark has already escaped both strings for HTML.
+      const altLabel = alt.trim();
+      const titleLabel = title?.trim();
+      const label = altLabel || titleLabel;
+      const context = altLabel && titleLabel ? ` (${titleLabel})` : "";
+      return label ? `Image: ${label}${context}` : "Image";
+    },
+  );
+  return imagesBound.replace(
+    /(\s)href="([^"]*)"/gu,
+    (match, space: string, destination: string) => {
+      const href = attachmentHref(destination);
+      return href === undefined ? match : `${space}href="${href}"`;
     },
   );
 }
@@ -474,7 +750,36 @@ function protectIndentedCodeRegions(markdown: string, token: string): string {
  * nested structure. It now renders CommonMark + GFM with micromark (raw HTML
  * is escaped, not executed) and keeps math for KaTeX.
  */
-export function renderReaderDisplayHtml(markdown: string): string {
+export type ReaderView = "reading" | "full-fidelity";
+
+/**
+ * Anchors are stamped only on the canonical transcript headings and only in
+ * strict 1..N order, so conversation text that imitates such a heading never
+ * receives a navigation id: "## You · N" in the reading copy (id turn-N) and
+ * "### Message N" in Full Fidelity (id message-N).
+ */
+function stampTranscriptAnchors(html: string, view: ReaderView): string {
+  const reading = view === "reading";
+  const pattern = reading
+    ? /<h2>You · (\d+)<\/h2>/gu
+    : /<h3>Message (\d+)<\/h3>/gu;
+  let expected = 1;
+  return html.replace(pattern, (match, number: string) => {
+    if (Number(number) !== expected) {
+      return match;
+    }
+    expected += 1;
+    return reading
+      ? `<h2 id="turn-${number}">You · ${number}</h2>`
+      : `<h3 id="message-${number}">Message ${number}</h3>`;
+  });
+}
+
+export function renderReaderDisplayHtml(
+  markdown: string,
+  view: ReaderView = "reading",
+  archivePaths: readonly string[] = [],
+): string {
   const maths: { tex: string; display: boolean }[] = [];
   let open = "\uE010";
   let close = "\uE011";
@@ -496,16 +801,9 @@ export function renderReaderDisplayHtml(markdown: string): string {
     extensions: [gfm()],
     htmlExtensions: [gfmHtml()],
   });
-  html = html.replace(
-    /<h3>Message (\d+)<\/h3>/g,
-    (_match, number: string) =>
-      `<h3 id="message-${number}">Message ${number}</h3>`,
-  );
-  // REQ-OUT-027: reading-copy labels ("You · #2") keep the same anchors.
-  html = html.replace(
-    /<h3>(You|ChatGPT|System|Tool|Other) · #(\d+)<\/h3>/gu,
-    (_match, speaker: string, number: string) =>
-      `<h3 id="message-${number}">${speaker} · #${number}</h3>`,
+  html = stampTranscriptAnchors(
+    bindReaderAssetDestinations(html, archivePaths),
+    view,
   );
   const pattern = new RegExp(`${open}(\\d+)${close}`, "g");
   html = html.replace(pattern, (_match, index: string) => {
@@ -518,12 +816,15 @@ export function renderReaderDisplayHtml(markdown: string): string {
   return html.trimEnd();
 }
 
-function prepareConversations(
+function* prepareConversations(
   conversations: readonly OfflineReaderConversationInput[],
-): readonly PreparedConversation[] {
+): Generator<void, readonly PreparedConversation[]> {
   const seen = new Set<string>();
   const prepared: PreparedConversation[] = [];
   for (const input of conversations) {
+    if (prepared.length > 0 && prepared.length % 16 === 0) {
+      yield;
+    }
     let canonicalId: string;
     try {
       canonicalId = conversationIdentity(input.conversationId).id;
@@ -589,6 +890,8 @@ function prepareConversations(
       title: input.title,
       standardMarkdown: input.standardMarkdown,
       fullFidelityMarkdown: input.fullFidelityMarkdown,
+      standardMarkdownSha256: sha256Text(input.standardMarkdown),
+      fullFidelityMarkdownSha256: sha256Text(input.fullFidelityMarkdown),
       prompts: projection.prompts.map((prompt) => ({
         messageNumber: prompt.messageNumber,
         exchangeNumber: prompt.exchangeNumber,
@@ -604,14 +907,35 @@ function prepareConversations(
         links,
       ),
       branch: branchView(input.conversation, projection),
-      standardHtml: rebaseReaderAssetDestinations(
-        renderReaderDisplayHtml(input.standardMarkdown),
-        archivePaths,
+      inputSha256: sha256Text(
+        serializeNormalizedConversation(input.conversation) +
+          "\u0000" +
+          JSON.stringify([
+            OFFLINE_READER_VERSION,
+            input.title,
+            projectId,
+            input.projectTitle,
+            input.standardMarkdown,
+            input.fullFidelityMarkdown,
+            [...links.entries()].sort(([left], [right]) =>
+              left.localeCompare(right),
+            ),
+          ]),
       ),
-      fullFidelityHtml: rebaseReaderAssetDestinations(
-        renderReaderDisplayHtml(input.fullFidelityMarkdown),
-        archivePaths,
-      ),
+      // The display HTML is the expensive part, so it is rendered only for
+      // conversations that are not reused from the previous generation.
+      renderDisplay: () => ({
+        standardHtml: renderReaderDisplayHtml(
+          input.standardMarkdown,
+          "reading",
+          archivePaths,
+        ),
+        fullFidelityHtml: renderReaderDisplayHtml(
+          input.fullFidelityMarkdown,
+          "full-fidelity",
+          archivePaths,
+        ),
+      }),
     });
   }
   prepared.sort((left, right) => {
@@ -644,6 +968,8 @@ interface PreparedConversation {
   readonly title: string;
   readonly standardMarkdown: string;
   readonly fullFidelityMarkdown: string;
+  readonly standardMarkdownSha256: string;
+  readonly fullFidelityMarkdownSha256: string;
   readonly prompts: readonly {
     readonly messageNumber: number;
     readonly exchangeNumber: number;
@@ -652,11 +978,41 @@ interface PreparedConversation {
   }[];
   readonly attachments: readonly NormalizedJsonObject[];
   readonly branch: NormalizedJsonObject;
-  readonly standardHtml: string;
-  readonly fullFidelityHtml: string;
+  readonly inputSha256: string;
+  readonly renderDisplay: () => {
+    readonly standardHtml: string;
+    readonly fullFidelityHtml: string;
+  };
 }
 
-function readerDataObject(
+function conversationList(
+  conversations: readonly PreparedConversation[],
+): NormalizedJsonObject[] {
+  return conversations.map((conversation) => ({
+    canonicalConversationId: conversation.canonicalConversationId,
+    canonicalProjectId: conversation.canonicalProjectId,
+    projectTitle: conversation.projectTitle,
+    title: conversation.title,
+    dataFile: offlineReaderConversationDataPath(
+      conversation.canonicalConversationId,
+    ).slice(OFFLINE_READER_DIRECTORY.length + 1),
+  }));
+}
+
+function searchRecordObjects(
+  searchRecords: readonly SearchRecord[],
+): NormalizedJsonObject[] {
+  return searchRecords.map((record) => ({
+    conversationId: record.conversationId,
+    projectId: record.projectId,
+    field: record.field,
+    anchor: record.anchor,
+    text: record.text,
+  }));
+}
+
+/** Index page document: list plus the search data spec 05 43.10 requires. */
+function readerIndexDocument(
   conversations: readonly PreparedConversation[],
   searchRecords: readonly SearchRecord[],
 ): NormalizedJsonObject {
@@ -666,35 +1022,93 @@ function readerDataObject(
     readOnly: true,
     upgradesCanonicalCompleteness: false,
     banner: BANNER,
-    conversations: conversations.map((conversation) => ({
-      canonicalConversationId: conversation.canonicalConversationId,
-      canonicalProjectId: conversation.canonicalProjectId,
-      projectTitle: conversation.projectTitle,
-      title: conversation.title,
-      standardMarkdown: conversation.standardMarkdown,
-      fullFidelityMarkdown: conversation.fullFidelityMarkdown,
-      prompts: conversation.prompts.map((prompt) => ({
-        messageNumber: prompt.messageNumber,
-        exchangeNumber: prompt.exchangeNumber,
-        anchor: prompt.anchor,
-        text: prompt.text,
-      })),
-      attachments: conversation.attachments,
-      branch: conversation.branch,
-      display: {
-        standardHtml: conversation.standardHtml,
-        fullFidelityHtml: conversation.fullFidelityHtml,
-        canonical: false,
-      },
-    })),
-    searchRecords: searchRecords.map((record) => ({
-      conversationId: record.conversationId,
-      projectId: record.projectId,
-      field: record.field,
-      anchor: record.anchor,
-      text: record.text,
-    })),
+    conversations: conversationList(conversations),
+    searchRecords: searchRecordObjects(searchRecords),
   };
+}
+
+/**
+ * Slim companion of the index. Archive visibility and the entrypoint need
+ * the file and the conversation list. The search text stays in the index
+ * page and the rebuildable cache; only its hash is repeated here.
+ */
+function readerListDocument(
+  conversations: readonly PreparedConversation[],
+  searchRecordsSha256: string,
+): NormalizedJsonObject {
+  return {
+    schemaVersion: OFFLINE_READER_VERSION,
+    archiveAuthority: false,
+    readOnly: true,
+    upgradesCanonicalCompleteness: false,
+    banner: BANNER,
+    conversations: conversationList(conversations),
+    searchRecordsSha256,
+  };
+}
+
+function conversationDataObject(
+  conversation: PreparedConversation,
+): NormalizedJsonObject {
+  const display = conversation.renderDisplay();
+  const source = {
+    standardMarkdownSha256: conversation.standardMarkdownSha256,
+    fullFidelityMarkdownSha256: conversation.fullFidelityMarkdownSha256,
+    inputSha256: conversation.inputSha256,
+  };
+  const payload: NormalizedJsonObject = {
+    schemaVersion: OFFLINE_READER_VERSION,
+    archiveAuthority: false,
+    readOnly: true,
+    canonicalConversationId: conversation.canonicalConversationId,
+    canonicalProjectId: conversation.canonicalProjectId,
+    projectTitle: conversation.projectTitle,
+    title: conversation.title,
+    source,
+    prompts: conversation.prompts.map((prompt) => ({
+      messageNumber: prompt.messageNumber,
+      exchangeNumber: prompt.exchangeNumber,
+      anchor: prompt.anchor,
+      text: prompt.text,
+    })),
+    attachments: conversation.attachments,
+    branch: conversation.branch,
+    display: {
+      standardHtml: display.standardHtml,
+      fullFidelityHtml: display.fullFidelityHtml,
+      canonical: false,
+    },
+  };
+  return {
+    ...payload,
+    source: {
+      ...source,
+      payloadSha256: sha256Text(serializeCanonicalJson(payload)),
+    },
+  };
+}
+
+/** JSON as a JavaScript literal that can never close a script or a string early. */
+function scriptSafeJson(value: NormalizedJsonValue): string {
+  return JSON.stringify(value)
+    .replaceAll("<", "\\u003c")
+    .replaceAll(" ", "\\u2028")
+    .replaceAll(" ", "\\u2029");
+}
+
+/**
+ * One conversation's content as a script. Loading it as a script (not
+ * fetch) is what makes on-demand loading work from file://.
+ */
+function conversationScript(conversation: PreparedConversation): string {
+  return (
+    "window.CBM_READER_DATA=window.CBM_READER_DATA||{};\n" +
+    "window.CBM_READER_DATA[" +
+    scriptSafeJson(conversation.canonicalConversationId) +
+    "]=" +
+    scriptSafeJson(conversationDataObject(conversation)) +
+    ";\n"
+  );
 }
 
 function buildSearchRecords(
@@ -702,36 +1116,33 @@ function buildSearchRecords(
 ): readonly SearchRecord[] {
   const records: SearchRecord[] = [];
   for (const conversation of conversations) {
-    records.push({
+    const base = {
       conversationId: conversation.canonicalConversationId,
       projectId: conversation.canonicalProjectId,
-      field: "title",
       anchor: null,
-      text: conversation.title,
-    });
-    for (const prompt of conversation.prompts) {
-      records.push({
-        conversationId: conversation.canonicalConversationId,
-        projectId: conversation.canonicalProjectId,
-        field: "prompt",
-        anchor: prompt.anchor,
-        text: prompt.text,
-      });
-    }
+    };
+    records.push({ ...base, field: "title", text: conversation.title });
     records.push({
-      conversationId: conversation.canonicalConversationId,
-      projectId: conversation.canonicalProjectId,
+      ...base,
       field: "standard-markdown",
-      anchor: null,
       text: conversation.standardMarkdown,
     });
-    records.push({
-      conversationId: conversation.canonicalConversationId,
-      projectId: conversation.canonicalProjectId,
-      field: "full-fidelity-markdown",
-      anchor: null,
-      text: conversation.fullFidelityMarkdown,
-    });
+    for (const attachment of conversation.attachments) {
+      const text = [attachment.name, attachment.archiveRelativePath]
+        .filter((part): part is string => typeof part === "string")
+        .join(" ");
+      if (text.length > 0) {
+        records.push({ ...base, field: "attachment", text });
+      }
+    }
+    const branch = conversation.branch as {
+      readonly offPathMessages?: readonly { readonly text?: string }[];
+    };
+    for (const message of branch.offPathMessages ?? []) {
+      if (typeof message.text === "string" && message.text.length > 0) {
+        records.push({ ...base, field: "off-path", text: message.text });
+      }
+    }
   }
   return records;
 }
@@ -981,28 +1392,45 @@ function assertArchiveRelative(path: string): void {
 function renderIndexHtml(readerDataText: string): string {
   const embedded = readerDataText
     .trimEnd()
-    .replaceAll("<", "\\u003c");
+    .replaceAll("<", "\\u003c")
+    .replaceAll(" ", "\\u2028")
+    .replaceAll(" ", "\\u2029");
   return [
     "<!DOCTYPE html>",
     '<html lang="en">',
     "<head>",
     '<meta charset="utf-8">',
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\'; font-src \'self\'; img-src \'self\' data:; form-action \'none\'; connect-src \'none\'; base-uri \'none\';">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; font-src \'self\'; img-src \'self\' data:; form-action \'none\'; connect-src \'none\'; base-uri \'none\';">',
     "<title>Offline Archive Reader (derived, not archive authority)</title>",
     '<link rel="stylesheet" href="reader.css">',
     '<link rel="stylesheet" href="vendor/katex.min.css">',
     "</head>",
     "<body>",
     `<header><p id="banner">${escapeHtml(BANNER)}</p></header>`,
-    '<input id="search" type="search" aria-label="Search derived reader">',
+    '<div id="layout">',
+    '<aside id="sidebar">',
+    '<input id="search" type="search" placeholder="Search conversations" aria-label="Search derived reader">',
+    '<p id="result-count" role="status"></p>',
+    '<nav id="projects" aria-label="Conversations"></nav>',
+    "</aside>",
+    '<main id="main">',
+    '<div id="toolbar">',
+    '<h1 id="current-title"></h1>',
+    '<div id="controls">',
+    '<button id="profile-standard" type="button" aria-pressed="true">Reading copy</button>',
+    '<button id="profile-full" type="button" aria-pressed="false">Full Fidelity</button>',
     '<button id="print" type="button">Print</button>',
-    '<button id="profile-standard" type="button">Standard</button>',
-    '<button id="profile-full" type="button">Full Fidelity</button>',
-    '<nav id="projects"></nav>',
-    '<nav id="outline"></nav>',
+    "</div>",
+    "</div>",
+    '<p id="load-status" role="status"></p>',
+    '<nav id="outline" aria-label="Prompts"></nav>',
     '<section id="attachments"></section>',
-    '<section id="branch"></section>',
     '<article id="view"></article>',
+    '<section id="branch"></section>',
+    "</main>",
+    "</div>",
+    "<noscript><p>The Offline Reader needs JavaScript. The archive's Conversation.md files can be opened directly.</p></noscript>",
     '<script src="vendor/purify.min.js"></script>',
     '<script src="vendor/katex.min.js"></script>',
     `<script id="reader-data" type="application/json">${embedded}</script>`,
@@ -1013,190 +1441,6 @@ function renderIndexHtml(readerDataText: string): string {
   ].join("\n");
 }
 
-function closesFence(line: string, marker: string): boolean {
-  const trimmed = line.trim();
-  return (
-    trimmed.length >= marker.length &&
-    trimmed.split("").every((character) => character === marker[0]) &&
-    trimmed.startsWith(marker)
-  );
-}
-
-function isStructural(line: string): boolean {
-  return (
-    /^( {0,3})(`{3,}|~{3,})/.test(line) ||
-    /^(#{1,6}) /.test(line) ||
-    isTableStart([line, ""], 0)
-  );
-}
-
-function isTableStart(
-  lines: readonly string[],
-  index: number,
-): boolean {
-  const header = lines[index] ?? "";
-  const separator = lines[index + 1] ?? "";
-  return (
-    header.includes("|") &&
-    /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(
-      separator,
-    )
-  );
-}
-
-function splitRow(line: string): string[] {
-  let value = line.trim();
-  if (value.startsWith("|")) {
-    value = value.slice(1);
-  }
-  if (value.endsWith("|")) {
-    value = value.slice(0, -1);
-  }
-  return value.split(/(?<!\\)\|/).map((cell) =>
-    cell.trim().replaceAll("\\|", "|"),
-  );
-}
-
-function renderTable(
-  header: readonly string[],
-  rows: readonly (readonly string[])[],
-): string {
-  const head = header
-    .map((cell) => `<th>${renderInline(cell)}</th>`)
-    .join("");
-  const body = rows
-    .map(
-      (row) =>
-        "<tr>" +
-        row.map((cell) => `<td>${renderInline(cell)}</td>`).join("") +
-        "</tr>",
-    )
-    .join("");
-  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
-}
-
-function renderInline(text: string): string {
-  let html = "";
-  let index = 0;
-  while (index < text.length) {
-    const math = matchMathAt(text, index);
-    if (math !== null) {
-      const raw = text.slice(index, math.end);
-      const display = raw.startsWith("$$") || raw.startsWith("\\[");
-      const tex = raw
-        .replace(/^\$\$|^\\\[|^\\\(|^\$/, "")
-        .replace(/\$\$$|\\\]$|\\\)$|\$$/, "");
-      html += `<span class="reader-math" data-display="${display ? "block" : "inline"}">${escapeHtml(tex)}</span>`;
-      index = math.end;
-      continue;
-    }
-    const link = matchLink(text, index);
-    if (link !== null) {
-      html += link.html;
-      index = link.end;
-      continue;
-    }
-    html += escapeHtml(text[index] ?? "");
-    index += 1;
-  }
-  return html;
-}
-
-function matchLink(
-  text: string,
-  index: number,
-): { readonly end: number; readonly html: string } | null {
-  if (text[index] !== "[") {
-    return null;
-  }
-  const labelEnd = text.indexOf("]", index + 1);
-  if (labelEnd === -1 || text[labelEnd + 1] !== "(") {
-    return null;
-  }
-  const urlEnd = text.indexOf(")", labelEnd + 2);
-  if (urlEnd === -1) {
-    return null;
-  }
-  const label = text.slice(index + 1, labelEnd);
-  const url = text.slice(labelEnd + 2, urlEnd).trim();
-  const safe =
-    /^https?:\/\//.test(url) ||
-    (!/^[a-z][a-z0-9+.-]*:/i.test(url) &&
-      !url.startsWith("//") &&
-      !url.split("/").includes(".."));
-  if (!safe) {
-    return {
-      end: urlEnd + 1,
-      html: escapeHtml(text.slice(index, urlEnd + 1)),
-    };
-  }
-  return {
-    end: urlEnd + 1,
-    html: `<a href="${escapeAttribute(url)}">${escapeHtml(label)}</a>`,
-  };
-}
-
-function matchMathAt(
-  text: string,
-  index: number,
-): { readonly end: number } | null {
-  if (isEscaped(text, index)) {
-    return null;
-  }
-  if (text.startsWith("$$", index)) {
-    const close = text.indexOf("$$", index + 2);
-    return close === -1 ? null : { end: close + 2 };
-  }
-  if (text.startsWith("\\[", index)) {
-    const close = text.indexOf("\\]", index + 2);
-    return close === -1 ? null : { end: close + 2 };
-  }
-  if (text.startsWith("\\(", index)) {
-    const close = text.indexOf("\\)", index + 2);
-    return close === -1 ? null : { end: close + 2 };
-  }
-  if (text[index] !== "$" || text[index + 1] === "$") {
-    return null;
-  }
-  const next = text[index + 1];
-  if (
-    next === undefined ||
-    next === " " ||
-    next === "\n" ||
-    next === "\t" ||
-    (next >= "0" && next <= "9")
-  ) {
-    return null;
-  }
-  for (let cursor = index + 1; cursor < text.length; cursor += 1) {
-    const character = text[cursor];
-    if (character === "\n") {
-      return null;
-    }
-    if (
-      character === "$" &&
-      !isEscaped(text, cursor) &&
-      text[cursor - 1] !== " " &&
-      text[cursor - 1] !== "\t"
-    ) {
-      return { end: cursor + 1 };
-    }
-  }
-  return null;
-}
-
-function isEscaped(text: string, index: number): boolean {
-  let count = 0;
-  for (
-    let cursor = index - 1;
-    cursor >= 0 && text[cursor] === "\\";
-    cursor -= 1
-  ) {
-    count += 1;
-  }
-  return count % 2 === 1;
-}
-
 function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -1205,16 +1449,25 @@ function escapeHtml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-function escapeAttribute(value: string): string {
-  return escapeHtml(value).replaceAll("'", "&#39;");
+const READER_HASH_BATCH_BYTES = 8 * 1024 * 1024;
+
+function* hashReaderBytes(bytes: Uint8Array): Generator<void, string> {
+  const hasher = new IncrementalSha256();
+  for (let offset = 0; offset < bytes.length; offset += READER_HASH_BATCH_BYTES) {
+    if (offset > 0) {
+      yield;
+    }
+    hasher.update(bytes.subarray(offset, offset + READER_HASH_BATCH_BYTES));
+  }
+  return hasher.digestHex();
 }
 
-function fileRecord(file: DerivedFile): NormalizedJsonObject {
+function fileRecord(file: DerivedFile, sha256: string): NormalizedJsonObject {
   return {
     relativePath: file.relativePath,
     mediaType: file.mediaType,
     byteSize: file.bytes.byteLength,
-    sha256: sha256Bytes(file.bytes),
+    sha256,
   };
 }
 
@@ -1230,15 +1483,21 @@ function textFile(
   });
 }
 
-const READER_SCRIPT = `"use strict";
+const READER_SCRIPT = String.raw`"use strict";
 (function () {
-  var dataElement = document.getElementById("reader-data");
-  if (dataElement === null) {
-    throw new Error("offline reader data is missing");
+  var indexElement = document.getElementById("reader-data");
+  if (indexElement === null) {
+    throw new Error("offline reader index is missing");
   }
-  var data = JSON.parse(dataElement.textContent || "");
-  var selected = data.conversations.length === 0 ? null : data.conversations[0].canonicalConversationId;
+  var index = JSON.parse(indexElement.textContent || "");
+  var entries = index.conversations;
+  var store = (window.CBM_READER_DATA = window.CBM_READER_DATA || {});
+  var searchable = {};
+  var selected = null;
   var profile = "standard";
+  var currentQuery = "";
+  var loadToken = 0;
+  var loading = {};
 
   function escapeHtml(value) {
     return String(value)
@@ -1256,17 +1515,8 @@ const READER_SCRIPT = `"use strict";
     document.getElementById(id).innerHTML = clean;
   }
 
-  function conversationById(id) {
-    for (var index = 0; index < data.conversations.length; index += 1) {
-      if (data.conversations[index].canonicalConversationId === id) {
-        return data.conversations[index];
-      }
-    }
-    return null;
-  }
-
-  function contains(value, needle) {
-    return String(value === null || value === undefined ? "" : value).toLowerCase().indexOf(needle) !== -1;
+  function setText(id, text) {
+    document.getElementById(id).textContent = text;
   }
 
   function decodeEntities(value) {
@@ -1287,14 +1537,10 @@ const READER_SCRIPT = `"use strict";
       })
       .replace(/&lt;/gi, "<")
       .replace(/&gt;/gi, ">")
-      .replace(/&quot;/gi, "\\"")
+      .replace(/&quot;/gi, '"')
       .replace(/&apos;/gi, "'")
       .replace(/&#39;/g, "'")
       .replace(/&amp;/gi, "&");
-  }
-
-  function visibleHtmlText(html) {
-    return decodeEntities(String(html === null || html === undefined ? "" : html).replace(/<[^>]+>/g, " "));
   }
 
   function readerAssetHref(archivePath) {
@@ -1303,153 +1549,276 @@ const READER_SCRIPT = `"use strict";
     }).join("/");
   }
 
-  function matches(conversation, query) {
-    if (query.length === 0) {
-      return true;
+  function buildSearch() {
+    var parts = {};
+    var records = index.searchRecords || [];
+    for (var recordIndex = 0; recordIndex < records.length; recordIndex += 1) {
+      var record = records[recordIndex];
+      var list = parts[record.conversationId] || (parts[record.conversationId] = []);
+      list.push(String(record.text === null || record.text === undefined ? "" : record.text));
     }
-    var needle = query.toLowerCase();
-    if (contains(conversation.title, needle) || contains(conversation.projectTitle, needle)) {
-      return true;
+    for (var entryIndex = 0; entryIndex < entries.length; entryIndex += 1) {
+      var entry = entries[entryIndex];
+      var texts = (parts[entry.canonicalConversationId] || []).concat([
+        String(entry.title),
+        String(entry.projectTitle === null ? "" : entry.projectTitle)
+      ]);
+      var joined = texts.join("\n").toLowerCase();
+      var decoded = decodeEntities(joined);
+      searchable[entry.canonicalConversationId] = decoded === joined ? joined : joined + "\n" + decoded;
     }
-    if (contains(conversation.standardMarkdown, needle) || contains(decodeEntities(conversation.standardMarkdown), needle)) {
-      return true;
-    }
-    if (contains(conversation.fullFidelityMarkdown, needle) || contains(decodeEntities(conversation.fullFidelityMarkdown), needle)) {
-      return true;
-    }
-    var display = conversation.display || {};
-    if (contains(visibleHtmlText(display.standardHtml), needle) || contains(visibleHtmlText(display.fullFidelityHtml), needle)) {
-      return true;
-    }
-    var prompts = conversation.prompts || [];
-    for (var index = 0; index < prompts.length; index += 1) {
-      if (contains(prompts[index].text, needle) || contains(decodeEntities(prompts[index].text), needle)) {
-        return true;
-      }
-    }
-    var attachments = conversation.attachments || [];
-    for (var attachmentIndex = 0; attachmentIndex < attachments.length; attachmentIndex += 1) {
-      var attachment = attachments[attachmentIndex];
-      if (contains(attachment.name, needle) || contains(attachment.archiveRelativePath, needle)) {
-        return true;
-      }
-    }
-    var offPathMessages = conversation.branch && conversation.branch.offPathMessages ? conversation.branch.offPathMessages : [];
-    for (var offIndex = 0; offIndex < offPathMessages.length; offIndex += 1) {
-      if (contains(offPathMessages[offIndex].text, needle)) {
-        return true;
-      }
-    }
-    return false;
   }
 
-  function firstMatchingId(query) {
-    for (var matchIndex = 0; matchIndex < data.conversations.length; matchIndex += 1) {
-      if (matches(data.conversations[matchIndex], query)) {
-        return data.conversations[matchIndex].canonicalConversationId;
+  function matches(entry, needle) {
+    if (needle.length === 0) {
+      return true;
+    }
+    return searchable[entry.canonicalConversationId].indexOf(needle) !== -1;
+  }
+
+  function entryById(id) {
+    for (var position = 0; position < entries.length; position += 1) {
+      if (entries[position].canonicalConversationId === id) {
+        return entries[position];
       }
     }
     return null;
   }
 
-  function render(query) {
+  function firstMatching(needle) {
+    for (var position = 0; position < entries.length; position += 1) {
+      if (matches(entries[position], needle)) {
+        return entries[position];
+      }
+    }
+    return null;
+  }
+
+  function renderList() {
+    var needle = currentQuery.toLowerCase();
     var groups = "";
     var seenProject = "";
-    for (var index = 0; index < data.conversations.length; index += 1) {
-      var conversation = data.conversations[index];
-      if (!matches(conversation, query)) {
+    var count = 0;
+    for (var position = 0; position < entries.length; position += 1) {
+      var entry = entries[position];
+      if (!matches(entry, needle)) {
         continue;
       }
-      var key = conversation.canonicalProjectId === null ? "general" : String(conversation.canonicalProjectId);
+      count += 1;
+      var key = entry.canonicalProjectId === null ? "general" : String(entry.canonicalProjectId);
       if (key !== seenProject) {
         seenProject = key;
-        var label = conversation.canonicalProjectId === null ? "General" : String(conversation.projectTitle);
+        var label = entry.canonicalProjectId === null ? "General" : String(entry.projectTitle);
         groups += "<h2>" + escapeHtml(label) + "</h2>";
       }
-      groups += "<button type=\\"button\\" data-conversation=\\"" + escapeHtml(conversation.canonicalConversationId) + "\\">" + escapeHtml(conversation.title) + "</button>";
+      var current = entry.canonicalConversationId === selected ? ' aria-current="true"' : "";
+      groups += '<button type="button"' + current + ' data-conversation="' + escapeHtml(entry.canonicalConversationId) + '">' + escapeHtml(entry.title) + "</button>";
     }
     setHtml("projects", groups);
-    var current = conversationById(selected);
-    if (current === null || !matches(current, query)) {
-      selected = firstMatchingId(query);
-      current = conversationById(selected);
+    setText("result-count", count + " of " + entries.length + " conversation(s)");
+  }
+
+  /* Conversation content is a separate script file per conversation. It is
+     loaded with a script element because browsers block reading local files
+     by request from file:// pages. */
+  function loadConversation(entry) {
+    var id = entry.canonicalConversationId;
+    if (store[id] !== undefined) {
+      return Promise.resolve(store[id]);
     }
-    if (current === null) {
-      setHtml("outline", "");
-      setHtml("attachments", "");
-      setHtml("branch", "");
-      setHtml("view", "");
+    if (loading[id] !== undefined) {
+      return loading[id];
+    }
+    var pending = new Promise(function (resolve, reject) {
+      var script = document.createElement("script");
+      script.onload = function () {
+        delete loading[id];
+        if (store[id] === undefined) {
+          reject(new Error("conversation data file did not define " + id));
+          return;
+        }
+        resolve(store[id]);
+      };
+      script.onerror = function () {
+        delete loading[id];
+        reject(new Error("conversation data file could not be loaded: " + entry.dataFile));
+      };
+      script.src = entry.dataFile;
+      document.head.appendChild(script);
+    });
+    loading[id] = pending;
+    return pending;
+  }
+
+  function clearConversation() {
+    setText("current-title", "");
+    setHtml("outline", "");
+    setHtml("attachments", "");
+    setHtml("branch", "");
+    setHtml("view", "");
+  }
+
+  function renderMath() {
+    if (typeof katex === "undefined" || !document.querySelectorAll) {
       return;
     }
+    var math = document.querySelectorAll("#view .reader-math");
+    for (var mathIndex = 0; mathIndex < math.length; mathIndex += 1) {
+      katex.render(math[mathIndex].textContent || "", math[mathIndex], {
+        throwOnError: false,
+        displayMode: math[mathIndex].getAttribute("data-display") === "block"
+      });
+    }
+  }
+
+  function renderConversation(data) {
+    var full = profile === "full-fidelity";
+    setText("current-title", String(data.title));
     var outline = "";
-    for (var promptIndex = 0; promptIndex < current.prompts.length; promptIndex += 1) {
-      var prompt = current.prompts[promptIndex];
-      outline += "<p><a href=\\"#" + escapeHtml(prompt.anchor) + "\\">Message " + escapeHtml(String(prompt.messageNumber)) + "</a></p>";
-      outline += "<pre>" + escapeHtml(prompt.text) + "</pre>";
+    for (var promptIndex = 0; promptIndex < data.prompts.length; promptIndex += 1) {
+      var prompt = data.prompts[promptIndex];
+      var anchor = full ? "message-" + prompt.messageNumber : "turn-" + prompt.exchangeNumber;
+      var label = full ? "Message " + prompt.messageNumber : "Turn " + prompt.exchangeNumber;
+      var firstLine = String(prompt.text).split("\n")[0];
+      var preview = firstLine.length > 120 ? firstLine.slice(0, 120) + "..." : firstLine;
+      outline += '<p><a href="#' + escapeHtml(anchor) + '">' + escapeHtml(label) + "</a> " + escapeHtml(preview) + "</p>";
     }
     setHtml("outline", outline);
     var attachments = "";
-    for (var attachmentIndex = 0; attachmentIndex < current.attachments.length; attachmentIndex += 1) {
-      var attachment = current.attachments[attachmentIndex];
+    for (var attachmentIndex = 0; attachmentIndex < data.attachments.length; attachmentIndex += 1) {
+      var attachment = data.attachments[attachmentIndex];
       attachments += "<p>" + escapeHtml(attachment.contentType) + " " + escapeHtml(attachment.name === null ? "unnamed" : attachment.name);
       if (attachment.archiveRelativePath !== null) {
-        attachments += " <a href=\\"" + escapeHtml(readerAssetHref(attachment.archiveRelativePath)) + "\\">" + escapeHtml(attachment.archiveRelativePath) + "</a>";
+        attachments += ' <a href="' + escapeHtml(readerAssetHref(attachment.archiveRelativePath)) + '">' + escapeHtml(attachment.archiveRelativePath) + "</a>";
       }
       attachments += "</p>";
     }
     setHtml("attachments", attachments);
-    var branch = "<p>" + escapeHtml(current.branch.summary) + "</p>";
-    for (var nodeIndex = 0; nodeIndex < current.branch.nodes.length; nodeIndex += 1) {
-      var node = current.branch.nodes[nodeIndex];
-      branch += "<p>" + escapeHtml(node.id) + (node.onActivePath === true ? " active-path" : " off-path") + "</p>";
-    }
-    for (var offIndex = 0; offIndex < current.branch.offPathMessages.length; offIndex += 1) {
-      var offPath = current.branch.offPathMessages[offIndex];
-      branch += "<p>off-path " + escapeHtml(offPath.messageId) + "</p><pre>" + escapeHtml(offPath.text) + "</pre>";
-    }
-    setHtml("branch", branch);
-    setHtml("view", profile === "full-fidelity" ? current.display.fullFidelityHtml : current.display.standardHtml);
-    if (typeof katex !== "undefined" && document.querySelectorAll) {
-      var math = document.querySelectorAll(".reader-math");
-      for (var mathIndex = 0; mathIndex < math.length; mathIndex += 1) {
-        katex.render(math[mathIndex].textContent || "", math[mathIndex], {
-          throwOnError: false,
-          displayMode: math[mathIndex].getAttribute("data-display") === "block"
-        });
+    var branch = "";
+    if (full) {
+      branch = "<h2>Branches</h2><p>" + escapeHtml(data.branch.summary) + "</p>";
+      for (var offIndex = 0; offIndex < data.branch.offPathMessages.length; offIndex += 1) {
+        var offPath = data.branch.offPathMessages[offIndex];
+        branch += "<p>Alternate branch message " + escapeHtml(offPath.messageId) + "</p><pre>" + escapeHtml(offPath.text) + "</pre>";
       }
     }
+    setHtml("branch", branch);
+    setHtml("view", full ? data.display.fullFidelityHtml : data.display.standardHtml);
+    renderMath();
+  }
+
+  function showSelected() {
+    var entry = selected === null ? null : entryById(selected);
+    if (entry === null) {
+      loadToken += 1;
+      setText("load-status", "");
+      clearConversation();
+      return;
+    }
+    var token = (loadToken += 1);
+    setText("load-status", "Loading conversation data...");
+    loadConversation(entry).then(function (data) {
+      if (token !== loadToken) {
+        return;
+      }
+      setText("load-status", "");
+      renderConversation(data);
+    }, function (error) {
+      if (token !== loadToken) {
+        return;
+      }
+      clearConversation();
+      setText("load-status", String(error && error.message ? error.message : error) + ". Regenerate the Offline Reader from the Archive tab.");
+    });
+  }
+
+  function refresh() {
+    var needle = currentQuery.toLowerCase();
+    var current = selected === null ? null : entryById(selected);
+    if (current === null || !matches(current, needle)) {
+      var first = firstMatching(needle);
+      var nextId = first === null ? null : first.canonicalConversationId;
+      if (nextId !== selected) {
+        selected = nextId;
+        renderList();
+        showSelected();
+        return;
+      }
+    }
+    renderList();
+    if (selected === null) {
+      showSelected();
+    }
+  }
+
+  function setProfile(next) {
+    profile = next;
+    document.getElementById("profile-standard").setAttribute("aria-pressed", next === "standard" ? "true" : "false");
+    document.getElementById("profile-full").setAttribute("aria-pressed", next === "full-fidelity" ? "true" : "false");
+    showSelected();
   }
 
   document.getElementById("projects").addEventListener("click", function (event) {
     var target = event.target;
     if (target && target.getAttribute && target.getAttribute("data-conversation")) {
       selected = target.getAttribute("data-conversation");
-      render(document.getElementById("search").value || "");
+      renderList();
+      showSelected();
     }
   });
   document.getElementById("search").addEventListener("input", function (event) {
-    render(String(event.target && event.target.value || ""));
+    currentQuery = String(event.target && event.target.value || "");
+    refresh();
   });
   document.getElementById("profile-standard").addEventListener("click", function () {
-    profile = "standard";
-    render(document.getElementById("search").value || "");
+    setProfile("standard");
   });
   document.getElementById("profile-full").addEventListener("click", function () {
-    profile = "full-fidelity";
-    render(document.getElementById("search").value || "");
+    setProfile("full-fidelity");
   });
   document.getElementById("print").addEventListener("click", function () {
     window.print();
   });
-  render("");
+  buildSearch();
+  selected = entries.length === 0 ? null : entries[0].canonicalConversationId;
+  renderList();
+  showSelected();
 })();
 `;
 
-const READER_CSS = `body { font-family: sans-serif; margin: 1rem; }
-#banner { border: 1px solid #444; padding: 0.75rem; }
-a:focus, button:focus, input:focus { outline: 2px solid #125; }
+const READER_CSS = `:root { color-scheme: light dark; --edge: #8886; --accent: #1f7a4d; }
+* { box-sizing: border-box; }
+body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; line-height: 1.5; }
+#banner { margin: 0; padding: 0.5rem 1rem; font-size: 0.8rem; border-bottom: 1px solid var(--edge); }
+#layout { display: flex; align-items: flex-start; min-height: calc(100vh - 3rem); }
+#sidebar { flex: 0 0 22rem; max-width: 40%; position: sticky; top: 0; max-height: 100vh; overflow: auto; padding: 0.75rem; border-right: 1px solid var(--edge); }
+#search { width: 100%; padding: 0.4rem 0.5rem; font: inherit; }
+#result-count { font-size: 0.8rem; opacity: 0.75; margin: 0.4rem 0; }
+#projects h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; margin: 1rem 0 0.25rem; opacity: 0.8; }
+#projects button { display: block; width: 100%; text-align: left; padding: 0.35rem 0.5rem; margin: 1px 0; font: inherit; background: none; border: 1px solid transparent; border-radius: 4px; cursor: pointer; color: inherit; overflow-wrap: anywhere; }
+#projects button:hover { border-color: var(--edge); }
+#projects button[aria-current="true"] { border-color: var(--accent); background: #1f7a4d1a; }
+#main { flex: 1 1 auto; min-width: 0; padding: 1rem 1.5rem; max-width: 60rem; }
+#toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+#current-title { font-size: 1.3rem; margin: 0; overflow-wrap: anywhere; }
+#controls button { font: inherit; padding: 0.3rem 0.7rem; margin-left: 0.25rem; cursor: pointer; }
+#controls button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+#load-status { font-size: 0.85rem; opacity: 0.8; min-height: 1.2rem; }
+#outline { font-size: 0.85rem; }
+#outline p, #attachments p { margin: 0.15rem 0; }
+#view { overflow-wrap: anywhere; }
+#view pre { overflow: auto; padding: 0.6rem; border: 1px solid var(--edge); border-radius: 4px; }
+#view img { max-width: 100%; height: auto; }
+#view table { border-collapse: collapse; }
+#view th, #view td { border: 1px solid var(--edge); padding: 0.25rem 0.5rem; }
+#view blockquote { margin-left: 0; padding-left: 1rem; border-left: 3px solid var(--accent); }
+#branch pre { white-space: pre-wrap; border: 1px solid var(--edge); padding: 0.5rem; }
+a:focus, button:focus, input:focus { outline: 2px solid var(--accent); }
+@media (max-width: 52rem) { #layout { flex-direction: column; } #sidebar { position: static; max-width: none; flex-basis: auto; width: 100%; max-height: 40vh; } }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
 @media print {
-  #search, #print, #profile-standard, #profile-full, #projects { display: none; }
+  #banner, #sidebar, #controls, #outline, #load-status { display: none; }
+  #layout { display: block; }
+  #main { max-width: none; padding: 0; }
 }
 `;

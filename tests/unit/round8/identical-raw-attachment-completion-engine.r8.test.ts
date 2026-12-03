@@ -551,14 +551,14 @@ describe("BUG-R8-11 identical Raw attachment completion (engine)", () => {
       [
         PDF,
         1,
-        ROOT + "/Attachments/attachment_fake-invoice.pdf",
+        ROOT + "/Attachments/fake-invoice.pdf",
         ENTRY_BYTES["live/" + PDF + ".pdf"]!.byteLength,
         sha256Bytes(ENTRY_BYTES["live/" + PDF + ".pdf"]!),
       ],
       [
         CSV,
         1,
-        ROOT + "/Attachments/attachment_fake-table.csv",
+        ROOT + "/Attachments/fake-table.csv",
         ENTRY_BYTES["live/" + CSV + ".csv"]!.byteLength,
         sha256Bytes(ENTRY_BYTES["live/" + CSV + ".csv"]!),
       ],
@@ -566,10 +566,10 @@ describe("BUG-R8-11 identical Raw attachment completion (engine)", () => {
 
     // Binaries are on disk with exact bytes; existing image untouched.
     expect(
-      s.memory.getFile(ROOT + "/Attachments/attachment_fake-invoice.pdf"),
+      s.memory.getFile(ROOT + "/Attachments/fake-invoice.pdf"),
     ).toEqual(ENTRY_BYTES["live/" + PDF + ".pdf"]);
     expect(
-      s.memory.getFile(ROOT + "/Attachments/attachment_fake-table.csv"),
+      s.memory.getFile(ROOT + "/Attachments/fake-table.csv"),
     ).toEqual(ENTRY_BYTES["live/" + CSV + ".csv"]);
     expect(s.memory.getFile(s.imageRelpath)).toEqual(
       ENTRY_BYTES["live/" + IMG + ".png"],

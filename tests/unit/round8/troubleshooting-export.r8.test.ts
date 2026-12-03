@@ -43,7 +43,7 @@ describe("R8 troubleshooting-export pinned bundle", () => {
     const out = buildRuntimeTroubleshootingExport(input);
     expect(out.text).toBe(readFileSync(new URL("../../fixtures/round8/troubleshooting-golden.json", import.meta.url), "utf8"));
     const b = JSON.parse(out.text);
-    expect(b.product).toEqual({ version: "9.9.9-fake", archiveContractVersion: "1.0.0", archiveSchemaVersion: "1.0.0", semanticSchemaVersion: "1.0.0" });
+    expect(b.product).toEqual({ version: "9.9.9-fake", archiveContractVersion: "1.2.0", archiveSchemaVersion: "1.0.0", semanticSchemaVersion: "1.0.0" });
     expect(b.capabilities).toEqual({ fileSystemAccess: false, workers: true });
     expect(b.aggregateCounts).toEqual({ conversations: 3 });
     expect(b.logger.health).toBe("DEGRADED");

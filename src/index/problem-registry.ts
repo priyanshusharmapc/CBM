@@ -3,6 +3,7 @@ import {
   queryRows,
   type SqliteDatabasePort,
 } from "./archive-index.js";
+import { REJECTED_CANDIDATE_PROBLEM_CATEGORY } from "./revision-ledger.js";
 
 export const PROBLEM_REGISTRY_SCHEMA_VERSION = 1 as const;
 
@@ -601,8 +602,9 @@ function readProblemRow(
     database,
     "SELECT problem_id, run_id, conversation_id, category, severity, state, " +
       "first_seen_at, last_seen_at, occurrence_count, retry_eligible, detail_json " +
-      "FROM problems WHERE problem_id = ?1",
-    [id],
+      // T007 rejection ledger history shares this table but is not a T020 record.
+      "FROM problems WHERE problem_id = ?1 AND category <> ?2",
+    [id, REJECTED_CANDIDATE_PROBLEM_CATEGORY],
   )[0];
 }
 
@@ -1040,13 +1042,14 @@ export function listProblems(
       ? queryRows<ProblemRow>(
           database,
           select +
-            "ORDER BY last_seen_at DESC, problem_id",
+            "WHERE category <> ?1 ORDER BY last_seen_at DESC, problem_id",
+          [REJECTED_CANDIDATE_PROBLEM_CATEGORY],
         )
       : queryRows<ProblemRow>(
           database,
           select +
-            "WHERE state = ?1 ORDER BY last_seen_at DESC, problem_id",
-          [state],
+            "WHERE category <> ?1 AND state = ?2 ORDER BY last_seen_at DESC, problem_id",
+          [REJECTED_CANDIDATE_PROBLEM_CATEGORY, state],
         );
 
   return Object.freeze(rows.map(toRecord));

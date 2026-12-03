@@ -1,6 +1,7 @@
 import { isTransientTransportFailure } from "../scheduler/retry-policy.js";
 import { recordOperationalActivity } from "../logging/operational-activity.js";
 import {
+  liveRejectionOf,
   type ChatGptLiveClient,
   type ChatGptLiveConversationSummary,
   type ChatGptLiveInventory,
@@ -53,6 +54,28 @@ import type {
 
 export const PRODUCTION_LIVE_SOURCE_VERSION =
   "production-live-source-1" as const;
+
+export interface RejectedLiveConversationBody {
+  readonly conversationId: string;
+  readonly bytes: Uint8Array;
+  readonly reasonCode: string;
+  readonly reason: string;
+}
+
+const rejectedBodiesByResult =
+  new WeakMap<
+    OfficialExportIngestionResult,
+    readonly RejectedLiveConversationBody[]
+  >();
+
+export function rejectedLiveConversationBodies(
+  result: OfficialExportIngestionResult,
+): readonly RejectedLiveConversationBody[] {
+  return (
+    rejectedBodiesByResult.get(result) ??
+    Object.freeze([])
+  );
+}
 
 function failureHttpStatus(
   failure: unknown,
@@ -628,6 +651,9 @@ export async function prepareProductionLiveSource(
   const diagnostics:
     CanonicalIngestionDiagnostic[] =
     [];
+  const rejectedBodies:
+    RejectedLiveConversationBody[] =
+    [];
   const assetContexts =
     new Map<
       string,
@@ -734,6 +760,21 @@ export async function prepareProductionLiveSource(
         );
       const deferred =
         item.state === "DEFERRED";
+      const rejected =
+        liveRejectionOf(
+          item.lastFailure,
+        );
+      if (rejected !== null) {
+        rejectedBodies.push(
+          Object.freeze({
+            conversationId: item.id,
+            bytes: rejected.bytes,
+            reasonCode:
+              rejected.reasonCode,
+            reason: rejected.reason,
+          }),
+        );
+      }
       diagnostics.push({
         code:
           deferred
@@ -949,6 +990,10 @@ export async function prepareProductionLiveSource(
           diagnostics,
         ),
     });
+  rejectedBodiesByResult.set(
+    result,
+    Object.freeze(rejectedBodies),
+  );
 
   const paginationRequired =
     input.inventory !== null;

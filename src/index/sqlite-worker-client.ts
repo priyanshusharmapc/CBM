@@ -786,6 +786,20 @@ export class ArchiveIndexWorkerClient {
     ).result;
   }
 
+  async applyCurrentOutputBindings(
+    derivatives: CandidateDerivativeIndexBinding,
+  ): Promise<
+    SuccessOf<"production-bind-current-derivatives">["result"]
+  > {
+    return (
+      await this.#send({
+        id: this.#id(),
+        type: "production-bind-current-derivatives",
+        derivatives,
+      })
+    ).result;
+  }
+
   async applyUnchangedProductionCheck(
     input: RecordUnchangedConversationCheckInput,
   ): Promise<

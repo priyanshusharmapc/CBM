@@ -1,4 +1,5 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
+import type { Nodes } from "mdast";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { parseNormalizedConversation } from "../domain/normalized-content.js";
@@ -17,7 +18,15 @@ import type {
   SourceCompletenessState,
   SourceTrustClass,
 } from "../ingest/source-trust.js";
+import { NORMALIZED_CONVERSATION_JSON_SCHEMA } from "../interop/archive-system/normalized-conversation-schema.js";
 import { sha256Bytes } from "../shared/sha256.js";
+import {
+  expectReadingCopy,
+  expectedCanvasContent,
+  expectedReadingBlock,
+  expectedReplyText,
+  READING_NOISE_PATTERNS,
+} from "./reading-expectations.js";
 
 export const CORE_SOURCE_OUTPUT_VERIFIER_VERSION = "t038-3" as const;
 
@@ -27,7 +36,6 @@ const RECORD_PATH = "_record.json";
 const STANDARD_MARKDOWN_PATH = "Conversation.md";
 const FULL_MARKDOWN_PATH = "Conversation - Full Fidelity.md";
 const STANDARD_DOCX_PATH = "Conversation.docx";
-const FULL_DOCX_PATH = "Conversation - Full Fidelity.docx";
 
 const REQUIRED_PATHS = [
   RAW_PATH,
@@ -36,7 +44,6 @@ const REQUIRED_PATHS = [
   STANDARD_MARKDOWN_PATH,
   FULL_MARKDOWN_PATH,
   STANDARD_DOCX_PATH,
-  FULL_DOCX_PATH,
 ] as const;
 
 type HumanProfile = "standard" | "full-fidelity";
@@ -57,9 +64,22 @@ export interface CoreSourceCompletenessInput {
   readonly paginationRequired?: boolean;
 }
 
+/** Accepted stored-attachment evidence measured from the stored bytes (index row). */
+export interface StoredAttachmentEvidence {
+  readonly byteSize: number | null;
+  readonly sha256: string | null;
+  /** Archive-root path of the stored file, as the index holds it. */
+  readonly archivePath: string | null;
+}
+
 export interface CoreVerifierInput {
   readonly artifacts: readonly CoreVerifierArtifactBytes[];
   readonly sourceCompleteness: CoreSourceCompletenessInput | null;
+  /**
+   * Optional accepted VERIFIED attachment evidence keyed by provider id. When
+   * given, the Normalized attachment records must agree with it.
+   */
+  readonly storedAttachments?: ReadonlyMap<string, StoredAttachmentEvidence>;
 }
 
 export interface VerificationCheck {
@@ -95,6 +115,9 @@ interface OpenedHumanOutput {
   readonly format: HumanFormat;
   readonly text: string;
   readonly paragraphs: readonly string[];
+  readonly proseHasCitationNoise: boolean;
+  /** DOCX reading copy: turn numbers from its turn-N bookmarks, in document order. */
+  readonly turnBookmarks: readonly number[];
 }
 
 interface RecordTranscript {
@@ -112,24 +135,16 @@ interface OpenedRecord {
   readonly rawByteLength: number;
   readonly normalizedSha256: string;
   readonly normalizedByteLength: number;
+  readonly rawAuthority: {
+    readonly byteAuthority: string | null;
+    readonly originalByteSha256: string | null;
+    readonly canonicalObjectSha256: string | null;
+  };
   readonly transcripts: readonly RecordTranscript[];
 }
 
-/** REQ-OUT-027 reading-copy message labels ("You · #3", "ChatGPT · #4"). */
-const READING_MARKDOWN_LABEL = /^### (?:You|ChatGPT|System|Tool|Other) · #(\d+)$/;
-const READING_DOCX_LABEL = /^(?:You|ChatGPT|System|Tool|Other) · #(\d+)$/;
-const STANDARD_BLOCK_KINDS = new Set<NormalizedContentBlock["kind"]>([
-  "text",
-  "code",
-  "file-attachment",
-  "image",
-  "audio-transcription",
-  "video-realtime-media-reference",
-  "citation-reference",
-  "search-source-group",
-  "artifact",
-  "deep-research",
-]);
+/** Output Set v2 reading-copy turn headings ("## You · 3"). */
+const READING_MARKDOWN_TURN = /^## You · (\d+)$/;
 
 const ACTIVITY_KEYS = new Set([
   "activity",
@@ -196,9 +211,23 @@ export async function verifyCoreSourceOutput(
   if (raw !== null && normalized !== null && record !== null) {
     compareIdentity(raw, normalized, record, checks);
   }
+  if (rawBytes !== undefined && record !== null) {
+    compareRawAuthority(rawBytes, record, checks);
+  }
+  if (rawBytes !== undefined && normalized !== null && record !== null) {
+    compareNormalizedEnvelope(normalized, rawBytes, record, checks);
+    if (raw !== null && normalized.conversation !== undefined) {
+      compareTreeHeader(normalized, raw, checks);
+    }
+    if (normalizedBytes !== undefined) {
+      compareClosedKeys(normalizedBytes, checks);
+    }
+    compareAttachmentEvidence(normalized, input.storedAttachments, checks);
+  }
 
   const humans = await openHumanOutputs(opened, checks);
-  if (normalized !== null && humans.size === 4) {
+  // Output Set v2: three human-readable outputs (two reading copies, one Full Fidelity).
+  if (normalized !== null && humans.size === 3) {
     compareOutputs(
       normalized,
       humans,
@@ -346,7 +375,6 @@ function compareDeclaredHashes(
     STANDARD_MARKDOWN_PATH,
     FULL_MARKDOWN_PATH,
     STANDARD_DOCX_PATH,
-    FULL_DOCX_PATH,
   ]) {
     if (!declared.has(path)) {
       checks.push(check(
@@ -426,6 +454,452 @@ function compareIdentity(
   }
 }
 
+/**
+ * Spec 05 43.3 (REQ-OUT-030/036): the record's Raw byte authority label must
+ * agree with the stored bytes. "original-bytes" claims the stored bytes are the
+ * served body, so its original byte hash is the stored SHA-256; a
+ * "canonical-object" Raw never claims an original byte hash. The label is never
+ * omitted, and the product adds no BOM.
+ */
+function compareRawAuthority(
+  rawBytes: Uint8Array,
+  record: OpenedRecord,
+  checks: VerificationCheck[],
+): void {
+  const problems: string[] = [];
+  const stored = sha256Bytes(rawBytes);
+  const authority = record.rawAuthority;
+  if (authority.byteAuthority === "original-bytes") {
+    if (authority.originalByteSha256 !== stored) {
+      problems.push(
+        `original-bytes Raw records original byte hash ${String(authority.originalByteSha256)} but the stored bytes hash to ${stored}`,
+      );
+    }
+  } else if (authority.byteAuthority === "canonical-object") {
+    if (authority.originalByteSha256 !== null) {
+      problems.push("canonical-object Raw claims an original byte hash");
+    }
+    if (authority.canonicalObjectSha256 !== stored) {
+      problems.push(
+        `canonical-object Raw records canonical hash ${String(authority.canonicalObjectSha256)} but the stored bytes hash to ${stored}`,
+      );
+    }
+  } else {
+    problems.push(`Raw byte authority label ${JSON.stringify(authority.byteAuthority)} is missing or unknown`);
+  }
+  if (rawBytes.length >= 3 && rawBytes[0] === 0xef && rawBytes[1] === 0xbb && rawBytes[2] === 0xbf) {
+    problems.push("Raw bytes begin with a UTF-8 byte order mark");
+  }
+  checks.push(check(
+    "raw:byte-authority",
+    problems.length === 0 ? "pass" : "fail",
+    problems.length === 0
+      ? `Raw byte authority ${String(authority.byteAuthority)} agrees with the stored bytes`
+      : problems.join("; "),
+  ));
+}
+
+const NORMALIZED_SCHEMA_ID = "chatgpt-backup-manager/normalized-conversation";
+const NORMALIZED_SCHEMA_VERSION = "2.0.0";
+
+/**
+ * Spec 05 43.4 (REQ-OUT-031/036): the Normalized file is a schema 2 envelope
+ * whose header agrees with the Raw bytes, the record and the reading copies'
+ * numbers. Expectations are recomputed here from the messages themselves.
+ */
+function compareNormalizedEnvelope(
+  normalized: NormalizedConversation,
+  rawBytes: Uint8Array,
+  record: OpenedRecord,
+  checks: VerificationCheck[],
+): void {
+  const problems: string[] = [];
+  const header = normalized.conversation;
+  const attachments = normalized.attachments;
+  if (
+    normalized.schema !== NORMALIZED_SCHEMA_ID ||
+    normalized.schemaVersion !== NORMALIZED_SCHEMA_VERSION ||
+    header === undefined ||
+    attachments === undefined
+  ) {
+    checks.push(check(
+      "normalized:envelope",
+      "fail",
+      `Normalized Conversation.json is not a complete schema ${NORMALIZED_SCHEMA_VERSION} envelope (schema ${JSON.stringify(normalized.schema ?? null)}, version ${JSON.stringify(normalized.schemaVersion ?? null)})`,
+    ));
+    return;
+  }
+  const selected = selectActiveMessages(normalized).messages;
+  const expected = expectReadingCopy(selected);
+
+  if (header.source.rawSha256 !== sha256Bytes(rawBytes)) {
+    problems.push("envelope source.rawSha256 is not the SHA-256 of the stored Raw bytes");
+  }
+  if (header.source.byteAuthority !== record.rawAuthority.byteAuthority) {
+    problems.push(
+      `envelope byteAuthority ${JSON.stringify(header.source.byteAuthority)} differs from the record's ${JSON.stringify(record.rawAuthority.byteAuthority)}`,
+    );
+  }
+  const counts = header.counts;
+  const comparisons: readonly (readonly [string, number, number])[] = [
+    ["messages", counts.messages, normalized.messages.length],
+    ["activePathMessages", counts.activePathMessages, selected.length],
+    ["turns", counts.turns, expected.turnCount],
+    ["attachments", counts.attachments, attachments.length],
+  ];
+  for (const [name, declared, actual] of comparisons) {
+    if (declared !== actual) {
+      problems.push(`envelope counts.${name} is ${String(declared)} but the file has ${String(actual)}`);
+    }
+  }
+  if (header.activePath.length !== selected.length) {
+    problems.push(
+      `envelope activePath lists ${String(header.activePath.length)} message(s) but the active path has ${String(selected.length)}`,
+    );
+  } else {
+    header.activePath.forEach((entry, index) => {
+      const message = expected.entries[index];
+      if (
+        message === undefined ||
+        entry.messageId !== message.message.messageId ||
+        entry.messageNumber !== message.messageNumber ||
+        entry.turnNumber !== message.turnNumber
+      ) {
+        problems.push(
+          `envelope activePath entry ${String(index + 1)} (${entry.messageId}, message ${String(entry.messageNumber)}, turn ${String(entry.turnNumber)}) does not match the active path (message ${String(message?.messageNumber)}, turn ${String(message?.turnNumber)})`,
+        );
+      }
+    });
+  }
+
+  const messageIds = new Set(normalized.messages.map((message) => message.messageId));
+  const recordKeys = new Set<string>();
+  for (const attachment of attachments) {
+    for (const messageId of attachment.messageIds) {
+      if (!messageIds.has(messageId)) {
+        problems.push(`attachment ${String(attachment.originalName)} cites unknown message ${messageId}`);
+      }
+    }
+    if (attachment.sha256 !== null && !/^[0-9a-f]{64}$/.test(attachment.sha256)) {
+      problems.push(`attachment ${String(attachment.originalName)} has a malformed SHA-256`);
+    }
+    if (attachment.archivePath !== null && (attachment.archivePath.startsWith("/") || attachment.archivePath.split("/").includes(".."))) {
+      problems.push(`attachment ${String(attachment.originalName)} has a non-archive-relative path ${attachment.archivePath}`);
+    }
+    if (attachment.providerId !== null) {
+      recordKeys.add(attachment.providerId);
+    }
+  }
+  for (const message of normalized.messages) {
+    for (const block of message.content) {
+      if (block.kind !== "file-attachment" && block.kind !== "image") {
+        continue;
+      }
+      const providerId = block.asset.providerId;
+      if (providerId !== null && !recordKeys.has(providerId)) {
+        problems.push(`attachment ${providerId} is used by message ${message.messageId} but has no attachments[] record`);
+      }
+    }
+  }
+  checks.push(check(
+    "normalized:envelope",
+    problems.length === 0 ? "pass" : "fail",
+    problems.length === 0
+      ? `schema ${NORMALIZED_SCHEMA_VERSION} envelope agrees with the Raw bytes, the record and the reading-copy numbers`
+      : problems.slice(0, 6).join("; "),
+  ));
+}
+
+const PLACEHOLDER_MODEL_SLUG = /^(auto|default|unknown)$/i;
+
+function usableSlug(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length === 0 || PLACEHOLDER_MODEL_SLUG.test(trimmed) ? null : trimmed;
+}
+
+function extrasString(message: NormalizedMessage, key: string): string | null {
+  const value = message.sourceExtras?.[key];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/**
+ * Spec 05 43.4 (REQ-OUT-031/036): the header summary is recomputed from the
+ * Raw tree and the messages, never trusted. The active path is the chain of
+ * `parent` links from the Raw `current_node`; counts and models come from that
+ * chain and the tree linkage. Nothing here comes from a producer module.
+ */
+function compareTreeHeader(
+  normalized: NormalizedConversation,
+  raw: Record<string, unknown>,
+  checks: VerificationCheck[],
+): void {
+  const header = normalized.conversation;
+  if (header === undefined) {
+    return;
+  }
+  const problems: string[] = [];
+  const mapping = isRecord(raw.mapping) ? raw.mapping : null;
+  const currentNode = typeof raw.current_node === "string" ? raw.current_node : null;
+  if (mapping === null || currentNode === null) {
+    checks.push(check(
+      "normalized:tree-header",
+      "fail",
+      "the Raw conversation has no mapping or current_node to recompute the envelope header from",
+    ));
+    return;
+  }
+  const node = (id: string): Record<string, unknown> | null => {
+    const value = mapping[id];
+    return isRecord(value) ? value : null;
+  };
+  // Root-first chain of node ids from current_node (cycle-safe).
+  const chain: string[] = [];
+  const seen = new Set<string>();
+  for (let id: string | null = currentNode; id !== null && !seen.has(id); ) {
+    seen.add(id);
+    chain.unshift(id);
+    const parent: unknown = node(id)?.parent;
+    id = typeof parent === "string" && parent.length > 0 ? parent : null;
+  }
+
+  if (header.counts.treeNodes !== Object.keys(mapping).length) {
+    problems.push(
+      `counts.treeNodes is ${String(header.counts.treeNodes)} but the Raw tree has ${String(Object.keys(mapping).length)} node(s)`,
+    );
+  }
+  if (header.currentNodeId !== currentNode) {
+    problems.push(
+      `currentNodeId ${JSON.stringify(header.currentNodeId)} is not the Raw current_node ${JSON.stringify(currentNode)}`,
+    );
+  }
+
+  const designation = readDesignation(normalized.sourceExtras);
+  const designated = designation.status === "provider-designated";
+  const selected = selectActiveMessages(normalized).messages;
+  const nodeIdOf = (message: NormalizedMessage): string =>
+    extrasString(message, "sourceNodeId") ?? message.messageId;
+
+  header.activePath.forEach((entry, index) => {
+    const message = selected[index];
+    if (message !== undefined && entry.nodeId !== nodeIdOf(message)) {
+      problems.push(
+        `activePath entry ${String(index + 1)} nodeId ${entry.nodeId} is not the source node ${nodeIdOf(message)} of message ${message.messageId}`,
+      );
+    }
+  });
+  if (designated) {
+    const withMessage = new Set(selected.map((message) => nodeIdOf(message)));
+    const expectedNodes = chain.filter((id) => withMessage.has(id));
+    const declared: string[] = [];
+    for (const entry of header.activePath) {
+      if (declared[declared.length - 1] !== entry.nodeId) {
+        declared.push(entry.nodeId);
+      }
+    }
+    if (declared.join("\n") !== expectedNodes.join("\n")) {
+      problems.push(
+        `activePath nodes ${JSON.stringify(declared)} are not the Raw current_node chain ${JSON.stringify(expectedNodes)}`,
+      );
+    }
+  }
+
+  // Alternate branches: subtrees that leave the active chain (spec 05 43.9).
+  let branches = 0;
+  if (designated) {
+    const active = new Set(chain);
+    const byNode = new Map<string, NormalizedMessage>();
+    for (const message of normalized.messages) {
+      const id = extrasString(message, "sourceNodeId");
+      if (id !== null && !byNode.has(id)) {
+        byNode.set(id, message);
+      }
+    }
+    for (const [id, message] of byNode) {
+      const parent = extrasString(message, "parentNodeId");
+      if (!active.has(id) && (parent === null || active.has(parent) || !byNode.has(parent))) {
+        branches += 1;
+      }
+    }
+  }
+  if (header.counts.alternateBranches !== branches) {
+    problems.push(
+      `counts.alternateBranches is ${String(header.counts.alternateBranches)} but the tree has ${String(branches)}`,
+    );
+  }
+
+  // Models: distinct resolved slugs on the active path, first use first.
+  const models: string[] = [];
+  for (const message of selected) {
+    const rawMessage = node(nodeIdOf(message))?.message;
+    const metadata = isRecord(rawMessage) && isRecord(rawMessage.metadata) ? rawMessage.metadata : null;
+    const slug =
+      usableSlug(metadata?.resolved_model_slug) ??
+      usableSlug(metadata?.model_slug) ??
+      usableSlug(message.sourceExtras?.modelSlug);
+    if (slug !== null && !models.includes(slug)) {
+      models.push(slug);
+    }
+  }
+  if (header.models.join("\n") !== models.join("\n")) {
+    problems.push(
+      `models ${JSON.stringify(header.models)} are not the distinct resolved models in first-use order ${JSON.stringify(models)}`,
+    );
+  }
+  checks.push(check(
+    "normalized:tree-header",
+    problems.length === 0 ? "pass" : "fail",
+    problems.length === 0
+      ? "tree node and branch counts, current node, active-path nodes and models agree with the Raw tree"
+      : problems.slice(0, 6).join("; "),
+  ));
+}
+
+/** Keys the published, closed schema allows at one object level. */
+interface ClosedSchemaNode {
+  readonly $ref?: string;
+  readonly anyOf?: readonly ClosedSchemaNode[];
+  readonly type?: string;
+  readonly additionalProperties?: unknown;
+  readonly properties?: Record<string, ClosedSchemaNode>;
+  readonly items?: ClosedSchemaNode;
+}
+
+/** Levels the runtime check keeps open; the qualification-time schema run covers them. */
+const OPEN_ENVELOPE_KEYS = new Set(["messages", "nonMessageObjects", "sourceExtras"]);
+
+/**
+ * Spec 05 43.4: the published schema is closed (additionalProperties false)
+ * for the envelope, header, its nested objects and attachment records. This
+ * walks the Normalized JSON against that published contract and reports any
+ * key the schema does not allow. It is not a general JSON Schema engine, and
+ * it reads only the schema object, never a producer.
+ */
+function closedKeyProblems(
+  value: unknown,
+  schema: ClosedSchemaNode,
+  defs: Readonly<Record<string, ClosedSchemaNode>>,
+  path: string,
+  out: string[],
+): void {
+  let node = schema;
+  if (node.$ref !== undefined) {
+    const resolved = defs[node.$ref.replace("#/$defs/", "")];
+    if (resolved === undefined) {
+      return;
+    }
+    node = resolved;
+  }
+  if (node.anyOf !== undefined) {
+    const wantsObject = isRecord(value);
+    const wantsArray = Array.isArray(value);
+    const branch = node.anyOf.find((candidate) => {
+      const resolved = candidate.$ref === undefined ? candidate : defs[candidate.$ref.replace("#/$defs/", "")];
+      return wantsObject
+        ? resolved?.type === "object" && resolved.properties !== undefined
+        : wantsArray && resolved?.type === "array";
+    });
+    if (branch !== undefined) {
+      closedKeyProblems(value, branch, defs, path, out);
+    }
+    return;
+  }
+  if (Array.isArray(value) && node.type === "array" && node.items !== undefined) {
+    value.forEach((item, index) => closedKeyProblems(item, node.items as ClosedSchemaNode, defs, `${path}[${String(index)}]`, out));
+    return;
+  }
+  if (
+    isRecord(value) &&
+    node.type === "object" &&
+    node.additionalProperties === false &&
+    node.properties !== undefined
+  ) {
+    const allowed = node.properties;
+    for (const key of Object.keys(value)) {
+      const child = allowed[key];
+      if (child === undefined) {
+        out.push(`${path === "" ? "" : path + "."}${key} is not allowed by the published schema`);
+      } else if (!(path === "" && OPEN_ENVELOPE_KEYS.has(key))) {
+        closedKeyProblems(value[key], child, defs, path === "" ? key : `${path}.${key}`, out);
+      }
+    }
+  }
+}
+
+function compareClosedKeys(normalizedBytes: Uint8Array, checks: VerificationCheck[]): void {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(decodeUtf8(normalizedBytes));
+  } catch {
+    return;
+  }
+  const schema = NORMALIZED_CONVERSATION_JSON_SCHEMA as unknown as ClosedSchemaNode & {
+    readonly $defs: Record<string, ClosedSchemaNode>;
+  };
+  const problems: string[] = [];
+  closedKeyProblems(parsed, schema, schema.$defs, "", problems);
+  checks.push(check(
+    "normalized:closed-keys",
+    problems.length === 0 ? "pass" : "fail",
+    problems.length === 0
+      ? "the envelope, header, nested header objects and attachment records carry only keys the published schema allows"
+      : problems.slice(0, 6).join("; "),
+  ));
+}
+
+/**
+ * Spec 05 43.4: attachment byteSize and sha256 are filled from the stored
+ * bytes, so the Normalized file, the index and _record.json agree. The
+ * authoritative stored evidence (accepted VERIFIED index rows, whose size and
+ * hash were measured from the stored bytes) is supplied by the caller; with no
+ * evidence there is nothing to compare and the check says so.
+ */
+function compareAttachmentEvidence(
+  normalized: NormalizedConversation,
+  stored: ReadonlyMap<string, StoredAttachmentEvidence> | undefined,
+  checks: VerificationCheck[],
+): void {
+  if (stored === undefined || stored.size === 0) {
+    checks.push(check(
+      "normalized:attachment-evidence",
+      "pass",
+      "no accepted stored attachment evidence was supplied; attachment size and hash were not compared",
+    ));
+    return;
+  }
+  const problems: string[] = [];
+  const records = new Map(
+    (normalized.attachments ?? [])
+      .filter((attachment) => attachment.providerId !== null)
+      .map((attachment) => [attachment.providerId as string, attachment] as const),
+  );
+  for (const [providerId, evidence] of stored) {
+    const record = records.get(providerId);
+    if (record === undefined) {
+      problems.push(`accepted stored attachment ${providerId} has no attachments[] record`);
+      continue;
+    }
+    if (record.byteSize !== evidence.byteSize) {
+      problems.push(`attachment ${providerId} byteSize ${String(record.byteSize)} differs from the stored ${String(evidence.byteSize)}`);
+    }
+    if (record.sha256 !== evidence.sha256) {
+      problems.push(`attachment ${providerId} sha256 differs from the stored bytes' hash`);
+    }
+    if (evidence.archivePath !== null && record.archivePath !== evidence.archivePath) {
+      problems.push(`attachment ${providerId} archivePath ${String(record.archivePath)} differs from the index path ${evidence.archivePath}`);
+    }
+  }
+  checks.push(check(
+    "normalized:attachment-evidence",
+    problems.length === 0 ? "pass" : "fail",
+    problems.length === 0
+      ? `attachment size, hash and path agree with the accepted stored evidence (${String(stored.size)})`
+      : problems.slice(0, 6).join("; "),
+  ));
+}
+
 function compareSourceCompleteness(
   source: CoreSourceCompletenessInput | null,
   checks: VerificationCheck[],
@@ -492,13 +966,12 @@ function compareOutputs(
   checks: VerificationCheck[],
 ): void {
   const selected = selectActiveMessages(normalized);
-  const numbered = selected.messages.map((message, index) => ({
-    message,
-    messageNumber: index + 1,
-  }));
+  const expected = expectReadingCopy(selected.messages);
+  const numbered = expected.entries;
   const userNumbers = numbered
     .filter((entry) => entry.message.role.role === "user")
     .map((entry) => entry.messageNumber);
+  const expectedTurns = Array.from({ length: expected.turnCount }, (_, index) => index + 1);
   const regions = representativeIndexes(numbered.length);
   const needles = coverageNeedles(normalized, selected.messages);
   const readingEvidence = needles
@@ -510,60 +983,45 @@ function compareOutputs(
 
   for (const output of humans.values()) {
     const key = `${output.profile}:${output.format}`;
+    const reading = output.profile === "standard";
     const searchable = output.format === "markdown"
       ? unescapeMarkdown(output.text)
       : output.text;
-    const messageNumbers = output.format === "markdown"
-      ? markdownNumbers(output.text, output.profile === "standard" ? READING_MARKDOWN_LABEL : /^### Message (\d+)$/)
-      : paragraphNumbers(output.paragraphs, output.profile === "standard" ? READING_DOCX_LABEL : /^Message (\d+)$/);
-    const promptNumbers = output.format === "markdown"
-      ? markdownNumbers(output.text, /^### Prompt for message (\d+)$/)
-      : paragraphNumbers(output.paragraphs, /^Prompt for message (\d+)$/);
-    const expectedNumbers = (output.profile === "standard"
-      ? numbered.filter((entry) => entry.message.content.some((block) =>
-          STANDARD_BLOCK_KINDS.has(block.kind) &&
-          // REQ-OUT-027: whitespace-only text is not reading content.
-          (block.kind !== "text" || block.text.trim().length > 0)))
-      : numbered).map((entry) => entry.messageNumber);
-    if (!sameNumbers(messageNumbers, expectedNumbers)) {
-      checks.push(check(
-        `count:messages:${key}`,
-        "fail",
-        `rendered message numbers ${JSON.stringify(messageNumbers)} do not match selected source messages ${String(numbered.length)}`,
-      ));
-    } else {
-      checks.push(check(
-        `count:messages:${key}`,
-        "pass",
-        `rendered message count matches selected source messages (${String(numbered.length)})`,
-      ));
-    }
-    if (!sameNumbers(promptNumbers, output.profile === "standard" ? [] : userNumbers)) {
+    // Reading copies number turns ("## You · N" / bookmark turn-N); Full
+    // Fidelity numbers every active-path message ("### Message N").
+    const renderedNumbers = reading
+      ? output.format === "markdown"
+        ? markdownNumbers(output.text, READING_MARKDOWN_TURN)
+        : output.turnBookmarks
+      : markdownNumbers(output.text, /^### Message (\d+)$/);
+    const expectedNumbers = reading
+      ? expectedTurns
+      : numbered.map((entry) => entry.messageNumber);
+    checks.push(check(
+      `count:${reading ? "turns" : "messages"}:${key}`,
+      sameNumbers(renderedNumbers, expectedNumbers) ? "pass" : "fail",
+      sameNumbers(renderedNumbers, expectedNumbers)
+        ? `rendered ${reading ? "turn" : "message"} numbers match the source (${String(expectedNumbers.length)})`
+        : `rendered ${reading ? "turn" : "message"} numbers ${JSON.stringify(renderedNumbers)} do not match the source ${JSON.stringify(expectedNumbers)}`,
+    ));
+    if (!reading) {
+      const promptNumbers = markdownNumbers(output.text, /^### (?:Turn \d+|Before first turn) · \[Message (\d+)\]/);
       checks.push(check(
         `count:prompts:${key}`,
-        "fail",
-        `rendered prompt numbers ${JSON.stringify(promptNumbers)} do not match selected user messages ${JSON.stringify(userNumbers)}`,
-      ));
-    } else {
-      checks.push(check(
-        `count:prompts:${key}`,
-        "pass",
-        `rendered prompt count matches selected user messages (${String(userNumbers.length)})`,
+        sameNumbers(promptNumbers, userNumbers) ? "pass" : "fail",
+        sameNumbers(promptNumbers, userNumbers)
+          ? `Prompt Index covers every selected user message (${String(userNumbers.length)})`
+          : `Prompt Index message numbers ${JSON.stringify(promptNumbers)} do not match selected user messages ${JSON.stringify(userNumbers)}`,
       ));
     }
 
-    // The Standard reading copy identifies messages by their "#N" label
-    // rather than by provider message ids (REQ-OUT-027), so presence is
-    // judged by the rendered message number for that profile.
-    const reading = output.profile === "standard";
-    const expectedSet = new Set(expectedNumbers);
-    const renderedSet = new Set(messageNumbers);
-    const isPresent = (entry: { readonly message: NormalizedMessage; readonly messageNumber: number }): boolean =>
+    const renderedSet = new Set(renderedNumbers);
+    const isPresent = (entry: (typeof numbered)[number]): boolean =>
       reading
-        ? !expectedSet.has(entry.messageNumber) || renderedSet.has(entry.messageNumber)
+        ? !entry.visible || entry.turnNumber === null || renderedSet.has(entry.turnNumber)
         : containsIdToken(searchable, entry.message.messageId);
-    const describe = (entry: { readonly message: NormalizedMessage; readonly messageNumber: number }): string =>
-      reading ? `#${String(entry.messageNumber)}` : entry.message.messageId;
+    const describe = (entry: (typeof numbered)[number]): string =>
+      reading ? `turn ${String(entry.turnNumber)}` : entry.message.messageId;
 
     for (const region of regions) {
       const entry = numbered[region.index];
@@ -580,19 +1038,20 @@ function compareOutputs(
       ));
     }
 
-    const missingIds = numbered.filter((entry) => !isPresent(entry));
+    const missing = numbered.filter((entry) => !isPresent(entry));
     checks.push(check(
       `coverage:message-ids:${key}`,
-      missingIds.length === 0 ? "pass" : "fail",
-      missingIds.length === 0
+      missing.length === 0 ? "pass" : "fail",
+      missing.length === 0
         ? reading
-          ? "every selected reading-copy message label is present"
+          ? "every visible turn is present"
           : "every selected message id is present"
-        : `missing selected message ${reading ? "labels" : "ids"}: ${missingIds.map(describe).join(", ")}`,
+        : `missing ${reading ? "turns" : "message ids"}: ${missing.map(describe).join(", ")}`,
     ));
 
     const applicable = needles.filter((needle) =>
-      needle.profiles.includes(output.profile),
+      needle.profiles.includes(output.profile) &&
+      (needle.formats === undefined || needle.formats.includes(output.format)),
     );
     const missingNeedles = applicable.filter(
       (needle) => !containsNeedle(output, needle.text),
@@ -605,7 +1064,25 @@ function compareOutputs(
         : `missing evidence: ${missingNeedles.slice(0, 5).map((needle) => needle.label).join(", ")}`,
     ));
 
-    if (output.profile === "standard") {
+    if (reading) {
+      // REQ-OUT-028/036: catalogued noise never appears in a reading copy.
+      const noise = READING_NOISE_PATTERNS.filter((entry) =>
+        entry.label === "provider citation marker" ? output.proseHasCitationNoise : entry.pattern.test(output.text),
+      ).map((entry) => entry.label);
+      const leakedIds = numbered
+        .filter((entry) => entry.message.messageId.length >= 8 && containsIdToken(output.text, entry.message.messageId))
+        .map((entry) => entry.message.messageId);
+      if (leakedIds.length > 0) {
+        noise.push(`message identifiers (${leakedIds.slice(0, 3).join(", ")})`);
+      }
+      checks.push(check(
+        `profile:noise:${key}`,
+        noise.length === 0 ? "pass" : "fail",
+        noise.length === 0
+          ? "the reading copy contains no catalogued noise"
+          : `the reading copy contains catalogued noise: ${noise.join("; ")}`,
+      ));
+
       // Positive coverage tolerates renderer transformations and treats
       // punctuation-only source as covered. Neither proves an auxiliary leak.
       const outputText = normalizeEvidenceText(output.text);
@@ -618,7 +1095,7 @@ function compareOutputs(
         const literal = normalizeEvidenceText(output.format === "docx"
           ? xmlSafeText(needle.text)
           : needle.text);
-        if (lettersAndDigits(literal).length === 0 ||
+        if (lettersAndDigits(literal).length < 12 ||
             (!outputText.includes(literal) && !unescapedText.includes(literal))) return false;
         // An answer may legitimately quote text also present in tool output.
         return !readingEvidence.some((text) =>
@@ -633,7 +1110,6 @@ function compareOutputs(
         ));
       }
     }
-
   }
 
   if (title !== null) {
@@ -654,6 +1130,8 @@ interface CoverageNeedle {
   readonly label: string;
   readonly text: string;
   readonly profiles: readonly HumanProfile[];
+  /** Restricts the needle to one format (an image name is visible in Markdown, not as DOCX text). */
+  readonly formats?: readonly HumanFormat[];
   /** Provider identifiers (message ids): short tokens that are not auxiliary content. */
   readonly identifier?: boolean;
 }
@@ -673,16 +1151,14 @@ function coverageNeedles(
     }
     needles.push({ label, text, profiles });
   };
-  const both: readonly HumanProfile[] = ["standard", "full-fidelity"];
   const full: readonly HumanProfile[] = ["full-fidelity"];
   for (const message of selected) {
     if (message.messageId.length > 0) {
       needles.push({ label: `message ${message.messageId}`, text: message.messageId, profiles: full, identifier: true });
     }
     for (const [index, block] of message.content.entries()) {
-      pushBlock(needles, `${message.messageId}#${String(index)}`, block);
+      pushBlock(needles, `${message.messageId}#${String(index)}`, message, block);
     }
-    pushTimestamp(needles, message.messageId, message.sourceExtras);
   }
   for (const [index, object] of conversation.nonMessageObjects.entries()) {
     push(
@@ -705,40 +1181,60 @@ function coverageNeedles(
 function pushBlock(
   needles: CoverageNeedle[],
   label: string,
+  message: NormalizedMessage,
   block: NormalizedContentBlock,
 ): void {
+  const reading = expectedReadingBlock(message, block);
   const both: readonly HumanProfile[] = ["standard", "full-fidelity"];
   const full: readonly HumanProfile[] = ["full-fidelity"];
-  const profiles = STANDARD_BLOCK_KINDS.has(block.kind) ? both : full;
-  const push = (suffix: string, text: string | null): void => {
+  const profiles = reading ? both : full;
+  const push = (suffix: string, text: string | null, only?: readonly HumanProfile[], formats?: readonly HumanFormat[]): void => {
     if (text === null || text.length === 0) {
       return;
     }
     needles.push({
       label: `${label} ${suffix}`,
       text,
-      profiles,
+      profiles: only ?? profiles,
+      ...(formats === undefined ? {} : { formats }),
     });
   };
   switch (block.kind) {
     case "text":
-      pushSemanticTextEvidence(
-        needles,
-        label + " text",
-        block.text,
-        profiles,
-      );
+      if (reading && message.role.role !== "user") {
+        // The reading copy shows the reply without provider markup.
+        const shown = expectedReplyText(block.text);
+        pushSemanticTextEvidence(needles, label + " text", block.text, full);
+        pushSemanticTextEvidence(needles, label + " reading-text", shown, ["standard"]);
+      } else {
+        pushSemanticTextEvidence(needles, label + " text", block.text, profiles);
+      }
       break;
-    case "code":
-      push("code", block.code);
+    case "code": {
+      push("code", block.code, full);
+      const canvas = reading ? expectedCanvasContent(message, block) : null;
+      if (canvas !== null) {
+        pushSemanticTextEvidence(needles, label + " canvas", canvas, ["standard"]);
+      }
       break;
+    }
     case "execution-output":
       push("execution", block.output);
       break;
     case "file-attachment":
-    case "image":
     case "video-realtime-media-reference":
       push("asset", block.asset.originalName);
+      if (block.asset.sourceId !== null && block.asset.sourceId.length > 0) {
+        needles.push({ label: `${label} asset-id`, text: block.asset.sourceId, profiles: full, identifier: true });
+      }
+      break;
+    case "image":
+      // A reading-copy DOCX shows the picture itself; its name is visible
+      // text only in Markdown (alt text) and in Full Fidelity.
+      push("asset", block.asset.originalName, full);
+      if (reading) {
+        push("asset", block.asset.originalName, ["standard"], ["markdown"]);
+      }
       if (block.asset.sourceId !== null && block.asset.sourceId.length > 0) {
         needles.push({ label: `${label} asset-id`, text: block.asset.sourceId, profiles: full, identifier: true });
       }
@@ -774,7 +1270,7 @@ function pushBlock(
       break;
     case "artifact":
       push("artifact-title", block.title);
-      push("artifact-type", block.sourceType);
+      push("artifact-type", block.sourceType, full);
       break;
     case "deep-research":
       push("research-title", block.title);
@@ -973,6 +1469,9 @@ function pushSemanticTextEvidence(
       "\n",
     ).split("\n");
 
+  // Lines inside a multi-line display-math block are LaTeX source: visible
+  // in Markdown, but a DOCX carries them as native Office Math.
+  let inDisplayMath = false;
   for (
     let index = 0;
     index < lines.length;
@@ -982,6 +1481,16 @@ function pushSemanticTextEvidence(
       lines[index] ?? "";
     const trimmed =
       line.trim();
+    if (trimmed === "$$" || trimmed === "\\[" || trimmed === "\\]") {
+      inDisplayMath = trimmed === "$$" ? !inDisplayMath : trimmed === "\\[";
+      continue;
+    }
+    if (inDisplayMath) {
+      if (trimmed.length > 0) {
+        needles.push({ label: label + " math " + String(index + 1), text: trimmed, profiles, formats: ["markdown"] });
+      }
+      continue;
+    }
     if (
       trimmed.length === 0 ||
       /^([-*_])(?:\s*\1){2,}$/.test(
@@ -1054,37 +1563,6 @@ function pushSemanticTextEvidence(
       text: semantic,
       profiles,
     });
-  }
-}
-
-function pushTimestamp(
-  needles: CoverageNeedle[],
-  messageId: string,
-  extras: NormalizedJsonObject | null,
-): void {
-  if (extras === null) {
-    return;
-  }
-  for (const key of ["createTime", "create_time", "updateTime", "update_time"]) {
-    if (!Object.hasOwn(extras, key)) {
-      continue;
-    }
-    const value = extras[key];
-    if (typeof value === "number" && Number.isFinite(value)) {
-      needles.push({
-        label: `${messageId} ${key}`,
-        text: Object.is(value, -0) ? "-0" : String(value),
-        profiles: ["full-fidelity"],
-        identifier: true,
-      });
-    } else if (typeof value === "string" && value.length > 0) {
-      needles.push({
-        label: `${messageId} ${key}`,
-        text: value,
-        profiles: ["full-fidelity"],
-        identifier: true,
-      });
-    }
   }
 }
 
@@ -1223,18 +1701,31 @@ function containsNeedle(
   // Markdown punctuation (**, #, |, $) is not text; letters and digits stay.
   // A punctuation-only source line (a lone `\[`, `---`, `|---|`) is pure
   // formatting and has no visible text to find.
-  const lettersNeedle = lettersAndDigits(xmlSafeText(needle));
-  if (lettersNeedle.length === 0) {
-    return true;
-  }
   const outputLetters = lettersAndDigits(outputText);
-  if (outputLetters.includes(lettersNeedle)) {
-    return true;
-  }
-  // Link destinations, titles and task markers are not visible document
-  // text; compare against the independently parsed visible text instead.
-  const visible = lettersAndDigits(xmlSafeText(visibleMarkdownText(needle)));
-  return visible.length === 0 || outputLetters.includes(visible);
+  // Equations are native Office Math, so the text on either side of each
+  // formula is a separate run of document text: each segment must be present.
+  const segments = withoutMath(needle).split(MATH_GAP);
+  return segments.every((segment) => {
+    const lettersNeedle = lettersAndDigits(xmlSafeText(segment));
+    if (lettersNeedle.length === 0 || outputLetters.includes(lettersNeedle)) {
+      return true;
+    }
+    // Link destinations, titles and task markers are not visible document
+    // text; compare against the independently parsed visible text instead.
+    const visible = lettersAndDigits(xmlSafeText(visibleMarkdownText(segment)));
+    return visible.length === 0 || outputLetters.includes(visible);
+  });
+}
+
+const MATH_GAP = "\u0000";
+
+/** Removes $..$, $$..$$, \(..\) and \[..\] math, which a DOCX carries as Office Math. */
+function withoutMath(text: string): string {
+  return text
+    .replace(/\$\$[\s\S]*?\$\$/g, MATH_GAP)
+    .replace(/\\\[[\s\S]*?\\\]/g, MATH_GAP)
+    .replace(/\\\([\s\S]*?\\\)/g, MATH_GAP)
+    .replace(/\$[^$\n]+\$/g, MATH_GAP);
 }
 
 function decodeEntities(text: string): string {
@@ -1429,7 +1920,6 @@ async function openHumanOutputs(
     { path: STANDARD_MARKDOWN_PATH, profile: "standard", format: "markdown" },
     { path: FULL_MARKDOWN_PATH, profile: "full-fidelity", format: "markdown" },
     { path: STANDARD_DOCX_PATH, profile: "standard", format: "docx" },
-    { path: FULL_DOCX_PATH, profile: "full-fidelity", format: "docx" },
   ];
   for (const spec of specs) {
     const bytes = opened.get(spec.path);
@@ -1437,17 +1927,23 @@ async function openHumanOutputs(
       continue;
     }
     try {
-      const text = spec.format === "markdown"
-        ? decodeUtf8(bytes)
-        : await docxVisibleText(bytes);
+      const xml = spec.format === "docx" ? await zipEntryText(bytes, "word/document.xml") : "";
+      const rawText = spec.format === "markdown" ? decodeUtf8(bytes) : docxVisibleText(xml);
+      const text = spec.format === "markdown" && spec.profile === "standard"
+        ? withoutReadingCitationLinks(rawText) : rawText;
       const paragraphs = spec.format === "docx"
         ? text.split("\n")
+        : [];
+      const turnBookmarks = spec.format === "docx"
+        ? [...xml.matchAll(/<w:bookmarkStart\b[^>]*w:name="turn-(\d+)"/g)].map((match) => Number(match[1]))
         : [];
       outputs.set(spec.path, {
         profile: spec.profile,
         format: spec.format,
         text,
         paragraphs,
+        proseHasCitationNoise: spec.profile === "standard" && proseHasCitationNoise(spec.format, text, xml),
+        turnBookmarks,
       });
       checks.push(check(
         `reopen:${spec.path}`,
@@ -1547,6 +2043,11 @@ function readRecord(
         normalized.byteLength,
         "normalized byteLength",
       ),
+      rawAuthority: {
+        byteAuthority: optionalString(raw.byteAuthority),
+        originalByteSha256: optionalString(raw.originalByteSha256),
+        canonicalObjectSha256: optionalString(raw.canonicalObjectSha256),
+      },
       transcripts,
     };
   } catch (error) {
@@ -1579,9 +2080,57 @@ function readTranscripts(value: unknown): RecordTranscript[] {
   });
 }
 
-async function docxVisibleText(bytes: Uint8Array): Promise<string> {
-  const xml = await zipEntryText(bytes, "word/document.xml");
-  const paragraphs = xml.split(/<\/w:p>/).map((part) => {
+/** T039 checks citation structure. Core coverage compares the prose itself. */
+function withoutReadingCitationLinks(markdown: string): string {
+  if (!markdown.includes("[\\[")) {
+    return markdown;
+  }
+  const spans: { start: number; end: number }[] = [];
+  function visit(node: Nodes): void {
+    if (node.type === "link" && node.position !== undefined) {
+      const start = node.position.start.offset!;
+      const end = node.position.end.offset!;
+      if (/^\[\\\[\d+\\\]\]\(/.test(markdown.slice(start, end))) {
+        spans.push({ start, end });
+        return;
+      }
+    }
+    if ("children" in node) {
+      node.children.forEach(visit);
+    }
+  }
+  visit(fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }));
+  let text = markdown;
+  for (const { start, end } of spans.reverse()) {
+    text = text.slice(0, start) + text.slice(end);
+  }
+  return text;
+}
+
+function proseHasCitationNoise(format: HumanFormat, text: string, xml: string): boolean {
+  const marker = /[\uE200-\uE204\uE2F0\uE2F1]/u;
+  if (!marker.test(text)) {
+    return false;
+  }
+  if (format === "docx") {
+    return [...xml.matchAll(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g)].some(([run]) =>
+      !/<w:rFonts\b[^>]*w:ascii="Consolas"/.test(run) && marker.test(run));
+  }
+  function visit(node: Nodes): boolean {
+    if (node.type === "code" || node.type === "inlineCode") {
+      return false;
+    }
+    return ("value" in node && marker.test(node.value)) || ("children" in node && node.children.some(visit));
+  }
+  return visit(fromMarkdown(text, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }));
+}
+
+function docxVisibleText(xml: string): string {
+  // T040 independently validates numeric superscripts and their positions.
+  const prose = xml.includes("<w:vertAlign") ? xml.replace(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g, (run) =>
+    /<w:vertAlign\b[^>]*w:val="superscript"/.test(run) &&
+    /<w:t(?:\s[^>]*)?>\d+(?:,\d+)*<\/w:t>/.test(run) ? "" : run) : xml;
+  const paragraphs = prose.split(/<\/w:p>/).map((part) => {
     const withBreaks = part
       .replace(/<w:br\b[^>]*\/>/g, "\n")
       .replace(/<w:tab\b[^>]*\/>/g, "\t");

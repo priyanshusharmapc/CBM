@@ -1,19 +1,22 @@
-[] ChatGPT · gpt-fake
-[Heading1] R9 corpus: *every* &lt;type&gt; &amp; feature
-[] 21 Sep 2026 · 11 messages
-[Heading3] You · #1
+[b] CHATGPT
+[Heading1,b] R9 corpus: *every* &lt;type&gt; &amp; feature
+[] 21 Sep 2026   ·   3 turns
+[] 
+[Heading2,b] —   TURN 1   —
+[b,cell] ● You
 [] Please format this:  - two leading spaces keep**not bold** _not italic_ # not heading1. not a list| not | a table |&lt;b&gt;not html&lt;/b&gt; &amp; entities &amp;amp; stay\(x\) and $y$ are typed text---line after rule
-[Heading3] ChatGPT · #3
-[Heading4] Heading level one
-[Heading5] Heading level two
-[Heading6,b,mono] Heading three with code and bold
+[] 
+[b] ● ChatGPT
+[Heading3] Heading level one
+[Heading4] Heading level two
+[Heading5,b,mono] Heading three with code and bold
 [Heading6] Four
 [Heading6] Five
 [Heading6] Six
-[Heading4] Setext heading
-[b,i,s,mono,math,link] A paragraph with bold, italic, both, strike, inline code, code with ` backtick, and a link.Autolink https://example.org/path and bare www.example.net and https://bare.example.com/x.Escapes stay literal: *not bold*, _not italic_, 1. not a list, # not a heading, \backslash.Currency: it costs $5 and $10 (not math). Inline math a_i^2 + b_{j} and e^{i\pi}+1=0.
-[i,math] \int_0^1 x^2\,dx = \frac{1}{3}
-[i,math] \sum_{k=1}^{n} k = \frac{n(n+1)}{2}
+[Heading3] Setext heading
+[b,i,s,mono,link] A paragraph with bold, italic, both, strike, inline code, code with ` backtick, and a link.Autolink https://example.org/path and bare www.example.net and https://bare.example.com/x.Escapes stay literal: *not bold*, _not italic_, 1. not a list, # not a heading, \backslash.Currency: it costs $5 and $10 (not math). Inline math  and .
+[] 
+[] 
 [b,i] A blockquote with bold
 [i] and a nested quote
 [ListParagraph,list0,i] list inside quote
@@ -38,7 +41,7 @@
 [cell] 3.14
 [cell] `x
 [cell] é ü 中文
-[i,math,cell] x^2
+[cell] 
 [cell] 😀
 [mono] a|b
 [b] Code · python
@@ -62,42 +65,37 @@
 [] [1] The footnote text.
 [] 
 [i,link] [Image: Diagram alt] https://example.com/img.png
-[] Citation marker: see the source [cite: turn0search0, turn0news3] for details.
-[] :::writing{variant=&quot;document&quot; id=&quot;1&quot; title=&quot;Doc&quot;}Directive body stays.:::
+[] Citation marker: see the source for details.
+[Heading3] Doc
+[] Directive body stays.
 [] RTL: مرحبا بالعالم and עברית mixed with English.Emoji ZWJ: 👩‍👩‍👧‍👦 flags 🇮🇳 skin 👍🏽.Very long line: lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum
 [b] Code · js
 [i,mono] // unterminated fence at end of messageconsole.log(&quot;still code&quot;);
-[Heading3] You · #4
+[Heading2,b] —   TURN 2   —
+[b,cell] ● You
 [image] 
-[b,link] Image · fake-diagram.png · image/png · 70 bytes · open file
+[b] Attachment   fake-notes.txt   TXT
 [] Edited question with an image attached.
-[b] Attachment · fake-notes.txt · text/plain
-[Heading3] ChatGPT · #7
-[b] Code
-[mono] import mathprint(math.pi)
-[Heading3] ChatGPT · #9
-[Heading4] Fake Doc
-[Heading5] Canvas title
+[] 
+[b] ● ChatGPT
+[Heading3,b] Fake Doc
+[Heading4] Canvas title
 [b] Canvas body with bold.
-[b] Technical structure
-[b] Code · json
-[mono] {&quot;name&quot;: &quot;Fake Doc&quot;, &quot;type&quot;: &quot;document&quot;, &quot;content&quot;: &quot;# Canvas title\n\nCanvas body with **bold**.&quot;}
-[Heading3] ChatGPT · #10
-[b] Code
-[mono] search(&quot;fake query&quot;)
-[Heading3] ChatGPT · #12
-[cell] Final answer with a citation [cite: turn0search0] and a table:
+[cell] Final answer with a citation1 and a table:
 [b,cell] k
 [b,cell] v
 [cell] a
 [] 1
-[Heading3] You · #13
+[b] Sources
+[link] 1. Example Source
+[Heading2,b] —   TURN 3   —
+[b,cell] ● You
+[b] Voice message   Voice message
 [] This is a voice message transcript.
-[b] Voice message
-[Heading3] ChatGPT · #14
+[] 
+[b] ● ChatGPT
 [i] Voice reply transcript with markdown-looking text.
-[Heading3] ChatGPT · #15
-[Heading5] Deep research report
+[Heading4] Deep research report
 [b,cell] Findings paragraph with bold.
 [b,cell] Metric
 [b,cell] Value
@@ -105,5 +103,4 @@
 [] 1
 [b] Code · python
 [mono] print(&apos;dr&apos;)
-[Heading3] ChatGPT · #17
 [] Last message.

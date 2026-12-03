@@ -16,6 +16,7 @@ import {
 } from "../../src/render/redacted-share-copy.js";
 import {
   verifyOptionalDerivedOutputs,
+  verifyOptionalDerivedOutputsYielding,
   type CanonicalOptionalSource,
   type OptionalDerivedArtifact,
 } from "../../src/verify/optional-derived-output-verifier.js";
@@ -170,6 +171,33 @@ function replaceJsonFile(
 }
 
 describe("T041 unsupported and optional derived output verifier", () => {
+  it("returns the same ordered checks for original and damaged assets after yielding", async () => {
+    const canonical = source();
+    const original = asOptional(derivedFiles(canonical));
+    const damaged = replaceJsonFile(original, "/reader-data.json", (data) => {
+      data.searchRecordsSha256 = "0".repeat(64);
+    });
+    for (const optionalArtifacts of [original, damaged]) {
+      const input = { canonicalSources: [canonical], optionalArtifacts };
+      let yields = 0;
+      const result = await verifyOptionalDerivedOutputsYielding(input, async () => { yields++; });
+      expect(result).toEqual(verifyOptionalDerivedOutputs(input));
+      expect(result.disposition).toBe(optionalArtifacts === original ? "pass" : "fail");
+      expect(yields).toBeGreaterThan(1);
+    }
+  });
+
+  it("propagates interruption at a verification yield instead of returning partial checks", async () => {
+    const canonical = source();
+    const input = { canonicalSources: [canonical], optionalArtifacts: derivedFiles(canonical) };
+    const interrupted = new Error("verification interrupted");
+    let yields = 0;
+    await expect(verifyOptionalDerivedOutputsYielding(input, async () => {
+      if (++yields === 3) throw interrupted;
+    })).rejects.toBe(interrupted);
+    expect(yields).toBe(3);
+  });
+
   it("requires every normalized unknown to be explicit or have a declared limitation", () => {
     const canonical = source();
     const explicit = verifyOptionalDerivedOutputs({

@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import JSZip from "jszip";
 import {
   beforeEach,
   describe,
@@ -58,8 +60,21 @@ import {
 import {
   buildRawNormalizedBaseline,
 } from "../../src/render/raw-normalized-baseline.js";
+import { subscribeOperationalActivity } from "../../src/logging/operational-activity.js";
 
 const encoder = new TextEncoder();
+const contractPath = "Archive System/archive-contract.json";
+
+function openArchive(memory: MemoryFileSystemAccess) {
+  return openProductionArchiveRuntime({
+    rootHandle: memory.root,
+    windowValue: {} as Window,
+    navigatorValue: {} as Navigator,
+    now: () => "2026-10-10T00:20:00.000Z",
+    idFactory: () => "contract-validation",
+    qualifyWritable: false,
+  });
+}
 
 describe(
   "production Archive System contract validation",
@@ -90,6 +105,76 @@ describe(
       workerHarness.dispose
         .mockReset();
     });
+
+    it("upgrades authentic 1.1.0 generated documents on open and leaves accepted files byte-exact", async () => {
+      // Unmodified generated documents, index and conversation files from the
+      // synthetic v1 release seed produced by source commit 6c0036aa.
+      const fixture = await JSZip.loadAsync(await readFile(
+        new URL("../fixtures/archive-contract-1.1.0.zip", import.meta.url),
+      ));
+      const memory = new MemoryFileSystemAccess();
+      for (const file of Object.values(fixture.files)) {
+        memory.setFile(file.name, await file.async("uint8array"));
+      }
+      const before = new Map(memory.files);
+      expect(JSON.parse(new TextDecoder().decode(before.get(contractPath))))
+        .toMatchObject({ contractVersion: "1.1.0" });
+      const generated = new Map(buildArchiveSystemArtifacts().map(
+        ({ path, content }) => [path, encoder.encode(content)] as const,
+      ));
+      const writes = vi.spyOn(memory.files, "set");
+      const upgrades: unknown[] = [];
+      const unsubscribe = subscribeOperationalActivity(event => {
+        if (event.eventType === "archive.system-documents-upgraded") {
+          upgrades.push(event.data);
+        }
+      });
+      try {
+        const runtime = await openArchive(memory);
+        runtime.close();
+
+        expect(writes.mock.calls.map(([path]) => path).sort())
+          .toEqual([...generated.keys()].sort());
+        expect(memory.files).toEqual(new Map([...before, ...generated]));
+        expect(memory.getFile(contractPath)).not.toEqual(before.get(contractPath));
+        expect(upgrades).toEqual([{
+          fromContractVersion: "1.1.0",
+          toContractVersion: "1.2.0",
+        }]);
+
+        writes.mockClear();
+        const reopened = await openArchive(memory);
+        reopened.close();
+        expect(writes).not.toHaveBeenCalled();
+        expect(memory.files).toEqual(new Map([...before, ...generated]));
+        expect(upgrades).toHaveLength(1);
+      } finally {
+        unsubscribe();
+        writes.mockRestore();
+      }
+    });
+
+    it.each([undefined, "{", '{"contractVersion":"2.0.0"}'])(
+      "refuses an existing archive whose contract is %s",
+      async content => {
+        const memory = new MemoryFileSystemAccess();
+        for (const artifact of buildArchiveSystemArtifacts()) {
+          memory.setFile(artifact.path, encoder.encode(artifact.content));
+        }
+        memory.setFile(CANONICAL_ARCHIVE_INDEX_PATH, new Uint8Array([1, 2, 3]));
+        if (content === undefined) {
+          memory.files.delete(contractPath);
+        } else {
+          memory.setFile(contractPath, encoder.encode(content));
+        }
+        const before = new Map(memory.files);
+        await expect(openArchive(memory)).rejects.toMatchObject({
+          code: "ARCHIVE_SYSTEM_INCOMPLETE",
+        });
+        expect(memory.files).toEqual(before);
+        expect(workerHarness.initialize).not.toHaveBeenCalled();
+      },
+    );
 
     it(
       "rejects a present but content-tampered required Archive System artifact before worker initialization",

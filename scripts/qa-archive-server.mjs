@@ -45,8 +45,16 @@ async function checkedPath(area, relative = "") {
   return current;
 }
 
-export async function createQaArchiveServer({ port = 8130, streamTimeoutMs = 60_000 } = {}) {
+// A client may reuse a keep-alive socket after any idle gap (Chrome keeps used
+// idle sockets for about five minutes; undici honours the Keep-Alive hint up to
+// ten). Node's 5 s default closes idle sockets first, so a client that has not
+// yet observed the close sends the next RPC into a reset connection
+// (`fetch failed`, ECONNRESET). Stay above every client reuse window.
+export const QA_KEEP_ALIVE_TIMEOUT_MS = 15 * 60_000;
+
+export async function createQaArchiveServer({ port = 8130, streamTimeoutMs = 60_000, keepAliveTimeoutMs = QA_KEEP_ALIVE_TIMEOUT_MS } = {}) {
   if (!Number.isSafeInteger(streamTimeoutMs) || streamTimeoutMs < 10 || streamTimeoutMs > 300_000) fail("DataError");
+  if (!Number.isSafeInteger(keepAliveTimeoutMs) || keepAliveTimeoutMs < 10 || keepAliveTimeoutMs > 3_600_000) fail("DataError");
   if (path.resolve(await realpath(workspace)) !== path.resolve(workspace)) fail("SecurityError");
   await checkedPath("scratch/current");
   await mkdir(qaArchiveRoot, { recursive: true });
@@ -273,12 +281,14 @@ export async function createQaArchiveServer({ port = 8130, streamTimeoutMs = 60_
     }
   });
   server.requestTimeout = 30_000;
+  server.keepAliveTimeout = keepAliveTimeoutMs;
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", resolve);
   });
   return {
     url: `http://127.0.0.1:${server.address().port}/cbm-qa`,
+    keepAliveTimeoutMs,
     async close() {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
       for (const id of streams.keys()) await finish(id, false);

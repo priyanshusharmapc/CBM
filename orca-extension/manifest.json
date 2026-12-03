@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Backup Manager for Orca",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Run the local ChatGPT Backup Manager build in Orca.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxJ7VtwDOZDUCqlSDr9idUVJE3XsJv+IrztvtSjnDLvqvyBrYu0k8xS5b1PIGEPhW/D0hFc2+1y2aTFINtgkMLhoxA9x5wvR3tQAza8gLbWTUC7NEKfe5ef5vZi2BYyP9D3QP+rescKEo//Mlf3r7G+gjX+cEklATK1mFEZrJTC6jpdr3QDghzhYKfIZO+bYTo+iEyTROwhAAN2iRA035zPktCCwpCnQ6wI3/rH8oFPT8t3UzIF32ggWfw5iqQRkD06piuJNhb39MkuCDJGw3cj9dt7XZeUtENoDc+c8K3d6Y5Kl7d4oqw2r2aejwUMEWgB4ayHrpEsn4Q7oiLf65BQIDAQAB",
   "host_permissions": ["http://127.0.0.1/*"],

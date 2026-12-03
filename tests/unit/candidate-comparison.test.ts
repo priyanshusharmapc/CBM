@@ -18,6 +18,13 @@ import {
   type CanonicalIngestionCandidate,
 } from "../../src/ingest/canonical-candidate.js";
 import {
+  normalizeProviderConversationRecord,
+} from "../../src/ingest/official-export.js";
+import {
+  buildRawNormalizedBaseline,
+  reopenNormalizedBaseline,
+} from "../../src/render/raw-normalized-baseline.js";
+import {
   assessStructuredSource,
   type SourceTrustAssessment,
 } from "../../src/ingest/source-trust.js";
@@ -935,5 +942,255 @@ describe("R8 candidate comparison mutation gaps", () => {
     expect(r.classification).not.toBe("identical");
     expect([r.evidence.fullAcceptedNormalizedEvidencePreserved, r.evidence.knownAcceptedNormalizedEvidencePreserved]).toEqual([false, false]);
     expect(cmp(accepted, same).evidence.knownAcceptedNormalizedEvidencePreserved).toBe(true);
+  });
+});
+
+describe("T018 schema-2 accepted baseline vs schema-1 candidate (43.3)", () => {
+  function conversationRecord(
+    messages: readonly { id: string; text: string }[],
+  ): Record<string, unknown> {
+    const mapping: Record<string, unknown> = {
+      root: {
+        id: "root",
+        message: null,
+        parent: null,
+        children: messages.length === 0 ? [] : [messages[0]!.id],
+      },
+    };
+    messages.forEach((message, index) => {
+      mapping[message.id] = {
+        id: message.id,
+        parent: index === 0 ? "root" : messages[index - 1]!.id,
+        children:
+          index + 1 < messages.length ? [messages[index + 1]!.id] : [],
+        message: {
+          id: message.id,
+          author: { role: index % 2 === 0 ? "user" : "assistant" },
+          content: { content_type: "text", parts: [message.text] },
+        },
+      };
+    });
+    return {
+      id: "conv-t018",
+      title: "Schema two",
+      create_time: 1,
+      update_time: 2,
+      mapping,
+      current_node: messages[messages.length - 1]!.id,
+    };
+  }
+
+  function ingress(
+    record: Record<string, unknown>,
+    assets?: readonly CanonicalIngestionAssetReference[],
+  ): CanonicalIngestionCandidate {
+    const base = normalizeProviderConversationRecord(record, {
+      sourcePath: "live",
+      sourceRef: "fixture://conv-t018",
+      sourceFormat: "chatgpt-live-web",
+      producerType: "synthetic-test",
+      producerId: "t018",
+    });
+    return assets === undefined
+      ? base
+      : createCanonicalIngestionCandidate({
+          conversationId: base.identity.id,
+          displayTitle: base.displayTitle,
+          rawSource: base.rawSource,
+          normalized: base.normalized,
+          producerType: "synthetic-test",
+          producerId: "t018",
+          sourceRef: "fixture://conv-t018",
+          assetReferences: assets,
+        });
+  }
+
+  async function acceptedFrom(
+    record: Record<string, unknown>,
+    assets?: readonly CanonicalIngestionAssetReference[],
+  ): Promise<CanonicalIngestionCandidate> {
+    const base = ingress(record, assets);
+    const servedBytes = new TextEncoder().encode(
+      JSON.stringify(record, null, 2) + "\n",
+    );
+    const baseline = await buildRawNormalizedBaseline({
+      raw: { authority: "original-bytes", bytes: servedBytes },
+      normalized: base.normalized,
+    });
+    const normalizedArtifact = baseline.artifacts.find(
+      (artifact) => artifact.role === "normalized",
+    )!;
+    const reopened = reopenNormalizedBaseline(normalizedArtifact.bytes);
+    // Real persisted shape: schema-2 envelope plus baseline extras.
+    expect(reopened).toHaveProperty("schemaVersion");
+    expect(reopened).toHaveProperty("conversation");
+    expect(reopened).toHaveProperty("attachments");
+    expect(reopened.sourceExtras).toHaveProperty("rawIntegrity");
+    expect(reopened.sourceExtras).toHaveProperty("branchTree");
+    return createCanonicalIngestionCandidate({
+      conversationId: base.identity.id,
+      displayTitle: base.displayTitle,
+      rawSource: JSON.parse(
+        new TextDecoder().decode(servedBytes),
+      ) as NormalizedJsonValue,
+      normalized: reopened,
+      producerType: "synthetic-test",
+      producerId: "t018-accepted",
+      sourceRef: "fixture://conv-t018",
+      ...(assets === undefined ? {} : { assetReferences: assets }),
+    });
+  }
+
+  const one = [{ id: "m1", text: "hello" }];
+  const two = [...one, { id: "m2", text: "appended" }];
+
+  it("treats a formatting-only resync as identical and still reports differing normalized hashes", async () => {
+    const accepted = await acceptedFrom(conversationRecord(one));
+    const candidate = ingress(conversationRecord(one));
+    const comparison = compareCanonicalCandidates({
+      accepted,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: completeSource(candidate),
+    });
+    expect(comparison).toMatchObject({
+      classification: "identical",
+      disposition: "SKIP_IDENTICAL",
+      createsAcceptedRevision: false,
+      ledgerKind: null,
+    });
+    expect(comparison.evidence.acceptedNormalizedSha256).toBe(
+      accepted.normalizedSha256,
+    );
+    expect(comparison.evidence.candidateNormalizedSha256).toBe(
+      candidate.normalizedSha256,
+    );
+    expect(accepted.normalizedSha256).not.toBe(
+      candidate.normalizedSha256,
+    );
+  });
+
+  it("still increments when a message is appended", async () => {
+    const accepted = await acceptedFrom(conversationRecord(one));
+    const candidate = ingress(conversationRecord(two));
+    const comparison = compareCanonicalCandidates({
+      accepted,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: completeSource(candidate),
+    });
+    expect(comparison).toMatchObject({
+      classification: "strict-continuation",
+      disposition: "PROCEED_INCREMENT",
+      ledgerKind: "increment",
+    });
+    expect(comparison.evidence.addedMessageIds).toEqual(["m2"]);
+  });
+
+  it("rejects an edited accepted message", async () => {
+    const accepted = await acceptedFrom(conversationRecord(one));
+    const candidate = ingress(
+      conversationRecord([{ id: "m1", text: "edited" }]),
+    );
+    const comparison = compareCanonicalCandidates({
+      accepted,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: completeSource(candidate),
+    });
+    expect(comparison.classification).toBe("divergent");
+    expect(comparison.disposition).toBe("REJECT_PRESERVE_ACCEPTED");
+  });
+
+  it("does not skip when an unknown source extra differs", async () => {
+    const accepted = await acceptedFrom(conversationRecord(one));
+    const base = ingress(conversationRecord(one));
+    const candidate = createCanonicalIngestionCandidate({
+      conversationId: base.identity.id,
+      displayTitle: base.displayTitle,
+      rawSource: base.rawSource,
+      normalized: {
+        ...base.normalized,
+        sourceExtras: {
+          ...(base.normalized.sourceExtras ?? {}),
+          topLevelExtras: { unknownProviderField: "new-value" },
+        },
+      },
+      producerType: "synthetic-test",
+      producerId: "t018",
+      sourceRef: "fixture://conv-t018",
+    });
+    const comparison = compareCanonicalCandidates({
+      accepted,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: completeSource(candidate),
+    });
+    expect(comparison.disposition).not.toBe("SKIP_IDENTICAL");
+    expect(comparison.classification).not.toBe("identical");
+  });
+
+  it("does not skip when an unknown envelope key is present on the accepted side", async () => {
+    const accepted = await acceptedFrom(conversationRecord(one));
+    const tampered = createCanonicalIngestionCandidate({
+      conversationId: accepted.identity.id,
+      displayTitle: accepted.displayTitle,
+      rawSource: accepted.rawSource,
+      normalized: {
+        ...accepted.normalized,
+        futureTopLevel: { x: 1 },
+      } as unknown as typeof accepted.normalized,
+      producerType: "synthetic-test",
+      producerId: "t018",
+      sourceRef: "fixture://conv-t018",
+    });
+    const candidate = ingress(conversationRecord(one));
+    const comparison = compareCanonicalCandidates({
+      accepted: tampered,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: completeSource(candidate),
+    });
+    expect(comparison.classification).not.toBe("identical");
+  });
+
+  it("does not skip on an attachment identity conflict", async () => {
+    const asset: CanonicalIngestionAssetReference = {
+      sourcePointer: "file-service://asset-1",
+      providerId: "asset-1",
+      sourceEntryPath: null,
+      displayName: "note.txt",
+      mimeType: "text/plain",
+    };
+    const accepted = await acceptedFrom(conversationRecord(one), [asset]);
+    const candidate = ingress(conversationRecord(one), [
+      { ...asset, mimeType: "image/png" },
+    ]);
+    const comparison = compareCanonicalCandidates({
+      accepted,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: completeSource(candidate),
+    });
+    expect(comparison.disposition).not.toBe("SKIP_IDENTICAL");
+    expect(
+      comparison.evidence.conflictingAssetKeys.length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("still rejects a source-quality downgrade", async () => {
+    const accepted = await acceptedFrom(conversationRecord(one));
+    const candidate = ingress(conversationRecord(two));
+    const comparison = compareCanonicalCandidates({
+      accepted,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: partialSource(candidate),
+    });
+    expect(comparison).toMatchObject({
+      classification: "stale-truncated",
+      disposition: "REJECT_PRESERVE_ACCEPTED",
+      reasonCodes: ["SOURCE_QUALITY_DOWNGRADE"],
+    });
   });
 });

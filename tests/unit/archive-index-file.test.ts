@@ -477,10 +477,6 @@ function artifactTargets(root: string) {
       "full-fidelity-markdown",
       `${root}/Conversation - Full Fidelity.md`,
     ],
-    [
-      "full-fidelity-docx",
-      `${root}/Conversation - Full Fidelity.docx`,
-    ],
   ] as const;
 }
 

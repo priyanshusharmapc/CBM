@@ -44,7 +44,7 @@ describe("T013 external harness bootstrap", () => {
     );
 
     expect(view).toMatchObject({
-      contractVersion: "1.0.0",
+      contractVersion: "1.2.0",
       schemaCatalogVersion: "1.0.0",
       semanticSchemaVersion: "1.0.0",
       protocolVersion: "1.0.0",

@@ -2,7 +2,8 @@
 
 ## Stable requirement identity
 
-The canonical product baseline contains 198 unique stable `REQ-*` definitions.
+The canonical product baseline contains 207 unique stable `REQ-*` definitions
+with exactly one primary owner per requirement across 57 tasks.
 
 The registry is maintained in Google Drive.
 
@@ -57,7 +58,33 @@ If a requirement appears impossible, contradictory or unsafe:
 - reconcile through Drive governance;
 - update downstream artifacts afterward.
 
-## Implemented slices
+## Phase 1 Output Set v2
+
+Spec 05 section 43 and registry 08 section 22 govern the current output set.
+[ADR-0044](adr/0044-output-set-v2.md) records the accepted design.
+
+| Requirements | Primary task and implementation evidence |
+| --- | --- |
+| REQ-OUT-028, REQ-OUT-033 | T032 reading-copy noise rules and Markdown layout, including inline links and message-local Sources |
+| REQ-OUT-029, REQ-OUT-032 | T033 direct Standard OOXML, OMML with LaTeX fallback, and the approved title band design |
+| REQ-OUT-030, REQ-OUT-031 | T031 exact accepted live Raw bytes and the self-contained Normalized schema 2.0.0 |
+| REQ-OUT-034 | T037 local regeneration from accepted Raw using Output Format Version 2 |
+| REQ-OUT-027, REQ-OUT-035 | T034 shared path and turn projection and resolved model labels |
+| REQ-OUT-036 | T039 independent Markdown verification, with T040 as the DOCX verification dependency |
+
+Archive Contract 1.2.0 upgrades generated Archive System documents and retains
+Archive Index schema 3. The archive-level Reader and its independent checks
+trace through T036 and T041. The citation and migration checks establish
+synthetic integration coverage. Final gate status is tracked in
+[STATUS.md](../STATUS.md). The exact-build owner acceptance for
+[ADR-0043](adr/0043-current-thread-durable-target.md) remains pending.
+
+## Historical implemented slices
+
+The following task and PR ledgers retain their original baseline and
+qualification status. Where rendition details changed, Spec 05 section 43
+and the Phase 1 mapping above apply.
+
 
 ### T001
 

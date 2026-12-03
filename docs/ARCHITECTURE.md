@@ -115,16 +115,28 @@ T006 integrates the chosen path with transaction promotion, T011 persists author
 
 ## Output baseline
 
-T031 writes `Raw Conversation.json`, `Normalized Conversation.json`, and `_record.json`.
+[ADR-0044](adr/0044-output-set-v2.md) defines the active five-file set.
+T031 stores accepted Raw bytes and produces the self-contained Normalized
+schema 2.0.0, including full tree evidence, active path and an attachment
+inventory. T032 emits Standard and Full Fidelity Markdown. T033 emits the
+single Standard DOCX directly as structural OOXML, including native OMML
+when conversion succeeds. T034 supplies the shared turn projection. Only
+Full Fidelity Markdown carries message numbers and the alternate-branch
+appendix. Supported inline citation positions and per-message Sources lists
+come from the shared reading-copy projection.
 
-Raw JSON remains the highest stored conversation evidence and keeps the provider mapping/tree. Normalized JSON is the deterministic T015 projection plus complete branch/tree evidence in `sourceExtras.branchTree`. No branch annex is required.
+Output Format Version 2 is recorded in SQLite and `_record.json`. T037
+regenerates older derivatives from accepted Raw without acquiring source again
+or creating a revision. Refresh removes any retired Full Fidelity DOCX in
+the refreshed set. The Archive System's 1.2.0 contract upgrades eligible
+older generated documents on attach before validation. The Archive Index
+schema remains 3.
 
-The baseline emits no HTML file. T032 writes `Conversation.md` and `Conversation - Full Fidelity.md` with the project-owned serializer. T033 writes `Conversation.docx` and `Conversation - Full Fidelity.docx` with dolanmiu/docx 9.8.1 as direct structural OOXML and does not convert HTML. T034 applies one shared active-path projection to both: provider path when branch evidence is usable, sequential message and exchange numbers, a full verbatim Prompt Index, and source timestamps only when present. Absent timestamps stay unknown. T035 serializes Deep Research report headings, tables, code, citations, and sources in both profiles, and serializes Full Fidelity activity regions plus tool, execution, reasoning, artifact, multimodal, system, and unknown events in source order. Standard output keeps the T032 auxiliary suppression. T040 does not verify these bytes.
-
-SHA-256 covers the accepted baseline artifacts. T038 reopens those bytes and compares the hashes independently of the producers.
-
-T036 adds optional derived outputs only. The Redacted Share Copy is T029 redaction of the accepted Markdown artifacts, with a heuristic-incomplete report. The Offline Reader is a read-only static view that uses the T034 path for navigation and the T011 canonical conversation and project identities for grouping. Neither output is archive authority, neither is a current conversation file, and neither upgrades canonical completeness. Canonical transcripts still do not include an HTML artifact. Reader HTML lives only under the derived reader package.
-
+The default-on archive-level Offline Reader loads transcripts on demand
+from local files and displays accepted Markdown with bundled math and
+sanitization. It can be regenerated independently. The optional Redacted
+Share Copy is heuristic and review-required. Both are derived and T041
+verifies them separately from the canonical output set.
 
 ## Output verification
 
@@ -149,6 +161,6 @@ T030 is that evaluator. It does not replace T038, it does not parse Markdown, an
 
 ## Live acquisition
 
-The signed-in live adapter is restored under ADR-0037 for explicit foreground-user runs. It remains compliance-gated and readiness-gated: the exact service surface and owner-authorized exact-build qualification must be evidenced before release, and the adapter must not bypass authentication, CAPTCHA, rate limits, anti-abuse controls, or other protective measures.
+The signed-in live adapter is restored under ADR-0037 for explicit foreground-user runs. ADR-0043 describes the durable reviewed Current Thread target and remains Proposed pending exact-build owner acceptance. It remains compliance-gated and readiness-gated: the exact service surface and owner-authorized exact-build qualification must be evidenced before release, and the adapter must not bypass authentication, CAPTCHA, rate limits, anti-abuse controls, or other protective measures.
 
 Official export and manual/external ingestion remain distinct fallback source classes.

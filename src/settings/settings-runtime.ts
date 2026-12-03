@@ -49,6 +49,7 @@ export interface OutputRuntimeSettings {
   readonly normalizedJson: true;
   readonly markdown: true;
   readonly docx: true;
+  readonly offlineReader: boolean;
 }
 
 export interface ArchiveRuntimeSettings {
@@ -278,6 +279,10 @@ export function buildRuntimeSettings(
         snapshot,
         "outputs.docx",
       ) as true,
+      offlineReader: booleanFor(
+        snapshot,
+        "outputs.offlineReader",
+      ),
     }),
     archive: Object.freeze({
       pathProfile: literal(
@@ -422,6 +427,8 @@ export function runtimeValueForSetting(
       return runtime.outputs.markdown;
     case "outputs.docx":
       return runtime.outputs.docx;
+    case "outputs.offlineReader":
+      return runtime.outputs.offlineReader;
     case "archive.pathProfile":
       return runtime.archive.pathProfile;
     case "archive.rejectedCandidateRetention":

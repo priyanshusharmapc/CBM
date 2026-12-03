@@ -34,10 +34,15 @@ describe("BUG-R9-03 DOCX inline formatting", () => {
     expect(pick("A paragraph with ")).toMatchObject({ b: false, i: false, strike: false, mono: false });
   });
 
-  it("keeps linked image identity and linked math TeX in document.xml", async () => {
+  it("keeps linked image identity and linked math (as a native equation) in document.xml", async () => {
     const conversation = normalizeProviderExposedConversation({
       conversationId: "exp-fid-002",
       messages: [
+        {
+          messageId: "m-prompt",
+          sourceRole: "user",
+          content: [{ type: "text", text: "Show links." }],
+        },
         {
           messageId: "m-image",
           sourceRole: "assistant",
@@ -56,10 +61,22 @@ describe("BUG-R9-03 DOCX inline formatting", () => {
       profile: "standard",
       title: "EXP-FID-002",
     });
-    const xml = await (await JSZip.loadAsync(bytes)).file("word/document.xml")!.async("string");
-    expect(xml).toContain("x^2");
+    const zip = await JSZip.loadAsync(bytes);
+    const xml = await zip.file("word/document.xml")!.async("string");
+    const rels = await zip.file("word/_rels/document.xml.rels")!.async("string");
+    // Linked image identity: its alt text and URL stay visible inside the link.
     expect(xml).toContain("diagram alt");
     expect(xml).toContain("https://example.com/a.png");
+    expect(rels).toContain("https://example.com/page");
+    // REQ-OUT-029: the linked formula is a native equation inside the link
+    // (x squared), not literal TeX; LaTeX is only the conversion fallback.
+    const link = [...xml.matchAll(/<w:hyperlink\b[^>]*>[\s\S]*?<\/w:hyperlink>/gu)]
+      .map((match) => match[0])
+      .find((part) => part.includes("equation "));
+    expect(link).toBeDefined();
+    expect(link).toMatch(/<m:oMath>[\s\S]*<m:sSup>[\s\S]*<m:t[^>]*>x<\/m:t>[\s\S]*<m:t[^>]*>2<\/m:t>[\s\S]*<\/m:oMath>/u);
+    expect(rels).toContain("https://example.com/math");
+    expect(xml).not.toContain("x^2");
     expect(xml).not.toContain("\uE010");
     expect(xml).not.toContain("\uE011");
   });

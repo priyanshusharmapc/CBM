@@ -177,7 +177,7 @@ describe("T049 release evidence verification", () => {
         verification:
           "General/Production entrypoint import/_verification.json",
         attachment:
-          "General/Production entrypoint import/Attachments/attachment_note.txt",
+          "General/Production entrypoint import/Attachments/note.txt",
       },
       finalAuthorityEvidence: {
         t030ExecutionReportCount: 4,
@@ -281,6 +281,18 @@ describe("T049 release evidence verification", () => {
           status:
             "not-executed-not-claimed",
         }),
+      ]),
+    );
+  });
+
+  it("records the desktop support, native reattach, live verification, and current DOCX scope", async () => {
+    const evidence = await readJson("test-results/release/t049/release-evidence.json");
+    expect(evidence.knownLimitations).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(/desktop Chromium \+ Violentmonkey 2\.49\.0/),
+        expect.stringMatching(/native archive folder must be reattached after reload/i),
+        expect.stringMatching(/identical-filename.*Project Attachments.*signed-in verification/i),
+        expect.stringMatching(/Full Fidelity DOCX is retired\. Cross-reader qualification covers Conversation\.docx\./),
       ]),
     );
   });

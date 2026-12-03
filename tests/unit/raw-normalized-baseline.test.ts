@@ -355,13 +355,12 @@ describe("T031 raw/normalized output baseline", () => {
     const reopened = reopenNormalizedBaseline(normalizedBytes);
     expect(reopened.conversationId).toBe("conv-branch");
     expect(reopened.messages).toHaveLength(4);
+    expect(reopened.schema).toBe(
+      "chatgpt-backup-manager/normalized-conversation",
+    );
+    expect(reopened.schemaVersion).toBe("2.0.0");
     expect(reopened.sourceExtras).toMatchObject({
       producerNote: "kept",
-      outputBaseline: {
-        task: "T031",
-        htmlArtifactEmitted: false,
-        branchAnnexEmitted: false,
-      },
       branchTree: {
         annexRequired: false,
         currentNodeId: "c",
@@ -369,6 +368,8 @@ describe("T031 raw/normalized output baseline", () => {
         activePathNodeIds: ["a", "b", "c"],
       },
     });
+    expect(reopened.sourceExtras).not.toHaveProperty("outputBaseline");
+    expect(JSON.stringify(reopened)).not.toContain("verificationStatus");
     const branchTree = reopened.sourceExtras?.branchTree as {
       nodes: { id: string; parentId: string | null; childIds: string[] }[];
     };
@@ -425,7 +426,15 @@ describe("T031 raw/normalized output baseline", () => {
         }[];
       }
     ).docxTranscripts;
-    expect(docxTranscripts).toHaveLength(2);
+    // Output Set v2 (spec 05 s43.1): one DOCX transcript record (the reading
+    // copy); the retired Full Fidelity DOCX record no longer exists.
+    expect(docxTranscripts).toHaveLength(1);
+    expect(docxTranscripts[0]!.path).toBe("Conversation.docx");
+    expect(
+      JSON.stringify(
+        JSON.parse(textOf(artifact(first, "other").bytes)),
+      ),
+    ).not.toContain("Full Fidelity.docx");
     expect(
       docxTranscripts.every(
         (role) =>
@@ -456,9 +465,7 @@ describe("T031 raw/normalized output baseline", () => {
     expect(artifact(first, "standard-docx").relativePath).toBe(
       "Conversation.docx",
     );
-    expect(artifact(first, "full-fidelity-docx").relativePath).toBe(
-      "Conversation - Full Fidelity.docx",
-    );
+    expect(first.artifacts.some((item) => item.relativePath === "Conversation - Full Fidelity.docx")).toBe(false);
     expect(artifact(first, "standard-docx").mediaType).toBe(
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     );
@@ -478,13 +485,17 @@ describe("T031 raw/normalized output baseline", () => {
     expect(artifact(first, "standard-markdown").mediaType).toBe(
       "text/markdown",
     );
-    // REQ-OUT-027: Standard is the reading copy; Full Fidelity keeps the
-    // Prompt Index, path notes, timestamps and profile marker.
-    expect(standard.indexOf("## Conversation")).toBeGreaterThan(0);
-    const transcript = standard.slice(standard.indexOf("## Conversation"));
+    // Spec 05 s43.6/43.9 (REQ-OUT-027, amended): Standard is the reading
+    // copy (title, one italic line, "## You · <turn>" headings, no metadata);
+    // Full Fidelity keeps the Prompt Index, path notes and timestamps, and
+    // carries no build-internal profile marker.
+    expect(standard).toMatch(/^# Branch fixture\n\n\*2 turns\*\n\n## You · 1\n/u);
+    const transcript = standard.slice(standard.indexOf("## You · 1"));
+    expect(transcript).toContain("## You · 2");
     expect(transcript).toContain("root");
     expect(transcript).toContain("main");
-    expect(transcript).toContain("leaf \\<html\\> mention");
+    // Minimal escaping (N5): only the "<" that would open a tag is escaped.
+    expect(transcript).toContain("leaf \\<html> mention");
     expect(transcript).not.toContain("notes.txt");
     expect(transcript).not.toContain("side branch");
     expect(transcript).not.toMatch(/(^|[^\\])<html>/);
@@ -494,11 +505,12 @@ describe("T031 raw/normalized output baseline", () => {
     const promptIndex = fullFidelity.slice(0, fullFidelity.indexOf("## Transcript"));
     expect(promptIndex).toContain("leaf <html> mention");
     expect(promptIndex).toContain("## Prompt Index");
-    expect(promptIndex).toContain("provider-designated current node c");
+    expect(promptIndex).toContain("Current node: `c`");
     expect(promptIndex).toContain("m-file");
+    expect(promptIndex).toContain("### Turn 2 · [Message 3](#message-3)");
     expect(fullFidelity).toContain("Created: unknown");
     expect(fullFidelity).not.toContain("1970-");
-    expect(fullFidelity).toContain("Markdown profile: full-fidelity");
+    expect(fullFidelity).not.toContain("Markdown profile:");
     expect(first.markdownTranscriptsEmitted).toBe(true);
     expect(first.docxTranscriptsEmitted).toBe(true);
 
@@ -632,7 +644,6 @@ describe("T031 raw/normalized output baseline", () => {
       "standard-markdown",
       "standard-docx",
       "full-fidelity-markdown",
-      "full-fidelity-docx",
       "other",
     ]);
     expect(
@@ -657,7 +668,7 @@ describe("T031 raw/normalized output baseline", () => {
       prepared.artifacts.some((item) =>
         item.targetPath.endsWith("Conversation - Full Fidelity.docx"),
       ),
-    ).toBe(true);
+    ).toBe(false);
 
     const staged = await stageConversationTransactionArtifacts(
       filesystem,
@@ -784,7 +795,6 @@ describe("T031 raw/normalized output baseline", () => {
         "standard-markdown",
         "full-fidelity-markdown",
         "standard-docx",
-        "full-fidelity-docx",
       ] as const;
       expect(baseline.artifacts.map((item) => item.role)).toEqual(
         expect.arrayContaining([...requiredRoles]),
@@ -795,7 +805,7 @@ describe("T031 raw/normalized output baseline", () => {
       for (const role of ["standard-markdown", "full-fidelity-markdown"] as const) {
         expect(new TextDecoder().decode(artifact(baseline, role).bytes)).toContain("const synthetic = 1;");
       }
-      for (const role of ["standard-docx", "full-fidelity-docx"] as const) {
+      for (const role of ["standard-docx"] as const) {
         const text = await extractRawText({ buffer: Buffer.from(artifact(baseline, role).bytes) });
         expect(text.value).toContain("const synthetic = 1;");
       }
@@ -806,11 +816,53 @@ describe("T031 raw/normalized output baseline", () => {
       expect(artifact(baseline, "standard-docx").mediaType).toBe(
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       );
-      expect(artifact(baseline, "full-fidelity-docx").mediaType).toBe(
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-      );
     },
     5_000,
   );
 
+});
+
+// Opus C1 option (b), spec 05 43.3: Refresh keeps an accepted canonical-object
+// Raw byte for byte, whatever its formatting.
+describe("canonical-object Raw kept as stored bytes (Refresh outputs)", () => {
+  const pretty = () => new TextEncoder().encode(`${JSON.stringify(mappingFixture(), null, 2)}\n`);
+
+  it("stores the accepted bytes unchanged under the canonical-object label with no original byte hash", async () => {
+    const bytes = pretty();
+    const canonical = await buildRawNormalizedBaseline({
+      raw: { authority: "canonical-object", value: asJson(mappingFixture()) },
+      normalized: normalizedFor("conv-branch"),
+    });
+    expect(artifact(canonical, "raw").bytes).not.toEqual(bytes);
+    const kept = await buildRawNormalizedBaseline({
+      raw: { authority: "canonical-object-stored-bytes", bytes },
+      normalized: normalizedFor("conv-branch"),
+    });
+    expect(artifact(kept, "raw").bytes).toEqual(bytes);
+    expect(artifact(kept, "raw").sha256).toBe(sha256Bytes(bytes));
+    expect(kept.byteAuthority).toBe("canonical-object");
+    expect(kept.originalByteSha256).toBeNull();
+    expect(kept.canonicalObjectSha256).toBe(sha256Bytes(bytes));
+    const record = JSON.parse(textOf(kept.artifacts.find((item) => item.relativePath === "_record.json")!.bytes)) as { raw: Record<string, unknown> };
+    expect(record.raw.byteAuthority).toBe("canonical-object");
+    expect(record.raw.originalByteSha256).toBeNull();
+    expect(record.raw.sha256).toBe(sha256Bytes(bytes));
+    const normalized = JSON.parse(textOf(artifact(kept, "normalized").bytes)) as {
+      conversation: { source: Record<string, unknown> };
+    };
+    expect(normalized.conversation.source.rawSha256).toBe(sha256Bytes(bytes));
+    expect(normalized.conversation.source.byteAuthority).toBe("canonical-object");
+  });
+
+  it("refuses malformed, non-object and BOM-prefixed stored bytes", async () => {
+    const enc = (text: string) => new TextEncoder().encode(text);
+    for (const bytes of [enc("{ nope"), enc("[]\n"), enc("null"), new Uint8Array([0xef, 0xbb, 0xbf, ...pretty()]), new Uint8Array([0xff, 0xfe])]) {
+      await expect(
+        buildRawNormalizedBaseline({
+          raw: { authority: "canonical-object-stored-bytes", bytes },
+          normalized: normalizedFor("conv-branch"),
+        }),
+      ).rejects.toBeInstanceOf(RawNormalizedBaselineError);
+    }
+  });
 });

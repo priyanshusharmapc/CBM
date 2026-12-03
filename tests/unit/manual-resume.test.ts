@@ -15,6 +15,11 @@ import {
   type ManualResumeAuthorization,
 } from "../../src/application/manual-resume.js";
 import {
+  CURRENT_THREAD_ROUTE_REQUIRED,
+  CURRENT_THREAD_TARGET_SCOPE_KEY,
+  CURRENT_THREAD_TARGET_UNRECOVERABLE_CODE,
+  currentThreadResumeTargetFromScope,
+  currentThreadTargetFromRequest,
   INTERRUPTED_RUN_NO_LONGER_RESUMABLE,
   resumeContinuationFromLiveProjection,
 } from "../../src/bootstrap/production-entrypoint.js";
@@ -1136,5 +1141,42 @@ describe("T022 manual Resume and startup remote gate", () => {
     ).toBeGreaterThan(
       source.indexOf("continuation.unfinishedConversationIds"),
     );
+  });
+});
+
+describe("Current Thread durable target", () => {
+  it("resumes only the durable reviewed target, never the provisional selection", () => {
+    const scope = JSON.stringify({
+      mode: "current-thread",
+      selectedConversationIds: ["review-current"],
+      [CURRENT_THREAD_TARGET_SCOPE_KEY]: "review-current",
+      scopeResolution: "pending-provider-inventory",
+    });
+    expect(currentThreadResumeTargetFromScope(scope)).toBe("review-current");
+  });
+
+  it.each([
+    ["empty legacy selection", { selectedConversationIds: [] }],
+    ["legacy Select-tab selection", { selectedConversationIds: ["review-other"] }],
+    ["blank target", { selectedConversationIds: ["review-other"], [CURRENT_THREAD_TARGET_SCOPE_KEY]: "" }],
+  ])("refuses a legacy run without a trustworthy target (%s) with a non-resumable code", (_label, patch) => {
+    const scope = JSON.stringify({ mode: "current-thread", scopeResolution: "pending-provider-inventory", ...patch });
+    let caught: unknown;
+    try {
+      currentThreadResumeTargetFromScope(scope);
+    } catch (error) {
+      caught = error;
+    }
+    expect((caught as { code?: string }).code).toBe(CURRENT_THREAD_TARGET_UNRECOVERABLE_CODE);
+  });
+
+  it("treats unreadable scope JSON as an untrustworthy target", () => {
+    expect(() => currentThreadResumeTargetFromScope("{")).toThrow(/cannot be resumed safely/);
+  });
+
+  it("requires exactly one target for a Current Thread run", () => {
+    expect(currentThreadTargetFromRequest(["review-current"])).toBe("review-current");
+    expect(() => currentThreadTargetFromRequest([])).toThrow(CURRENT_THREAD_ROUTE_REQUIRED);
+    expect(() => currentThreadTargetFromRequest(["a", "b"])).toThrow(CURRENT_THREAD_ROUTE_REQUIRED);
   });
 });

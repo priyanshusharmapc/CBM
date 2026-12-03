@@ -18,6 +18,7 @@ import {
   type ProviderExposedMessageInput,
 } from "../../src/domain/normalized-content.js";
 import { serializeCanonicalJson } from "../../src/ingest/canonical-candidate.js";
+import { normalizeProviderConversationRecord } from "../../src/ingest/official-export.js";
 import type { PaginationProof } from "../../src/ingest/pagination-progress.js";
 import { buildRawNormalizedBaseline } from "../../src/render/raw-normalized-baseline.js";
 import { sha256Bytes } from "../../src/shared/sha256.js";
@@ -273,6 +274,53 @@ async function replaceDocumentXml(
   return writer.close();
 }
 
+/**
+ * Replaces `needle` with `replacement` in a paragraph's visible text even when
+ * Word runs split it (the reading copy puts emoji in their own run). Throws when
+ * nothing changes, so a mutation can never be a silent no-op (A1 ledger,
+ * REQ-OUT-036: negative tests must really change the package).
+ */
+function replaceAcrossRuns(xml: string, needle: string, replacement: string): string {
+  let changed = false;
+  const result = xml.replace(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/gu, (paragraph) => {
+    const runs = [...paragraph.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/gu)];
+    const joined = runs.map((run) => run[1] ?? "").join("");
+    const at = joined.indexOf(needle);
+    if (at < 0) {
+      return paragraph;
+    }
+    changed = true;
+    const end = at + needle.length;
+    let offset = 0;
+    let first = true;
+    const pieces: { index: number; length: number; text: string }[] = [];
+    for (const run of runs) {
+      const text = run[1] ?? "";
+      const from = offset;
+      const to = offset + text.length;
+      offset = to;
+      if (to <= at || from >= end) {
+        continue;
+      }
+      const keepBefore = text.slice(0, Math.max(0, at - from));
+      const keepAfter = text.slice(Math.max(0, end - from));
+      const inner = keepBefore + (first ? replacement : "") + keepAfter;
+      first = false;
+      const tag = run[0].slice(0, run[0].indexOf(">") + 1);
+      pieces.push({ index: run.index ?? 0, length: run[0].length, text: `${tag}${inner}</w:t>` });
+    }
+    let next = paragraph;
+    for (const piece of pieces.reverse()) {
+      next = next.slice(0, piece.index) + piece.text + next.slice(piece.index + piece.length);
+    }
+    return next;
+  });
+  if (!changed || result === xml) {
+    throw new Error(`mutation is a no-op: "${needle}" not found in any paragraph`);
+  }
+  return result;
+}
+
 describe("T038 independent core source/output verifier", () => {
   it("does not import producer renderers or T039/T040 parsers", () => {
     const source = readFileSync(
@@ -396,21 +444,29 @@ describe("T038 independent core source/output verifier", () => {
         .decode(markdown.bytes)
         .replaceAll("TRAILING-TOKEN prompt", "This transcript looks complete.")
         .replaceAll("m-e", "omitted-tail")
-        // REQ-OUT-027: the reading copy names the trailing message by its label.
-        .replace(/^### (You|ChatGPT) · #5$/mu, "### Summary"),
+        // Spec 05 43.6 / REQ-OUT-036: the reading copy names its trailing
+        // turn by the "## You · N" heading (turns 1..3 for this fixture).
+        .replace(/^## You · 3$/mu, "## Summary"),
     );
+    expect(Buffer.from(truncated).equals(Buffer.from(markdown.bytes))).toBe(false);
+    expect(new TextDecoder().decode(truncated)).not.toMatch(/^## You · 3$/mu);
     artifacts = replaceArtifact(artifacts, markdownPath, truncated);
     const docxPath = "Conversation.docx";
     const docx = artifacts.find((artifact) => artifact.relativePath === docxPath);
     if (docx === undefined) {
       throw new Error("docx missing");
     }
-    const truncatedDocx = await replaceDocumentXml(docx.bytes, (xml) =>
-      xml
-        .replaceAll("TRAILING-TOKEN prompt", "This transcript looks complete.")
-        .replaceAll("m-e", "omitted-tail")
-        .replace(/(You|ChatGPT) · #5</u, "Summary<"),
-    );
+    // Spec 05 43.7: the DOCX names turn N by its "turn-N" bookmark. Dropping
+    // the trailing bookmark and its prompt is a real truncation (the helper
+    // throws if a replacement changes nothing).
+    const truncatedDocx = await replaceDocumentXml(docx.bytes, (xml) => {
+      expect(xml).toContain('w:name="turn-3"');
+      return replaceAcrossRuns(
+        xml.replace('w:name="turn-3"', 'w:name="summary"'),
+        "TRAILING-TOKEN prompt",
+        "This transcript looks complete.",
+      );
+    });
     artifacts = refreshRecord(replaceArtifact(artifacts, docxPath, truncatedDocx));
     const result = await verifyCoreSourceOutput({
       artifacts,
@@ -420,7 +476,8 @@ describe("T038 independent core source/output verifier", () => {
     expect(result.cleanVerifiedCompleteAllowed).toBe(false);
     expect(result.independentVerificationPassed).toBe(false);
     expect(result.checks.some((item) => item.id.startsWith("hash:") && item.disposition === "fail")).toBe(false);
-    expect(result.checks.some((item) => item.id.includes("region:trailing") && item.disposition === "fail")).toBe(true);
+    expect(result.checks.some((item) => item.id === "region:trailing:standard:markdown" && item.disposition === "fail")).toBe(true);
+    expect(result.checks.some((item) => item.id === "region:trailing:standard:docx" && item.disposition === "fail")).toBe(true);
   });
 
   it("rejects supplementary Unicode corruption in DOCX even when record hashes are refreshed", async () => {
@@ -430,12 +487,17 @@ describe("T038 independent core source/output verifier", () => {
     if (docx === undefined) {
       throw new Error("docx missing");
     }
+    // The reading copy puts the emoji in its own Word run, so the old literal
+    // search never matched (a no-op). replaceAcrossRuns changes the text for
+    // real and throws if it does not.
     const corrupted = await replaceDocumentXml(docx.bytes, (xml) =>
-      xml.replaceAll(
+      replaceAcrossRuns(
+        xml,
         "MIDDLE-TOKEN answer 🚀 𐀀 with math",
         "MIDDLE-TOKEN answer � � with math",
       ),
     );
+    expect(Buffer.from(corrupted).equals(Buffer.from(docx.bytes))).toBe(false);
     artifacts = refreshRecord(replaceArtifact(artifacts, docxPath, corrupted));
     const result = await verifyCoreSourceOutput({
       artifacts,
@@ -688,5 +750,340 @@ describe("R8 auxiliary-leak warning (mutation gap)", () => {
       "profile:auxiliary-leak:standard:docx",
     ]);
     expect(leaks.every((check) => check.disposition === "warn" && check.detail.includes("reasoning"))).toBe(true);
+  });
+});
+
+// REQ-OUT-030/031/036 (spec 05 43.3, 43.4, 43.11): the core verifier checks the
+// Raw byte authority label against the stored bytes and the Normalized schema 2
+// envelope against the Raw bytes, the record and the reading-copy numbers.
+describe("REQ-OUT-036 Raw byte authority and Normalized envelope", () => {
+  const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+  const find = (artifacts: readonly CoreVerifierArtifactBytes[], path: string) => {
+    const artifact = artifacts.find((item) => item.relativePath === path);
+    if (artifact === undefined) {
+      throw new Error(`${path} missing`);
+    }
+    return artifact;
+  };
+  const failedCheck = (id: string, result: Awaited<ReturnType<typeof verifyCoreSourceOutput>>) =>
+    result.checks.some((item) => item.id === id && item.disposition === "fail");
+  const passedCheck = (id: string, result: Awaited<ReturnType<typeof verifyCoreSourceOutput>>) =>
+    result.checks.some((item) => item.id === id && item.disposition === "pass");
+
+  /** Rewrites a JSON artifact through `change`, proves the bytes changed, and refreshes the record hashes. */
+  function editJson(
+    artifacts: readonly CoreVerifierArtifactBytes[],
+    path: string,
+    change: (value: Record<string, any>) => void,
+    refresh = true,
+  ): CoreVerifierArtifactBytes[] {
+    const before = find(artifacts, path).bytes;
+    const value = JSON.parse(decode(before)) as Record<string, any>;
+    change(value);
+    const after = new TextEncoder().encode(`${serializeCanonicalJson(value as NormalizedJsonValue)}\n`);
+    expect(Buffer.from(after).equals(Buffer.from(before)), `${path} bytes must change`).toBe(false);
+    const edited = replaceArtifact(artifacts, path, after);
+    return refresh ? refreshRecord(edited) : edited;
+  }
+
+  async function originalBytesArtifacts(): Promise<CoreVerifierArtifactBytes[]> {
+    const nodeIds = ["a", "b", "c", "d", "e"];
+    const served = new TextEncoder().encode(`${JSON.stringify(rawConversation(nodeIds, "e"), null, 2)}\n`);
+    const baseline = await buildRawNormalizedBaseline({
+      raw: { authority: "original-bytes", bytes: served },
+      normalized: conversation(nodeIds),
+    });
+    return baseline.artifacts.map((artifact) => ({ relativePath: artifact.relativePath, bytes: artifact.bytes }));
+  }
+
+  it("accepts a canonical-object Raw and an original-bytes Raw with their envelopes", async () => {
+    for (const artifacts of [await producedArtifacts(["a", "b", "c", "d", "e"]), await originalBytesArtifacts()]) {
+      const result = await verifyCoreSourceOutput({ artifacts, sourceCompleteness: COMPLETE });
+      expect(passedCheck("raw:byte-authority", result)).toBe(true);
+      expect(passedCheck("normalized:envelope", result)).toBe(true);
+      expect(result.disposition).toBe("pass");
+    }
+  });
+
+  it("fails an original-bytes Raw that was reformatted after the original hash was recorded", async () => {
+    const artifacts = await originalBytesArtifacts();
+    const raw = find(artifacts, "Raw Conversation.json").bytes;
+    const reformatted = new TextEncoder().encode(`${JSON.stringify(JSON.parse(decode(raw)))}\n`);
+    expect(Buffer.from(reformatted).equals(Buffer.from(raw))).toBe(false);
+    const result = await verifyCoreSourceOutput({
+      artifacts: refreshRecord(replaceArtifact(artifacts, "Raw Conversation.json", reformatted)),
+      sourceCompleteness: COMPLETE,
+    });
+    expect(failedCheck("raw:byte-authority", result)).toBe(true);
+  });
+
+  it("fails a canonical-object Raw that claims an original byte hash", async () => {
+    const artifacts = await producedArtifacts(["a", "b", "c", "d", "e"]);
+    const claimed = editJson(artifacts, "_record.json", (record) => {
+      record.raw.originalByteSha256 = record.raw.sha256;
+    }, false);
+    const result = await verifyCoreSourceOutput({ artifacts: claimed, sourceCompleteness: COMPLETE });
+    expect(failedCheck("raw:byte-authority", result)).toBe(true);
+  });
+
+  it("fails a Raw whose byte authority label is missing or unknown", async () => {
+    const artifacts = await producedArtifacts(["a", "b", "c", "d", "e"]);
+    for (const label of [null, "reconstructed"]) {
+      const result = await verifyCoreSourceOutput({
+        artifacts: editJson(artifacts, "_record.json", (record) => {
+          record.raw.byteAuthority = label;
+        }, false),
+        sourceCompleteness: COMPLETE,
+      });
+      expect(failedCheck("raw:byte-authority", result)).toBe(true);
+    }
+  });
+
+  it("fails a Raw that begins with a byte order mark", async () => {
+    const artifacts = await originalBytesArtifacts();
+    const raw = find(artifacts, "Raw Conversation.json").bytes;
+    const withBom = new Uint8Array([0xef, 0xbb, 0xbf, ...raw]);
+    const result = await verifyCoreSourceOutput({
+      artifacts: refreshRecord(replaceArtifact(artifacts, "Raw Conversation.json", withBom)),
+      sourceCompleteness: COMPLETE,
+    });
+    expect(result.cleanVerifiedCompleteAllowed).toBe(false);
+  });
+
+  const envelopeCorruptions: readonly (readonly [string, (normalized: Record<string, any>) => void])[] = [
+    ["a schema 1 file without the envelope", (n) => {
+      delete n.schema;
+      delete n.schemaVersion;
+      delete n.conversation;
+      delete n.attachments;
+    }],
+    ["a wrong schema version", (n) => { n.schemaVersion = "1.0.0"; }],
+    ["a turn count that disagrees with the reading copies", (n) => { n.conversation.counts.turns += 1; }],
+    ["a message count that disagrees with the messages", (n) => { n.conversation.counts.messages += 1; }],
+    ["an active path with the wrong turn number", (n) => { n.conversation.activePath[2].turnNumber = 9; }],
+    ["an active path with the wrong message number", (n) => { n.conversation.activePath[1].messageNumber = 7; }],
+    ["a Raw hash that is not the stored Raw bytes", (n) => { n.conversation.source.rawSha256 = "0".repeat(64); }],
+    ["a byte authority that differs from the record", (n) => { n.conversation.source.byteAuthority = "original-bytes"; }],
+    ["an attachment citing a message that does not exist", (n) => {
+      n.attachments = [{
+        providerId: "file-x", originalName: "x.txt", displayName: "x.txt", kind: "file", mimeType: "text/plain",
+        byteSize: 1, sha256: "a".repeat(64), archivePath: "Attachments/x.txt", messageIds: ["m-missing"],
+      }];
+      n.conversation.counts.attachments = 1;
+    }],
+    ["an attachment path that escapes the archive", (n) => {
+      n.attachments = [{
+        providerId: "file-x", originalName: "x.txt", displayName: "x.txt", kind: "file", mimeType: "text/plain",
+        byteSize: 1, sha256: "a".repeat(64), archivePath: "../x.txt", messageIds: ["m-a"],
+      }];
+      n.conversation.counts.attachments = 1;
+    }],
+  ];
+  for (const [name, corrupt] of envelopeCorruptions) {
+    it(`fails ${name} even when the record hashes are refreshed`, async () => {
+      const artifacts = await producedArtifacts(["a", "b", "c", "d", "e"]);
+      // The canonical-object fixture's envelope byteAuthority is "canonical-object"; start from a clean pass.
+      const clean = await verifyCoreSourceOutput({ artifacts, sourceCompleteness: COMPLETE });
+      expect(passedCheck("normalized:envelope", clean)).toBe(true);
+      const result = await verifyCoreSourceOutput({
+        artifacts: editJson(artifacts, "Normalized Conversation.json", corrupt),
+        sourceCompleteness: COMPLETE,
+      });
+      expect(result.checks.some((item) => item.id.startsWith("hash:") && item.disposition === "fail")).toBe(false);
+      // The public parser itself refuses an unknown schema version; every other
+      // corruption parses and is caught by the independent envelope check.
+      const expectedCheck = name === "a wrong schema version" ? "reopen:normalized" : "normalized:envelope";
+      expect(failedCheck(expectedCheck, result), `${expectedCheck} did not fail for ${name}`).toBe(true);
+      expect(result.cleanVerifiedCompleteAllowed).toBe(false);
+    });
+  }
+});
+
+// Opus review R2/R3/R5 (spec 05 43.4, 43.11): the header summary is
+// recomputed from the Raw tree, the published schema's closed keys are
+// enforced without a schema engine, and attachment size/hash are compared
+// with accepted stored evidence. Every negative edits the Normalized bytes and
+// refreshes the record hashes, so a hash failure cannot mask the finding.
+describe("REQ-OUT-036 header recomputation, closed keys and attachment evidence", () => {
+  const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+  const failedCheck = (id: string, result: Awaited<ReturnType<typeof verifyCoreSourceOutput>>) =>
+    result.checks.some((item) => item.id === id && item.disposition === "fail");
+  const passedCheck = (id: string, result: Awaited<ReturnType<typeof verifyCoreSourceOutput>>) =>
+    result.checks.some((item) => item.id === id && item.disposition === "pass");
+
+  const node = (id: string, parent: string | null, children: string[], message: Record<string, unknown> | null) => ({
+    id,
+    parent,
+    children,
+    message,
+  });
+  const text = (id: string, role: string, answer: string, metadata: Record<string, unknown> = {}) => ({
+    id: `m-${id}`,
+    author: { role },
+    create_time: 1_700_000_000,
+    content: { content_type: "text", parts: [answer] },
+    metadata,
+  });
+  const record = {
+    id: "conv-tree",
+    conversation_id: "conv-tree",
+    title: "Tree header",
+    create_time: 1_700_000_000,
+    update_time: 1_700_000_100,
+    current_node: "a2",
+    mapping: {
+      root: node("root", null, ["u1"], null),
+      u1: node("u1", "root", ["a1", "alt"], text("u1", "user", "First prompt")),
+      a1: node("a1", "u1", ["u2"], text("a1", "assistant", "First answer", { resolved_model_slug: "gpt-5", model_slug: "auto" })),
+      u2: node("u2", "a1", ["a2"], text("u2", "user", "Second prompt")),
+      a2: node("a2", "u2", [], text("a2", "assistant", "Second answer", { model_slug: "gpt-5-mini" })),
+      alt: node("alt", "u1", [], text("alt", "assistant", "Regenerated answer", { model_slug: "gpt-4o" })),
+    },
+  };
+
+  async function treeArtifacts(): Promise<CoreVerifierArtifactBytes[]> {
+    const candidate = normalizeProviderConversationRecord(record, {
+      sourcePath: "conversations.json",
+      sourceRef: "tree-header",
+      sourceFormat: "tree-header",
+      producerType: "fixture",
+      producerId: "tree-header",
+    });
+    const baseline = await buildRawNormalizedBaseline({
+      raw: { authority: "canonical-object", value: candidate.rawSource },
+      normalized: candidate.normalized,
+    });
+    return baseline.artifacts.map((artifact) => ({ relativePath: artifact.relativePath, bytes: artifact.bytes }));
+  }
+
+  function editNormalized(
+    artifacts: readonly CoreVerifierArtifactBytes[],
+    change: (value: Record<string, any>) => void,
+  ): CoreVerifierArtifactBytes[] {
+    const before = artifacts.find((item) => item.relativePath === "Normalized Conversation.json")?.bytes;
+    if (before === undefined) {
+      throw new Error("normalized missing");
+    }
+    const value = JSON.parse(decode(before)) as Record<string, any>;
+    change(value);
+    const after = new TextEncoder().encode(`${serializeCanonicalJson(value as NormalizedJsonValue)}\n`);
+    expect(Buffer.from(after).equals(Buffer.from(before)), "normalized bytes must change").toBe(false);
+    return refreshRecord(replaceArtifact(artifacts, "Normalized Conversation.json", after));
+  }
+
+  it("fixture really has a branch, two models and a messageless root, and the header controls pass", async () => {
+    const artifacts = await treeArtifacts();
+    const normalized = JSON.parse(
+      decode(artifacts.find((item) => item.relativePath === "Normalized Conversation.json")?.bytes ?? new Uint8Array()),
+    ) as Record<string, any>;
+    expect(normalized.conversation.counts.treeNodes).toBe(6);
+    expect(normalized.conversation.counts.alternateBranches).toBe(1);
+    expect(normalized.conversation.models).toEqual(["gpt-5", "gpt-5-mini"]);
+    expect(normalized.conversation.currentNodeId).toBe("a2");
+    const result = await verifyCoreSourceOutput({ artifacts, sourceCompleteness: COMPLETE });
+    expect(passedCheck("normalized:tree-header", result)).toBe(true);
+    expect(passedCheck("normalized:closed-keys", result)).toBe(true);
+    expect(passedCheck("normalized:envelope", result)).toBe(true);
+  });
+
+  const headerCorruptions: readonly (readonly [string, (n: Record<string, any>) => void])[] = [
+    ["counts.treeNodes", (n) => { n.conversation.counts.treeNodes += 1; }],
+    ["counts.alternateBranches", (n) => { n.conversation.counts.alternateBranches += 1; }],
+    ["counts.alternateBranches reported as zero", (n) => { n.conversation.counts.alternateBranches = 0; }],
+    ["currentNodeId", (n) => { n.conversation.currentNodeId = "u2"; }],
+    ["an active-path nodeId", (n) => { n.conversation.activePath[1].nodeId = "alt"; }],
+    ["models in the wrong order", (n) => { n.conversation.models = ["gpt-5-mini", "gpt-5"]; }],
+    ["a model that is not on the active path", (n) => { n.conversation.models = ["gpt-5", "gpt-5-mini", "gpt-4o"]; }],
+  ];
+  for (const [name, corrupt] of headerCorruptions) {
+    it(`fails ${name} with refreshed record hashes`, async () => {
+      const artifacts = await treeArtifacts();
+      const result = await verifyCoreSourceOutput({ artifacts: editNormalized(artifacts, corrupt), sourceCompleteness: COMPLETE });
+      expect(result.checks.some((item) => item.id.startsWith("hash:") && item.disposition === "fail")).toBe(false);
+      expect(failedCheck("normalized:tree-header", result)).toBe(true);
+    });
+  }
+
+  it("still refuses a placeholder model through the public parser", async () => {
+    const artifacts = await treeArtifacts();
+    const result = await verifyCoreSourceOutput({
+      artifacts: editNormalized(artifacts, (n) => { n.conversation.models = ["auto", "gpt-5", "gpt-5-mini"]; }),
+      sourceCompleteness: COMPLETE,
+    });
+    expect(failedCheck("reopen:normalized", result)).toBe(true);
+  });
+
+  const extraKeyLevels: readonly (readonly [string, (n: Record<string, any>) => void])[] = [
+    ["the envelope", (n) => { n.extraEnvelopeKey = 1; }],
+    ["the header", (n) => { n.conversation.extraHeaderKey = true; }],
+    ["header.counts", (n) => { n.conversation.counts.extraCount = 1; }],
+    ["header.source", (n) => { n.conversation.source.extraSource = "x"; }],
+    ["header.flags", (n) => { n.conversation.flags.extraFlag = false; }],
+    ["a timestamp", (n) => { n.conversation.createdAt.extraTime = 0; }],
+    ["an activePath entry", (n) => { n.conversation.activePath[0].extraPath = 0; }],
+    ["an attachment record", (n) => {
+      n.attachments = [{
+        providerId: "file-x", originalName: "x.txt", displayName: "x.txt", kind: "file", mimeType: "text/plain",
+        byteSize: 1, sha256: "a".repeat(64), archivePath: "Attachments/x.txt", messageIds: ["m-u1"], extraAttachment: 1,
+      }];
+      n.conversation.counts.attachments = 1;
+    }],
+  ];
+  for (const [level, corrupt] of extraKeyLevels) {
+    it(`rejects an unknown key on ${level}`, async () => {
+      const artifacts = await treeArtifacts();
+      const result = await verifyCoreSourceOutput({ artifacts: editNormalized(artifacts, corrupt), sourceCompleteness: COMPLETE });
+      expect(result.checks.some((item) => item.id.startsWith("hash:") && item.disposition === "fail")).toBe(false);
+      expect(failedCheck("normalized:closed-keys", result), `${level} extra key was accepted`).toBe(true);
+    });
+  }
+
+  describe("attachment size and hash against accepted stored evidence", () => {
+    const attachmentRecord = {
+      providerId: "file-1", originalName: "notes.txt", displayName: "notes.txt", kind: "file", mimeType: "text/plain",
+      byteSize: 4, sha256: "ab".repeat(32), archivePath: "General/Tree header/Attachments/notes.txt", messageIds: ["m-u1"],
+    };
+    const evidence = (overrides: Record<string, unknown> = {}) =>
+      new Map([["file-1", { byteSize: 4, sha256: "ab".repeat(32), archivePath: attachmentRecord.archivePath, ...overrides }]]);
+    const withAttachment = async (change: (record: Record<string, any>) => void = () => {}) =>
+      editNormalized(await treeArtifacts(), (n) => {
+        const entry = { ...attachmentRecord };
+        change(entry);
+        n.attachments = [entry];
+        n.conversation.counts.attachments = 1;
+      });
+
+    it("passes when the records agree with the stored evidence, and when no evidence is supplied", async () => {
+      const artifacts = await withAttachment();
+      const agreed = await verifyCoreSourceOutput({ artifacts, sourceCompleteness: COMPLETE, storedAttachments: evidence() });
+      expect(passedCheck("normalized:attachment-evidence", agreed)).toBe(true);
+      const none = await verifyCoreSourceOutput({ artifacts, sourceCompleteness: COMPLETE });
+      expect(passedCheck("normalized:attachment-evidence", none)).toBe(true);
+    });
+
+    for (const [name, change] of [
+      ["byteSize", (r: Record<string, any>) => { r.byteSize = 5; }],
+      ["sha256", (r: Record<string, any>) => { r.sha256 = "cd".repeat(32); }],
+      ["archivePath", (r: Record<string, any>) => { r.archivePath = "General/Tree header/Attachments/other.txt"; }],
+    ] as const) {
+      it(`fails a ${name} that disagrees with the accepted stored attachment`, async () => {
+        const result = await verifyCoreSourceOutput({
+          artifacts: await withAttachment(change),
+          sourceCompleteness: COMPLETE,
+          storedAttachments: evidence(),
+        });
+        expect(result.checks.some((item) => item.id.startsWith("hash:") && item.disposition === "fail")).toBe(false);
+        expect(failedCheck("normalized:attachment-evidence", result)).toBe(true);
+      });
+    }
+
+    it("fails an accepted stored attachment that the Normalized file does not record", async () => {
+      const result = await verifyCoreSourceOutput({
+        artifacts: await treeArtifacts(),
+        sourceCompleteness: COMPLETE,
+        storedAttachments: evidence(),
+      });
+      expect(failedCheck("normalized:attachment-evidence", result)).toBe(true);
+    });
   });
 });

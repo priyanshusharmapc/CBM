@@ -95,6 +95,7 @@ const TABLE_COLUMNS = {
     "increment_count",
     "repair_count",
     "rejected_candidate_count",
+    "output_format_version",
   ],
   conversation_revisions: [
     "conversation_id",
@@ -114,6 +115,7 @@ const TABLE_COLUMNS = {
     "acceptance_reason",
     "run_id",
     "is_current",
+    "output_format_version",
   ],
   assets: [
     "asset_id",

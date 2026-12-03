@@ -1,33 +1,21 @@
 # R9 corpus: \*every\* \<type\> \& feature
 
-## Conversation metadata
+## Conversation details
 
-- Title: `R9 corpus: *every* <type> & feature`
 - Conversation ID: `conv-r9-corpus`
-- Markdown profile: full-fidelity
-- Serializer: project-owned canonical markdown t032-1
-- Human-readable path: t034-1
-- Fidelity events: t035-1
-- Active path: provider-designated current node last.
+- Created: 2026-09-21 19:43:20 Asia/Kolkata (UTC+05:30)
+- Updated: 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30)
+- Archived: yes · Starred: no · Pinned: no
+- Source: `openai-export` · Raw byte authority `canonical-object`
+- Raw SHA-256: `b0e63458f60e3f257c18347f1fec9636e2aafe97235ca6d2c46c225a0ebe67b5`
+- Current node: `last`
+- Messages: 17 · Turns: 3 · Alternate branches: 1
 - Off-path or unlinked messages omitted from this transcript: 2 (u2a, a2a). Full content remains in Normalized Conversation.json and was not truncated.
-- Created: 1790000000; UTC derived from source seconds: 2026-09-21T14:13:20.000Z; local time: 2026-09-21 19:43:20 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000052; UTC derived from source seconds: 2026-09-21T14:14:12.000Z; local time: 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30)
-- Archived: yes
-- Starred: no
-- Pinned: no
 - Product build: `r9-corpus-build`
 
 ## Prompt Index
 
-Active path: provider-designated current node last.
-
-Off-path or unlinked messages omitted from this transcript: 2 (u2a, a2a). Full content remains in Normalized Conversation.json and was not truncated.
-
-### Prompt for message 1
-
-- Exchange 1 · [Jump to message 1](#message-1)
-
-Verbatim text block 1 of 1:
+### Turn 1 · [Message 1](#message-1)
 
 ```
 Please format this:
@@ -41,21 +29,13 @@ Please format this:
 line after rule
 ```
 
-### Prompt for message 4
-
-- Exchange 2 · [Jump to message 4](#message-4)
-
-Verbatim text block 1 of 1:
+### Turn 2 · [Message 4](#message-4)
 
 ```
 Edited question with an image attached.
 ```
 
-### Prompt for message 13
-
-- Exchange 3 · [Jump to message 13](#message-13)
-
-Verbatim text block 1 of 1:
+### Turn 3 · [Message 13](#message-13)
 
 ```
 This is a voice message transcript.
@@ -65,10 +45,7 @@ This is a voice message transcript.
 
 ### Message 1
 
-- Role: User
-- Exchange 1 · Message ID: `u1`
-- Created: 1790000001; UTC derived from source seconds: 2026-09-21T14:13:21.000Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000001; UTC derived from source seconds: 2026-09-21T14:13:21.000Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
+- Turn 1 · **User** · 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30) · ID `u1`
 
 Please format this:\
 &#160;&#160;\- two leading spaces keep\
@@ -82,10 +59,7 @@ line after rule
 
 ### Message 2
 
-- Role: System
-- Exchange 1 · Message ID: `sys`
-- Created: 1790000001.5; UTC derived from source seconds: 2026-09-21T14:13:21.500Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000001.5; UTC derived from source seconds: 2026-09-21T14:13:21.500Z; local time: 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30)
+- Turn 1 · **System** · 2026-09-21 19:43:21 Asia/Kolkata (UTC+05:30) · ID `sys`
 
 **Tool result**
 
@@ -98,10 +72,7 @@ line after rule
 
 ### Message 3
 
-- Role: Assistant
-- Exchange 1 · Message ID: `a1`
-- Created: 1790000002; UTC derived from source seconds: 2026-09-21T14:13:22.000Z; local time: 2026-09-21 19:43:22 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000002; UTC derived from source seconds: 2026-09-21T14:13:22.000Z; local time: 2026-09-21 19:43:22 Asia/Kolkata (UTC+05:30)
+- Turn 1 · **Assistant** · 2026-09-21 19:43:22 Asia/Kolkata (UTC+05:30) · ID `a1`
 
 #### Heading level one
 ##### Heading level two
@@ -210,10 +181,7 @@ console.log("still code");
 
 ### Message 4
 
-- Role: User
-- Exchange 2 · Message ID: `u2b`
-- Created: 1790000020; UTC derived from source seconds: 2026-09-21T14:13:40.000Z; local time: 2026-09-21 19:43:40 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000020; UTC derived from source seconds: 2026-09-21T14:13:40.000Z; local time: 2026-09-21 19:43:40 Asia/Kolkata (UTC+05:30)
+- Turn 2 · **User** · 2026-09-21 19:43:40 Asia/Kolkata (UTC+05:30) · ID `u2b`
 
 **Image**
 
@@ -244,10 +212,7 @@ Edited question with an image attached.
 
 ### Message 5
 
-- Role: Assistant
-- Exchange 2 · Message ID: `th`
-- Created: 1790000021; UTC derived from source seconds: 2026-09-21T14:13:41.000Z; local time: 2026-09-21 19:43:41 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000021; UTC derived from source seconds: 2026-09-21T14:13:41.000Z; local time: 2026-09-21 19:43:41 Asia/Kolkata (UTC+05:30)
+- Turn 2 · **Assistant** · 2026-09-21 19:43:41 Asia/Kolkata (UTC+05:30) · ID `th`
 
 **Provider-exposed reasoning summary**
 
@@ -259,10 +224,7 @@ Planning
 
 ### Message 6
 
-- Role: Assistant
-- Exchange 2 · Message ID: `rr`
-- Created: 1790000022; UTC derived from source seconds: 2026-09-21T14:13:42.000Z; local time: 2026-09-21 19:43:42 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000022; UTC derived from source seconds: 2026-09-21T14:13:42.000Z; local time: 2026-09-21 19:43:42 Asia/Kolkata (UTC+05:30)
+- Turn 2 · **Assistant** · 2026-09-21 19:43:42 Asia/Kolkata (UTC+05:30) · ID `rr`
 
 **Provider-exposed reasoning summary**
 
@@ -274,10 +236,7 @@ Thought for 2 seconds
 
 ### Message 7
 
-- Role: Assistant
-- Exchange 2 · Message ID: `code`
-- Created: 1790000023; UTC derived from source seconds: 2026-09-21T14:13:43.000Z; local time: 2026-09-21 19:43:43 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000023; UTC derived from source seconds: 2026-09-21T14:13:43.000Z; local time: 2026-09-21 19:43:43 Asia/Kolkata (UTC+05:30)
+- Turn 2 · **Assistant** · 2026-09-21 19:43:43 Asia/Kolkata (UTC+05:30) · ID `code`
 
 ```
 import math
@@ -286,10 +245,7 @@ print(math.pi)
 
 ### Message 8
 
-- Role: Tool
-- Exchange 2 · Message ID: `ex`
-- Created: 1790000024; UTC derived from source seconds: 2026-09-21T14:13:44.000Z; local time: 2026-09-21 19:43:44 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000024; UTC derived from source seconds: 2026-09-21T14:13:44.000Z; local time: 2026-09-21 19:43:44 Asia/Kolkata (UTC+05:30)
+- Turn 2 · **Tool** · 2026-09-21 19:43:44 Asia/Kolkata (UTC+05:30) · ID `ex`
 
 **Execution output**
 
@@ -302,10 +258,7 @@ print(math.pi)
 
 ### Message 9
 
-- Role: Assistant
-- Exchange 2 · Message ID: `canvas`
-- Created: 1790000025; UTC derived from source seconds: 2026-09-21T14:13:45.000Z; local time: 2026-09-21 19:43:45 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000025; UTC derived from source seconds: 2026-09-21T14:13:45.000Z; local time: 2026-09-21 19:43:45 Asia/Kolkata (UTC+05:30)
+- Turn 2 · **Assistant** · 2026-09-21 19:43:45 Asia/Kolkata (UTC+05:30) · ID `canvas`
 
 #### Fake Doc
 
@@ -321,10 +274,7 @@ Technical structure:
 
 ### Message 10
 
-- Role: Assistant
-- Exchange 2 · Message ID: `search`
-- Created: 1790000026; UTC derived from source seconds: 2026-09-21T14:13:46.000Z; local time: 2026-09-21 19:43:46 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000026; UTC derived from source seconds: 2026-09-21T14:13:46.000Z; local time: 2026-09-21 19:43:46 Asia/Kolkata (UTC+05:30)
+- Turn 2 · **Assistant** · 2026-09-21 19:43:46 Asia/Kolkata (UTC+05:30) · ID `search`
 
 ```
 search("fake query")
@@ -332,10 +282,7 @@ search("fake query")
 
 ### Message 11
 
-- Role: Tool
-- Exchange 2 · Message ID: `quote`
-- Created: 1790000027; UTC derived from source seconds: 2026-09-21T14:13:47.000Z; local time: 2026-09-21 19:43:47 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000027; UTC derived from source seconds: 2026-09-21T14:13:47.000Z; local time: 2026-09-21 19:43:47 Asia/Kolkata (UTC+05:30)
+- Turn 2 · **Tool** · 2026-09-21 19:43:47 Asia/Kolkata (UTC+05:30) · ID `quote`
 
 **Tool result**
 
@@ -348,10 +295,7 @@ search("fake query")
 
 ### Message 12
 
-- Role: Assistant
-- Exchange 2 · Message ID: `a3`
-- Created: 1790000028; UTC derived from source seconds: 2026-09-21T14:13:48.000Z; local time: 2026-09-21 19:43:48 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000028; UTC derived from source seconds: 2026-09-21T14:13:48.000Z; local time: 2026-09-21 19:43:48 Asia/Kolkata (UTC+05:30)
+- Turn 2 · **Assistant** · 2026-09-21 19:43:48 Asia/Kolkata (UTC+05:30) · ID `a3`
 
 Final answer with a citation \[cite: turn0search0\] and a table:
 
@@ -359,12 +303,11 @@ Final answer with a citation \[cite: turn0search0\] and a table:
 |---|---|
 | a | 1 |
 
+[Example Source](https://example.com/source).
+
 ### Message 13
 
-- Role: User
-- Exchange 3 · Message ID: `voice`
-- Created: 1790000040; UTC derived from source seconds: 2026-09-21T14:14:00.000Z; local time: 2026-09-21 19:44:00 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000040; UTC derived from source seconds: 2026-09-21T14:14:00.000Z; local time: 2026-09-21 19:44:00 Asia/Kolkata (UTC+05:30)
+- Turn 3 · **User** · 2026-09-21 19:44:00 Asia/Kolkata (UTC+05:30) · ID `voice`
 
 This is a voice message transcript.
 
@@ -384,19 +327,13 @@ This is a voice message transcript.
 
 ### Message 14
 
-- Role: Assistant
-- Exchange 3 · Message ID: `avoice`
-- Created: 1790000041; UTC derived from source seconds: 2026-09-21T14:14:01.000Z; local time: 2026-09-21 19:44:01 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000041; UTC derived from source seconds: 2026-09-21T14:14:01.000Z; local time: 2026-09-21 19:44:01 Asia/Kolkata (UTC+05:30)
+- Turn 3 · **Assistant** · 2026-09-21 19:44:01 Asia/Kolkata (UTC+05:30) · ID `avoice`
 
 Voice reply transcript with *markdown-looking* text.
 
 ### Message 15
 
-- Role: Assistant
-- Exchange 3 · Message ID: `dr`
-- Created: 1790000050; UTC derived from source seconds: 2026-09-21T14:14:10.000Z; local time: 2026-09-21 19:44:10 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000050; UTC derived from source seconds: 2026-09-21T14:14:10.000Z; local time: 2026-09-21 19:44:10 Asia/Kolkata (UTC+05:30)
+- Turn 3 · **Assistant** · 2026-09-21 19:44:10 Asia/Kolkata (UTC+05:30) · ID `dr`
 
 ##### Deep research report
 
@@ -412,18 +349,30 @@ print('dr')
 
 ### Message 16
 
-- Role: Tool
-- Exchange 3 · Message ID: `empty`
-- Created: 1790000051; UTC derived from source seconds: 2026-09-21T14:14:11.000Z; local time: 2026-09-21 19:44:11 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000051; UTC derived from source seconds: 2026-09-21T14:14:11.000Z; local time: 2026-09-21 19:44:11 Asia/Kolkata (UTC+05:30)
+- Turn 3 · **Tool** · 2026-09-21 19:44:11 Asia/Kolkata (UTC+05:30) · ID `empty`
 
 This message has no visible content in this profile (the provider sent empty text).
 
 ### Message 17
 
-- Role: Assistant
-- Exchange 3 · Message ID: `last`
-- Created: 1790000052; UTC derived from source seconds: 2026-09-21T14:14:12.000Z; local time: 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30)
-- Updated: 1790000052; UTC derived from source seconds: 2026-09-21T14:14:12.000Z; local time: 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30)
+- Turn 3 · **Assistant** · 2026-09-21 19:44:12 Asia/Kolkata (UTC+05:30) · ID `last`
 
 Last message.
+
+## Other versions
+
+Edited prompts and regenerated replies that are not on the current conversation path. Raw and Normalized JSON keep the complete tree.
+
+### Branch 1 · edited prompt after Message 3
+
+#### Branch 1 · 1
+
+- **User** · 2026-09-21 19:43:30 Asia/Kolkata (UTC+05:30) · ID `u2a`
+
+Original question (edited away)
+
+#### Branch 1 · 2
+
+- **Assistant** · 2026-09-21 19:43:31 Asia/Kolkata (UTC+05:30) · ID `a2a`
+
+Answer to the original question.

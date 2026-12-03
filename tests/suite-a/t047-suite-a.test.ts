@@ -263,11 +263,6 @@ function transactionTargets(root: string) {
       `${root}/Conversation - Full Fidelity.md`,
       "e",
     ],
-    [
-      "full-fidelity-docx",
-      `${root}/Conversation - Full Fidelity.docx`,
-      "f",
-    ],
   ] as const;
 }
 

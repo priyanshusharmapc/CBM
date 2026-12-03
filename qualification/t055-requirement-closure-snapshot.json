@@ -5,18 +5,60 @@
   "canonicalSources": {
     "requirementRegistry": {
       "documentId": "1K77RMFSPX4DFHLkWXGyMVvaPAUEb272xecio_tPAdu0",
-      "revisionId": "AHj4eMS5HHCorRCVowiGedTvkq_V-D9R4na1e0jTaqJ89DiQmCNzOxWqQQajvYPjn-b1WwamBBNuUty9-K3ty3xPTLl5XSHv4gtoT-_qeWk"
+      "revisionId": "AHj4eMR5WjbUhdtxfrepv7Q0z0wVd3yApVrNfI_kvTvolAeIfi9RVYGK5WSMdubJVIvWGSbsGyLDrmK31A3_z7eyv3rA70uEBQcojUKtFaY"
     },
     "taskGraph": {
       "documentId": "1FKNdtRtV6eEcJV141JcVOBnLjvankvtHYwmCTBYaNUg",
-      "revisionId": "AHj4eMSVQF8AZFnHDl_YuxIOOPzOYtLofEYd7NwYqnHEaxDpZKDnVn7nMGJLmQhZuOyWlmdc2HCpP5JxEs-M1cWLPTagbuS0ud4XYVQOPXM"
+      "revisionId": "AHj4eMSdhD8MURHBmDmrH1SiSuWsUnOnvZpjDl9d30p2odrGM3Gzly46pvjHcM2ejODeW_xcd2"
+    },
+    "conversationOutputs": {
+      "documentId": "1_BLt157K5-UxaLGE_LOytgW0AfnRu9Wgmo9QH9NnoXs",
+      "revisionId": "AHj4eMQMExhzGjB093vYRlSxhUoAurU8EZXd4XNeXnKEkkX2DAUqFU9_pbk3KvwIU6y8x8ESrHPF8MiHS1scfnGBnh-V2cRi8qC1_j1Lafk"
     }
   },
-  "requirementCount": 198,
+  "requirementCount": 207,
   "taskCount": 57,
-  "requirementPrimaryCoverageCount": 198,
+  "requirementPrimaryCoverageCount": 207,
   "duplicatePrimaryCoverageCount": 0,
   "uncoveredRequirementCount": 0,
+  "addedStableRequirements": [
+    {
+      "id": "REQ-OUT-028",
+      "definition": "Noise is any rendered element that makes a reading copy worse to look at or read: anything not visible by default in the ChatGPT conversation view, or anything that costs attention without carrying conversation meaning. The reading copies exclude the catalogued noise categories N1-N6 (spec 05 section 43.5): hidden-by-default activity, empty/placeholder content, raw provider markup, identifiers/bookkeeping, presentation artifacts, and unreadable file references. Noise is never deleted from the archive."
+    },
+    {
+      "id": "REQ-OUT-029",
+      "definition": "Math in Conversation.docx is rendered as native Word equations (OMML) from the LaTeX source; display math is centred on its own line. A formula that cannot be converted falls back to its LaTeX source in a math font and is reported as a verification warning. Markdown keeps LaTeX unchanged."
+    },
+    {
+      "id": "REQ-OUT-030",
+      "definition": "Raw Conversation.json stores the exact accepted response bytes for live acquisition (byte authority \"original-bytes\"). Sources that cannot isolate exact per-conversation bytes store the canonical object serialization labelled \"canonical-object\". Raw files carry no product-added content. A source failing structural validation is never repaired; it is preserved as a rejected candidate."
+    },
+    {
+      "id": "REQ-OUT-031",
+      "definition": "Normalized Conversation.json schema 2 is self-contained: an envelope with schema identity/version, conversation header (title, Project, custom GPT, created/updated, flags, models, source, current node, active path with message and turn numbers, counts), all tree messages, a consolidated attachment list whose sizes and hashes agree with the stored bytes, non-message objects and provider extras. It carries no product pipeline state. A JSON Schema is published in Archive System/schemas/, and versioning is semantic (additive minor, breaking major)."
+    },
+    {
+      "id": "REQ-OUT-032",
+      "definition": "(amended 2026-11-28, owner-approved final design) Conversation.docx has exactly one design, the layout card in spec 05 section 43.7: A4, Calibri body; a pale green title band with a green edge (model line, title, date · turns · Project); a centred \"— TURN N —\" Heading 2 marker with bookmark turn-N per turn, which also feeds Word's Navigation Pane; \"● You\" right-aligned above a soft green prompt bubble (full width for long prompts) with files first; \"● ChatGPT · model\" left-aligned above a plain full-width reply; no numbers on speaker labels, no message numbers, no Contents list and no Prompt Index; green-family tables and quotes, light-panel code, native equations; footer \"Title · n / N\"."
+    },
+    {
+      "id": "REQ-OUT-033",
+      "definition": "Conversation.md follows the reading-copy Markdown card (spec 05 section 43.6): H1 title, one italic header line, \"## You · N\" turn headings, verbatim prompts with minimal necessary escaping, a \"**ChatGPT**\" reply label (or the custom GPT name), reply headings demoted two levels, one-line attachment cards, inline images, canvas documents as titled sections, numbered citations with a per-message Sources list, LaTeX math unchanged, no rules/IDs/notices."
+    },
+    {
+      "id": "REQ-OUT-034",
+      "definition": "Every output set records an output format version. When the product's output format version is newer than a conversation's, its derivatives are regenerated locally from its accepted Raw without provider requests and without creating a conversation revision, either when that conversation is next processed or through an explicit local \"Refresh outputs\" action."
+    },
+    {
+      "id": "REQ-OUT-035",
+      "definition": "The resolved model shown in reading copies comes from the replies' resolved model slug; provider placeholders such as \"auto\" are never shown as the model."
+    },
+    {
+      "id": "REQ-OUT-036",
+      "definition": "The Markdown and DOCX verifiers check the reading copies against the noise catalogue, turn numbering (1..N without gaps, identical across outputs) and the presence of every visible prompt, reply, attachment card and image; the Full Fidelity verifier checks both numbers and the alternate-branch appendix."
+    }
+  ],
   "requirements": [
     {
       "id": "REQ-ARCH-001",
@@ -791,6 +833,42 @@
       "primaryTask": "T034"
     },
     {
+      "id": "REQ-OUT-028",
+      "primaryTask": "T032"
+    },
+    {
+      "id": "REQ-OUT-029",
+      "primaryTask": "T033"
+    },
+    {
+      "id": "REQ-OUT-030",
+      "primaryTask": "T031"
+    },
+    {
+      "id": "REQ-OUT-031",
+      "primaryTask": "T031"
+    },
+    {
+      "id": "REQ-OUT-032",
+      "primaryTask": "T033"
+    },
+    {
+      "id": "REQ-OUT-033",
+      "primaryTask": "T032"
+    },
+    {
+      "id": "REQ-OUT-034",
+      "primaryTask": "T037"
+    },
+    {
+      "id": "REQ-OUT-035",
+      "primaryTask": "T034"
+    },
+    {
+      "id": "REQ-OUT-036",
+      "primaryTask": "T039"
+    },
+    {
       "id": "REQ-DATA-014",
       "primaryTask": "T009"
     },
@@ -1153,7 +1231,9 @@
         "REQ-OUT-002",
         "REQ-OUT-005",
         "REQ-OUT-006",
-        "REQ-OUT-008"
+        "REQ-OUT-008",
+        "REQ-OUT-030",
+        "REQ-OUT-031"
       ],
       "secondary": []
     },
@@ -1164,7 +1244,9 @@
         "REQ-OUT-003",
         "REQ-OUT-010",
         "REQ-OUT-011",
-        "REQ-OUT-013"
+        "REQ-OUT-013",
+        "REQ-OUT-028",
+        "REQ-OUT-033"
       ],
       "secondary": []
     },
@@ -1174,7 +1256,9 @@
       "primary": [
         "REQ-OUT-004",
         "REQ-OUT-014",
-        "REQ-OUT-015"
+        "REQ-OUT-015",
+        "REQ-OUT-029",
+        "REQ-OUT-032"
       ],
       "secondary": []
     },
@@ -1190,7 +1274,8 @@
         "REQ-OUT-021",
         "REQ-OUT-022",
         "REQ-OUT-025",
-        "REQ-OUT-027"
+        "REQ-OUT-027",
+        "REQ-OUT-035"
       ],
       "secondary": []
     },
@@ -1217,6 +1302,7 @@
       "title": "Implement full downstream regeneration after accepted Raw change",
       "primary": [
         "REQ-OUT-026",
+        "REQ-OUT-034",
         "REQ-TEST-021"
       ],
       "secondary": []
@@ -1243,6 +1329,7 @@
       "title": "Implement independent Markdown parser and fidelity verifier",
       "primary": [
         "REQ-OUT-012",
+        "REQ-OUT-036",
         "REQ-VERIFY-010"
       ],
       "secondary": []

@@ -41,7 +41,7 @@ const GROUP_NOTES: Readonly<
   processing:
     "Control local processing limits plus attachment inheritance and Project Source selection semantics.",
   outputs:
-    "Required canonical output formats are shown here as fixed archive invariants.",
+    "Required canonical output formats are shown here as fixed archive invariants. The derived Offline Reader is optional and can be switched off.",
   archive:
     "Control optional archive-level verification while fixed path and integrity policies remain visible.",
   logging:

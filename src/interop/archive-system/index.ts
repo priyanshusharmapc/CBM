@@ -16,6 +16,10 @@ import {
   EXTERNAL_HARNESS_PROTOCOL,
   EXTERNAL_HARNESS_PROTOCOL_JSON_SCHEMA,
 } from "./external-harness-protocol.js";
+import {
+  NORMALIZED_CONVERSATION_JSON_SCHEMA,
+  NORMALIZED_CONVERSATION_SCHEMA_PATH,
+} from "./normalized-conversation-schema.js";
 
 function json(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
@@ -87,6 +91,12 @@ function buildMachineArtifacts(): readonly ArchiveSystemArtifact[] {
       "Archive System/schemas/semantic-write.schema.json",
       "machine-schema",
       json(SEMANTIC_WRITE_JSON_SCHEMA),
+      "application/json",
+    ),
+    artifact(
+      NORMALIZED_CONVERSATION_SCHEMA_PATH,
+      "machine-schema",
+      json(NORMALIZED_CONVERSATION_JSON_SCHEMA),
       "application/json",
     ),
     artifact(

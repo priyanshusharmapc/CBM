@@ -1,10 +1,21 @@
 import {
+  execFileSync,
+  spawnSync,
+} from "node:child_process";
+import {
   createHash,
 } from "node:crypto";
 import {
   readFile,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  rm,
+  writeFile,
 } from "node:fs/promises";
 import path from "node:path";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 
 import {
   describe,
@@ -14,7 +25,9 @@ import {
 
 import {
   collectConvergenceHashGateFailures,
+  blockerObservationFailure,
 } from "../../scripts/t055-convergence.mjs";
+import { computeQualificationFingerprint, stableJson } from "../../scripts/qualification-revalidation-core.mjs";
 
 const root = process.cwd();
 
@@ -27,21 +40,173 @@ async function readJson(relativePath: string) {
   ) as Record<string, unknown>;
 }
 
+async function exactCandidateBindings(): Promise<{
+  head: string;
+  userscriptSha256: string;
+}> {
+  const head = execFileSync(
+    "git",
+    ["rev-parse", "HEAD"],
+    {
+      cwd: root,
+      encoding: "utf8",
+    },
+  ).trim();
+  const artifact = await readFile(
+    path.join(
+      root,
+      "dist/chatgpt-backup-manager.user.js",
+    ),
+  );
+  return {
+    head,
+    userscriptSha256:
+      createHash("sha256")
+        .update(artifact)
+        .digest("hex"),
+  };
+}
+
+function ownerAcceptanceSatisfied(
+  owner: Record<string, unknown>,
+  head: string,
+  userscriptSha256: string,
+): boolean {
+  const exactSource =
+    owner.exactSource as
+      | {
+          gitRevision?: string | null;
+          userscriptSha256?: string | null;
+        }
+      | undefined;
+  const runModes =
+    owner.runModes as
+      | {
+          currentThread?: string;
+          incrementalSync?: string;
+          fullExport?: string;
+        }
+      | undefined;
+  return (
+    owner.schemaVersion === 1 &&
+    owner.gate ===
+      "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP" &&
+    owner.status === "PASS" &&
+    owner.credentialsPersisted === false &&
+    owner.conversationBodiesPersistedInEvidence ===
+      false &&
+    owner.protectiveMeasureBypass === false &&
+    exactSource?.gitRevision === head &&
+    exactSource?.userscriptSha256 ===
+      userscriptSha256 &&
+    runModes?.currentThread === "PASS" &&
+    runModes?.incrementalSync === "PASS" &&
+    runModes?.fullExport === "PASS" &&
+    owner.successState === "PASS"
+  );
+}
+
+function releaseDecisionForOwnerAcceptance(
+  accepted: boolean,
+): string {
+  return accepted
+    ? "PRIVATE_INTERNAL_RELEASE_READY"
+    : "LIVE_BACKUP_RESTORATION_IN_PROGRESS";
+}
+
+const expectedSources = {
+  requirementRegistry: {
+    documentId: "1K77RMFSPX4DFHLkWXGyMVvaPAUEb272xecio_tPAdu0",
+    revisionId: "AHj4eMR5WjbUhdtxfrepv7Q0z0wVd3yApVrNfI_kvTvolAeIfi9RVYGK5WSMdubJVIvWGSbsGyLDrmK31A3_z7eyv3rA70uEBQcojUKtFaY",
+  },
+  taskGraph: {
+    documentId: "1FKNdtRtV6eEcJV141JcVOBnLjvankvtHYwmCTBYaNUg",
+    revisionId: "AHj4eMSdhD8MURHBmDmrH1SiSuWsUnOnvZpjDl9d30p2odrGM3Gzly46pvjHcM2ejODeW_xcd2",
+  },
+  conversationOutputs: {
+    documentId: "1_BLt157K5-UxaLGE_LOytgW0AfnRu9Wgmo9QH9NnoXs",
+    revisionId: "AHj4eMQMExhzGjB093vYRlSxhUoAurU8EZXd4XNeXnKEkkX2DAUqFU9_pbk3KvwIU6y8x8ESrHPF8MiHS1scfnGBnh-V2cRi8qC1_j1Lafk",
+  },
+};
+const expectedAddedOwners = {
+  "REQ-OUT-028": "T032",
+  "REQ-OUT-029": "T033",
+  "REQ-OUT-030": "T031",
+  "REQ-OUT-031": "T031",
+  "REQ-OUT-032": "T033",
+  "REQ-OUT-033": "T032",
+  "REQ-OUT-034": "T037",
+  "REQ-OUT-035": "T034",
+  "REQ-OUT-036": "T039",
+};
+
+describe("T055 source governance metadata", () => {
+  it("pins the approved Drive revisions and assigns one primary owner to every accepted ID", async () => {
+    const closure = await readJson("qualification/t055-requirement-closure-snapshot.json");
+    const tasks = closure.tasks as { id: string; primary: string[] }[];
+    const requirements = closure.requirements as { id: string; primaryTask: string }[];
+    const assignments = tasks.flatMap(({ id, primary }) =>
+      primary.map((requirement) => [requirement, id] as const),
+    );
+    const owners = new Map(assignments);
+    const additions = closure.addedStableRequirements as { id: string; definition: string }[];
+
+    expect(closure.canonicalSources).toEqual(expectedSources);
+    expect(closure.requirementCount).toBe(207);
+    expect(closure.requirementPrimaryCoverageCount).toBe(207);
+    expect(closure.duplicatePrimaryCoverageCount).toBe(0);
+    expect(closure.uncoveredRequirementCount).toBe(0);
+    expect(tasks).toHaveLength(57);
+    expect(new Set(tasks.map(({ id }) => id)).size).toBe(57);
+    expect(requirements).toHaveLength(207);
+    expect(new Set(requirements.map(({ id }) => id)).size).toBe(207);
+    expect(assignments).toHaveLength(207);
+    expect(owners.size).toBe(207);
+    for (const { id, primaryTask } of requirements) {
+      expect(owners.get(id), id).toBe(primaryTask);
+    }
+    expect(owners.get("REQ-OUT-027")).toBe("T034");
+    expect(additions.map(({ id }) => id).sort()).toEqual(Object.keys(expectedAddedOwners));
+    for (const { id, definition } of additions) {
+      expect(owners.get(id), id).toBe(expectedAddedOwners[id as keyof typeof expectedAddedOwners]);
+      expect(definition.trim()).not.toBe("");
+    }
+  });
+});
+
 describe("T055 final convergence report", () => {
-  it("closes all 198 requirements against 57 tasks with no failed convergence check", async () => {
-    const report =
-      await readJson(
-        "test-results/convergence/t055/t055-convergence.json",
+  it("closes all 207 requirements against 57 tasks with no failed convergence check", async () => {
+    const [report, owner, bindings, closure] =
+      await Promise.all([
+        readJson(
+          "test-results/convergence/t055/t055-convergence.json",
+        ),
+        readJson(
+          "qualification/owner-live-qualification.json",
+        ),
+        exactCandidateBindings(),
+        readJson("qualification/t055-requirement-closure-snapshot.json"),
+      ]);
+    const accepted =
+      ownerAcceptanceSatisfied(
+        owner,
+        bindings.head,
+        bindings.userscriptSha256,
       );
 
     expect(report.status).toBe("PASS");
     expect(report.releaseDecision).toBe(
-      "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+      releaseDecisionForOwnerAcceptance(
+        accepted,
+      ),
+    );
+    expect(report.exactGitRevision).toBe(
+      bindings.head,
     );
     expect(
       report.publicReleaseAuthorized,
     ).toBe(false);
-    expect(report.requirementCount).toBe(198);
+    expect(report.requirementCount).toBe(207);
     expect(report.taskCount).toBe(57);
     expect(
       report.prerequisiteTaskCount,
@@ -53,7 +218,8 @@ describe("T055 final convergence report", () => {
     );
     expect(
       report.stableRequirementChanges,
-    ).toBe(0);
+    ).toBe(9);
+    expect(report.addedStableRequirements).toEqual(closure.addedStableRequirements);
     expect(report.failedCheckIds).toEqual([]);
     expect(report.exactGitRevision).toMatch(
       /^[a-f0-9]{40}$/,
@@ -88,6 +254,18 @@ describe("T055 final convergence report", () => {
     expect(checks).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
+          id: "canonical-governance-source-identities",
+          pass: true,
+        }),
+        expect.objectContaining({
+          id: "primary-coverage-fixpoint",
+          pass: true,
+        }),
+        expect.objectContaining({
+          id: "added-stable-requirement-definitions",
+          pass: true,
+        }),
+        expect.objectContaining({
           id: "prerequisite-task-graph-closure",
           pass: true,
         }),
@@ -111,32 +289,52 @@ describe("T055 final convergence report", () => {
     );
   });
 
-  it("withholds READY while the owner-authorized exact-build live gate is pending", async () => {
-    const report =
-      await readJson(
-        "test-results/convergence/t055/t055-convergence.json",
+  it("binds private readiness to independent owner evidence and withholds it while that gate is pending", async () => {
+    const [report, owner, bindings] =
+      await Promise.all([
+        readJson(
+          "test-results/convergence/t055/t055-convergence.json",
+        ),
+        readJson(
+          "qualification/owner-live-qualification.json",
+        ),
+        exactCandidateBindings(),
+      ]);
+    const accepted =
+      ownerAcceptanceSatisfied(
+        owner,
+        bindings.head,
+        bindings.userscriptSha256,
       );
-    const gate =
-      report.ownerLiveQualification as {
-        status: string;
-        exactSourceMatched: boolean;
-        readinessGateSatisfied: boolean;
-        evidencePath: string;
-      };
 
-    expect(gate).toEqual({
-      status:
-        "PENDING_OWNER_QUALIFICATION",
-      exactSourceMatched: false,
-      readinessGateSatisfied: false,
+    expect(
+      report.publicReleaseAuthorized,
+    ).toBe(false);
+    expect(
+      report.ownerLiveQualification,
+    ).toEqual({
+      status: owner.status,
+      exactSourceMatched: accepted,
+      readinessGateSatisfied: accepted,
       evidencePath:
         "qualification/owner-live-qualification.json",
     });
     expect(
       report.releaseDecision,
     ).toBe(
-      "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+      releaseDecisionForOwnerAcceptance(
+        accepted,
+      ),
     );
+    if (owner.status === "PENDING_OWNER_QUALIFICATION") {
+      expect(report.status).toBe("PASS");
+      expect(report.releaseDecision).toBe("LIVE_BACKUP_RESTORATION_IN_PROGRESS");
+      expect(report.ownerLiveQualification).toMatchObject({
+        status: "PENDING_OWNER_QUALIFICATION",
+        exactSourceMatched: false,
+        readinessGateSatisfied: false,
+      });
+    }
   });
 
   it("retains the exact support and compliance limitations instead of broadening the release claim", async () => {
@@ -203,44 +401,13 @@ describe("T055 final convergence report", () => {
       await readJson(
         "test-results/convergence/t055/t055-convergence.json",
       );
-    const sources =
-      report.canonicalSources as {
-        requirementRegistry: {
-          documentId: string;
-          revisionId: string;
-        };
-        taskGraph: {
-          documentId: string;
-          revisionId: string;
-        };
-      };
-
-    expect(
-      sources.requirementRegistry.documentId,
-    ).toBe(
-      "1K77RMFSPX4DFHLkWXGyMVvaPAUEb272xecio_tPAdu0",
-    );
-    expect(
-      sources.taskGraph.documentId,
-    ).toBe(
-      "1FKNdtRtV6eEcJV141JcVOBnLjvankvtHYwmCTBYaNUg",
-    );
-    expect(
-      sources.requirementRegistry.revisionId
-        .length,
-    ).toBeGreaterThan(20);
-    expect(
-      sources.taskGraph.revisionId.length,
-    ).toBeGreaterThan(20);
+    expect(report.canonicalSources).toEqual(expectedSources);
   });
 });
 
 const userscriptSha256 =
   "455be99a0146219897e4736ab715f37508aa3db56ac9b127cffa2fe93fc3858f";
 const fingerprintDigest = "a".repeat(64);
-const head =
-  "5f51d0ad3ac9a65e3b3733b8d5d058264e1ec56f";
-
 function boundInput(
   overrides: Record<string, unknown> = {},
 ) {
@@ -267,12 +434,6 @@ function boundInput(
       fingerprintDigest,
     evidenceFingerprintDigest:
       fingerprintDigest,
-    blockers: {
-      openP0P1Issues: [],
-      openCorrectnessBlockers: [],
-      observedAgainstMainCommit: head,
-    },
-    head,
     ...overrides,
   };
 }
@@ -322,25 +483,6 @@ describe("T055 hash-bound convergence predicates", () => {
     );
   });
 
-  it("rejects a blocker ledger commit differing from HEAD", () => {
-    const failures =
-      collectConvergenceHashGateFailures(
-        boundInput({
-          blockers: {
-            openP0P1Issues: [],
-            openCorrectnessBlockers: [],
-            observedAgainstMainCommit:
-              "58bd519d3c4a016fbd856437aebf6c63e6ff78f7",
-          },
-        }),
-      );
-    expect(
-      failures.map((entry) => entry.id),
-    ).toContain(
-      "blocker-ledger-observed-at-head",
-    );
-  });
-
   it("accepts hash-bound fixtures and does not treat owner-pending qualification as an input", async () => {
     const source =
       await readFile(
@@ -372,3 +514,279 @@ describe("T055 hash-bound convergence predicates", () => {
     );
   });
 });
+
+const blockerPolicyPath = "qualification/t055-release-blockers.json";
+const repository = "priyanshusharmapc/ChatGPT-Backup-Manager-Script";
+const observationTime = Date.parse("2026-12-02T15:00:00Z");
+const observationCandidate = {
+  head: "a".repeat(40),
+  sourceTree: "b".repeat(40),
+  committedAtMs: observationTime - 1000,
+  repository,
+};
+const issue = { number: 42, title: "Update help text", labels: ["documentation"] };
+
+function digest(value: string | Buffer) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function observation(
+  candidate = observationCandidate,
+  observedAtUtc = new Date(observationTime).toISOString(),
+  openIssues = [issue],
+) {
+  const responsePayload = {
+    issues: openIssues.map((row) => ({ ...row, labels: row.labels.map((name) => ({ name })) })),
+    total_count: openIssues.length,
+  };
+  return {
+    schemaVersion: 1,
+    repository,
+    query: `repo:${repository} is:issue is:open`,
+    observer: "synthetic test fixture",
+    candidateCommit: candidate.head,
+    candidateSourceTree: candidate.sourceTree,
+    observedAtUtc,
+    openIssues,
+    resultCount: openIssues.length,
+    openP0P1Issues: [],
+    openCorrectnessBlockers: [],
+    responsePayload,
+    responseSha256: digest(stableJson(responsePayload)),
+  };
+}
+
+describe("T055 blocker observation", () => {
+  it("permits unrelated open issues and accepts the 24-hour boundary", () => {
+    expect(blockerObservationFailure(observation(), observationCandidate, observationTime)).toBeNull();
+    expect(blockerObservationFailure(observation(), observationCandidate, observationTime + 86_400_000)).toBeNull();
+  });
+
+  it.each([
+    ["wrong root", { candidateCommit: "c".repeat(40) }, /root commit and source tree/],
+    ["wrong source tree", { candidateSourceTree: "c".repeat(40) }, /root commit and source tree/],
+    ["wrong repository", { repository: "other/repo" }, /invalid blocker observation/],
+    ["wrong count", { resultCount: 0 }, /issue count/],
+    ["wrong payload digest", { responseSha256: "0".repeat(64) }, /mismatched SHA-256/],
+    ["wrong issue projection", { openIssues: [{ ...issue, labels: [] }] }, /differs from the response payload/],
+    ["non-UTC time", { observedAtUtc: "2026-12-02T20:30:00+05:30" }, /ISO 8601 UTC/],
+    ["before commit", { observedAtUtc: "2026-12-02T14:59:58Z" }, /at or after/],
+    ["future time", { observedAtUtc: "2026-12-02T15:00:01Z" }, /no later than now/],
+    ["explicit P1", { openP0P1Issues: [42] }, /classified open/],
+    ["unlabelled correctness", { openCorrectnessBlockers: [42] }, /classified open/],
+  ] as const)("rejects %s", (_case, overrides, message) => {
+    expect(blockerObservationFailure({ ...observation(), ...overrides }, observationCandidate, observationTime)).toMatch(message);
+  });
+
+  it("rejects a stale observation or an issue with a blocker label", () => {
+    expect(blockerObservationFailure(observation(), observationCandidate, observationTime + 86_400_001)).toMatch(/within 24 hours/);
+    for (const label of ["P0", "priority: P1", "release-blocking-correctness"]) {
+      const record = observation(observationCandidate, undefined, [{ ...issue, labels: [label] }]);
+      expect(blockerObservationFailure(record, observationCandidate, observationTime)).toMatch(/blocker: #42/);
+    }
+  });
+});
+
+describe("T055 qualification modes", () => {
+  it.each(["nested", "flattened"] as const)("binds an external observation and refuses an integration report or a changed checkout (%s checkout layout)", async (layout) => {
+    const temporary = await mkdtemp(path.join(tmpdir(), "t055-modes-"));
+    const checkout = path.join(temporary, "checkout");
+    // nested: the package lives in <repo>/source. flattened: the package is the repository root.
+    const source = layout === "nested" ? path.join(checkout, "source") : checkout;
+    const packageStatusPath = layout === "nested" ? "source/package.json" : "package.json";
+    const observationPath = path.join(temporary, "observation.json");
+    const reportDirectory = path.join(source, "test-results/convergence/t055");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: checkout, encoding: "utf8" }).trim();
+    const save = async (name: string, data: unknown) => {
+      const file = path.join(source, name);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify(data));
+    };
+    const run = (args: string[], nodeOptions: string[] = []) => {
+      const result = spawnSync(process.execPath, [
+        ...nodeOptions, path.join(root, "scripts/t055-convergence.mjs"), ...args,
+      ], { cwd: source, encoding: "utf8", timeout: 15_000 });
+      expect(result.error).toBeUndefined();
+      return { exit: result.status, output: result.stdout + result.stderr };
+    };
+    const integrationPath = path.join(reportDirectory, "t055-convergence.json");
+    const finalPath = path.join(reportDirectory, "final-candidate-convergence.json");
+    try {
+      await mkdir(source, { recursive: true });
+      git("init", "-q");
+      await writeFile(path.join(source, ".gitignore"), "/test-results/\n/dist/\n");
+      await writeFile(path.join(source, "package.json"), "{}");
+      await writeFile(path.join(source, "package-lock.json"), "{}");
+      for (const name of [
+        blockerPolicyPath, "qualification/t055-requirement-closure-snapshot.json",
+        "qualification/t055-task-acceptance-snapshot.json", "qualification/owner-live-qualification.json",
+        "docs/RELEASE_PROCESS.md",
+      ]) {
+        await mkdir(path.dirname(path.join(source, name)), { recursive: true });
+        await copyFile(path.join(root, name), path.join(source, name));
+      }
+      const actualPolicy = await readJson("qualification/revalidation-policy.json");
+      expect(actualPolicy.criticalAssets).toContain(blockerPolicyPath);
+      const policy = {
+        schemaVersion: 1, policyId: "synthetic-t054-policy",
+        supportClaimRequiredGates: [], releaseClaimRequiredGates: ["PRODUCTION_ENTRYPOINT"],
+        criticalAssets: [blockerPolicyPath], criticalDependencies: [],
+      };
+      await save("qualification/revalidation-policy.json", policy);
+      git("add", ".");
+      git("-c", "user.name=T055 Test", "-c", "user.email=t055@example.invalid", "-c", "commit.gpgSign=false",
+        "-c", "core.hooksPath=" + path.join(temporary, "no-hooks"), "commit", "-qm", "Synthetic T055 candidate");
+      const head = git("rev-parse", "HEAD");
+      // The CLI runs in the package directory and must resolve the same tree in both layouts.
+      const sourceTree = execFileSync("git", ["rev-parse", "HEAD:./"], { cwd: source, encoding: "utf8" }).trim();
+      if (layout === "nested") expect(sourceTree).toBe(git("rev-parse", "HEAD:source"));
+      else expect(sourceTree).toBe(git("rev-parse", "HEAD^{tree}"));
+      const committedAtMs = Number(git("show", "-s", "--format=%ct", head)) * 1000;
+      const candidate = { head, sourceTree, committedAtMs, repository };
+      const external = observation(candidate, new Date().toISOString());
+      await writeFile(observationPath, JSON.stringify(external));
+      const evidenceHash = digest(await readFile(observationPath));
+      const ledgerHash = digest(await readFile(path.join(source, blockerPolicyPath)));
+      const fingerprint = await computeQualificationFingerprint(source, policy);
+
+      await seedConvergencePrerequisites(source, head, fingerprint.digest, save);
+      const finalArgs = ["--final-candidate", head, "--blocker-observation", observationPath];
+      const verifyArgs = ["--verify-final-candidate", ...finalArgs.slice(1)];
+      expect(run([])).toMatchObject({ exit: 0, output: expect.stringContaining("INTEGRATION convergence PASS") });
+      const integrationReport = await readFile(integrationPath, "utf8");
+      expect(JSON.parse(integrationReport)).toMatchObject({ evidenceMode: "INTEGRATION", blockerObservation: "NOT_PROVIDED", externalEvidence: [] });
+      expect(run(verifyArgs).exit).toBe(1);
+      await copyFile(integrationPath, finalPath);
+      expect(run(verifyArgs)).toMatchObject({ exit: 1, output: expect.stringContaining("requires FINAL_CANDIDATE evidence") });
+      expect(run(finalArgs)).toMatchObject({ exit: 0, output: expect.stringContaining("FINAL_CANDIDATE convergence PASS") });
+      const finalReport = await readFile(finalPath, "utf8");
+      expect(JSON.parse(finalReport)).toMatchObject({
+        status: "PASS", evidenceMode: "FINAL_CANDIDATE", exactGitRevision: head, exactSourceTree: sourceTree,
+        blockerObservation: "VERIFIED", releaseDecision: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+        externalEvidence: [{ role: "github-blocker-observation", sha256: evidenceHash, responseSha256: external.responseSha256 }],
+      });
+      expect(run(verifyArgs).exit).toBe(0);
+      expect(await readFile(integrationPath, "utf8")).toBe(integrationReport);
+      expect(git("status", "--porcelain", "--untracked-files=all")).toBe("");
+      expect(digest(await readFile(path.join(source, blockerPolicyPath)))).toBe(ledgerHash);
+      expect((await computeQualificationFingerprint(source, policy)).digest).toBe(fingerprint.digest);
+
+      const statusPath = "test-results/revalidation/t054-release-status.json";
+      const freshStatus = await readFile(path.join(source, statusPath), "utf8");
+      await save(statusPath, { state: "STALE" });
+      expect(run(finalArgs)).toMatchObject({
+        exit: 1, output: expect.stringMatching(/final-candidate-convergence-failed-[\da-f-]+\.json/u),
+      });
+      expect(await readFile(finalPath, "utf8")).toBe(finalReport);
+      await writeFile(path.join(source, statusPath), freshStatus);
+
+      await writeFile(observationPath, JSON.stringify(external) + "\n");
+      expect(run(verifyArgs)).toMatchObject({ exit: 1, output: expect.stringContaining("does not match candidate evidence") });
+      const inside = path.join(source, "test-results/observation.json");
+      await copyFile(observationPath, inside);
+      expect(run([...finalArgs.slice(0, -1), inside])).toMatchObject({
+        exit: 1, output: expect.stringContaining("outside the checkout"),
+      });
+      expect(run(finalArgs.slice(0, -1))).toMatchObject({ exit: 1, output: expect.stringContaining("Usage:") });
+      expect(run(["--final-candidate", "c".repeat(40), ...finalArgs.slice(2)])).toMatchObject({
+        exit: 1, output: expect.stringContaining("root commit does not match HEAD"),
+      });
+      for (const [overrides, message] of [
+        [{ candidateSourceTree: "c".repeat(40) }, "root commit and source tree"],
+        [{ observedAtUtc: new Date(committedAtMs - 86_400_001).toISOString() }, "within 24 hours"],
+        [{ observedAtUtc: new Date(Date.now() + 60_000).toISOString() }, "no later than now"],
+        [{ openCorrectnessBlockers: [42] }, "classified open"],
+      ] as const) {
+        await writeFile(observationPath, JSON.stringify({ ...external, ...overrides }));
+        expect(run(finalArgs)).toMatchObject({ exit: 1, output: expect.stringContaining(message) });
+      }
+      await writeFile(observationPath, JSON.stringify(external));
+      await writeFile(path.join(source, "dirty-start"), "untracked\n");
+      expect(run(finalArgs)).toMatchObject({ exit: 1, output: expect.stringContaining("requires a clean worktree") });
+      await rm(path.join(source, "dirty-start"));
+
+      // Trigger the late mutation when the CLI reads T049, after it validates the starting checkout.
+      const preload = path.join(temporary, "late-mutation.mjs");
+      await writeFile(preload, `
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        const readFile = fs.promises.readFile;
+        fs.promises.readFile = (...args) => {
+          if (String(args[0]).endsWith("release-evidence.json")) fs.appendFileSync("package.json", "\\n");
+          return readFile(...args);
+        };
+        syncBuiltinESMExports();
+      `);
+      expect(run(finalArgs, ["--import", pathToFileURL(preload).href])).toMatchObject({
+        exit: 1, output: expect.stringContaining("requires a clean worktree"),
+      });
+      expect(git("status", "--porcelain")).toContain(packageStatusPath);
+    } finally {
+      await rm(temporary, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }, 60_000);
+});
+
+async function seedConvergencePrerequisites(
+  source: string,
+  head: string,
+  fingerprint: string,
+  save: (name: string, data: unknown) => Promise<void>,
+) {
+  const artifact = "synthetic userscript bytes";
+  const hash = digest(artifact);
+  await mkdir(path.join(source, "dist"));
+  await writeFile(path.join(source, "dist/chatgpt-backup-manager.user.js"), artifact);
+  const liveAcquisitionStatus = "LIVE_BACKUP_RESTORATION_IN_PROGRESS";
+  const claimedCombinations = ["chromium+violentmonkey"];
+  const productionEntrypoint = {
+    gate: "PRODUCTION_ENTRYPOINT", status: "pass", userscriptSha256: hash,
+    productionComposition: "production-entrypoint-1", liveAcquisitionStatus,
+    runtimeInitialState: "no-active-run", archiveInitialState: "no-archive-selected", workflowModesActionable: true,
+    workflowExecution: { fullExport: "committed-1", incrementalSync: "unchanged-1", currentThread: "unchanged-1", recovery: "unavailable-1" },
+    canonicalArchiveEvidence: { attachment: "General/Production entrypoint import/Attachments/note.txt" },
+    finalAuthorityEvidence: {
+      t030ExecutionReportCount: 4, forensicManifestCount: 4, forensicHealthyFinalizedCount: 4, runSummaryCount: 4,
+      t030CleanCompleteModes: ["current-thread", "full-export", "incremental-sync"],
+    },
+    collisionQualification: {
+      gate: "T005_PRODUCTION_COLLISION", decisionWindowMs: 10_000, uiDecisionWindowObserved: true,
+      manual: { decisionSource: "manual", resultingPath: "General/Production entrypoint import (Version 1)", t030Headline: "clean-complete" },
+      timeout: { decisionSource: "timeout", resultingPath: "General/Production entrypoint import (Version 2)", minimumObservedWaitMs: 9_000, t030Headline: "clean-complete" },
+    },
+    expectedLiveNetworkRequestCount: 3, expectedLiveNetworkRequestClasses: ["session", "inventory", "conversation-or-project"],
+    unexpectedNetworkRequestCount: 0,
+  };
+  await save("test-results/release/t049/release-evidence.json", {
+    releaseDecision: "QUALIFIED_FOR_T055_CONVERGENCE_ONLY", t055Required: true,
+    exactSource: { gitRevision: head, userscript: { sha256: hash } },
+    qualification: {
+      suiteB: { claimedCombinations }, suiteA: { largestQualifiedTier: 10_000 },
+      crossReader: { status: "pass" }, dependencyRevalidation: { fingerprint }, productionEntrypoint,
+      testInventory: {
+        count: 60,
+        files: ["tests/release/t049-release-evidence.test.ts", "tests/release/t055-convergence.test.ts", "tests/browser/production-entrypoint.spec.ts"],
+      },
+    },
+    archiveVerification: {
+      coreVerifier: "T038", markdownVerifier: "T039", docxVerifier: "T040", optionalOutputVerifier: "T041", allRequiredByReleaseEvidence: true,
+    },
+    forensicLogger: { owner: "T028", privacyTransformOwner: "T029" },
+    compliance: { liveAcquisitionStatus, personalAccountQualification: "owner-authorized-only", protectiveMeasureBypass: false },
+    knownLimitations: ["Google Docs not executed"],
+    criticalDependencies: Object.fromEntries(Array.from({ length: 10 }, (_, index) =>
+      ["fixture-dependency-" + index, { version: "1.0.0", integrity: "sha512-fixture", license: "MIT" }])),
+  });
+  await save("test-results/revalidation/t054-release-status.json", {
+    claim: "release", state: "FRESH", releaseOrSupportClaimAllowed: true, currentFingerprintDigest: fingerprint,
+    requiredGates: ["PRODUCTION_ENTRYPOINT"], freshPassedGates: ["PRODUCTION_ENTRYPOINT"],
+  });
+  await save("test-results/suite-b/t048-suite-b-matrix.json", {
+    supportClaimAllowed: true, candidateSha256: hash,
+    matrix: [
+      { id: claimedCombinations[0], status: "pass", candidateSha256: hash },
+      ...Array.from({ length: 5 }, (_, index) => ({ id: "unsupported-" + index, status: "not-supported" })),
+    ],
+  });
+}

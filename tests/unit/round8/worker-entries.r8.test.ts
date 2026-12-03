@@ -32,7 +32,7 @@ describe("R8 worker entry points (verified output)", () => {
     (g.onmessage as (e: unknown) => void)({ data: { id: "init-1", type: "initialize", archiveUuid: "archive-fake-r8", now: "2026-10-14T00:00:00.000Z" } });
     await until(() => out.length === 1);
     const m = out[0]!.msg;
-    expect(m).toEqual({ id: "init-1", ok: true, type: "initialize", result: { valid: true, quickCheck: "ok", foreignKeyIssueCount: 0, foreignKeysEnabled: true, schemaVersion: 2, archiveStateCount: 1, archiveContractVersion: "1.0.0", archiveStateSchemaVersion: 2, archiveStateContractVersion: "1.0.0", lineageIssueCount: 0, logicalCurrentRevisionIssueCount: 0 } });
+    expect(m).toEqual({ id: "init-1", ok: true, type: "initialize", result: { valid: true, quickCheck: "ok", foreignKeyIssueCount: 0, foreignKeysEnabled: true, schemaVersion: 3, archiveStateCount: 1, archiveContractVersion: "1.0.0", archiveStateSchemaVersion: 3, archiveStateContractVersion: "1.0.0", lineageIssueCount: 0, logicalCurrentRevisionIssueCount: 0 } });
   }, 20_000);
   it("sqlite entry with a corrupt embedded wasm answers ok:false for the same request id", async () => {
     const real = readFileSync("node_modules/@sqlite.org/sqlite-wasm/dist/sqlite3.wasm");

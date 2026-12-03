@@ -382,6 +382,103 @@ describe("T054 dependency-change revalidation gate", () => {
     expect(after.digest).not.toBe(before.digest);
   });
 
+  it("requires G-OUT freshness for release claims, but not support claims", async () => {
+    const repositoryPolicy = JSON.parse(
+      await readFile(
+        path.join(process.cwd(), "qualification/revalidation-policy.json"),
+        "utf8",
+      ),
+    ) as {
+      schemaVersion: number;
+      policyId: string;
+      supportClaimRequiredGates: string[];
+      releaseClaimRequiredGates: string[];
+      criticalDependencies: string[];
+      criticalAssets: string[];
+    };
+    expect(repositoryPolicy.releaseClaimRequiredGates).toContain("G-OUT");
+    expect(repositoryPolicy.supportClaimRequiredGates).not.toContain("G-OUT");
+    expect(repositoryPolicy.criticalAssets).toEqual(
+      expect.arrayContaining([
+        "qualification/g-out-manifest.json",
+        "scripts/g-out-qualification.mjs",
+        "tests/release/g-out-qualification.test.ts",
+        "tests/unit/round11/qa-archive-rerender.test.ts",
+        "tests/unit/offline-reader.test.ts",
+        "tests/browser/offline-reader.spec.ts",
+      ]),
+    );
+    const packageJson = JSON.parse(
+      await readFile(path.join(process.cwd(), "package.json"), "utf8"),
+    ) as { scripts: Record<string, string> };
+    expect(packageJson.scripts.ci).toContain(
+      "npm run qualification:g-out && npm run test:revalidation:release:t054",
+    );
+    expect(packageJson.scripts["test:revalidation:release:t054"]).toContain(
+      "--fresh-gate G-OUT",
+    );
+
+    const previous = fingerprint({ digest: "a".repeat(64) });
+    const current = fingerprint({ digest: "b".repeat(64) });
+    const release = evaluateRevalidation({
+      previousFingerprint: previous,
+      currentFingerprint: current,
+      claim: "release",
+      policy: repositoryPolicy,
+      freshPassedGates: repositoryPolicy.releaseClaimRequiredGates.filter(
+        (gate) => gate !== "G-OUT",
+      ),
+    });
+    expect(release.state).toBe("STALE");
+    expect(release.missingFreshGates).toContain("G-OUT");
+
+    const support = evaluateRevalidation({
+      previousFingerprint: previous,
+      currentFingerprint: current,
+      claim: "support",
+      policy: repositoryPolicy,
+      freshPassedGates: repositoryPolicy.supportClaimRequiredGates,
+    });
+    expect(support.state).toBe("FRESH");
+    expect(support.missingFreshGates).not.toContain("G-OUT");
+  });
+
+  it("requires a successful Reader scale run for release freshness only", async () => {
+    const root = process.cwd();
+    const repositoryPolicy = JSON.parse(
+      await readFile(path.join(root, "qualification/revalidation-policy.json"), "utf8"),
+    ) as typeof policy;
+    const gate = "G-READER-SCALE";
+    const currentFingerprint = fingerprint({ digest: "a".repeat(64) });
+    const freshPassedGates = repositoryPolicy.releaseClaimRequiredGates.filter(
+      (required) => required !== gate,
+    );
+    const evaluate = (claim: "release" | "support", gates: readonly string[]) =>
+      evaluateRevalidation({
+        previousFingerprint: null,
+        currentFingerprint,
+        claim,
+        policy: repositoryPolicy,
+        freshPassedGates: gates,
+      });
+    expect(evaluate("release", freshPassedGates).missingFreshGates).toEqual([gate]);
+    expect(evaluate("release", [...freshPassedGates, gate]).state).toBe("FRESH");
+    expect(evaluate("support", repositoryPolicy.supportClaimRequiredGates).state).toBe("FRESH");
+    expect(repositoryPolicy.criticalAssets).toEqual(expect.arrayContaining([
+      "qualification/revalidation-policy.json",
+      "scripts/reader-scale-qualification.mjs",
+      "tests/browser/reader-scale-entry.ts",
+      "tests/unit/dependency-revalidation.test.ts",
+    ]));
+    const packageJson = JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    expect(packageJson.scripts["test:revalidation:release:t054"]).toContain(
+      "node scripts/reader-scale-qualification.mjs && node scripts/qualification-revalidation.mjs",
+    );
+    expect(packageJson.scripts["test:revalidation:release:t054"]).toContain(`--fresh-gate ${gate}`);
+  });
+
   it("fingerprints archive-critical transaction, coordination, scheduling, persistence, logging, and UI runtime assets", async () => {
     const repositoryPolicy = JSON.parse(
       await readFile(

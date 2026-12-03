@@ -165,6 +165,11 @@ export interface ProductionConversationIndexState {
   readonly currentRevision: number;
   readonly currentRawSha256: string | null;
   readonly currentNormalizedSha256: string | null;
+  /**
+   * Null when the accepted set predates output format recording (3.0.0).
+   * Absent only on callers that did not project the column.
+   */
+  readonly outputFormatVersion?: number | null;
   readonly completenessState: string;
   readonly status: string;
   readonly isStarred: boolean | null;
@@ -1094,6 +1099,7 @@ export function readProductionConversationIndexState(
     current_revision: number | bigint;
     current_raw_sha256: string | null;
     current_normalized_sha256: string | null;
+    output_format_version: number | bigint | null;
     completeness_state: string;
     status: string;
     is_starred: number | bigint | null;
@@ -1117,6 +1123,7 @@ export function readProductionConversationIndexState(
        c.current_revision,
        c.current_raw_sha256,
        c.current_normalized_sha256,
+       c.output_format_version,
        c.completeness_state,
        c.status,
        c.is_starred,
@@ -1153,6 +1160,10 @@ export function readProductionConversationIndexState(
       row.current_raw_sha256,
     currentNormalizedSha256:
       row.current_normalized_sha256,
+    outputFormatVersion:
+      row.output_format_version === null
+        ? null
+        : countValue(row.output_format_version),
     completenessState:
       row.completeness_state,
     status: row.status,

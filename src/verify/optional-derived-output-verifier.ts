@@ -2,7 +2,8 @@ import type {
   NormalizedConversation,
   NormalizedJsonValue,
 } from "../domain/normalized-content.js";
-import { sha256Bytes, sha256Text } from "../shared/sha256.js";
+import { stringifyDeterministicJson } from "../shared/deterministic-json.js";
+import { IncrementalSha256, sha256Text } from "../shared/sha256.js";
 
 export const OPTIONAL_DERIVED_OUTPUT_VERIFIER_VERSION = "t041-1" as const;
 
@@ -11,6 +12,8 @@ const SHARE_MANIFEST = "redacted-share-copy-manifest.json" as const;
 const READER_ROOT = "Derived/Offline Reader/" as const;
 const READER_MANIFEST =
   "Derived/Offline Reader/reader-manifest.json" as const;
+const READER_INDEX =
+  "Derived/Offline Reader/index.html" as const;
 const READER_DATA =
   "Derived/Offline Reader/reader-data.json" as const;
 const READER_CACHE =
@@ -313,12 +316,26 @@ function fileRecords(value: unknown): readonly FileRecord[] | null {
   return records;
 }
 
-function verifyListedFiles(
+const VERIFICATION_BATCH_SIZE = 16;
+const HASH_CHUNK_BYTES = 8 * 1024 * 1024;
+
+function* hashArtifactBytes(bytes: Uint8Array): Generator<void, string> {
+  const hash = new IncrementalSha256();
+  for (let offset = 0; offset < bytes.length; offset += HASH_CHUNK_BYTES) {
+    if (offset > 0) {
+      yield;
+    }
+    hash.update(bytes.subarray(offset, offset + HASH_CHUNK_BYTES));
+  }
+  return hash.digestHex();
+}
+
+function* verifyListedFiles(
   scope: string,
   manifest: Record<string, unknown>,
   artifacts: ReadonlyMap<string, OptionalDerivedArtifact>,
   checks: OptionalDerivedOutputVerificationCheck[],
-): void {
+): Generator<void> {
   const records = fileRecords(manifest.files);
   if (records === null) {
     checks.push(check(
@@ -329,7 +346,10 @@ function verifyListedFiles(
     return;
   }
   const problems: string[] = [];
-  for (const record of records) {
+  for (const [index, record] of records.entries()) {
+    if (index > 0 && index % VERIFICATION_BATCH_SIZE === 0) {
+      yield;
+    }
     const artifact = artifacts.get(record.relativePath);
     if (artifact === undefined) {
       problems.push(`missing ${record.relativePath}`);
@@ -338,7 +358,7 @@ function verifyListedFiles(
     if (artifact.bytes.byteLength !== record.byteSize) {
       problems.push(`byte length mismatch ${record.relativePath}`);
     }
-    if (sha256Bytes(artifact.bytes) !== record.sha256) {
+    if ((yield* hashArtifactBytes(artifact.bytes)) !== record.sha256) {
       problems.push(`SHA-256 mismatch ${record.relativePath}`);
     }
   }
@@ -369,11 +389,11 @@ function shareManifestPaths(
     .sort();
 }
 
-function verifyShareCopies(
+function* verifyShareCopies(
   sources: ReadonlyMap<string, CanonicalOptionalSource>,
   artifacts: ReadonlyMap<string, OptionalDerivedArtifact>,
   checks: OptionalDerivedOutputVerificationCheck[],
-): void {
+): Generator<void> {
   const sharePaths = [...artifacts.keys()].filter((path) =>
     path.startsWith(SHARE_ROOT)
   );
@@ -395,7 +415,10 @@ function verifyShareCopies(
     return;
   }
 
-  for (const path of manifests) {
+  for (const [index, path] of manifests.entries()) {
+    if (index > 0 && index % VERIFICATION_BATCH_SIZE === 0) {
+      yield;
+    }
     const artifact = artifacts.get(path);
     if (artifact === undefined) {
       continue;
@@ -468,7 +491,7 @@ function verifyShareCopies(
           : "share-copy source hashes do not match accepted canonical Markdown identity",
       ));
     }
-    verifyListedFiles(
+    yield* verifyListedFiles(
       `share-copy:${conversationId ?? path}`,
       manifest,
       artifacts,
@@ -477,11 +500,292 @@ function verifyShareCopies(
   }
 }
 
-function verifyReader(
+const READER_DATA_SCRIPT_PATTERN =
+  /^window\.CBM_READER_DATA=window\.CBM_READER_DATA\|\|\{\};\nwindow\.CBM_READER_DATA\[("(?:[^"\\]|\\.)*")\]=([\s\S]*);\n$/u;
+
+interface ParsedConversationScript {
+  readonly id: string;
+  readonly data: Record<string, unknown>;
+}
+
+function parseConversationScript(
+  artifact: OptionalDerivedArtifact,
+): ParsedConversationScript | null {
+  try {
+    const match = READER_DATA_SCRIPT_PATTERN.exec(
+      decodeUtf8(artifact.bytes),
+    );
+    if (match === null) {
+      return null;
+    }
+    const id = JSON.parse(match[1] ?? "") as unknown;
+    const data = JSON.parse(match[2] ?? "") as unknown;
+    if (typeof id !== "string" || !isRecord(data)) {
+      return null;
+    }
+    return { id, data };
+  } catch {
+    return null;
+  }
+}
+
+function* verifyReaderConversationFiles(
+  sources: ReadonlyMap<string, CanonicalOptionalSource>,
+  data: Record<string, unknown>,
+  artifacts: ReadonlyMap<string, OptionalDerivedArtifact>,
+  checks: OptionalDerivedOutputVerificationCheck[],
+): Generator<void> {
+  const conversations = Array.isArray(data.conversations)
+    ? data.conversations
+    : null;
+  if (conversations === null) {
+    checks.push(check(
+      "reader:identity",
+      "fail",
+      "reader-data conversations are missing",
+    ));
+    return;
+  }
+  const problems: string[] = [];
+  const seen = new Set<string>();
+  const referenced = new Set<string>();
+  for (const [index, item] of conversations.entries()) {
+    if (index > 0 && index % VERIFICATION_BATCH_SIZE === 0) {
+      yield;
+    }
+    if (
+      !isRecord(item) ||
+      typeof item.canonicalConversationId !== "string" ||
+      typeof item.dataFile !== "string"
+    ) {
+      problems.push("malformed reader conversation");
+      continue;
+    }
+    const id = item.canonicalConversationId;
+    if (seen.has(id)) {
+      problems.push(`duplicate reader conversation ${id}`);
+      continue;
+    }
+    seen.add(id);
+    const source = sources.get(id);
+    if (source === undefined) {
+      problems.push(`unknown reader conversation ${id}`);
+      continue;
+    }
+    const path = READER_ROOT + item.dataFile;
+    if (
+      !item.dataFile.startsWith("data/") ||
+      item.dataFile.includes("..")
+    ) {
+      problems.push(`reader data file path is not under data/ for ${id}`);
+      continue;
+    }
+    referenced.add(path);
+    const artifact = artifacts.get(path);
+    if (artifact === undefined) {
+      problems.push(`missing conversation data file for ${id}`);
+      continue;
+    }
+    const parsed = parseConversationScript(artifact);
+    if (parsed === null || parsed.id !== id) {
+      problems.push(`conversation data file is not a valid reader script for ${id}`);
+      continue;
+    }
+    const sourceHashes = parsed.data.source;
+    if (
+      parsed.data.canonicalConversationId !== id ||
+      !isRecord(sourceHashes) ||
+      sourceHashes.standardMarkdownSha256 !==
+        sha256Text(source.standardMarkdown) ||
+      sourceHashes.fullFidelityMarkdownSha256 !==
+        sha256Text(source.fullFidelityMarkdown)
+    ) {
+      problems.push(`Markdown identity mismatch for ${id}`);
+    }
+    const recomputed = conversationPayloadSha256(parsed.data);
+    if (
+      !isRecord(sourceHashes) ||
+      sourceHashes.payloadSha256 !== recomputed
+    ) {
+      problems.push(`payload self-hash mismatch for ${id}`);
+    }
+  }
+  for (const id of sources.keys()) {
+    if (!seen.has(id)) {
+      problems.push(`canonical conversation ${id} is missing from the reader`);
+    }
+  }
+  for (const path of artifacts.keys()) {
+    if (
+      path.startsWith(READER_ROOT + "data/") &&
+      !referenced.has(path)
+    ) {
+      problems.push(`unreferenced conversation data file ${path}`);
+    }
+  }
+  checks.push(check(
+    "reader:identity",
+    problems.length === 0 ? "pass" : "fail",
+    problems.length === 0
+      ? `${String(seen.size)} reader conversation(s) exactly match canonical identities and accepted Markdown hashes`
+      : problems.slice(0, 5).join("; "),
+  ));
+}
+
+const READER_DATA_OPEN =
+  '<script id="reader-data" type="application/json">';
+
+interface ReaderIndexParts {
+  readonly shell: string;
+  readonly dataBlock: string;
+}
+
+/**
+ * The reader-data element is inert conversation and search data. Resource
+ * checks (CSP, remote URLs) see the shell with that element removed.
+ * The data block runs from the open tag up to the following reader.js
+ * script, minus its own closing tag, so a breakout `</script` stays inside
+ * the block instead of being treated as the closer.
+ */
+function splitReaderIndex(html: string): ReaderIndexParts | null {
+  const openAt = html.indexOf(READER_DATA_OPEN);
+  if (openAt < 0) {
+    return null;
+  }
+  const start = openAt + READER_DATA_OPEN.length;
+  const readerJsAt = html.indexOf('<script src="reader.js">', start);
+  const regionEnd = readerJsAt >= 0 ? readerJsAt : html.length;
+  const region = html.slice(start, regionEnd);
+  const closeMatch = /<\/script>\s*$/iu.exec(region);
+  const dataBlock =
+    closeMatch === null ? region : region.slice(0, closeMatch.index);
+  return {
+    shell: html.slice(0, openAt) + html.slice(regionEnd),
+    dataBlock,
+  };
+}
+
+/**
+ * Same algorithm as the reader producer: SHA-256 of deterministic JSON of
+ * the payload with `source.payloadSha256` removed. This module does not
+ * import the producer.
+ */
+function conversationPayloadSha256(
+  data: Record<string, unknown>,
+): string | null {
+  if (!isRecord(data.source)) {
+    return null;
+  }
+  const source = { ...data.source };
+  delete source.payloadSha256;
+  return sha256Text(
+    stringifyDeterministicJson({ ...data, source }),
+  );
+}
+
+function* indexCarriesListAndSearch(
+  embedded: Record<string, unknown>,
+  data: Record<string, unknown>,
+): Generator<void, boolean> {
+  if (
+    !Array.isArray(embedded.conversations) ||
+    !Array.isArray(data.conversations) ||
+    !Array.isArray(embedded.searchRecords)
+  ) {
+    return false;
+  }
+  if (
+    stableJson(embedded.conversations as NormalizedJsonValue) !==
+    stableJson(data.conversations as NormalizedJsonValue)
+  ) {
+    return false;
+  }
+  const expected = data.searchRecordsSha256;
+  if (typeof expected === "string") {
+    const serialized = stringifyDeterministicJson(embedded.searchRecords);
+    yield;
+    const bytes = new TextEncoder().encode(serialized);
+    yield;
+    return (yield* hashArtifactBytes(bytes)) === expected;
+  }
+  return (
+    Array.isArray(data.searchRecords) &&
+    stableJson(embedded.searchRecords as NormalizedJsonValue) ===
+      stableJson(data.searchRecords as NormalizedJsonValue)
+  );
+}
+
+function* verifyReaderOfflineSafety(
+  data: Record<string, unknown>,
+  artifacts: ReadonlyMap<string, OptionalDerivedArtifact>,
+  checks: OptionalDerivedOutputVerificationCheck[],
+): Generator<void> {
+  const index = artifacts.get(READER_INDEX);
+  const problems: string[] = [];
+  if (index === undefined) {
+    problems.push("index.html is missing");
+  } else {
+    const html = decodeUtf8(index.bytes);
+    const parts = splitReaderIndex(html);
+    const shell = parts?.shell ?? html;
+    if (
+      parts !== null &&
+      (/<\/script/iu.test(parts.dataBlock) ||
+        /<!--/iu.test(parts.dataBlock))
+    ) {
+      problems.push(
+        "index.html reader-data block can break out of its script element",
+      );
+    }
+    if (!shell.includes("connect-src 'none'")) {
+      problems.push("index.html does not forbid network connections");
+    }
+    yield;
+    let embedded: Record<string, unknown> | null = null;
+    if (parts !== null) {
+      try {
+        const parsed = JSON.parse(parts.dataBlock) as unknown;
+        embedded = isRecord(parsed) ? parsed : null;
+      } catch {
+        embedded = null;
+      }
+    }
+    yield;
+    if (
+      embedded === null ||
+      !(yield* indexCarriesListAndSearch(embedded, data))
+    ) {
+      problems.push(
+        "index.html does not carry the reader-data conversation list and search data",
+      );
+    }
+    if (/https?:\/\//iu.test(shell)) {
+      problems.push("index.html references a remote URL");
+    }
+  }
+  for (const name of ["reader.js", "reader.css"]) {
+    const artifact = artifacts.get(READER_ROOT + name);
+    if (
+      artifact !== undefined &&
+      /https?:\/\//iu.test(decodeUtf8(artifact.bytes))
+    ) {
+      problems.push(`${name} references a remote URL`);
+    }
+  }
+  checks.push(check(
+    "reader:offline-safety",
+    problems.length === 0 ? "pass" : "fail",
+    problems.length === 0
+      ? "reader index carries the list and search data, forbids network connections and has no remote URL"
+      : problems.slice(0, 5).join("; "),
+  ));
+}
+
+function* verifyReader(
   sources: ReadonlyMap<string, CanonicalOptionalSource>,
   artifacts: ReadonlyMap<string, OptionalDerivedArtifact>,
   checks: OptionalDerivedOutputVerificationCheck[],
-): void {
+): Generator<void> {
   const readerPaths = [...artifacts.keys()].filter((path) =>
     path.startsWith(READER_ROOT)
   );
@@ -525,59 +829,16 @@ function verifyReader(
       : "offline reader attempted or failed to disclaim canonical authority/completeness",
   ));
 
-  const conversations = Array.isArray(data.conversations)
-    ? data.conversations
-    : null;
-  if (conversations === null) {
-    checks.push(check(
-      "reader:identity",
-      "fail",
-      "reader-data conversations are missing",
-    ));
-  } else {
-    const problems: string[] = [];
-    const seen = new Set<string>();
-    for (const item of conversations) {
-      if (
-        !isRecord(item) ||
-        typeof item.canonicalConversationId !== "string" ||
-        typeof item.standardMarkdown !== "string" ||
-        typeof item.fullFidelityMarkdown !== "string"
-      ) {
-        problems.push("malformed reader conversation");
-        continue;
-      }
-      const id = item.canonicalConversationId;
-      if (seen.has(id)) {
-        problems.push(`duplicate reader conversation ${id}`);
-        continue;
-      }
-      seen.add(id);
-      const source = sources.get(id);
-      if (source === undefined) {
-        problems.push(`unknown reader conversation ${id}`);
-        continue;
-      }
-      if (
-        item.standardMarkdown !== source.standardMarkdown ||
-        item.fullFidelityMarkdown !== source.fullFidelityMarkdown
-      ) {
-        problems.push(`Markdown identity mismatch for ${id}`);
-      }
-    }
-    checks.push(check(
-      "reader:identity",
-      problems.length === 0 ? "pass" : "fail",
-      problems.length === 0
-        ? `${String(seen.size)} reader conversation(s) exactly match canonical identities and accepted Markdown`
-        : problems.slice(0, 5).join("; "),
-    ));
-  }
+  yield* verifyReaderConversationFiles(sources, data, artifacts, checks);
+  yield;
+  yield* verifyReaderOfflineSafety(data, artifacts, checks);
 
-  verifyListedFiles("offline-reader", manifest, artifacts, checks);
+  yield;
+  yield* verifyListedFiles("offline-reader", manifest, artifacts, checks);
 
   const cache = artifacts.get(READER_CACHE);
   if (cache !== undefined) {
+    yield;
     const parsed = parseJson(cache, checks);
     const nonEvidence =
       parsed !== null && parsed.evidenceAuthority === false;
@@ -594,13 +855,39 @@ function verifyReader(
 export function verifyOptionalDerivedOutputs(
   input: OptionalDerivedOutputVerificationInput,
 ): OptionalDerivedOutputVerificationResult {
+  const work = verifyOptionalDerivedOutputWork(input);
+  let step = work.next();
+  while (!step.done) {
+    step = work.next();
+  }
+  return step.value;
+}
+
+/** Run the same independent checks, with no result until all work completes. */
+export async function verifyOptionalDerivedOutputsYielding(
+  input: OptionalDerivedOutputVerificationInput,
+  yieldBetween: () => Promise<void>,
+): Promise<OptionalDerivedOutputVerificationResult> {
+  const work = verifyOptionalDerivedOutputWork(input);
+  let step = work.next();
+  while (!step.done) {
+    await yieldBetween();
+    step = work.next();
+  }
+  return step.value;
+}
+
+function* verifyOptionalDerivedOutputWork(
+  input: OptionalDerivedOutputVerificationInput,
+): Generator<void, OptionalDerivedOutputVerificationResult> {
   const checks: OptionalDerivedOutputVerificationCheck[] = [];
   const limitations = input.declaredLimitations ?? [];
   const sources = uniqueSources(input.canonicalSources, checks);
   verifyUnsupportedTypes(input.canonicalSources, limitations, checks);
   const artifacts = artifactMap(input.optionalArtifacts, checks);
-  verifyShareCopies(sources, artifacts, checks);
-  verifyReader(sources, artifacts, checks);
+  yield* verifyShareCopies(sources, artifacts, checks);
+  yield;
+  yield* verifyReader(sources, artifacts, checks);
 
   checks.push(check(
     "optional-output-authority-boundary",

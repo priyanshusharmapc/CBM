@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import {
   prepareDownstreamRegeneration,
   promoteDownstreamRegeneration,
+  storedAssetPathsFromAttachments,
+  verifyCandidateDerivatives,
   type PrepareDownstreamRegenerationInput,
 } from "../../src/application/downstream-regeneration.js";
 import type {
@@ -185,7 +187,6 @@ function seedOutputs(
     ["standard-markdown", "standard-markdown"],
     ["standard-docx", "standard-docx"],
     ["full-fidelity-markdown", "full-fidelity-markdown"],
-    ["full-fidelity-docx", "full-fidelity-docx"],
   ] as const;
   for (const [outputKind, role] of bindings) {
     const item = artifact(baselineValue, role);
@@ -498,7 +499,7 @@ describe("T037 downstream regeneration", () => {
          AND revision_no = 2
        ORDER BY output_kind`,
     );
-    expect(outputs).toHaveLength(5);
+    expect(outputs).toHaveLength(4);
     expect(outputs.every((row) => Number(row.revision_no) === 2)).toBe(true);
     expect(outputs.every((row) => row.verifier_state === "PASS")).toBe(true);
     expect(
@@ -604,3 +605,73 @@ describe("T037 downstream regeneration", () => {
     ).toBe(false);
   });
 });
+
+// Lane F follow-up: the independent verifiers must be given the accepted
+// stored path of each attachment, so a rendered link to the wrong file fails.
+describe("stored attachment link evidence for derivative verification", () => {
+  const accepted = [
+    { providerId: "file-1", relpath: `${ROOT}/Attachments/notes.txt`, integrityState: "VERIFIED" },
+    { providerId: "file-2", relpath: `${ROOT}/Attachments/other.txt`, integrityState: "QUARANTINED" },
+    { providerId: null, relpath: `${ROOT}/Attachments/anon.txt`, integrityState: "VERIFIED" },
+  ];
+
+  it("builds conversation-relative paths from VERIFIED accepted rows only", () => {
+    const map = storedAssetPathsFromAttachments(`${ROOT}/`, accepted);
+    expect([...map]).toEqual([["file-1", "Attachments/notes.txt"]]);
+    expect(storedAssetPathsFromAttachments(ROOT, []).size).toBe(0);
+  });
+
+  async function baselineWithLink(relpath: string): Promise<RawNormalizedBaseline> {
+    const normalized = normalizeProviderExposedConversation({
+      conversationId: "conv-links",
+      messages: [
+        {
+          messageId: "m-u",
+          sourceRole: "user",
+          sourceExtras: { sourceNodeId: "u", parentNodeId: null, childNodeIds: ["a"] },
+          content: [
+            { type: "text", text: "Read the notes" },
+            {
+              type: "file-attachment",
+              asset: { sourceId: "file-1", providerId: "file-1", originalName: "notes.txt", mimeType: "text/plain", byteSize: 4, sha256: "ab".repeat(32), sourceCategory: "file" },
+            },
+          ],
+        },
+        { messageId: "m-a", sourceRole: "assistant", sourceExtras: { sourceNodeId: "a", parentNodeId: "u", childNodeIds: [] }, content: [{ type: "text", text: "Read." }] },
+      ],
+    });
+    return buildRawNormalizedBaseline({
+      raw: { authority: "canonical-object", value: { id: "conv-links", conversation_id: "conv-links", title: "Links", current_node: "a", mapping: { u: { id: "u", parent: null, children: ["a"], message: { id: "m-u", author: { role: "user" }, content: { parts: ["Read the notes"] } } }, a: { id: "a", parent: "u", children: [], message: { id: "m-a", author: { role: "assistant" }, content: { parts: ["Read."] } } } } } as NormalizedJsonValue },
+      normalized,
+      presentation: {
+        assets: new Map([
+          ["file-1", { relpath, originalName: "notes.txt", mimeType: "text/plain", byteSize: 4, sha256: "ab".repeat(32) }],
+        ]),
+      },
+    });
+  }
+  const COMPLETE = { completenessState: "COMPLETE", trustClass: "structured-complete", paginationProof: null } as const;
+  const linkFailed = (bundle: Awaited<ReturnType<typeof verifyCandidateDerivatives>>) =>
+    bundle.markdown.checks.some((c) => c.id === "assets:standard" && c.disposition === "fail") ||
+    bundle.docx.checks.some((c) => c.id === "assets:standard" && c.disposition === "fail");
+
+  it("passes when the rendered link is the accepted path, fails when it points elsewhere", async () => {
+    const map = storedAssetPathsFromAttachments(ROOT, accepted);
+    const right = await baselineWithLink("Attachments/notes.txt");
+    const wrong = await baselineWithLink("Attachments/forged.txt");
+    expect(Buffer.from(artifactBytes(right, "Conversation.md")).equals(Buffer.from(artifactBytes(wrong, "Conversation.md")))).toBe(false);
+    expect(linkFailed(await verifyCandidateDerivatives(right, COMPLETE, map))).toBe(false);
+    expect(linkFailed(await verifyCandidateDerivatives(wrong, COMPLETE, map))).toBe(true);
+    // Pass-with-no-assets: no accepted stored path, no link is demanded.
+    expect(linkFailed(await verifyCandidateDerivatives(wrong, COMPLETE, new Map()))).toBe(false);
+    expect(linkFailed(await verifyCandidateDerivatives(wrong, COMPLETE))).toBe(false);
+  });
+});
+
+function artifactBytes(baseline: RawNormalizedBaseline, path: string): Uint8Array {
+  const found = baseline.artifacts.find((artifact) => artifact.relativePath === path);
+  if (found === undefined) {
+    throw new Error(`${path} missing`);
+  }
+  return found.bytes;
+}

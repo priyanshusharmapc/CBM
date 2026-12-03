@@ -235,22 +235,22 @@ Retry/resume appends attempt lineage and never rewrites earlier attempts. Restar
 
 T028 uses the existing T011 run row only for canonical summary/manifest relative paths and does not create a second substantive SQLite event authority. T028 originally exposed a payload-transform hook without defining privacy policy; T029 now composes its mandatory privacy scrub as the final transform immediately before persistence, after any caller-supplied transform. T028/T029 perform no provider acquisition.
 
-## T031 raw/normalized baseline boundary
+## Output Set v2 boundaries
 
-T031 turns an accepted raw conversation object, or its original UTF-8 bytes, into Raw JSON, T015 Normalized JSON, branch/tree evidence, and SHA-256 record metadata. It does not acquire provider data or emit HTML. T032 fills the Markdown roles and T033 fills the DOCX roles at this same boundary. DOCX bytes are not produced from Markdown. T038 verifies those bytes independently and still does not implement T040.
-
-## T032 canonical markdown boundary
-
-T032 serializes the normalized model into `Conversation.md` and `Conversation - Full Fidelity.md`. The serializer is project-owned. It does not call remark/unified, does not emit HTML, and does not render DOCX. Standard output keeps conversational blocks and records when auxiliary blocks were preserved only in Full Fidelity. Full Fidelity adds tool/execution/reasoning/unknown blocks and non-message objects. Optional YAML frontmatter, TOC, and reference-citation presentations are not the archive files. T034 supplies the shared active path, numbering, Prompt Index, and timestamps. T035 supplies the shared Deep Research and full-fidelity event serialization used by both renderers.
-
-## T033 structural DOCX boundary
-
-T033 builds `Conversation.docx` and `Conversation - Full Fidelity.docx` from the normalized model with dolanmiu/docx 9.8.1 (MIT). It does not call the Markdown serializer, does not emit HTML, and does not convert HTML into OOXML. Standard output keeps conversational blocks and records when auxiliary blocks were preserved only in Full Fidelity. Full Fidelity adds tool/execution/reasoning/unknown blocks and non-message objects. Headings, lists, tables, code, citations, metadata, attachment references, page setup, and visible fallbacks are structural OOXML. Image bytes are not embedded because the normalized model has no image bytes. T034 supplies the same active path, numbering, Prompt Index, and timestamps used by Markdown. T035 supplies the same Deep Research and full-fidelity event serialization. Package inspection in tests is not the T040 verifier.
-
-
-## T038 core source/output verifier
-
-T038 reopens Raw JSON, Normalized JSON, both Markdown transcripts, both DOCX transcripts, and `_record.json`. It recomputes SHA-256, compares message and prompt counts, checks opening, middle, and trailing coverage, and blocks clean verified-complete when source completeness is partial, unknown, or pagination is not terminated. It does not call the Markdown or DOCX renderers. Remark and Mammoth stay unused. T039, T040, and T030 are not this module.
+- T031 produces accepted Raw, Normalized schema 2.0.0 and record metadata.
+  Live Raw retains the response bytes. The Normalized envelope carries the
+  complete tree, active path and attachment inventory.
+- T032 writes `Conversation.md` and `Conversation - Full Fidelity.md`.
+  T033 writes `Conversation.docx` directly as OOXML with dolanmiu/docx.
+  T034 supplies turn numbering. Full Fidelity also carries message numbers,
+  activity and alternate branches. The Standard renderers share the
+  reading-copy and inline citation projection.
+- T038 reopens the five core files and `_record.json` and independently checks
+  hashes, source completeness and coverage. T039 parses both Markdown
+  outputs, and T040 checks the Standard DOCX package independently.
+- T037 uses Output Format Version 2 to refresh older derivatives from accepted
+  Raw and remove the retired Full Fidelity DOCX when present. The Archive
+  System contract is 1.2.0 and the SQLite Archive Index schema is 3.
 
 ## T029 privacy-diagnostics boundary
 
@@ -262,9 +262,13 @@ Share-copy redaction is derived and review-required. It returns source/derived h
 
 ## T036 redacted share copy and offline reader
 
-T036 generates two optional derived outputs. It does not add a dependency. DOMPurify 3.4.17 and KaTeX 0.19.0 were already selected by the Plan and pinned.
+T036 generates the optional share copy and the default-on, archive-level Offline Reader. T041 verifies these derived artifacts independently.
 
 The share copy takes the accepted `Conversation.md` and `Conversation - Full Fidelity.md` strings. It does not render a second transcript from Raw JSON. T029 `createDerivedShareCopy` supplies credential and email redaction. The derived files add an explicit warning that redaction is heuristic and incomplete. The manifest records source and derived hashes, finding counts, review required, and the prohibitions on automatic sharing, canonical mutation, and completeness upgrades.
 
-The offline reader is one archive-level static package under `Derived/Offline Reader`. It embeds the accepted Markdown, uses the T034 projection for prompt jumps and the active path, and groups conversations by T011 canonical project identity. General is the null project id. Display HTML is sanitized on the page with bundled DOMPurify before insertion. Math uses bundled KaTeX and local woff2 fonts. The page content security policy sets `connect-src 'none'`. The reader script does not call fetch, XMLHttpRequest, or WebSocket, and it cannot back up, sync, resolve collisions, or edit SQLite. The search cache file is rebuilt from reader data and can be deleted without removing canonical files or reader data. No PDF file is emitted. Print is the local print stylesheet. Output verification of these optional artifacts remains T041. The product UI remains T045.
-
+The Offline Reader opens from `Derived/Offline Reader/index.html` on disk.
+It embeds the list and search index, loads per-conversation data files on
+demand, and reuses unchanged files during automatic generation. The Reader
+renders Standard or Full Fidelity Markdown with bundled KaTeX and DOMPurify.
+Its content security policy blocks network connections. Regeneration and
+disposable search data are confined to the derived Reader directory.

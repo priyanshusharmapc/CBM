@@ -1,3 +1,4 @@
+import { ARCHIVE_INDEX_SCHEMA_VERSION } from "../../src/index/schema.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -173,12 +174,12 @@ function completionInput(): CompletionEvaluationInput {
       quickCheck: "ok",
       foreignKeyIssueCount: 0,
       foreignKeysEnabled: true,
-      schemaVersion: 2,
+      schemaVersion: ARCHIVE_INDEX_SCHEMA_VERSION,
       archiveStateCount: 1,
     },
     indexState: {
       archiveUuid: "archive-t043",
-      schemaVersion: 2,
+      schemaVersion: ARCHIVE_INDEX_SCHEMA_VERSION,
       archiveContractVersion: "1.0.0",
       currentIndexGeneration: 5,
       currentIndexSha256: "abc123",

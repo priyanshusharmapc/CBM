@@ -4,6 +4,7 @@ import {
   ARCHIVE_INDEX_PREVIOUS_SCHEMA_VERSION,
   ARCHIVE_INDEX_SCHEMA_SQL,
   ARCHIVE_INDEX_SCHEMA_VERSION,
+  ARCHIVE_INDEX_SCHEMA_VERSION_V2,
 } from "./schema.js";
 
 export type SqliteBindValue =
@@ -121,6 +122,43 @@ function toCount(value: number | bigint): number {
   return typeof value === "bigint" ? Number(value) : value;
 }
 
+function tableExists(
+  database: SqliteDatabasePort,
+  table: string,
+): boolean {
+  return (
+    queryRows<{ readonly name: string }>(
+      database,
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?1",
+      [table],
+    ).length > 0
+  );
+}
+
+function addColumnIfMissing(
+  database: SqliteDatabasePort,
+  table: string,
+  column: string,
+  definition: string,
+): void {
+  if (!tableExists(database, table)) {
+    return;
+  }
+  const columns = new Set(
+    queryRows<{ readonly name: string }>(
+      database,
+      `PRAGMA table_info(${table})`,
+    ).map((row) => row.name),
+  );
+  if (columns.has(column)) {
+    return;
+  }
+  execute(
+    database,
+    `ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`,
+  );
+}
+
 function migrateArchiveIndexV1ToV2(
   database: SqliteDatabasePort,
 ): void {
@@ -145,6 +183,46 @@ function migrateArchiveIndexV1ToV2(
         `ALTER TABLE conversations ADD COLUMN ${column} INTEGER CHECK (${column} IS NULL OR ${column} IN (0, 1))`,
       );
     }
+    execute(
+      database,
+      "UPDATE schema_meta SET value = ?1 WHERE key = 'schema_version'",
+      [String(ARCHIVE_INDEX_SCHEMA_VERSION_V2)],
+    );
+    execute(
+      database,
+      "UPDATE archive_state SET schema_version = ?1 WHERE id = 1",
+      [ARCHIVE_INDEX_SCHEMA_VERSION_V2],
+    );
+    execute(database, "COMMIT");
+  } catch (error) {
+    try {
+      execute(database, "ROLLBACK");
+    } catch {
+      // Preserve the migration failure.
+    }
+    throw error;
+  }
+}
+
+function migrateArchiveIndexV2ToV3(
+  database: SqliteDatabasePort,
+): void {
+  execute(database, "BEGIN IMMEDIATE");
+  try {
+    const definition =
+      "INTEGER CHECK (output_format_version IS NULL OR output_format_version >= 1)";
+    addColumnIfMissing(
+      database,
+      "conversations",
+      "output_format_version",
+      definition,
+    );
+    addColumnIfMissing(
+      database,
+      "conversation_revisions",
+      "output_format_version",
+      definition,
+    );
     execute(
       database,
       "UPDATE schema_meta SET value = ?1 WHERE key = 'schema_version'",
@@ -293,6 +371,17 @@ export function initializeArchiveIndex(
       ARCHIVE_INDEX_PREVIOUS_SCHEMA_VERSION
   ) {
     migrateArchiveIndexV1ToV2(database);
+    existingVersionText = scalarText(
+      database,
+      "schema_version",
+    );
+  }
+  if (
+    existingVersionText !== undefined &&
+    Number(existingVersionText) ===
+      ARCHIVE_INDEX_SCHEMA_VERSION_V2
+  ) {
+    migrateArchiveIndexV2ToV3(database);
     existingVersionText = scalarText(
       database,
       "schema_version",

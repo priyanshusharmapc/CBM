@@ -12,6 +12,10 @@ import {
 import {
   normalizeProviderConversationRecord,
 } from "../ingest/official-export.js";
+import {
+  assertAcceptableRawConversationBytes,
+  RawNormalizedBaselineError,
+} from "../render/raw-normalized-baseline.js";
 import type {
   SupportedArchiveScanScope,
 } from "../domain/archive-inventory.js";
@@ -121,6 +125,8 @@ export class ChatGptLiveClientError extends Error {
   readonly status: number;
   readonly retryAfter: string | null;
   readonly path: string;
+  readonly rejectedBytes: Uint8Array | null;
+  readonly rejectionReason: string | null;
 
   constructor(
     code: ChatGptLiveClientError["code"],
@@ -130,6 +136,8 @@ export class ChatGptLiveClientError extends Error {
       readonly retryAfter?: string | null;
       readonly path: string;
       readonly cause?: unknown;
+      readonly rejectedBytes?: Uint8Array | null;
+      readonly rejectionReason?: string | null;
     },
   ) {
     super(message, input.cause === undefined
@@ -140,7 +148,76 @@ export class ChatGptLiveClientError extends Error {
     this.status = input.status ?? 0;
     this.retryAfter = input.retryAfter ?? null;
     this.path = input.path;
+    this.rejectedBytes =
+      input.rejectedBytes ?? null;
+    this.rejectionReason =
+      input.rejectionReason ?? null;
   }
+}
+
+const exactResponseBodies =
+  new WeakMap<Response, Uint8Array>();
+const originalDetailBytes =
+  new WeakMap<object, Uint8Array>();
+
+function rejectionWithBytes(
+  error: unknown,
+  bytes: Uint8Array | undefined,
+  path: string,
+): ChatGptLiveClientError {
+  if (
+    error instanceof ChatGptLiveClientError &&
+    (error.rejectedBytes !== null ||
+      bytes === undefined)
+  ) {
+    return error;
+  }
+  const reason =
+    "conversation detail was rejected";
+  return new ChatGptLiveClientError(
+    "INVALID_RESPONSE",
+    reason,
+    {
+      path,
+      rejectedBytes: bytes ?? null,
+      rejectionReason: reason,
+    },
+  );
+}
+
+function attachOriginalRawBytes(
+  candidate: CanonicalIngestionCandidate,
+  bytes: Uint8Array | undefined,
+): CanonicalIngestionCandidate {
+  if (bytes === undefined) {
+    return candidate;
+  }
+  return Object.freeze({
+    ...candidate,
+    originalRawBytes: bytes,
+  });
+}
+
+export function liveRejectionOf(
+  failure: unknown,
+): {
+  readonly bytes: Uint8Array;
+  readonly reasonCode: string;
+  readonly reason: string;
+} | null {
+  if (
+    !(failure instanceof ChatGptLiveClientError) ||
+    failure.rejectedBytes === null
+  ) {
+    return null;
+  }
+  return Object.freeze({
+    bytes: failure.rejectedBytes,
+    reasonCode: failure.code,
+    reason:
+      failure.rejectionReason ??
+      failure.message,
+  });
 }
 
 function isRecord(
@@ -1049,6 +1126,15 @@ export class ChatGptLiveClient {
                 buffered,
               );
             }
+            if (
+              kind ===
+              "conversation-detail"
+            ) {
+              exactResponseBodies.set(
+                buffered,
+                bytes,
+              );
+            }
             return buffered;
           } catch (error) {
             recordOperationalActivity({
@@ -1199,14 +1285,13 @@ export class ChatGptLiveClient {
         value: parsed,
         byteCount,
       });
-    } catch (cause) {
+    } catch {
       throw new ChatGptLiveClientError(
         "INVALID_JSON",
         "response is not valid JSON",
         {
           path,
           status: response.status,
-          cause,
         },
       );
     }
@@ -1598,19 +1683,120 @@ export class ChatGptLiveClient {
     return load();
   }
 
-  async #json(
+  async #readConversationDetail(
     path: string,
-    kind: RemoteRequestKind,
+    conversationId: string,
     headers:
       Readonly<Record<string, string>> = {},
   ): Promise<JsonRecord> {
-    return (
-      await this.#jsonWithByteCount(
+    const response =
+      await this.#request(
         path,
-        kind,
+        { method: "GET" },
+        "conversation-detail",
         headers,
-      )
-    ).data;
+      );
+    const bytes =
+      exactResponseBodies.get(
+        response,
+      ) ??
+      new Uint8Array(
+        await response.arrayBuffer(),
+      );
+    exactResponseBodies.delete(
+      response,
+    );
+    recordOperationalActivity({
+      category: "api",
+      eventType:
+        "api.response-body-read",
+      message:
+        "Provider response body was read.",
+      data: Object.freeze({
+        endpoint:
+          safeEndpointShape(path),
+        status:
+          response.status,
+        byteSize:
+          bytes.byteLength,
+      }),
+    });
+    if (
+      bytes.byteLength >
+      this.#maxJsonBytes
+    ) {
+      throw new ChatGptLiveClientError(
+        "INVALID_RESPONSE",
+        "response exceeds configured JSON byte limit",
+        {
+          path,
+          status:
+            response.status,
+        },
+      );
+    }
+    try {
+      const data =
+        assertAcceptableRawConversationBytes(
+          bytes,
+          conversationId,
+        );
+      recordOperationalActivity({
+        category: "api",
+        eventType:
+          "api.response-json-parsed",
+        message:
+          "Provider JSON response parsed.",
+        data: Object.freeze({
+          endpoint:
+            safeEndpointShape(path),
+          status:
+            response.status,
+          byteSize:
+            bytes.byteLength,
+        }),
+      });
+      originalDetailBytes.set(
+        data,
+        bytes,
+      );
+      return data;
+    } catch (error) {
+      if (
+        error instanceof
+        ChatGptLiveClientError
+      ) {
+        throw error;
+      }
+      const baselineError =
+        error instanceof
+        RawNormalizedBaselineError
+          ? error
+          : null;
+      const code =
+        baselineError?.code ===
+        "IDENTITY_MISMATCH"
+          ? "IDENTITY_MISMATCH"
+          : baselineError?.code ===
+              "INVALID_RAW_JSON"
+            ? "INVALID_JSON"
+            : "INVALID_RESPONSE";
+      const reason =
+        baselineError === null
+          ? "conversation detail was rejected"
+          : baselineError.message;
+      throw new ChatGptLiveClientError(
+        code,
+        reason,
+        {
+          path,
+          status:
+            response.status,
+          rejectedBytes: bytes,
+          rejectionReason: reason,
+        },
+      );
+    }
   }
 
   async listGeneralConversations(
@@ -2315,46 +2501,16 @@ export class ChatGptLiveClient {
       encodeURIComponent(
         conversationId,
       );
-    const data =
-      await this.#json(
-        path,
-        "conversation-detail",
-        projectId === null
-          ? {}
-          : {
-              "chatgpt-project-id":
-                projectId,
-            },
-      );
-    const returnedId =
-      optionalString(data.id) ??
-      optionalString(
-        data.conversation_id,
-      );
-    if (
-      returnedId !== null &&
-      returnedId !==
-        conversationId
-    ) {
-      throw new ChatGptLiveClientError(
-        "IDENTITY_MISMATCH",
-        "conversation detail identity does not match request",
-        { path },
-      );
-    }
-    if (
-      !isRecord(data.mapping) ||
-      optionalString(
-        data.current_node,
-      ) === null
-    ) {
-      throw new ChatGptLiveClientError(
-        "INVALID_RESPONSE",
-        "conversation detail is missing mapping/current_node",
-        { path },
-      );
-    }
-    return data;
+    return this.#readConversationDetail(
+      path,
+      conversationId,
+      projectId === null
+        ? {}
+        : {
+            "chatgpt-project-id":
+              projectId,
+          },
+    );
   }
 
   async fetchCandidate(
@@ -2376,6 +2532,10 @@ export class ChatGptLiveClient {
       await this.fetchConversation(
         conversationId,
         projectId,
+      );
+    const originalRawBytes =
+      originalDetailBytes.get(
+        detail,
       );
     const callerProjectId =
       optionalString(projectId);
@@ -2433,8 +2593,19 @@ export class ChatGptLiveClient {
             conversation: detail,
             input: normalizeInput,
           });
-      const result =
-        await handle.result;
+      let result:
+        Awaited<typeof handle.result>;
+      try {
+        result =
+          await handle.result;
+      } catch (error) {
+        throw rejectionWithBytes(
+          error,
+          originalRawBytes,
+          "conversation/" +
+            conversationId,
+        );
+      }
       if (
         result.operation !==
         "normalize-provider-record"
@@ -2460,13 +2631,26 @@ export class ChatGptLiveClient {
             result.candidate.rawSha256,
         }),
       });
-      return result.candidate;
-    }
-    const candidate =
-      normalizeProviderConversationRecord(
-        detail,
-        normalizeInput,
+      return attachOriginalRawBytes(
+        result.candidate,
+        originalRawBytes,
       );
+    }
+    let candidate: CanonicalIngestionCandidate;
+    try {
+      candidate =
+        normalizeProviderConversationRecord(
+          detail,
+          normalizeInput,
+        );
+    } catch (error) {
+      throw rejectionWithBytes(
+        error,
+        originalRawBytes,
+        "conversation/" +
+          conversationId,
+      );
+    }
     recordOperationalActivity({
       category: "processing",
       eventType:
@@ -2484,7 +2668,10 @@ export class ChatGptLiveClient {
           candidate.rawSha256,
       }),
     });
-    return candidate;
+    return attachOriginalRawBytes(
+      candidate,
+      originalRawBytes,
+    );
   }
 
   async downloadFile(

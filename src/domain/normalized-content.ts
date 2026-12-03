@@ -2,6 +2,30 @@ import {
   stringifyDeterministicJson,
 } from "../shared/deterministic-json.js";
 
+/** Schema 2 document identity (spec 05 section 43.4, REQ-OUT-031). */
+export const NORMALIZED_CONVERSATION_SCHEMA_ID =
+  "chatgpt-backup-manager/normalized-conversation" as const;
+
+export const NORMALIZED_CONVERSATION_SCHEMA_VERSION =
+  "2.0.0" as const;
+
+/**
+ * Product pipeline state. It belongs in `_record.json`, `_verification.json`
+ * and the index, never in Normalized Conversation.json.
+ */
+export const NORMALIZED_PIPELINE_STATE_KEYS = [
+  "outputBaseline",
+  "verificationStatus",
+  "independentVerifierOwner",
+  "htmlArtifactEmitted",
+  "branchAnnexEmitted",
+  "markdownTranscriptsEmitted",
+  "docxTranscriptsEmitted",
+  "canonicalTranscriptsEmitted",
+  "rendererVersions",
+  "serializerVersion",
+] as const;
+
 export type NormalizedJsonValue =
   | null
   | boolean
@@ -221,12 +245,100 @@ export interface NormalizedNonMessageObject {
   readonly sourceExtras: NormalizedJsonObject | null;
 }
 
+/** Provider value unchanged, plus a derived UTC instant when one can be derived. */
+export interface NormalizedTimestamp {
+  readonly source: NormalizedJsonValue;
+  readonly iso: string | null;
+}
+
+export interface NormalizedNamedRef {
+  readonly id: string | null;
+  readonly name: string | null;
+}
+
+export interface NormalizedGizmoRef {
+  readonly id: string | null;
+  readonly type: string | null;
+}
+
+export interface NormalizedConversationFlags {
+  readonly archived: boolean | null;
+  readonly starred: boolean | null;
+  readonly pinned: boolean | null;
+}
+
+export interface NormalizedActivePathEntry {
+  readonly nodeId: string;
+  readonly messageId: string;
+  readonly messageNumber: number;
+  readonly turnNumber: number | null;
+}
+
+export interface NormalizedConversationCounts {
+  readonly treeNodes: number;
+  readonly messages: number;
+  readonly activePathMessages: number;
+  readonly turns: number;
+  readonly alternateBranches: number;
+  readonly attachments: number;
+}
+
+export interface NormalizedConversationSource {
+  readonly kind: string | null;
+  readonly sourceRef: string | null;
+  readonly rawSha256: string | null;
+  readonly byteAuthority:
+    | "original-bytes"
+    | "canonical-object"
+    | null;
+}
+
+/** Schema 2 header. Absent on an in-memory schema 1 conversation. */
+export interface NormalizedConversationHeader {
+  readonly title: string | null;
+  readonly project: NormalizedNamedRef | null;
+  readonly gizmo: NormalizedGizmoRef | null;
+  readonly createdAt: NormalizedTimestamp;
+  readonly updatedAt: NormalizedTimestamp;
+  readonly flags: NormalizedConversationFlags;
+  readonly models: readonly string[];
+  readonly source: NormalizedConversationSource;
+  readonly currentNodeId: string | null;
+  readonly activePath: readonly NormalizedActivePathEntry[];
+  readonly counts: NormalizedConversationCounts;
+}
+
+export type NormalizedAttachmentKind =
+  | "file"
+  | "image"
+  | "generated-image";
+
+/** One logical attachment. Sizes and hashes are the stored bytes when stored. */
+export interface NormalizedAttachmentRecord {
+  readonly providerId: string | null;
+  readonly originalName: string | null;
+  readonly displayName: string | null;
+  readonly kind: NormalizedAttachmentKind;
+  readonly mimeType: string | null;
+  readonly byteSize: number | null;
+  readonly sha256: string | null;
+  readonly archivePath: string | null;
+  readonly messageIds: readonly string[];
+}
+
 export interface NormalizedConversation {
   readonly conversationId: string;
   readonly messages: readonly NormalizedMessage[];
   readonly nonMessageObjects:
     readonly NormalizedNonMessageObject[];
   readonly sourceExtras: NormalizedJsonObject | null;
+  /** Present on a schema 2 file. Schema 1 objects omit the envelope. */
+  readonly schema?: typeof NORMALIZED_CONVERSATION_SCHEMA_ID;
+  readonly schemaVersion?:
+    typeof NORMALIZED_CONVERSATION_SCHEMA_VERSION;
+  readonly conversation?: NormalizedConversationHeader;
+  readonly attachments?:
+    readonly NormalizedAttachmentRecord[];
 }
 
 export interface SourceAssetReferenceInput {
@@ -1659,6 +1771,323 @@ function validateNormalizedNonMessageObject(
   }
 }
 
+const PLACEHOLDER_MODEL =
+  /^(auto|default|unknown)$/i;
+
+function requireCount(
+  value: unknown,
+  label: string,
+): void {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 0
+  ) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      label + " must be a non-negative integer",
+    );
+  }
+}
+
+function requireNullableBoolean(
+  value: unknown,
+  label: string,
+): void {
+  if (value !== null && typeof value !== "boolean") {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      label + " must be boolean or null",
+    );
+  }
+}
+
+function validateTimestamp(
+  value: unknown,
+  label: string,
+): void {
+  if (!isRecord(value) || !Object.hasOwn(value, "source")) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      label + " must be {source, iso}",
+    );
+  }
+  if (value.source !== undefined) {
+    cloneNormalizedJson(value.source);
+  }
+  if (
+    value.iso !== null &&
+    typeof value.iso !== "string"
+  ) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      label + ".iso must be a string or null",
+    );
+  }
+}
+
+function validateNamedRef(
+  value: unknown,
+  label: string,
+): void {
+  if (value === null) {
+    return;
+  }
+  if (!isRecord(value)) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      label + " must be an object or null",
+    );
+  }
+  requireNullableString(value.id, label + ".id");
+  requireNullableString(value.name, label + ".name");
+}
+
+function validateGizmoRef(value: unknown): void {
+  if (value === null) {
+    return;
+  }
+  if (!isRecord(value)) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "gizmo must be an object or null",
+    );
+  }
+  requireNullableString(value.id, "gizmo.id");
+  requireNullableString(value.type, "gizmo.type");
+}
+
+/**
+ * Top-level keys that make up the persisted schema-2 envelope. The
+ * validator and the T018 comparison projection share this list so they
+ * cannot drift apart.
+ */
+export const NORMALIZED_SCHEMA2_ENVELOPE_KEYS = [
+  "schema",
+  "schemaVersion",
+  "conversation",
+  "attachments",
+] as const;
+
+function hasSchema2Envelope(
+  value: Record<string, unknown>,
+): boolean {
+  return NORMALIZED_SCHEMA2_ENVELOPE_KEYS.some((key) =>
+    Object.hasOwn(value, key),
+  );
+}
+
+function validateSchema2Envelope(
+  value: Record<string, unknown>,
+): void {
+  if (
+    value.schema !== NORMALIZED_CONVERSATION_SCHEMA_ID ||
+    value.schemaVersion !==
+      NORMALIZED_CONVERSATION_SCHEMA_VERSION ||
+    !isRecord(value.conversation) ||
+    !Array.isArray(value.attachments)
+  ) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "schema 2 envelope is incomplete",
+    );
+  }
+  const header = value.conversation;
+  requireNullableString(header.title, "conversation.title");
+  validateNamedRef(header.project, "project");
+  validateGizmoRef(header.gizmo);
+  validateTimestamp(header.createdAt, "createdAt");
+  validateTimestamp(header.updatedAt, "updatedAt");
+  if (!isRecord(header.flags)) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "conversation.flags must be an object",
+    );
+  }
+  requireNullableBoolean(header.flags.archived, "flags.archived");
+  requireNullableBoolean(header.flags.starred, "flags.starred");
+  requireNullableBoolean(header.flags.pinned, "flags.pinned");
+  if (!Array.isArray(header.models)) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "conversation.models must be an array",
+    );
+  }
+  for (const model of header.models) {
+    if (
+      typeof model !== "string" ||
+      model.trim().length === 0 ||
+      PLACEHOLDER_MODEL.test(model)
+    ) {
+      throw new NormalizedContentError(
+        "INVALID_CONTENT",
+        "conversation.models must be resolved model slugs",
+      );
+    }
+  }
+  if (!isRecord(header.source)) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "conversation.source must be an object",
+    );
+  }
+  requireNullableString(header.source.kind, "source.kind");
+  requireNullableString(
+    header.source.sourceRef,
+    "source.sourceRef",
+  );
+  if (
+    header.source.rawSha256 !== null &&
+    (typeof header.source.rawSha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(header.source.rawSha256))
+  ) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "source.rawSha256 must be lowercase hex or null",
+    );
+  }
+  if (
+    header.source.byteAuthority !== null &&
+    header.source.byteAuthority !== "original-bytes" &&
+    header.source.byteAuthority !== "canonical-object"
+  ) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "source.byteAuthority is invalid",
+    );
+  }
+  requireNullableNonEmptyString(
+    header.currentNodeId,
+    "currentNodeId",
+  );
+  if (!Array.isArray(header.activePath)) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "activePath must be an array",
+    );
+  }
+  for (const entry of header.activePath) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.nodeId !== "string" ||
+      entry.nodeId.length === 0 ||
+      typeof entry.messageId !== "string" ||
+      entry.messageId.length === 0
+    ) {
+      throw new NormalizedContentError(
+        "INVALID_CONTENT",
+        "activePath entry is invalid",
+      );
+    }
+    requireCount(entry.messageNumber, "messageNumber");
+    if (entry.messageNumber === 0) {
+      throw new NormalizedContentError(
+        "INVALID_CONTENT",
+        "messageNumber starts at 1",
+      );
+    }
+    if (entry.turnNumber !== null) {
+      requireCount(entry.turnNumber, "turnNumber");
+      if (entry.turnNumber === 0) {
+        throw new NormalizedContentError(
+          "INVALID_CONTENT",
+          "turnNumber starts at 1",
+        );
+      }
+    }
+  }
+  if (!isRecord(header.counts)) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "conversation.counts must be an object",
+    );
+  }
+  for (const key of [
+    "treeNodes",
+    "messages",
+    "activePathMessages",
+    "turns",
+    "alternateBranches",
+    "attachments",
+  ]) {
+    requireCount(header.counts[key], "counts." + key);
+  }
+  for (const attachment of value.attachments) {
+    validateAttachmentRecord(attachment);
+  }
+  for (const key of NORMALIZED_PIPELINE_STATE_KEYS) {
+    if (Object.hasOwn(value, key)) {
+      throw new NormalizedContentError(
+        "INVALID_CONTENT",
+        "normalized conversation must not carry pipeline state",
+      );
+    }
+  }
+}
+
+function validateAttachmentRecord(value: unknown): void {
+  if (!isRecord(value)) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "attachment record must be an object",
+    );
+  }
+  requireNullableString(value.providerId, "attachment.providerId");
+  requireNullableString(
+    value.originalName,
+    "attachment.originalName",
+  );
+  requireNullableString(
+    value.displayName,
+    "attachment.displayName",
+  );
+  if (
+    value.kind !== "file" &&
+    value.kind !== "image" &&
+    value.kind !== "generated-image"
+  ) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "attachment.kind is invalid",
+    );
+  }
+  requireNullableString(value.mimeType, "attachment.mimeType");
+  if (value.byteSize !== null) {
+    requireCount(value.byteSize, "attachment.byteSize");
+  }
+  if (
+    value.sha256 !== null &&
+    (typeof value.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(value.sha256))
+  ) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "attachment.sha256 must be lowercase hex or null",
+    );
+  }
+  requireNullableString(
+    value.archivePath,
+    "attachment.archivePath",
+  );
+  if (!Array.isArray(value.messageIds)) {
+    throw new NormalizedContentError(
+      "INVALID_CONTENT",
+      "attachment.messageIds must be an array",
+    );
+  }
+  for (const messageId of value.messageIds) {
+    if (
+      typeof messageId !== "string" ||
+      messageId.length === 0
+    ) {
+      throw new NormalizedContentError(
+        "INVALID_CONTENT",
+        "attachment.messageIds must be non-empty strings",
+      );
+    }
+  }
+}
+
 function validateNormalizedConversation(
   value: unknown,
 ): asserts value is NormalizedConversation {
@@ -1687,6 +2116,20 @@ function validateNormalizedConversation(
     value.sourceExtras,
     "conversation sourceExtras",
   );
+  if (isRecord(value.sourceExtras)) {
+    const extras = value.sourceExtras;
+    for (const key of NORMALIZED_PIPELINE_STATE_KEYS) {
+      if (Object.hasOwn(extras, key)) {
+        throw new NormalizedContentError(
+          "INVALID_CONTENT",
+          "normalized conversation must not carry pipeline state",
+        );
+      }
+    }
+  }
+  if (hasSchema2Envelope(value)) {
+    validateSchema2Envelope(value);
+  }
   cloneNormalizedJson(value);
 }
 

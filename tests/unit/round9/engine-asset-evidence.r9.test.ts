@@ -283,11 +283,11 @@ describe("BUG-R9-07/08 transcripts carry stored attachment evidence (engine, fir
     const png = ENTRY_BYTES["live/" + IMG + ".png"]!;
     const pdf = ENTRY_BYTES["live/" + PDF + ".pdf"]!;
     for (const line of [
-      "- Stored file: [" + IMG.replace("_", "\\_") + ".png](Attachments/attachment_" + IMG + ".png)",
-      "- Original name: `" + IMG + ".png`",
+      "- Stored file: [Generated image 1.png](Attachments/Generated%20image%201.png)",
+      "- Original name: `Generated image 1.png`",
       "- Byte size: " + String(png.byteLength),
       "- SHA-256: `" + sha256Bytes(png) + "`",
-      "- Stored file: [fake-invoice.pdf](Attachments/attachment_fake-invoice.pdf)",
+      "- Stored file: [fake-invoice.pdf](Attachments/fake-invoice.pdf)",
       "- Byte size: 28",
       "- SHA-256: `" + sha256Bytes(pdf) + "`",
       "- Product build: `dev`",
@@ -295,13 +295,21 @@ describe("BUG-R9-07/08 transcripts carry stored attachment evidence (engine, fir
       expect(md, line).toContain(line);
     }
     expect(md).not.toContain("SHA-256: unavailable");
-    const docx = memory.getFile(ROOT + "/Conversation - Full Fidelity.docx")!;
+    // Output Set v2 (spec 05 43.1): the Full Fidelity DOCX is retired and never produced.
+    expect(memory.getFile(ROOT + "/Conversation - Full Fidelity.docx")).toBeUndefined();
+    const docx = memory.getFile(ROOT + "/Conversation.docx")!;
     const JSZip = (await import("jszip")).default;
     const zip = await JSZip.loadAsync(docx);
     const media = Object.keys(zip.files).filter((name) => name.startsWith("word/media/"));
     expect(media.length).toBeGreaterThan(0);
     const xml = await zip.file("word/document.xml")!.async("string");
-    expect(xml.replace(/<[^>]+>/gu, "")).toContain("Stored file: Attachments/attachment_fake-invoice.pdf");
+    // Reading copy (43.1): attachment cards name the file and size; the forensic
+    // stored-file/hash evidence lives in Conversation - Full Fidelity.md (asserted above).
+    const text = xml.replace(/<[^>]+>/gu, "");
+    expect(text).toContain("fake-invoice.pdf");
+    expect(text).toContain("PDF · 28 bytes");
+    expect(text).not.toContain("Stored file:");
+    expect(text).not.toContain("SHA-256");
     expect(xml).toContain("<w:drawing>");
   });
 });

@@ -4,7 +4,7 @@
   "generatedAt": "2026-10-14T10:20:30.400Z",
   "product": {
     "version": "9.9.9-fake",
-    "archiveContractVersion": "1.0.0",
+    "archiveContractVersion": "1.2.0",
     "archiveSchemaVersion": "1.0.0",
     "semanticSchemaVersion": "1.0.0"
   },

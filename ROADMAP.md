@@ -41,27 +41,33 @@ This roadmap describes lifecycle progression, not delivery dates.
 
 ## Active
 
-### Implement
+### Phase 1 — Output Set v2 and qualification
 
-Audited current state after the T040 checkpoint:
+The 3.1.0 source includes the five-output set, attachment naming, byte-exact
+live Raw, the Normalized envelope, versioned refresh, the archive-level Reader
+and independent output checks. The [release notes](CHANGELOG.md#310--qualification-pending)
+describe the integrated scope. The amended baseline covers 207 requirements
+through 57 tasks.
 
-- Historical ledger reached 57/57 accepted-complete before the later production-entrypoint audit; T043/T044/T045/T055 acceptance is now under reconciliation.
-- T033, T038, T040, and T030 were reopened by the 2026-10-04 integrity audit and are now repaired, merged, and revalidated through PRs #80-#83.
-- All 57 tasks are accepted-complete. T055 closed through PR #119 / corrected CI `37238072360` / production merge `a035a9c3a448e22337e80742e6cdb877576f5b77`.
-- T052 and T053 are accepted-complete.
-- Mandatory remediation is active: production bootstrap/runtime composition, real workflow controls for supported local/manual paths, built-userscript production-entrypoint qualification, strengthened convergence evidence, and exact-source requalification.
-- Stable requirement baseline remains 197 unique REQ-* definitions with 0 changes.
-- Live automated/programmatic ChatGPT acquisition remains disabled.
-- Detailed audit: `docs/T040_RECONCILIATION_AUDIT.md`.
+Final G-OUT, G-READER-SCALE, LibreOffice G-VQA, T048, T049, T054 and T055 remain
+open, along with two-checkout reproduction, package assembly and
+canonical-lineage proof. Fresh signed-in qualification and ADR-0043 owner
+acceptance must bind to the exact build. Publication requires separate owner
+approval.
 
-### Verify
-Run deterministic, integration, crash/recovery, Suite A, Suite B, output-fidelity and visual QA gates.
+### Phase 2 — product and operational quality
 
-### Release
-Produce a private internal release first. Public/open-source decisions, if ever desired, are separate governance decisions.
+Proceed after the verified Phase 1 checkpoint (CP1). Reconcile specifications
+with the implementation and address gaps. Improve UI and wording, log
+retention, runtime performance and bundle size, source structure including
+the production entrypoint, persistent archive-folder reconnection and the
+generated Archive System documentation. Run the Phase 2 checks and
+requalification at CP2.
 
-- T052 is COMPLETE through PR #99 / CI `37213082579` / merge `c650d7684f9031733a88ad643904fcda3cea7105`.
+## Historical implementation checkpoints
 
+The planning numbers above and the following acceptance record refer to
+earlier baselines.
 
 ### Post-convergence hardening closure
 

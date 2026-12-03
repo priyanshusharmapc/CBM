@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+
+import { OUTPUT_FORMAT_VERSION } from "../../src/domain/output-format-version.js";
 
 import {
   ARCHIVE_CONTRACT,
@@ -6,6 +9,16 @@ import {
   SOURCE_REGISTER_ENTRIES,
   buildArchiveSystemArtifacts,
 } from "../../src/interop/archive-system/index.js";
+import {
+  CONVERSATION_ATTACHMENT_PREFIX,
+  CURRENT_CONVERSATION_FILENAMES,
+  LEGACY_CONVERSATION_ATTACHMENT_PREFIX,
+} from "../../src/archive/path-planner.js";
+import {
+  OFFLINE_READER_CONVERSATION_DIRECTORY,
+  OFFLINE_READER_DIRECTORY,
+  OFFLINE_READER_INDEX_PATH,
+} from "../../src/render/offline-reader.js";
 import {
   SETTINGS_GROUPS,
   SETTINGS_SCHEMA_VERSION,
@@ -1929,7 +1942,10 @@ describe("T031 raw/normalized baseline contract", () => {
       markdownSerializer: "project-owned",
       markdownSerializerVersion: "t032-1",
       standardDocxFilename: "Conversation.docx",
-      fullFidelityDocxFilename: "Conversation - Full Fidelity.docx",
+      // Output Set v2 (contract 1.2.0, spec 05 s43.1): the Full Fidelity DOCX
+      // is retired; it is published only as a tolerated legacy filename.
+      retiredOutputFilenames: ["Conversation - Full Fidelity.docx"],
+      outputFormatVersion: OUTPUT_FORMAT_VERSION,
       docxMediaType:
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
       docxGenerator: "dolanmiu/docx",
@@ -1953,19 +1969,173 @@ describe("T031 raw/normalized baseline contract", () => {
         artifact.path === "Archive System/archive-contract.json",
     );
     expect(human?.content).toContain(
-      "Markdown rendering replaces the Markdown slots with canonical Conversation.md and Conversation - Full Fidelity.md",
+      "the reading copies `Conversation.md` and `Conversation.docx`, and the complete record `Conversation - Full Fidelity.md`",
     );
     expect(human?.content).toContain(
-      "DOCX rendering replaces the DOCX slots with canonical Conversation.docx and Conversation - Full Fidelity.docx",
+      "`Conversation - Full Fidelity.docx` is retired",
     );
-    expect(human?.content).toContain(
-      "No HTML artifact is emitted",
-    );
+    expect(human?.content).toContain("No HTML is emitted");
     const parsed = JSON.parse(machine?.content ?? "{}") as {
       outputBaseline?: typeof ARCHIVE_CONTRACT.outputBaseline;
     };
     expect(parsed.outputBaseline).toEqual(
       ARCHIVE_CONTRACT.outputBaseline,
     );
+  });
+});
+
+describe("Normalized Conversation schema 2 publication", () => {
+  it("publishes the JSON Schema 2020-12 document with the archive contract", () => {
+    const artifacts = buildArchiveSystemArtifacts();
+    const schemaArtifact = artifacts.find(
+      (artifact) =>
+        artifact.path ===
+        "Archive System/schemas/normalized-conversation.schema.json",
+    );
+    expect(schemaArtifact?.mediaType).toBe("application/json");
+    const schema = JSON.parse(schemaArtifact?.content ?? "{}") as {
+      $schema?: string;
+      properties?: {
+        schema?: { const?: string };
+        schemaVersion?: { const?: string };
+      };
+    };
+    expect(schema.$schema).toBe(
+      "https://json-schema.org/draft/2020-12/schema",
+    );
+    expect(schema.properties?.schema?.const).toBe(
+      "chatgpt-backup-manager/normalized-conversation",
+    );
+    expect(schema.properties?.schemaVersion?.const).toBe("2.0.0");
+    expect(REQUIRED_ARCHIVE_SYSTEM_PATHS).toContain(
+      "Archive System/schemas/normalized-conversation.schema.json",
+    );
+    const catalog = JSON.parse(
+      artifacts.find(
+        (artifact) => artifact.path === "Archive System/archive-schema.json",
+      )?.content ?? "{}",
+    ) as {
+      machineSchemas?: { normalizedConversation?: string };
+      normalizedContent?: { schemaPath?: string; documentSchemaVersion?: string };
+    };
+    expect(catalog.machineSchemas?.normalizedConversation).toBe(
+      "Archive System/schemas/normalized-conversation.schema.json",
+    );
+    expect(catalog.normalizedContent?.schemaPath).toBe(
+      "Archive System/schemas/normalized-conversation.schema.json",
+    );
+    expect(catalog.normalizedContent?.documentSchemaVersion).toBe("2.0.0");
+    const guide = artifacts.find(
+      (artifact) => artifact.path === "Archive System/Archive Contract.md",
+    );
+    expect(guide?.content).toContain(
+      "Archive System/schemas/normalized-conversation.schema.json",
+    );
+  });
+});
+
+// REQ-OUT-036 / spec 05 43.1-43.10: the generated Archive System documents and
+// machine catalog describe the Output Set v2 the implementation produces.
+describe("Output Set v2 contract documents match the implementation", () => {
+  const artifacts = buildArchiveSystemArtifacts();
+  const content = (path: string): string => {
+    const found = artifacts.find((artifact) => artifact.path === path);
+    if (found === undefined) {
+      throw new Error(`${path} was not generated`);
+    }
+    return found.content;
+  };
+  const guide = content("Archive System/Archive Contract.md");
+  const everyHumanGuide = artifacts
+    .filter((artifact) => artifact.role === "human-guide")
+    .map((artifact) => artifact.content)
+    .join("\n");
+  const catalog = JSON.parse(content("Archive System/archive-schema.json")) as {
+    hierarchy: { conversationCurrentFiles: string[]; derivedArchiveRoots: string[] };
+    outputSet: Record<string, any>;
+  };
+
+  it("lists exactly the five current outputs and describes the retired Full Fidelity DOCX", () => {
+    expect(catalog.outputSet.perConversationOutputs).toEqual([...CURRENT_CONVERSATION_FILENAMES]);
+    expect(catalog.hierarchy.conversationCurrentFiles).toEqual([...CURRENT_CONVERSATION_FILENAMES]);
+    expect(catalog.outputSet.retiredOutputs).toEqual(["Conversation - Full Fidelity.docx"]);
+    expect(catalog.outputSet.legacyRetiredOutputsAreToleratedAndDeletedOnRegeneration).toBe(true);
+    expect(everyHumanGuide).not.toContain("Full Fidelity Markdown/DOCX");
+    expect(everyHumanGuide).toContain("A legacy `Conversation - Full Fidelity.docx` may remain in an older folder");
+    expect(guide).toContain("`Conversation - Full Fidelity.docx` is retired");
+    expect(guide).toContain("is deleted");
+  });
+
+  it("documents the Raw byte authority labels and the strict rejected-candidate rule", () => {
+    expect(catalog.outputSet.rawByteAuthority.labels).toEqual(["original-bytes", "canonical-object"]);
+    expect(catalog.outputSet.rawByteAuthority.failedCandidateRoot).toBe("Revisions/Rejected Candidates/");
+    expect(guide).toContain("`original-bytes`");
+    expect(guide).toContain("`canonical-object`");
+    expect(guide).toContain("never repaired or partially accepted");
+    expect(guide).toContain("Revisions/Rejected Candidates/");
+  });
+
+  it("documents Normalized schema 2 with the attachment name and path evidence the schema requires", () => {
+    const schema = JSON.parse(content("Archive System/schemas/normalized-conversation.schema.json")) as {
+      $defs: { attachment: { required: string[] } };
+      properties: { schemaVersion: { const: string } };
+    };
+    expect(catalog.outputSet.normalizedSchema.attachmentRecordFields).toEqual(schema.$defs.attachment.required);
+    expect(catalog.outputSet.normalizedSchema.schemaVersion).toBe(schema.properties.schemaVersion.const);
+    expect(catalog.outputSet.normalizedSchema.pipelineStateExcluded).toBe(true);
+    for (const field of ["original name", "byte size", "SHA-256", "archive-relative path"]) {
+      expect(guide).toContain(field);
+    }
+    expect(guide).toContain("adding a field is a minor change");
+  });
+
+  it("documents attachment naming consistently with the planner", () => {
+    expect(CONVERSATION_ATTACHMENT_PREFIX).toBe("");
+    expect(catalog.outputSet.attachmentNaming.keepsSanitizedOriginalName).toBe(true);
+    expect(catalog.outputSet.attachmentNaming.existingNamesAreNotRenamed).toBe(true);
+    expect(everyHumanGuide).toContain("`name (2).ext`");
+    expect(everyHumanGuide).toContain("`Generated image N.ext`");
+    expect(everyHumanGuide).toContain(LEGACY_CONVERSATION_ATTACHMENT_PREFIX);
+  });
+
+  it("documents the output format version and the local refresh without provider requests", () => {
+    expect(catalog.outputSet.outputFormatVersion).toBe(OUTPUT_FORMAT_VERSION);
+    expect(catalog.outputSet.outputFormatRefreshMakesProviderRequests).toBe(false);
+    expect(catalog.outputSet.outputFormatRefreshCreatesRevision).toBe(false);
+    expect(guide).toContain(`The product output format version is ${String(OUTPUT_FORMAT_VERSION)}`);
+    expect(guide).toContain("Refresh outputs");
+    expect(guide).toContain("no provider request");
+  });
+
+  it("documents the Offline Reader location and behavior exactly as the implementation defines them", () => {
+    const reader = catalog.outputSet.offlineReader;
+    expect(reader.indexPath).toBe(OFFLINE_READER_INDEX_PATH);
+    expect(reader.conversationDataPathTemplate.startsWith(`${OFFLINE_READER_CONVERSATION_DIRECTORY}/`)).toBe(true);
+    expect(catalog.hierarchy.derivedArchiveRoots).toEqual([`${OFFLINE_READER_DIRECTORY}/`]);
+    const setting = SETTING_DEFINITIONS.find((definition) => definition.id === reader.settingId);
+    expect(setting?.defaultValue).toBe(reader.enabledByDefault);
+    expect(reader.enabledByDefault).toBe(true);
+    expect(reader.canonicalAuthority).toBe(false);
+    for (const phrase of [
+      OFFLINE_READER_INDEX_PATH,
+      "archive-level, not per conversation",
+      "`Derived/Offline Reader/data/c-<32 hex>.js`",
+      "`file://`",
+      "default is on",
+      "reading-copy view by default",
+      "Full Fidelity view including alternate branches",
+    ]) {
+      expect(everyHumanGuide, phrase).toContain(phrase);
+    }
+    expect(everyHumanGuide).not.toContain("The optional Offline Archive Reader");
+  });
+
+  it("states the published artifact count that the generator really produces", () => {
+    const doc = readFileSync(new URL("../../docs/ARCHIVE_SYSTEM_CONTRACT.md", import.meta.url), "utf8");
+    const stated = /generator produces (\d+) artifacts/.exec(doc);
+    expect(stated?.[1]).toBe(String(artifacts.length));
+    expect(doc).toContain("schemas/normalized-conversation.schema.json");
+    expect(doc).toContain("Offline Reader");
+    expect(doc).toContain("`Conversation - Full Fidelity.docx` is retired");
   });
 });

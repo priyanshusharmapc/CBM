@@ -1,4 +1,7 @@
 import {
+  conversationIdentity,
+} from "../domain/identity.js";
+import {
   parseNormalizedConversation,
   type NormalizedConversation,
   type NormalizedJsonObject,
@@ -10,7 +13,13 @@ import {
   serializeCanonicalJson,
 } from "../ingest/canonical-candidate.js";
 import {
-  generateOfflineReader,
+  generateOfflineReaderYielding,
+  OFFLINE_READER_DIRECTORY,
+  offlineReaderConversationDataPath,
+  readOfflineReaderInputKey,
+  yieldToEventLoop,
+  type OfflineReaderConversationInput,
+  type OfflineReaderReusableConversation,
   type OfflineReaderResult,
   type OfflineReaderVendors,
 } from "../render/offline-reader.js";
@@ -24,9 +33,58 @@ import {
 } from "../render/raw-normalized-baseline.js";
 import {
   verifyOptionalDerivedOutputs,
+  verifyOptionalDerivedOutputsYielding,
   type CanonicalOptionalSource,
   type OptionalDerivedOutputVerificationResult,
 } from "../verify/optional-derived-output-verifier.js";
+
+const FAILING_CHECK_ID_LIMIT = 5;
+
+/** T041 rejection. The message and `failingCheckIds` name checks, never their detail text. */
+export class OptionalDerivedVerificationError extends Error {
+  readonly failingCheckIds: readonly string[];
+
+  constructor(
+    summary: string,
+    checkIds: readonly string[],
+  ) {
+    const failingCheckIds = checkIds.slice(0, FAILING_CHECK_ID_LIMIT);
+    super(
+      failingCheckIds.length === 0
+        ? summary
+        : summary + ": " + failingCheckIds.join(", "),
+    );
+    this.name = "OptionalDerivedVerificationError";
+    this.failingCheckIds = Object.freeze(failingCheckIds);
+  }
+}
+
+export function derivedFailureWorkflowText(
+  automatic: boolean,
+  canonicalStatus: string,
+  error: unknown,
+): string {
+  const message =
+    error instanceof Error ? error.message : String(error);
+  return automatic
+    ? canonicalStatus +
+        " Offline Reader generation failed (derived output only; the archive is unchanged): " +
+        message
+    : "Derived output generation failed without changing canonical archive authority: " +
+        message;
+}
+
+function verificationRejection(
+  summary: string,
+  result: OptionalDerivedOutputVerificationResult,
+): OptionalDerivedVerificationError {
+  return new OptionalDerivedVerificationError(
+    summary,
+    result.checks
+      .filter((item) => item.disposition === "fail")
+      .map((item) => item.id),
+  );
+}
 import type {
   ProductionArchiveRuntime,
 } from "./production-archive-runtime.js";
@@ -42,6 +100,16 @@ export const OPTIONAL_DERIVED_PRODUCTION_VERSION =
 export const OPTIONAL_DERIVED_VERIFICATION_PATH =
   "Derived/OPTIONAL_DERIVED_VERIFICATION.json" as const;
 
+/** Verification record for a reader-only (scope "reader") generation. */
+export const OFFLINE_READER_VERIFICATION_PATH =
+  "Derived/Offline Reader/reader-verification.json" as const;
+
+export interface OfflineReaderSyncReport {
+  readonly written: readonly string[];
+  readonly unchanged: number;
+  readonly removed: readonly string[];
+}
+
 interface BundledFontRecord {
   readonly filename: string;
   readonly base64: string;
@@ -50,7 +118,9 @@ interface BundledFontRecord {
 export interface OptionalDerivedProductionResult {
   readonly version:
     typeof OPTIONAL_DERIVED_PRODUCTION_VERSION;
-  readonly reader: OfflineReaderResult;
+  /** Null when the Offline Reader setting is off. */
+  readonly reader: OfflineReaderResult | null;
+  readonly readerSync: OfflineReaderSyncReport | null;
   readonly shareCopies:
     readonly RedactedShareCopyResult[];
   readonly verification:
@@ -193,10 +263,10 @@ async function writeFile(
 function verificationFile(
   verification:
     OptionalDerivedOutputVerificationResult,
+  relativePath: string,
 ): DerivedFile {
   return Object.freeze({
-    relativePath:
-      OPTIONAL_DERIVED_VERIFICATION_PATH,
+    relativePath,
     mediaType:
       "application/json",
     bytes:
@@ -213,9 +283,7 @@ async function canonicalInputs(
   runtime: ProductionArchiveRuntime,
 ): Promise<{
   readonly readerInputs:
-    Parameters<
-      typeof generateOfflineReader
-    >[0]["conversations"];
+    readonly OfflineReaderConversationInput[];
   readonly sources:
     readonly CanonicalOptionalSource[];
 }> {
@@ -240,9 +308,7 @@ async function canonicalInputs(
     );
 
   const readerInputs:
-    Parameters<
-      typeof generateOfflineReader
-    >[0]["conversations"][number][] =
+    OfflineReaderConversationInput[] =
       [];
   const sources:
     CanonicalOptionalSource[] = [];
@@ -378,13 +444,13 @@ async function canonicalInputs(
 }
 
 function allArtifacts(
-  reader: OfflineReaderResult,
+  reader: OfflineReaderResult | null,
   shareCopies:
     readonly RedactedShareCopyResult[],
 ): readonly DerivedFile[] {
   return Object.freeze(
     [
-      ...reader.files,
+      ...(reader?.files ?? []),
       ...shareCopies.flatMap(
         (copy) => copy.files,
       ),
@@ -396,6 +462,232 @@ function allArtifacts(
   );
 }
 
+function bytesEqual(
+  left: Uint8Array,
+  right: Uint8Array,
+): boolean {
+  if (left.byteLength !== right.byteLength) {
+    return false;
+  }
+  for (
+    let index = 0;
+    index < left.byteLength;
+    index += 1
+  ) {
+    if (left[index] !== right[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isReaderPath(
+  relativePath: string,
+): boolean {
+  return relativePath.startsWith(
+    OFFLINE_READER_DIRECTORY + "/",
+  );
+}
+
+async function listFilesRecursively(
+  filesystem: ArchiveFileSystem,
+  directory: string,
+): Promise<readonly string[]> {
+  if (
+    !(await filesystem.directoryExists(
+      directory,
+    ))
+  ) {
+    return [];
+  }
+  const found: string[] = [];
+  for (
+    const entry of await filesystem
+      .listDirectory(directory)
+  ) {
+    const path =
+      directory + "/" + entry.name;
+    if (entry.kind === "directory") {
+      found.push(
+        ...(await listFilesRecursively(
+          filesystem,
+          path,
+        )),
+      );
+    } else {
+      found.push(path);
+    }
+  }
+  return found;
+}
+
+/**
+ * Brings Derived/Offline Reader to exactly the generated file set. A file is
+ * written only when its bytes differ from what is on disk, so a run rewrites
+ * only the changed conversations' data files. Files in the reader directory
+ * that are no longer part of the set (removed conversations, files of an
+ * older reader version) are deleted. Only paths inside the reader directory
+ * are ever written or removed.
+ */
+async function syncOfflineReaderFiles(
+  filesystem: ArchiveFileSystem,
+  files: readonly DerivedFile[],
+  assertHeld: () => Promise<void>,
+  keepPaths: ReadonlySet<string>,
+): Promise<OfflineReaderSyncReport> {
+  const written: string[] = [];
+  let unchanged = 0;
+  const wanted = new Set<string>();
+  for (const file of files) {
+    if (!isReaderPath(file.relativePath)) {
+      throw new Error(
+        "offline reader sync refused a path outside the reader directory: " +
+          file.relativePath,
+      );
+    }
+    wanted.add(file.relativePath);
+    const existing =
+      (await filesystem.fileExists(
+        file.relativePath,
+      ))
+        ? await readBytes(
+            filesystem,
+            file.relativePath,
+          )
+        : null;
+    if (
+      existing !== null &&
+      bytesEqual(existing, file.bytes)
+    ) {
+      unchanged += 1;
+      continue;
+    }
+    await writeFile(filesystem, file);
+    written.push(file.relativePath);
+    await assertHeld();
+  }
+  const removed: string[] = [];
+  for (
+    const path of await listFilesRecursively(
+      filesystem,
+      OFFLINE_READER_DIRECTORY,
+    )
+  ) {
+    if (
+      !isReaderPath(path) ||
+      wanted.has(path) ||
+      keepPaths.has(path)
+    ) {
+      continue;
+    }
+    if (await filesystem.removeFile(path)) {
+      removed.push(path);
+      await assertHeld();
+    }
+  }
+  // Directories emptied by the sweep go too (deepest first); a directory
+  // that still holds anything is left alone by removeEmptyDirectory.
+  const emptied = new Set<string>();
+  for (const path of removed) {
+    let parent = dirname(path);
+    while (
+      parent.length >
+        OFFLINE_READER_DIRECTORY.length &&
+      isReaderPath(parent + "/")
+    ) {
+      emptied.add(parent);
+      parent = dirname(parent);
+    }
+  }
+  for (
+    const directory of [...emptied].sort(
+      (left, right) =>
+        right.length - left.length,
+    )
+  ) {
+    await filesystem.removeEmptyDirectory?.(
+      directory,
+    );
+  }
+  return Object.freeze({
+    written: Object.freeze(written),
+    unchanged,
+    removed: Object.freeze(removed),
+  });
+}
+
+async function reusableConversations(
+  filesystem: ArchiveFileSystem,
+  canonicalIds: readonly string[],
+): Promise<
+  ReadonlyMap<
+    string,
+    OfflineReaderReusableConversation
+  >
+> {
+  const reusable = new Map<
+    string,
+    OfflineReaderReusableConversation
+  >();
+  for (const id of canonicalIds) {
+    const path =
+      offlineReaderConversationDataPath(
+        id,
+      );
+    if (!(await filesystem.fileExists(path))) {
+      continue;
+    }
+    const script = await readBytes(
+      filesystem,
+      path,
+    );
+    const key =
+      readOfflineReaderInputKey(script);
+    if (key !== null) {
+      reusable.set(
+        id,
+        Object.freeze({
+          inputSha256: key,
+          script,
+        }),
+      );
+    }
+  }
+  return reusable;
+}
+
+async function removeDerivedEntry(
+  derivedDirectory: {
+    removeEntry(
+      name: string,
+      options?: { recursive?: boolean },
+    ): Promise<void>;
+  },
+  name: string,
+  recursive: boolean,
+): Promise<void> {
+  try {
+    await derivedDirectory.removeEntry(
+      name,
+      recursive ? { recursive: true } : {},
+    );
+  } catch (error) {
+    const errorName =
+      typeof error === "object" &&
+      error !== null &&
+      "name" in error &&
+      typeof (
+        error as { readonly name?: unknown }
+      ).name === "string"
+        ? (error as { readonly name: string })
+            .name
+        : "";
+    if (errorName !== "NotFoundError") {
+      throw error;
+    }
+  }
+}
+
 export async function generateAndPersistOptionalDerivedOutputs(
   input: {
     readonly runtime:
@@ -403,8 +695,53 @@ export async function generateAndPersistOptionalDerivedOutputs(
     readonly operationId: string;
     readonly vendors?:
       OfflineReaderVendors;
+    /**
+     * "all" (default) regenerates the Redacted Share Copies and the
+     * Offline Reader. "reader" regenerates only the Offline Reader and
+     * records its verification beside it.
+     */
+    readonly scope?: "all" | "reader";
+    /**
+     * outputs.offlineReader setting (default true). When false no Offline
+     * Reader is generated, rewritten or deleted.
+     */
+    readonly offlineReader?: boolean;
+    /**
+     * Keep the data file of every conversation whose inputs are unchanged
+     * instead of rendering it again (automatic generation after a run).
+     * Regenerate leaves this off so every file is rebuilt.
+     */
+    readonly reuseUnchanged?: boolean;
   },
 ): Promise<OptionalDerivedProductionResult> {
+  const scope = input.scope ?? "all";
+  const readerEnabled =
+    input.offlineReader ?? true;
+  if (scope === "reader" && !readerEnabled) {
+    // Nothing to generate and nothing to touch: the Settings switch is off.
+    return Object.freeze({
+      version:
+        OPTIONAL_DERIVED_PRODUCTION_VERSION,
+      reader: null,
+      readerSync: null,
+      shareCopies: Object.freeze([]),
+      verification:
+        verifyOptionalDerivedOutputs({
+          canonicalSources: [],
+          optionalArtifacts: [],
+        }),
+      artifacts: Object.freeze([]),
+      canonicalConversationCount: 0,
+      canonicalMutationAllowed:
+        false as const,
+      indexMutationAllowed:
+        false as const,
+      upgradesCanonicalCompleteness:
+        false as const,
+    });
+  }
+  const includeShareCopies =
+    scope === "all";
   const baseIndexSha256 =
     await input.runtime
       .currentIndexSha256();
@@ -414,37 +751,59 @@ export async function generateAndPersistOptionalDerivedOutputs(
     );
   const vendors =
     input.vendors ??
-    bundledOfflineReaderVendors();
+    (readerEnabled
+      ? bundledOfflineReaderVendors()
+      : undefined);
+  const reuse =
+    readerEnabled &&
+    input.reuseUnchanged === true
+      ? await reusableConversations(
+          input.runtime.filesystem,
+          canonical.readerInputs.map(
+            (item) =>
+              conversationIdentity(
+                item.conversationId,
+              ).id,
+          ),
+        )
+      : undefined;
   const reader =
-    generateOfflineReader({
-      conversations:
-        canonical.readerInputs,
-      vendors,
-    });
+    readerEnabled && vendors !== undefined
+      ? await generateOfflineReaderYielding({
+          conversations:
+            canonical.readerInputs,
+          vendors,
+          ...(reuse === undefined
+            ? {}
+            : { reuse }),
+        })
+      : null;
   const shareCopies =
     Object.freeze(
-      canonical.sources.map(
-        (source) =>
-          generateRedactedShareCopy({
-            conversationId:
-              source.conversation
-                .conversationId,
-            acceptedMarkdown: [
-              {
-                role:
-                  "standard-markdown",
-                text:
-                  source.standardMarkdown,
-              },
-              {
-                role:
-                  "full-fidelity-markdown",
-                text:
-                  source.fullFidelityMarkdown,
-              },
-            ],
-          }),
-      ),
+      includeShareCopies
+        ? canonical.sources.map(
+            (source) =>
+              generateRedactedShareCopy({
+                conversationId:
+                  source.conversation
+                    .conversationId,
+                acceptedMarkdown: [
+                  {
+                    role:
+                      "standard-markdown",
+                    text:
+                      source.standardMarkdown,
+                  },
+                  {
+                    role:
+                      "full-fidelity-markdown",
+                    text:
+                      source.fullFidelityMarkdown,
+                  },
+                ],
+              }),
+          )
+        : [],
     );
   const artifacts =
     allArtifacts(
@@ -452,22 +811,29 @@ export async function generateAndPersistOptionalDerivedOutputs(
       shareCopies,
     );
   const producerVerification =
-    verifyOptionalDerivedOutputs({
-      canonicalSources:
-        canonical.sources,
-      optionalArtifacts:
-        artifacts,
-    });
+    await verifyOptionalDerivedOutputsYielding(
+      {
+        canonicalSources:
+          canonical.sources,
+        optionalArtifacts:
+          artifacts,
+      },
+      yieldToEventLoop,
+    );
   if (
     producerVerification.disposition ===
     "fail"
   ) {
-    throw new Error(
+    throw verificationRejection(
       "T041 rejected generated optional derived outputs before publication",
+      producerVerification,
     );
   }
   let publishedVerification =
     producerVerification;
+  let readerSync:
+    OfflineReaderSyncReport | null =
+    null;
 
   const expectedBase =
     Object.freeze({
@@ -497,116 +863,137 @@ export async function generateAndPersistOptionalDerivedOutputs(
             "Derived",
             { create: true },
           );
-      try {
-        await derivedDirectory
-          .removeEntry(
-            "OPTIONAL_DERIVED_VERIFICATION.json",
-          );
-      } catch (error) {
-        const errorName =
-          typeof error === "object" &&
-          error !== null &&
-          "name" in error &&
-          typeof (
-            error as {
-              readonly name?: unknown;
-            }
-          ).name === "string"
-            ? (
-                error as {
-                  readonly name: string;
-                }
-              ).name
-            : "";
-        if (
-          errorName !==
-          "NotFoundError"
-        ) {
-          throw error;
-        }
-      }
-      for (
-        const subtree of [
-          "Offline Reader",
+      if (includeShareCopies) {
+        await removeDerivedEntry(
+          derivedDirectory,
+          "OPTIONAL_DERIVED_VERIFICATION.json",
+          false,
+        );
+        await removeDerivedEntry(
+          derivedDirectory,
           "Redacted Share Copy",
-        ]
-      ) {
-        try {
-          await derivedDirectory
-            .removeEntry(
-              subtree,
-              { recursive: true },
-            );
-        } catch (error) {
-          const errorName =
-            typeof error === "object" &&
-            error !== null &&
-            "name" in error &&
-            typeof (
-              error as {
-                readonly name?: unknown;
-              }
-            ).name === "string"
-              ? (
-                  error as {
-                    readonly name: string;
-                  }
-                ).name
-              : "";
-          if (
-            errorName !==
-            "NotFoundError"
-          ) {
-            throw error;
-          }
-        }
+          true,
+        );
       }
       await context.assertHeld();
-      for (const artifact of artifacts) {
+      const shareArtifacts =
+        artifacts.filter(
+          (artifact) =>
+            !isReaderPath(
+              artifact.relativePath,
+            ),
+        );
+      for (const artifact of shareArtifacts) {
         await writeFile(
           input.runtime.filesystem,
           artifact,
         );
         await context.assertHeld();
       }
+      if (reader !== null) {
+        if (
+          !includeShareCopies &&
+          await input.runtime.filesystem.fileExists(
+            OFFLINE_READER_VERIFICATION_PATH,
+          )
+        ) {
+          // A prior receipt must not certify assets from an interrupted rewrite.
+          await input.runtime.filesystem.removeFile(
+            OFFLINE_READER_VERIFICATION_PATH,
+          );
+          await context.assertHeld();
+        }
+        readerSync =
+          await syncOfflineReaderFiles(
+            input.runtime.filesystem,
+            reader.files,
+            () => context.assertHeld(),
+            new Set(
+              includeShareCopies
+                ? []
+                : [
+                    OFFLINE_READER_VERIFICATION_PATH,
+                  ],
+            ),
+          );
+      }
+      const readerWritten =
+        new Set(
+          readerSync?.written ?? [],
+        );
+      const readerBytes =
+        new Map(
+          (reader?.files ?? []).map(
+            (file) =>
+              [
+                file.relativePath,
+                file.bytes,
+              ] as const,
+          ),
+        );
       const readback =
         await Promise.all(
           artifacts.map(
-            async (artifact) =>
-              Object.freeze({
+            async (artifact) => {
+              // Unchanged reader files were byte-compared with the disk
+              // during sync; only rewritten files need a readback.
+              const unchangedReader =
+                isReaderPath(
+                  artifact.relativePath,
+                ) &&
+                !readerWritten.has(
+                  artifact.relativePath,
+                ) &&
+                readerBytes.has(
+                  artifact.relativePath,
+                );
+              return Object.freeze({
                 relativePath:
                   artifact.relativePath,
-                bytes:
-                  await readBytes(
-                    input.runtime
-                      .filesystem,
-                    artifact
-                      .relativePath,
-                  ),
-              }),
+                bytes: unchangedReader
+                  ? artifact.bytes
+                  : await readBytes(
+                      input.runtime
+                        .filesystem,
+                      artifact
+                        .relativePath,
+                    ),
+              });
+            },
           ),
         );
       const readbackVerification =
-        verifyOptionalDerivedOutputs({
-          canonicalSources:
-            canonical.sources,
-          optionalArtifacts:
-            readback,
-        });
+        await verifyOptionalDerivedOutputsYielding(
+          {
+            canonicalSources:
+              canonical.sources,
+            optionalArtifacts:
+              readback,
+          },
+          async () => {
+            await yieldToEventLoop();
+            await context.assertHeld();
+          },
+        );
       if (
         readbackVerification
           .disposition === "fail"
       ) {
-        throw new Error(
+        throw verificationRejection(
           "T041 rejected persisted optional derived outputs during readback verification",
+          readbackVerification,
         );
       }
       publishedVerification =
         readbackVerification;
+      await context.assertHeld();
       await writeFile(
         input.runtime.filesystem,
         verificationFile(
           publishedVerification,
+          includeShareCopies
+            ? OPTIONAL_DERIVED_VERIFICATION_PATH
+            : OFFLINE_READER_VERIFICATION_PATH,
         ),
       );
       await context.assertHeld();
@@ -617,6 +1004,7 @@ export async function generateAndPersistOptionalDerivedOutputs(
     version:
       OPTIONAL_DERIVED_PRODUCTION_VERSION,
     reader,
+    readerSync,
     shareCopies,
     verification:
       publishedVerification,

@@ -6,15 +6,11 @@ and a portable SQLite index in a folder you choose.
 
 ## Current status
 
-Version 3.0.0 is a release candidate. Its automated test chain passes,
-including the Markdown and DOCX output checks and the LibreOffice
-cross-reader check. Installation and live backup testing against a real
-ChatGPT account are in progress, so this document does not claim a final
-release.
-
-Every build records its build id and SHA-256 in the release notes; keep the
-userscript file and its SHA-256 with your archive if you need to reproduce a
-run.
+Version 3.1.0 is in Phase 1 qualification. Integrated synthetic checks cover
+archive workflows, independent output verification, local refresh and Offline
+Reader behavior. Final exact-build qualification and signed-in owner
+acceptance are pending. See the [3.1.0 release notes](CHANGELOG.md#310--qualification-pending)
+for the test scope and [status](STATUS.md) for the remaining gates.
 
 ## Supported environment
 
@@ -39,34 +35,48 @@ Backup Manager tests writes at its 220-character relative-path budget before
 it initializes the archive. If the path check fails, choose a folder closer
 to the drive root.
 
-Only use a folder that is not an accepted archive from an earlier test.
+Use a disposable folder for qualification runs.
 
 ## What is saved
 
-The archive normally contains:
+The five core files for each accepted conversation are listed below.
 
-- Raw Conversation JSON as the highest-fidelity conversation evidence.
-- Normalized JSON for deterministic processing.
-- Standard and Full Fidelity Markdown.
-- Standard and Full Fidelity DOCX.
-- Conversation attachments and Project Sources when they are available to
-  the signed-in page session.
-- Project metadata and instructions when the page exposes them.
-- A SQLite Archive Index and verification/integrity metadata.
-- Sanitized operational logs and a run report.
+| File | What it contains |
+| --- | --- |
+| `Raw Conversation.json` | Accepted source evidence. Live conversation-detail responses retain their exact bytes. Imports that cannot isolate the original bytes use a labeled canonical object. |
+| `Normalized Conversation.json` | A self-contained machine-readable record with the full message tree, active path and attachment inventory. |
+| `Conversation.md` | The active-path reading copy with turn numbers, attachment links, inline images, LaTeX and numbered citations. |
+| `Conversation.docx` | The active-path reading copy with a title band, numbered turns, prompt bubbles, native OMML equations where conversion succeeds, and superscript citations with Sources lists. |
+| `Conversation - Full Fidelity.md` | A readable audit record with message and turn numbers, a Prompt Index, available source metadata and activity, and an alternate-branch appendix where applicable. |
 
-The standard transcripts (`Conversation.md` and `Conversation.docx`) are
-reading copies: the model, the title, the date and the number of messages,
-then the conversation. Each message is labelled with who wrote it and its
-number, for example "You · #3" or "ChatGPT · #4". Attachments show their
-name, type and size with a link to the saved file. In the Word copy your
-prompts sit in a green box and code is coloured. Ids, exact timestamps and
-the Prompt Index are left out of the reading copy.
+The reading copies keep visible conversation content and leave detailed source
+and activity records in the archive. Supported web citations appear by the
+cited text with a Sources list for each reply. DOCX falls back to the original
+LaTeX for formulas it cannot convert, with a verification warning.
 
-The Full Fidelity transcripts keep everything: message ids, exchange numbers,
-exact provider timestamps, the Prompt Index, tool calls and results,
-reasoning summaries and other technical content. Message numbers are the
-same in both, so "#4" in the reading copy is "Message 4" in Full Fidelity.
+Stored attachments keep their original names where available, with filesystem
+sanitization and numbered suffixes for collisions. The archive also holds
+available Project Sources, Project metadata and instructions, a SQLite Archive
+Index, integrity and verification records, and sanitized logs and run reports.
+
+### Offline Reader and refresh
+
+Open `Derived/Offline Reader/index.html` from disk. The read-only Reader uses
+local files and needs no server or network. It lists and searches conversations,
+loads each transcript on demand, renders math locally, and offers a Full
+Fidelity view with alternate branches. Automatic generation is on by default
+after runs that change the archive, and reuses unchanged conversation files.
+You can turn it off in Settings or use **Regenerate Offline Reader** in the
+Archive tab. Turning it off leaves an existing Reader in place.
+
+Output Format Version 2 is recorded in the index and `_record.json`. Older or
+unversioned output sets refresh from accepted Raw when processed or through
+**Refresh outputs** in the Archive tab while the archive is idle and no run is
+waiting for Resume. Refresh needs no provider request and creates no new
+conversation revision. It removes the retired `Conversation - Full Fidelity.docx`
+when its conversation is regenerated. Opening an eligible older archive
+updates generated Archive System documentation to Archive Contract 1.2.0.
+The Normalized schema is 2.0.0 and the Archive Index schema is 3.
 
 Full Export, Incremental Sync, and Current Thread use the same local archive
 engine. An official export or other recovery input can be supplied through
@@ -95,23 +105,25 @@ action.
 
 ## Known limits
 
-- Results depend on what the signed-in ChatGPT page session exposes.
-- DOCX output is checked automatically for Microsoft Word compatibility and
-  with LibreOffice; review in Google Docs has not been performed yet.
-- Equations are written as their LaTeX source in Cambria Math; they are not
-  converted into editable Word equation objects.
-- Existing archives with older project-folder names are not renamed
-  automatically.
-- Redacted share copies are derived, heuristic, and incomplete; they never
-  replace the canonical archive.
+- After reloading ChatGPT, reattach the archive with the native folder picker
+  before continuing. Persistent native folder reattachment remains Phase 2 work.
+- The available signed-in evidence did not prove a change involving attachments
+  with the same provider basename. No separate Project Attachments surface was
+  observed in that qualification. Backup coverage depends on what the signed-in
+  session exposes.
+- Google Docs was not tested. LibreOffice is the sole reader approved for final
+  G-VQA. The waiver applies to the Word reader check only. Spec 05 content
+  checks and exact-candidate identity still apply.
+- Existing archives retain their allocated folder and attachment names.
+- Redacted share copies are derived, heuristic, and incomplete.
 
 ## Maintainer documentation
 
 For local development, `npm run test:harness` runs typecheck, lint, the
 unit/contract/Suite A tests, separate single-worker stages for the loopback
 filesystem tests and raw SQLite-WASM fixtures, a userscript build, and synthetic
-Playwright workflow and output checks. Only the 10k-request stress case and
-PowerShell `Expand-Archive` integration remain separate final-qualification checks. Node >=24.21 is required
+Playwright workflow and output checks. The 10k-request stress case and PowerShell `Expand-Archive` integration run
+separately. Node >=24.21 is required
 and checked at startup. Its physical archive test gets a unique
 `scratch/runs/harness-<id>` root, which the harness removes only after the
 Playwright process and its cache handles have exited; failed run data is retained.

@@ -1,5 +1,6 @@
-import type {
-  NormalizedContentBlock,
+import {
+  NORMALIZED_SCHEMA2_ENVELOPE_KEYS,
+  type NormalizedContentBlock,
   NormalizedConversation,
   NormalizedMessage,
   NormalizedNonMessageObject,
@@ -890,18 +891,108 @@ function sourceFingerprintEquivalent(
   );
 }
 
+const PRODUCT_STAMP_KEYS = new Set([
+  "project_id",
+  "project_name",
+]);
+
+/**
+ * Structural raw equality. A product stamp (project id or name) that is
+ * present on only one side is not a provider change: live Raw stores the
+ * exact response, which does not include that stamp.
+ */
+function rawStructurallyEqual(
+  accepted: unknown,
+  candidate: unknown,
+): boolean {
+  if (jsonEquivalent(accepted, candidate)) {
+    return true;
+  }
+  const left = jsonRecord(accepted);
+  const right = jsonRecord(candidate);
+  if (left === null || right === null) {
+    return false;
+  }
+  const strip = new Set<string>();
+  for (const key of PRODUCT_STAMP_KEYS) {
+    const inLeft = Object.prototype.hasOwnProperty.call(
+      left,
+      key,
+    );
+    const inRight = Object.prototype.hasOwnProperty.call(
+      right,
+      key,
+    );
+    if (inLeft !== inRight) {
+      strip.add(key);
+    }
+  }
+  if (strip.size === 0) {
+    return false;
+  }
+  return jsonEquivalent(
+    withoutKeys(left, strip),
+    withoutKeys(right, strip),
+  );
+}
+
+const PERSISTED_BASELINE_EXTRA_KEYS = new Set([
+  "outputBaseline",
+  "rawIntegrity",
+  "branchTree",
+]);
+
+const SCHEMA2_ENVELOPE_KEYS: ReadonlySet<string> = new Set(
+  NORMALIZED_SCHEMA2_ENVELOPE_KEYS,
+);
+
+/**
+ * Ingress (schema-1) view of a Normalized conversation. The schema-2
+ * envelope and the baseline extras are deterministic derivations of Raw
+ * bytes, messages and stored assets, which are compared independently.
+ * Unknown keys are retained so they fail closed to "not identical".
+ */
+function ingressNormalizedProjection(
+  value: CanonicalIngestionCandidate["normalized"],
+): Readonly<Record<string, unknown>> {
+  const top = withoutKeys(
+    value as unknown as Readonly<Record<string, unknown>>,
+    SCHEMA2_ENVELOPE_KEYS,
+  );
+  if (value.sourceExtras === null) {
+    return top;
+  }
+  return {
+    ...top,
+    sourceExtras: withoutKeys(
+      value.sourceExtras,
+      PERSISTED_BASELINE_EXTRA_KEYS,
+    ),
+  };
+}
+
+function normalizedStructurallyEqual(
+  accepted: CanonicalIngestionCandidate["normalized"],
+  candidate: CanonicalIngestionCandidate["normalized"],
+): boolean {
+  return jsonEquivalent(
+    ingressNormalizedProjection(accepted),
+    ingressNormalizedProjection(candidate),
+  );
+}
+
 function candidateFullyEquivalent(
   accepted: CanonicalIngestionCandidate,
   candidate: CanonicalIngestionCandidate,
   assets: ReturnType<typeof assetEvidence>,
 ): boolean {
   const rawEquivalent =
-    jsonEquivalent(
+    rawStructurallyEqual(
       accepted.rawSource,
       candidate.rawSource,
     );
   const normalizedEquivalent =
-    jsonEquivalent(
+    normalizedStructurallyEqual(
       accepted.normalized,
       candidate.normalized,
     );

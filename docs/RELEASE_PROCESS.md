@@ -77,6 +77,8 @@ DOCX compatibility evidence includes the existing independent T040 package/Mammo
 
 T049's decision is only `QUALIFIED_FOR_T055_CONVERGENCE_ONLY`. T055 remains mandatory before any release-ready claim.
 
+Release verification requires a passing T055 `FINAL_CANDIDATE` report and its fresh external blocker observation for the same clean candidate. Run the final-candidate verifier before assembling release evidence and preserve the report, sidecar, and observation together. See [T055 Final Implementation Convergence](T055_FINAL_CONVERGENCE.md#final-candidate-observation).
+
 T055 additionally consumes `qualification/owner-live-qualification.json`. Automated convergence may pass while this record is `PENDING_OWNER_QUALIFICATION`, but READY must remain withheld. `PRIVATE_INTERNAL_RELEASE_READY` is eligible only when sanitized owner-authorized evidence is `PASS`, all three live modes are `PASS`, and both the exact Git revision and built userscript SHA-256 match T049. Credentials, cookies, conversation bodies, and bypass evidence must never be persisted in this record.
 
 T055 must consume structured closure and exact-source qualification evidence. It must not infer implementation closure from prose in `STATUS.md` or any other self-declared status sentence. Production-entrypoint evidence is a mandatory convergence input and must match the exact userscript SHA-256 carried by T049.

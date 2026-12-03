@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createOfficialExportFileMapSource, ingestOfficialOpenAiExport } from "../../../src/ingest/official-export.js";
-import { buildProductionImportInventory, currentChatConversationId } from "../../../src/application/production-source.js";
+import { buildProductionImportInventory, currentChatConversationId, currentChatRoute } from "../../../src/application/production-source.js";
 import { exportConversations, ATTACHMENT_BYTES, IDS } from "../../fixtures/round8/fake-account.js";
 
 async function inventory(patch: (c: Record<string, unknown>) => void) {
@@ -39,7 +39,15 @@ describe("r8 production import inventory", () => {
     const p = inv.conversations.find((x) => x.identity.id === IDS.project)!;
     expect([p.scopes, p.projectIds, p.observedState.archived]).toEqual([["projects", "archived"], [IDS.projectId], true]);
   });
-  it.each([["/c/fake-conv-1", "fake-conv-1"], ["/c/a%20b?x=1", "a b"], ["/c/", null], ["/g/x/c/y", null], ["/c/%20", " "], ["/c/%", null], ["/c/%E0%A4", null]])("currentChatConversationId(%s)", (path, id) => {
+  it.each([["/c/fake-conv-1", "fake-conv-1"], ["/c/a%20b?x=1", "a b"], ["/c/", null], ["/g/x/c/y", "y"], ["/g/g-p-fakeproject0001-fake-research/c/fake-conv-2", "fake-conv-2"], ["/g/x/project", null], ["/x/c/y", null], ["/g//c/y", null], ["/c/%20", " "], ["/c/%", null], ["/c/%E0%A4", null]])("currentChatConversationId(%s)", (path, id) => {
     expect(currentChatConversationId({ pathname: path })).toBe(id);
+  });
+  it("currentChatRoute reports general, Project, and custom-GPT context for the same provider conversation id", () => {
+    expect(currentChatRoute({ pathname: "/c/fake-conv-1" })).toEqual({ conversationId: "fake-conv-1", context: "general", gizmoSegment: null });
+    expect(currentChatRoute({ pathname: "/g/g-p-fakeproject0001-fake-research/c/fake-conv-2" })).toEqual({
+      conversationId: "fake-conv-2", context: "project", gizmoSegment: "g-p-fakeproject0001-fake-research" });
+    expect(currentChatRoute({ pathname: "/g/g-fakegpt01-helper/c/fake-conv-3" })).toEqual({
+      conversationId: "fake-conv-3", context: "custom-gpt", gizmoSegment: "g-fakegpt01-helper" });
+    expect(currentChatRoute({ pathname: "/g/g-p-fakeproject0001-fake-research/project" })).toBeNull();
   });
 });

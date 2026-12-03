@@ -11,10 +11,16 @@ export const CURRENT_CONVERSATION_FILENAMES = [
   "Conversation.md",
   "Conversation.docx",
   "Conversation - Full Fidelity.md",
-  "Conversation - Full Fidelity.docx",
 ] as const;
 
-export const CONVERSATION_ATTACHMENT_PREFIX = "attachment_" as const;
+/**
+ * Newly stored conversation attachments keep the sanitized original name
+ * (spec 05 section 43.8). The published contract value is empty.
+ * `LEGACY_CONVERSATION_ATTACHMENT_PREFIX` is the historical prefix: files
+ * already stored under it are not renamed, and readers still accept them.
+ */
+export const CONVERSATION_ATTACHMENT_PREFIX = "" as const;
+export const LEGACY_CONVERSATION_ATTACHMENT_PREFIX = "attachment_" as const;
 export const PROJECT_ATTACHMENT_PREFIX = "project_attachment_" as const;
 export const REVISION_DIRECTORY_TEMPLATE = "Revisions/Revision <NNNN>" as const;
 export const REJECTED_CANDIDATES_DIRECTORY =
@@ -39,7 +45,6 @@ const CONVERSATION_FIXED_DESCENDANTS = [
   "Deferred Outputs/standard-markdown.json",
   "Deferred Outputs/standard-docx.json",
   "Deferred Outputs/full-fidelity-markdown.json",
-  "Deferred Outputs/full-fidelity-docx.json",
 ] as const;
 
 export interface ArchivePathBudget {
@@ -509,6 +514,178 @@ function planLeaf(
   });
 }
 
+const LEAF_EXTENSION = /\.[A-Za-z0-9]{1,10}$/;
+
+/**
+ * Disambiguator inserted before the extension. Copy 1 is the unsuffixed
+ * name; the second distinct attachment is " (2)", then " (3)", and so on.
+ */
+export function attachmentCollisionMarker(copyNumber: number): string {
+  if (!Number.isInteger(copyNumber) || copyNumber < 2) {
+    throw new ArchivePathPlanningError(
+      "INVALID_BUDGET",
+      "attachment collision copy numbers start at 2",
+    );
+  }
+  return ` (${String(copyNumber)})`;
+}
+
+export function insertBeforeFileExtension(
+  leaf: string,
+  marker: string,
+): string {
+  const extension = LEAF_EXTENSION.exec(leaf)?.[0];
+  if (extension === undefined) {
+    return leaf + marker;
+  }
+  return leaf.slice(0, leaf.length - extension.length) + marker + extension;
+}
+
+function maxAttachmentLeafLength(
+  parentRelativePath: string,
+  budget: ArchivePathBudget,
+): number {
+  assertArchiveRelativePathFits(parentRelativePath, budget);
+  const rootPrefix = budget.archiveRootAbsoluteLength > 0 ? 1 : 0;
+  const absoluteFixedLength =
+    budget.archiveRootAbsoluteLength +
+    rootPrefix +
+    parentRelativePath.length +
+    1;
+  const limit = Math.min(
+    budget.maxSegmentLength,
+    budget.maxAbsolutePathLength - absoluteFixedLength,
+  );
+  if (limit < 1) {
+    throw new ArchivePathPlanningError(
+      "PATH_BUDGET_EXHAUSTED",
+      `path budget cannot fit a leaf below ${parentRelativePath}`,
+    );
+  }
+  return limit;
+}
+
+/**
+ * Stored leaf for collision copy `copyNumber` (1 is the base name).
+ * The marker goes before the extension. When the base name already fills
+ * the path budget, the stem is shortened so the marker still fits.
+ */
+export function attachmentStoredNameForCopy(
+  baseStoredName: string,
+  copyNumber: number,
+  parentRelativePath: string,
+  budget: ArchivePathBudget,
+): string {
+  const marker =
+    copyNumber <= 1 ? "" : attachmentCollisionMarker(copyNumber);
+  const direct =
+    marker.length === 0
+      ? baseStoredName
+      : insertBeforeFileExtension(baseStoredName, marker);
+  const directPath = joinRelative(parentRelativePath, direct);
+  try {
+    assertArchiveRelativePathFits(directPath, budget);
+    return direct;
+  } catch (error) {
+    if (!(error instanceof ArchivePathPlanningError) || marker.length === 0) {
+      throw error;
+    }
+  }
+
+  const extension = LEAF_EXTENSION.exec(baseStoredName)?.[0] ?? "";
+  const stem =
+    extension.length > 0
+      ? baseStoredName.slice(0, baseStoredName.length - extension.length)
+      : baseStoredName;
+  const stemRoom =
+    maxAttachmentLeafLength(parentRelativePath, budget) -
+    marker.length -
+    extension.length;
+  if (stemRoom < 1) {
+    throw new ArchivePathPlanningError(
+      "PATH_BUDGET_EXHAUSTED",
+      "attachment collision suffix does not fit the path budget",
+    );
+  }
+  const storedName = fitSafeSegment(stem, stemRoom) + marker + extension;
+  assertArchiveRelativePathFits(
+    joinRelative(parentRelativePath, storedName),
+    budget,
+  );
+  return storedName;
+}
+
+/** "Generated image N.ext" or "Generated file N.ext" for a nameless tool output. */
+export function generatedAttachmentFilename(
+  kind: "image" | "file",
+  ordinal: number,
+  extension: string,
+): string {
+  if (!Number.isInteger(ordinal) || ordinal < 1) {
+    throw new ArchivePathPlanningError(
+      "INVALID_BUDGET",
+      "generated attachment ordinals start at 1",
+    );
+  }
+  if (
+    extension.length > 0 &&
+    !/^\.[A-Za-z0-9]{1,10}$/.test(extension)
+  ) {
+    throw new ArchivePathPlanningError(
+      "INVALID_RELATIVE_PATH",
+      "generated attachment extension must be empty or a short dotted suffix",
+    );
+  }
+  const label = kind === "image" ? "Generated image" : "Generated file";
+  return `${label} ${String(ordinal)}${extension}`;
+}
+
+function planUniqueLeaves(
+  parentRelativePath: string,
+  originalNames: readonly string[],
+  prefix: string,
+  budget: ArchivePathBudget,
+): readonly PlannedFilePath[] {
+  const taken = new Set<string>();
+  const planned: PlannedFilePath[] = [];
+  for (const originalName of originalNames) {
+    const base = planLeaf(
+      parentRelativePath,
+      originalName,
+      prefix,
+      budget,
+    );
+    let storedName = base.storedName;
+    let relativePath = base.relativePath;
+    let copy = 2;
+    while (taken.has(archivePathEquivalenceKey(relativePath))) {
+      if (copy > 1000) {
+        throw new ArchivePathPlanningError(
+          "PATH_BUDGET_EXHAUSTED",
+          "no non-colliding attachment name fits the path budget",
+        );
+      }
+      storedName = attachmentStoredNameForCopy(
+        base.storedName,
+        copy,
+        parentRelativePath,
+        budget,
+      );
+      relativePath = joinRelative(parentRelativePath, storedName);
+      copy += 1;
+    }
+    taken.add(archivePathEquivalenceKey(relativePath));
+    planned.push(
+      Object.freeze({
+        originalName,
+        storedName,
+        relativePath,
+      }),
+    );
+  }
+  return Object.freeze(planned);
+}
+
 export function planConversationAttachmentPath(input: {
   readonly conversationRoot: string;
   readonly originalFilename: string;
@@ -544,14 +721,11 @@ function planConversationBelow(
     joinRelative(root, filename),
   );
   const attachmentsRoot = joinRelative(root, "Attachments");
-  const attachments = (input.attachmentOriginalFilenames ?? []).map(
-    (originalName) =>
-      planLeaf(
-        attachmentsRoot,
-        originalName,
-        CONVERSATION_ATTACHMENT_PREFIX,
-        budget,
-      ),
+  const attachments = planUniqueLeaves(
+    attachmentsRoot,
+    input.attachmentOriginalFilenames ?? [],
+    CONVERSATION_ATTACHMENT_PREFIX,
+    budget,
   );
   const revisionsRoot = joinRelative(root, "Revisions");
   const revisionRootTemplate = joinRelative(

@@ -61,15 +61,21 @@ import {
   type TerminalForensicSettlementReport,
 } from "../application/manual-resume.js";
 import {
+  storedAssetPathsFromAttachments,
+} from "../application/downstream-regeneration.js";
+import {
   filterPreparedImportSourceAttachments,
 } from "../application/prepared-source-selection.js";
 import {
   problemInputForExecution,
 } from "../application/problem-projection.js";
 import {
+  derivedFailureWorkflowText,
   generateAndPersistOptionalDerivedOutputs,
+  OptionalDerivedVerificationError,
   type OptionalDerivedProductionResult,
 } from "../application/optional-derived-production.js";
+import { refreshArchiveOutputFormats } from "../application/output-format-refresh.js";
 import {
   openProductionArchiveRuntime,
   selectAndOpenProductionArchiveRuntime,
@@ -95,7 +101,7 @@ import {
 } from "../application/production-selection.js";
 import {
   buildProductionImportInventory,
-  currentChatConversationId,
+  currentChatRoute,
 } from "../application/production-source.js";
 import {
   buildLiveInventoryFromPreparedSource,
@@ -992,6 +998,8 @@ function describeInitialWorkflowAvailability(
     "resume-run",
     "stop-run",
     "generate-derived",
+    "regenerate-reader",
+    "refresh-outputs",
   ]) {
     for (const button of actionButtons(
       manager,
@@ -1032,6 +1040,8 @@ function setWorkflowBusy(
       "run-recovery",
       "resume-run",
       "generate-derived",
+      "regenerate-reader",
+      "refresh-outputs",
     ]) {
       for (const button of actionButtons(
         manager,
@@ -1444,6 +1454,75 @@ function stringArrayFromScope(
   } catch {
     return Object.freeze([]);
   }
+}
+
+export const CURRENT_THREAD_ROUTE_REQUIRED =
+  "Current Thread requires an open ChatGPT conversation (a /c/<conversation-id> page, including Project and custom-GPT chats).";
+
+/**
+ * Durable scope key that records the conversation the operator reviewed for a
+ * Current Thread run. It is written in the provisional run scope before any
+ * provider request, so Resume never infers the target from other state.
+ */
+export const CURRENT_THREAD_TARGET_SCOPE_KEY =
+  "currentThreadConversationId";
+
+export const CURRENT_THREAD_TARGET_UNRECOVERABLE_CODE =
+  "CURRENT_THREAD_TARGET_UNRECOVERABLE";
+
+export const CURRENT_THREAD_TARGET_UNRECOVERABLE =
+  "This interrupted Current Thread run did not record which conversation was reviewed, so it cannot be resumed safely. The run was closed as FAILED without contacting ChatGPT; no conversation had been saved by it, and existing backups are unchanged. Open the conversation and start Current Thread again.";
+
+/** A Current Thread run always carries exactly one durable target. */
+export function currentThreadTargetFromRequest(
+  requestedConversationIds:
+    readonly string[],
+): string {
+  const target =
+    requestedConversationIds.length === 1
+      ? requestedConversationIds[0]
+      : undefined;
+  if (
+    target === undefined ||
+    target.length === 0
+  ) {
+    throw new Error(
+      CURRENT_THREAD_ROUTE_REQUIRED,
+    );
+  }
+  return target;
+}
+
+/**
+ * Resolves the Resume target of a Current Thread run that was interrupted
+ * before its provider scope resolved. Only the durable reviewed target is
+ * trusted. A legacy run without it (its provisional scope held the unrelated
+ * Select-tab selection) throws a non-resumable error so the run is closed
+ * instead of backing up the wrong conversation or failing on every Resume.
+ */
+export function currentThreadResumeTargetFromScope(
+  scopeJson: string,
+): string {
+  let target: unknown;
+  try {
+    target = (
+      JSON.parse(scopeJson) as Record<string, unknown>
+    )[CURRENT_THREAD_TARGET_SCOPE_KEY];
+  } catch {
+    target = undefined;
+  }
+  if (
+    typeof target !== "string" ||
+    target.length === 0
+  ) {
+    const error = new Error(
+      CURRENT_THREAD_TARGET_UNRECOVERABLE,
+    ) as Error & { code: string };
+    error.code =
+      CURRENT_THREAD_TARGET_UNRECOVERABLE_CODE;
+    throw error;
+  }
+  return target;
 }
 
 export const INTERRUPTED_RUN_NO_LONGER_RESUMABLE =
@@ -2394,18 +2473,24 @@ export function installProductionEntrypoint(
 
     const derivedReady =
       ordinaryWorkflowEnabled;
-    for (const button of actionButtons(
-      manager,
+    for (const action of [
       "generate-derived",
-    )) {
-      button.disabled =
-        !derivedReady;
-      button.setAttribute(
-        "aria-disabled",
-        String(
-          !derivedReady,
-        ),
-      );
+      "regenerate-reader",
+      "refresh-outputs",
+    ]) {
+      for (const button of actionButtons(
+        manager,
+        action,
+      )) {
+        button.disabled =
+          !derivedReady;
+        button.setAttribute(
+          "aria-disabled",
+          String(
+            !derivedReady,
+          ),
+        );
+      }
     }
 
     const resumeReady =
@@ -3360,8 +3445,19 @@ export function installProductionEntrypoint(
     });
   }
 
-  async function generateOptionalDerivedOutputs():
-    Promise<void> {
+  // "all": Generate & verify derived outputs (share copies and the Offline
+  // Reader). "reader": the Archive-tab Regenerate
+  // Offline Reader action. "automatic-reader": after a run that changed the
+  // archive; it never rewrites the run summary shown to the operator.
+  async function generateOptionalDerivedOutputs(
+    derivedMode:
+      | "all"
+      | "reader"
+      | "automatic-reader" = "all",
+  ): Promise<void> {
+    const automaticReader =
+      derivedMode ===
+      "automatic-reader";
     if (
       destroyed ||
       running ||
@@ -3369,12 +3465,18 @@ export function installProductionEntrypoint(
       recoveryActionable ||
       resumableRun !== null
     ) {
-      workflowStatus(
-        manager,
-      ).textContent =
-        runtime === null
-          ? "Attach a canonical local archive before generating derived outputs."
-          : "Derived outputs require an idle, recovery-stable archive with no interrupted run pending.";
+      if (!automaticReader) {
+        workflowStatus(
+          manager,
+        ).textContent =
+          runtime === null
+            ? "Attach a canonical local archive before generating derived outputs."
+            : "Derived outputs require an idle, recovery-stable archive with no interrupted run pending.";
+      } else if (!destroyed) {
+        manager.host.dataset
+          .cbmOfflineReader =
+          "skipped";
+      }
       refreshWorkflowActionability();
       return;
     }
@@ -3407,15 +3509,28 @@ export function installProductionEntrypoint(
               .slice(2, 14)
       );
 
+    await settingsPanel.ready;
+    const readerSettingOn =
+      settingsPanel.runtimeSettings()
+        .outputs.offlineReader;
     beginActiveOperation();
     refreshWorkflowActionability();
     manager.host.dataset
-      .cbmDerivedOutputs =
+      .cbmOfflineReader =
       "generating";
-    workflowStatus(
-      manager,
-    ).textContent =
-      "Generating optional Reader and Redacted Share outputs from accepted canonical archive state, then independently verifying them before publication.";
+    if (derivedMode === "all") {
+      manager.host.dataset
+        .cbmDerivedOutputs =
+        "generating";
+    }
+    if (!automaticReader) {
+      workflowStatus(
+        manager,
+      ).textContent =
+        derivedMode === "reader"
+          ? "Regenerating the Offline Reader from accepted canonical archive state, then independently verifying it before publication."
+          : "Generating optional Reader and Redacted Share outputs from accepted canonical archive state, then independently verifying them before publication.";
+    }
     recordOperationalActivity({
       category: "verification",
       eventType:
@@ -3435,6 +3550,17 @@ export function installProductionEntrypoint(
           runtime:
             activeRuntime,
           operationId,
+          scope:
+            derivedMode === "all"
+              ? "all"
+              : "reader",
+          // Both manual actions include the reader regardless of the
+          // automatic setting.
+          offlineReader:
+            !automaticReader ||
+            readerSettingOn,
+          reuseUnchanged:
+            automaticReader,
         });
       if (
         destroyed ||
@@ -3443,14 +3569,29 @@ export function installProductionEntrypoint(
         return;
       }
       optionalDerivedResult =
-        result;
+        derivedMode !== "all" &&
+        optionalDerivedResult !== null
+          ? Object.freeze({
+              ...optionalDerivedResult,
+              reader: result.reader,
+              readerSync:
+                result.readerSync,
+            })
+          : result;
       manager.host.dataset
-        .cbmDerivedOutputs =
-        "verified";
-      manager.host.dataset
-        .cbmDerivedVerification =
-        result.verification
-          .disposition;
+        .cbmOfflineReader =
+        result.reader === null
+          ? "off"
+          : "verified";
+      if (derivedMode === "all") {
+        manager.host.dataset
+          .cbmDerivedOutputs =
+          "verified";
+        manager.host.dataset
+          .cbmDerivedVerification =
+          result.verification
+            .disposition;
+      }
       recordOperationalActivity({
         category: "verification",
         eventType:
@@ -3489,22 +3630,53 @@ export function installProductionEntrypoint(
               .upgradesCanonicalCompleteness,
         }),
       });
-      workflowStatus(
-        manager,
-      ).textContent =
-        "Optional derived outputs generated and independently verified. They remain non-authoritative and do not change canonical completeness.";
+      if (!automaticReader) {
+        workflowStatus(
+          manager,
+        ).textContent =
+          derivedMode === "reader"
+            ? "Offline Reader regenerated and independently verified (" +
+              String(
+                result
+                  .canonicalConversationCount,
+              ) +
+              " conversation(s); " +
+              String(
+                result.readerSync
+                  ?.written.length ?? 0,
+              ) +
+              " file(s) rewritten, " +
+              String(
+                result.readerSync
+                  ?.unchanged ?? 0,
+              ) +
+              " unchanged). It remains derived and non-authoritative."
+            : "Optional derived outputs generated and independently verified. They remain non-authoritative and do not change canonical completeness.";
+      }
       await refreshArchiveVisibility();
-      manager.activateTab(
-        "archive",
-      );
+      if (!automaticReader) {
+        manager.activateTab(
+          "archive",
+        );
+      }
     } catch (error) {
       const message =
         error instanceof Error
           ? error.message
           : String(error);
+      const failingCheckIds =
+        error instanceof
+        OptionalDerivedVerificationError
+          ? [...error.failingCheckIds]
+          : [];
       manager.host.dataset
-        .cbmDerivedOutputs =
+        .cbmOfflineReader =
         "failed";
+      if (derivedMode === "all") {
+        manager.host.dataset
+          .cbmDerivedOutputs =
+          "failed";
+      }
       recordOperationalActivity({
         category: "verification",
         eventType:
@@ -3522,19 +3694,215 @@ export function installProductionEntrypoint(
               : "UnknownError",
           errorMessage:
             message,
+          ...(failingCheckIds.length === 0
+            ? {}
+            : {
+                failingCheckIds:
+                  Object.freeze(
+                    failingCheckIds,
+                  ),
+              }),
         }),
       });
+      // A derived-output failure never changes the run's canonical result.
+      // The appended text names failing check ids and no check detail.
+      const canonicalStatus =
+        workflowStatus(manager)
+          .textContent ?? "";
       workflowStatus(
         manager,
       ).textContent =
-        "Derived output generation failed without changing canonical archive authority: " +
-        message;
+        derivedFailureWorkflowText(
+          automaticReader,
+          canonicalStatus,
+          error,
+        );
     } finally {
       await derivedRunLease.release().catch(() => undefined);
       endActiveOperation();
       if (!destroyed) {
         refreshWorkflowActionability();
       }
+    }
+  }
+
+  async function refreshOutputsFromArchive(): Promise<void> {
+    if (
+      destroyed ||
+      running ||
+      runtime === null ||
+      recoveryActionable ||
+      resumableRun !== null
+    ) {
+      workflowStatus(manager).textContent =
+        runtime === null
+          ? "Attach a canonical local archive before refreshing outputs."
+          : "Refresh outputs waits until the archive is idle, with no active run and no Resume-pending run.";
+      refreshWorkflowActionability();
+      return;
+    }
+    const activeRuntime = runtime;
+    const refreshLease = await acquireRunLeaseOrExplain(
+      activeRuntime,
+      "refresh-outputs",
+    );
+    if (refreshLease === null) {
+      refreshWorkflowActionability();
+      return;
+    }
+    const operationId =
+      "refresh-outputs-" +
+      (typeof windowValue.crypto?.randomUUID === "function"
+        ? windowValue.crypto.randomUUID().replaceAll("-", "").slice(0, 24)
+        : Math.random().toString(36).slice(2, 26));
+    beginActiveOperation();
+    refreshWorkflowActionability();
+    manager.host.dataset.cbmOutputRefresh = "running";
+    workflowStatus(manager).textContent =
+      "Refreshing outputs locally from each conversation's accepted Raw. No provider request is made and no new revision is created.";
+    recordOperationalActivity({
+      category: "processing",
+      eventType: "outputs.refresh-started",
+      message:
+        "Refresh outputs started. Derivatives are regenerated locally from accepted Raw.",
+      data: Object.freeze({
+        archiveUuid: activeRuntime.archiveUuid,
+        operationId,
+      }),
+    });
+    const forensicReplayBoundary =
+      operationalActivityStats().lastSequence ?? 0;
+    let forensicLogger: ForensicLogger | null = null;
+    try {
+      await reconcileProductionTransactionRecovery(
+        activeRuntime,
+        now(),
+      );
+      forensicLogger = await openForensicLogger(
+        activeRuntime.filesystem,
+        {
+          runId: operationId,
+          attemptId: "attempt-1",
+          attemptReason: "refresh-outputs",
+          startedAt: now(),
+        },
+      );
+      await attachOperationalActivityLogger(forensicLogger, {
+        replayAfterActivitySequence: forensicReplayBoundary,
+      });
+      // Operational events are mirrored to the forensic run only at error
+      // severity, so the canonical start and end are recorded explicitly.
+      await forensicLogger.record({
+        category: "run",
+        eventType: "outputs.refresh-started",
+        occurredAt: now(),
+        severity: "info",
+        message: "Refresh outputs started.",
+        data: Object.freeze({
+          operationId,
+          archiveUuid: activeRuntime.archiveUuid,
+        }),
+      });
+      const report = await refreshArchiveOutputFormats({
+        runtime: activeRuntime,
+        operationId,
+        now,
+      });
+      if (destroyed || runtime !== activeRuntime) {
+        return;
+      }
+      manager.host.dataset.cbmOutputRefresh =
+        report.failed === 0 ? "verified" : "partial";
+      await forensicLogger.record({
+        category: "run",
+        eventType: "outputs.refresh-completed",
+        occurredAt: now(),
+        severity: report.failed === 0 ? "info" : "warn",
+        message: "Refresh outputs finished.",
+        data: Object.freeze({
+          operationId,
+          outputFormatVersion: report.outputFormatVersion,
+          refreshed: report.refreshed,
+          skipped: report.skipped,
+          failed: report.failed,
+          legacyDocxDeleted: report.legacyDocxDeleted,
+        }),
+      });
+      recordOperationalActivity({
+        category: "processing",
+        eventType: "outputs.refresh-completed",
+        severity: report.failed === 0 ? "info" : "warn",
+        message:
+          "Refresh outputs finished. Current-format conversations were left untouched.",
+        data: Object.freeze({
+          archiveUuid: activeRuntime.archiveUuid,
+          operationId,
+          outputFormatVersion: report.outputFormatVersion,
+          refreshed: report.refreshed,
+          skipped: report.skipped,
+          failed: report.failed,
+          legacyDocxDeleted: report.legacyDocxDeleted,
+        }),
+      });
+      workflowStatus(manager).textContent =
+        "Refresh outputs finished: " +
+        String(report.refreshed) +
+        " regenerated, " +
+        String(report.skipped) +
+        " already current, " +
+        String(report.failed) +
+        " failed, " +
+        String(report.legacyDocxDeleted) +
+        " legacy Full Fidelity DOCX file(s) deleted. No provider request was made.";
+      await refreshArchiveVisibility();
+      manager.activateTab("archive");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      manager.host.dataset.cbmOutputRefresh = "failed";
+      recordOperationalActivity({
+        category: "error",
+        eventType: "outputs.refresh-failed",
+        severity: "error",
+        message: "Refresh outputs failed.",
+        data: Object.freeze({
+          archiveUuid: activeRuntime.archiveUuid,
+          operationId,
+          errorMessage: message,
+        }),
+      });
+      workflowStatus(manager).textContent =
+        "Refresh outputs failed without a provider request: " + message;
+    } finally {
+      if (forensicLogger !== null) {
+        try {
+          await forensicLogger.finalize({
+            finalizedAt: now(),
+            runStatus: manager.host.dataset.cbmOutputRefresh === "failed"
+              ? "FAILED"
+              : "SUCCEEDED",
+            importantPoints: Object.freeze([
+              "Local output format refresh. No provider request. No new conversation revision.",
+            ]),
+          });
+        } catch {
+          // The output commits already stand. The forensic close is evidence only.
+        }
+        await detachOperationalActivityLogger(forensicLogger).catch(
+          () => undefined,
+        );
+      }
+      await refreshLease.release().catch(() => undefined);
+      endActiveOperation();
+      if (!destroyed) {
+        refreshWorkflowActionability();
+      }
+    }
+    if (
+      !destroyed &&
+      runtime === activeRuntime &&
+      manager.host.dataset.cbmOutputRefresh !== "failed"
+    ) {
+      await generateOptionalDerivedOutputs("reader");
     }
   }
 
@@ -4459,6 +4827,32 @@ export function installProductionEntrypoint(
 
   for (const button of actionButtons(
     manager,
+    "regenerate-reader",
+  )) {
+    button.addEventListener(
+      "click",
+      () => {
+        void generateOptionalDerivedOutputs(
+          "reader",
+        );
+      },
+    );
+  }
+
+  for (const button of actionButtons(
+    manager,
+    "refresh-outputs",
+  )) {
+    button.addEventListener(
+      "click",
+      () => {
+        void refreshOutputsFromArchive();
+      },
+    );
+  }
+
+  for (const button of actionButtons(
+    manager,
     "run-selected-sync",
   )) {
     button.addEventListener("click", () => {
@@ -4729,20 +5123,14 @@ export function installProductionEntrypoint(
         mode ===
         "current-thread"
       ) {
+        // The target is the conversation the operator reviewed, persisted in
+        // the run scope before any provider request (fresh run) or read back
+        // from that durable scope (Resume). It is never re-read from the page
+        // route here, and never taken from the Select-tab selection.
         const conversationId =
-          resumeAuthorization === null
-            ? currentChatConversationId(
-                windowValue.location,
-              )
-            : requestedConversationIds[0] ??
-              null;
-        if (
-          conversationId === null
-        ) {
-          throw new Error(
-            "Current Thread requires a /c/<conversation-id> ChatGPT route.",
+          currentThreadTargetFromRequest(
+            requestedConversationIds,
           );
-        }
         const liveSource =
           await prepareProductionLiveSource({
             client,
@@ -4769,13 +5157,13 @@ export function installProductionEntrypoint(
           await buildLiveInventoryFromPreparedSource(
             liveSource,
           );
+        // Current Thread is a one-conversation run. Its inventory stays local
+        // to the run so the operator's Select-tab inventory and selection
+        // carry unchanged into the next Full Export or Incremental Sync.
         const selectedIds =
-          applyResolvedInventory(
+          reconcileConversationSelectionForInventory(
             liveInventory,
             [conversationId],
-            preparedSourceSelectionMetadata(
-              liveSource,
-            ),
           );
         const effectiveSelection =
           resolveProductionSelection({
@@ -5119,34 +5507,25 @@ export function installProductionEntrypoint(
         );
       const fallbackRequestedIds =
         mode === "current-thread"
-          ? (() => {
-              const conversationId =
-                resumeAuthorization === null
-                  ? currentChatConversationId(
-                      windowValue.location,
-                    )
-                  : requestedConversationIds[0] ??
-                    null;
-              if (
-                conversationId === null
-              ) {
-                throw new Error(
-                  "Current Thread requires a /c/<conversation-id> ChatGPT route.",
-                );
-              }
-              return [
-                conversationId,
-              ] as const;
-            })()
+          ? ([
+              currentThreadTargetFromRequest(
+                requestedConversationIds,
+              ),
+            ] as const)
           : requestedConversationIds;
       const selectedIds =
-        applyResolvedInventory(
-          fallbackInventory,
-          fallbackRequestedIds,
-          preparedSourceSelectionMetadata(
-            fallbackSource,
-          ),
-        );
+        mode === "current-thread"
+          ? reconcileConversationSelectionForInventory(
+              fallbackInventory,
+              fallbackRequestedIds,
+            )
+          : applyResolvedInventory(
+              fallbackInventory,
+              fallbackRequestedIds,
+              preparedSourceSelectionMetadata(
+                fallbackSource,
+              ),
+            );
       const fallbackAllIds =
         fallbackInventory.conversations.map(
           (record) =>
@@ -5430,6 +5809,7 @@ export function installProductionEntrypoint(
     const activeSettings =
       runtimeSettings ??
       settingsPanel.runtimeSettings();
+    let archiveChangedByRun = false;
     const activeResumeCompatibilitySettings =
       resumeCompatibilitySettings(
         activeSettings,
@@ -5860,6 +6240,10 @@ export function installProductionEntrypoint(
     const archiveLabel =
       runtime?.archiveUuid ??
       "No archive identity";
+    // The conversation shown on the Current Thread review is the run target.
+    // It is captured here once and persisted before any provider request.
+    let reviewedCurrentThreadId:
+      string | null = null;
     if (
       resumeContext === null &&
       (mode === "full-export" ||
@@ -5880,12 +6264,15 @@ export function installProductionEntrypoint(
           // The review still states that canonical comparison classifies the rest.
         }
       }
-      const currentId =
+      const currentRoute =
         mode === "current-thread"
-          ? currentChatConversationId(
+          ? currentChatRoute(
               windowValue.location,
             )
           : null;
+      const currentId =
+        currentRoute?.conversationId ??
+        null;
       const currentRecord =
         currentId === null
           ? null
@@ -5894,6 +6281,38 @@ export function installProductionEntrypoint(
                 String(record.identity.id) ===
                 currentId,
             ) ?? null;
+      const currentProjectNames =
+        currentRecord === null
+          ? []
+          : currentRecord.projectIds.map(
+              (projectId) =>
+                inventory.projects.find(
+                  (project) =>
+                    String(
+                      project.identity.id,
+                    ) === String(projectId),
+                )?.displayNames[0] ??
+                String(projectId),
+            );
+      const currentContextText =
+        currentRoute === null
+          ? "unknown (no open conversation)"
+          : currentProjectNames.length > 0
+            ? "Project " +
+              currentProjectNames.join(", ")
+            : currentRoute.context ===
+                "project"
+              ? "ChatGPT Project (" +
+                (currentRoute.gizmoSegment ??
+                  "unnamed") +
+                "); the Project name appears after a scan"
+              : currentRoute.context ===
+                  "custom-gpt"
+                ? "custom GPT (" +
+                  (currentRoute.gizmoSegment ??
+                    "unnamed") +
+                  ")"
+                : "none (general chat)";
       const explicitIds =
         mode === "current-thread"
           ? currentId === null
@@ -5910,7 +6329,7 @@ export function installProductionEntrypoint(
       const scopeText =
         mode === "current-thread"
           ? currentId === null
-            ? "Current Thread needs a /c/<conversation-id> route."
+            ? "Current Thread needs an open conversation (a /c/<conversation-id> page, including Project and custom-GPT chats)."
             : "Current Thread backs up one conversation through the canonical archive."
           : explicitIds.length === 0
             ? mode === "full-export"
@@ -5971,6 +6390,13 @@ export function installProductionEntrypoint(
                   "untitled")
             : "Project Sources selected: " +
               String(requestedProjectSourceIds.length),
+          ...(mode === "current-thread"
+            ? [
+                "Project context: " +
+                  currentContextText,
+                "Your Select-tab selection is not changed by this run.",
+              ]
+            : []),
           "Known attachments in this scope: " +
             String(
               inheritAttachments
@@ -6075,15 +6501,31 @@ export function installProductionEntrypoint(
           "The run was not started.";
         return;
       }
+      if (mode === "current-thread") {
+        reviewedCurrentThreadId =
+          currentId;
+      }
     }
-    const routeConversationId =
-      currentChatConversationId(
-        windowValue.location,
-      );
-    const skipOrder =
+    if (
       mode === "current-thread" &&
-      routeConversationId !== null
-        ? [routeConversationId]
+      resumeContext === null
+    ) {
+      if (reviewedCurrentThreadId === null) {
+        workflowStatus(manager).textContent =
+          CURRENT_THREAD_ROUTE_REQUIRED +
+          " The run was not started.";
+        return;
+      }
+      // A fresh Current Thread run's scope is exactly the reviewed
+      // conversation, never the Select-tab selection.
+      requestedConversationIds =
+        Object.freeze([
+          reviewedCurrentThreadId,
+        ]);
+    }
+    const skipOrder =
+      mode === "current-thread"
+        ? requestedConversationIds
         : requestedConversationIds.length > 0
           ? requestedConversationIds
           : inventory.conversations.map(
@@ -6327,6 +6769,35 @@ export function installProductionEntrypoint(
         resumeNeedsLocalFinalization =
           continuation.needsLocalFinalization;
         runStarted = true;
+        if (
+          mode === "current-thread" &&
+          scopeResolutionFromScope(
+            continuation.run.scopeJson,
+          ) === "pending-provider-inventory"
+        ) {
+          // The run was interrupted before its provider scope resolved. Its
+          // provisional selectedConversationIds (which the resumable
+          // projection also surfaces as pending items) is trusted only when
+          // it is the durable reviewed target. A legacy run without that
+          // target throws a non-resumable error, and the failure path closes
+          // it as FAILED before any provider request.
+          const reviewedTarget =
+            currentThreadResumeTargetFromScope(
+              continuation.run.scopeJson,
+            );
+          requestedConversationIds =
+            Object.freeze([
+              reviewedTarget,
+            ]);
+          unfinishedResumeIds =
+            Object.freeze(
+              unfinishedResumeIds.filter(
+                (conversationId) =>
+                  conversationId ===
+                  reviewedTarget,
+              ),
+            );
+        }
       }
       const forensicReplayBoundary =
         operationalActivityStats()
@@ -6434,6 +6905,14 @@ export function installProductionEntrypoint(
                     mode,
                     selectedConversationIds:
                       requestedConversationIds,
+                    ...(mode === "current-thread"
+                      ? {
+                          [CURRENT_THREAD_TARGET_SCOPE_KEY]:
+                            currentThreadTargetFromRequest(
+                              requestedConversationIds,
+                            ),
+                        }
+                      : {}),
                     selectedProjectIds:
                       requestedProjectIds,
                     selectedAttachmentIds:
@@ -6554,7 +7033,11 @@ export function installProductionEntrypoint(
       }
       const runInventory =
         resolvedSource.inventory;
-      inventory = runInventory;
+      if (mode !== "current-thread") {
+        // Current Thread keeps its one-conversation inventory local to the
+        // run; the operator's scanned inventory stays in place.
+        inventory = runInventory;
+      }
       const source =
         resolvedSource.source;
       const progressiveLiveSource =
@@ -7593,6 +8076,14 @@ export function installProductionEntrypoint(
                     mode,
                     selectedConversationIds:
                       workflowSelectedConversationIds,
+                    ...(mode === "current-thread"
+                      ? {
+                          [CURRENT_THREAD_TARGET_SCOPE_KEY]:
+                            currentThreadTargetFromRequest(
+                              requestedConversationIds,
+                            ),
+                        }
+                      : {}),
                     selectedProjectIds:
                       requestedProjectIds,
                     selectedAttachmentIds:
@@ -7745,8 +8236,8 @@ export function installProductionEntrypoint(
         case "current-thread": {
           const conversationId =
             resumeContext === null
-              ? currentChatConversationId(
-                  windowValue.location,
+              ? currentThreadTargetFromRequest(
+                  requestedConversationIds,
                 )
               : selected[0] ??
                 requestedConversationIds[0] ??
@@ -7755,7 +8246,7 @@ export function installProductionEntrypoint(
             conversationId === null
           ) {
             throw new Error(
-              "Current Thread requires a /c/<conversation-id> ChatGPT route.",
+              CURRENT_THREAD_ROUTE_REQUIRED,
             );
           }
           report =
@@ -7844,6 +8335,8 @@ export function installProductionEntrypoint(
             report,
           );
       }
+      archiveChangedByRun =
+        report.summary.committed > 0;
 
       recordOperationalActivity({
         category: "processing",
@@ -9314,9 +9807,16 @@ export function installProductionEntrypoint(
         return;
       }
 
+      // A Current Thread run with no durable reviewed target can never resume
+      // correctly, so it is closed as FAILED instead of kept resumable (which
+      // would leave every ordinary mode disabled for this archive).
+      const targetUnrecoverable =
+        failureCode ===
+        CURRENT_THREAD_TARGET_UNRECOVERABLE_CODE;
       const preserveInterruptedRun =
         resumeContext !== null &&
-        runStarted;
+        runStarted &&
+        !targetUnrecoverable;
       let terminalFailurePersisted =
         false;
       let resumableFailurePreserved =
@@ -9439,7 +9939,8 @@ export function installProductionEntrypoint(
                       "integrity-failure",
                     severity: "ERROR",
                     state: "BLOCKED",
-                    retryEligible: true,
+                    retryEligible:
+                      !targetUnrecoverable,
                     occurredAt:
                       failureAt,
                     runId: id,
@@ -9453,7 +9954,9 @@ export function installProductionEntrypoint(
                     errorMessage:
                       message,
                     retryState:
-                      "manual-resume-required",
+                      targetUnrecoverable
+                        ? "start-new-run"
+                        : "manual-resume-required",
                     evidenceIds:
                       Object.freeze([
                         "workflow.production-failed",
@@ -9697,6 +10200,18 @@ export function installProductionEntrypoint(
           false,
         );
         refreshWorkflowActionability();
+      }
+      // Spec 05 43.10: the Offline Reader is rebuilt automatically after a
+      // run that changed the archive, unless Settings switched it off.
+      if (
+        archiveChangedByRun &&
+        !destroyed &&
+        settingsPanel.runtimeSettings()
+          .outputs.offlineReader
+      ) {
+        void generateOptionalDerivedOutputs(
+          "automatic-reader",
+        );
       }
     }
   }
@@ -10067,7 +10582,6 @@ export function installProductionEntrypoint(
       "Conversation.md",
       "Conversation.docx",
       "Conversation - Full Fidelity.md",
-      "Conversation - Full Fidelity.docx",
       "_verification.json",
       "_record.json",
     ];
@@ -10081,7 +10595,6 @@ export function installProductionEntrypoint(
       "Conversation.md",
       "Conversation.docx",
       "Conversation - Full Fidelity.md",
-      "Conversation - Full Fidelity.docx",
     ]);
     const digestFile = async (
       relativePath: string,
@@ -10136,10 +10649,18 @@ export function installProductionEntrypoint(
               await read("Normalized Conversation.json"),
             ),
           );
+        // Accepted index rows decide where each stored attachment lives.
+        const storedAssetPaths = storedAssetPathsFromAttachments(
+          root,
+          await activeRuntime.worker.client.productionConversationAttachments(
+            state.conversationId,
+          ),
+        );
         const markdown =
           await verifyMarkdownFidelity({
             conversation,
             title: state.displayTitle,
+            storedAssetPaths,
             documents: [
               {
                 profile: "standard",
@@ -10157,16 +10678,11 @@ export function installProductionEntrypoint(
           await verifyDocxPackage({
             conversation,
             title: state.displayTitle,
+            storedAssetPaths,
             documents: [
               {
                 profile: "standard",
                 bytes: await read("Conversation.docx"),
-              },
-              {
-                profile: "full-fidelity",
-                bytes: await read(
-                  "Conversation - Full Fidelity.docx",
-                ),
               },
             ],
           });

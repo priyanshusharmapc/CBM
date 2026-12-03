@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 
+import { ARCHIVE_INDEX_SCHEMA_VERSION } from "../../src/index/schema.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -108,12 +109,12 @@ function validIndex(): {
       quickCheck: "ok",
       foreignKeyIssueCount: 0,
       foreignKeysEnabled: true,
-      schemaVersion: 2,
+      schemaVersion: ARCHIVE_INDEX_SCHEMA_VERSION,
       archiveStateCount: 1,
     },
     state: {
       archiveUuid: "archive-1",
-      schemaVersion: 2,
+      schemaVersion: ARCHIVE_INDEX_SCHEMA_VERSION,
       archiveContractVersion: "1.0.0",
       currentIndexGeneration: 3,
       currentIndexSha256: "abc123",

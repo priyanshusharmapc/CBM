@@ -1,4 +1,5 @@
 import { IMPLEMENTATION_STAGE } from "../../shared/constants.js";
+import { OUTPUT_FORMAT_VERSION } from "../../domain/output-format-version.js";
 import {
   CONVERSATION_ATTACHMENT_PREFIX,
   CURRENT_CONVERSATION_FILENAMES,
@@ -27,6 +28,7 @@ import {
   EXTERNAL_HARNESS_PROTOCOL_PATH,
   EXTERNAL_HARNESS_PROTOCOL_SCHEMA_PATH,
 } from "./external-harness-protocol.js";
+import { NORMALIZED_CONVERSATION_SCHEMA_PATH } from "./normalized-conversation-schema.js";
 import {
   SETTINGS_GROUPS,
   SETTINGS_SCHEMA_VERSION,
@@ -60,6 +62,7 @@ export const REQUIRED_ARCHIVE_SYSTEM_PATHS = [
   EXTERNAL_HARNESS_PROTOCOL_SCHEMA_PATH,
   "Archive System/schemas/source-register.schema.json",
   "Archive System/schemas/semantic-write.schema.json",
+  NORMALIZED_CONVERSATION_SCHEMA_PATH,
   "Archive System/sql/archive-index-schema.sql",
   "Archive System/methodology/canonical-semantic-document-authoring.md",
   "Archive System/methodology/master-file-table-methodology.md",
@@ -406,6 +409,8 @@ export const ARCHIVE_CONTRACT = {
     projectSourcesRootTemplate:
       "Projects/<Project Name>/Project Sources/",
     currentConversationFiles: CURRENT_CONVERSATION_FILENAMES,
+    // 43.8: empty. Newly stored conversation attachments use the sanitized
+    // original name. Historical `attachment_` files stay readable.
     conversationAttachmentPrefix: CONVERSATION_ATTACHMENT_PREFIX,
     projectAttachmentPrefix: PROJECT_ATTACHMENT_PREFIX,
     revisionRootTemplate: "Revisions/Revision <NNNN>/",
@@ -634,8 +639,10 @@ export const ARCHIVE_CONTRACT = {
     markdownSerializer: "project-owned",
     markdownSerializerVersion: "t032-1",
     standardDocxFilename: "Conversation.docx",
-    fullFidelityDocxFilename:
+    retiredOutputFilenames: [
       "Conversation - Full Fidelity.docx",
+    ],
+    outputFormatVersion: OUTPUT_FORMAT_VERSION,
     docxMediaType:
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     docxGenerator: "dolanmiu/docx",
@@ -727,6 +734,99 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     projectSourcesRoot: "Projects/<Project Name>/Project Sources/",
     conversationCurrentFiles: CURRENT_CONVERSATION_FILENAMES,
     conversationOptionalDirectories: ["Attachments/", "Revisions/"],
+    derivedArchiveRoots: ["Derived/Offline Reader/"],
+  },
+  // Output Set v2 (spec 05 section 43), machine-readable so a harness need not
+  // read the prose guides.
+  outputSet: {
+    specSection: "05:43.1",
+    perConversationOutputs: [
+      "Raw Conversation.json",
+      "Normalized Conversation.json",
+      "Conversation.md",
+      "Conversation.docx",
+      "Conversation - Full Fidelity.md",
+    ],
+    retiredOutputs: ["Conversation - Full Fidelity.docx"],
+    legacyRetiredOutputsAreToleratedAndDeletedOnRegeneration: true,
+    outputFormatVersion: OUTPUT_FORMAT_VERSION,
+    outputFormatVersionRecordedIn: [
+      "Index/Archive Index.sqlite conversations.output_format_version",
+      "_record.json outputFormatVersion",
+    ],
+    olderOutputFormatRegeneratedLocallyFromAcceptedRaw: true,
+    outputFormatRefreshMakesProviderRequests: false,
+    outputFormatRefreshCreatesRevision: false,
+    outputFormatRefreshTriggers: [
+      "next processing of the conversation",
+      "Archive tab Refresh outputs",
+    ],
+    rawByteAuthority: {
+      specSection: "05:43.3",
+      labels: ["original-bytes", "canonical-object"],
+      labelNeverOmittedOrOverstated: true,
+      originalBytesAreNotReserializedAndHaveNoBom: true,
+      originalByteSha256WhenCanonicalObject: null,
+      failedCandidateRoot: "Revisions/Rejected Candidates/",
+    },
+    normalizedSchema: {
+      specSection: "05:43.4",
+      schema: "chatgpt-backup-manager/normalized-conversation",
+      schemaVersion: "2.0.0",
+      schemaPath: NORMALIZED_CONVERSATION_SCHEMA_PATH,
+      attachmentRecordFields: [
+        "providerId",
+        "originalName",
+        "displayName",
+        "kind",
+        "mimeType",
+        "byteSize",
+        "sha256",
+        "archivePath",
+        "messageIds",
+      ],
+      attachmentSizeAndHashComeFromStoredBytes: true,
+      pipelineStateExcluded: true,
+      versioning: "semantic; adding a field is minor and readers ignore unknown fields",
+    },
+    attachmentNaming: {
+      specSection: "05:43.8",
+      keepsSanitizedOriginalName: true,
+      nameClashSuffixTemplate: "<name> (N).<ext>",
+      unnamedGeneratedImageTemplate: "Generated image N.<ext>",
+      unnamedGeneratedFileTemplate: "Generated file N.<ext>",
+      identityIsProviderIdNotName: true,
+      existingNamesAreNotRenamed: true,
+      readingCopiesShowOriginalName: true,
+    },
+    readingCopyContract: {
+      specSection: "05:43.5-43.7",
+      noiseCategories: ["N1", "N2", "N3", "N4", "N5", "N6"],
+      countsTurnsOnly: true,
+      turnNumbersRun1ToNWithoutGaps: true,
+      turnNumbersIdenticalAcrossReadingCopiesAndFullFidelity: true,
+      attachmentCard: "original name, type label and one readable size",
+    },
+    fullFidelityContract: {
+      specSection: "05:43.9",
+      showsMessageAndTurnNumbers: true,
+      alternateBranchAppendix: "Other versions",
+    },
+    offlineReader: {
+      specSection: "05:43.10",
+      scope: "archive-level",
+      indexPath: "Derived/Offline Reader/index.html",
+      conversationDataPathTemplate: "Derived/Offline Reader/data/c-<32 hex>.js",
+      conversationDataLoadedOnDemand: true,
+      generatedAfterRunsThatChangedTheArchive: true,
+      regenerateFromArchiveTab: true,
+      settingId: "outputs.offlineReader",
+      enabledByDefault: true,
+      opensFromFileUrlWithoutNetwork: true,
+      views: ["reading-copy", "full-fidelity"],
+      derivedAndDisposable: true,
+      canonicalAuthority: false,
+    },
   },
   normalizedContent: {
     canonicalFilename: "Normalized Conversation.json",
@@ -752,6 +852,9 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     unknownProviderContentPolicy:
       "preserve-raw-or-fail-conservatively",
     hiddenPrivateChainOfThoughtTargeted: false,
+    schemaPath: NORMALIZED_CONVERSATION_SCHEMA_PATH,
+    documentSchema: "chatgpt-backup-manager/normalized-conversation",
+    documentSchemaVersion: "2.0.0",
   },
   officialExportIngestion: {
     implementationTask: "T016",
@@ -1020,6 +1123,7 @@ export const ARCHIVE_SCHEMA_CATALOG = {
     sourceRegister: "Archive System/schemas/source-register.schema.json",
     semanticWrite: "Archive System/schemas/semantic-write.schema.json",
     externalHarnessProtocol: EXTERNAL_HARNESS_PROTOCOL_SCHEMA_PATH,
+    normalizedConversation: NORMALIZED_CONVERSATION_SCHEMA_PATH,
   },
   externalHarnessProtocol: EXTERNAL_HARNESS_PROTOCOL_PATH,
   mutableControlPaths: {
@@ -2073,7 +2177,8 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         "markdownSerializer",
         "markdownSerializerVersion",
         "standardDocxFilename",
-        "fullFidelityDocxFilename",
+        "retiredOutputFilenames",
+        "outputFormatVersion",
         "docxMediaType",
         "docxGenerator",
         "docxGeneratorVersion",
@@ -2120,9 +2225,10 @@ export const ARCHIVE_CONTRACT_JSON_SCHEMA = {
         markdownSerializer: { const: "project-owned" },
         markdownSerializerVersion: { const: "t032-1" },
         standardDocxFilename: { const: "Conversation.docx" },
-        fullFidelityDocxFilename: {
-          const: "Conversation - Full Fidelity.docx",
+        retiredOutputFilenames: {
+          const: ["Conversation - Full Fidelity.docx"],
         },
+        outputFormatVersion: { const: OUTPUT_FORMAT_VERSION },
         docxMediaType: {
           const:
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

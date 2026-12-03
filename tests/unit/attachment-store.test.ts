@@ -518,4 +518,68 @@ describe("R8 applyAcceptedAttachmentIndexBinding", () => {
       database.close();
     }
   });
+
+  it("does not collapse same bytes under two provider ids, and does not rename a legacy path", () => {
+    const runtimePromise = sqlite();
+    return runtimePromise.then(async (runtime) => {
+      const database = await seededDatabase(runtime);
+      try {
+        const firstIdentity = await attachmentLogicalIdentity({ providerId: "provider-same-bytes-1" });
+        const secondIdentity = await attachmentLogicalIdentity({ providerId: "provider-same-bytes-2" });
+        const legacyIdentity = await attachmentLogicalIdentity({ providerId: "provider-legacy" });
+        const shared = {
+          conversationId: "conversation-assets",
+          revisionNumber: 1,
+          mimeType: "text/plain",
+          byteSize: 3,
+          sha256: HASH_A,
+          firstSeenAt: "2026-10-04T00:01:00.000Z",
+          role: "attachment",
+          sourceMessageId: null,
+          sourceEventPath: null,
+          occurrenceOrdinal: 0,
+        } as const;
+        const first = applyAcceptedAttachmentIndexBinding(database, {
+          ...shared,
+          providerId: "provider-same-bytes-1",
+          originalFilename: "notes.txt",
+          relpath: "General/Attachment Test/Attachments/notes.txt",
+          logicalIdentity: firstIdentity,
+        });
+        const second = applyAcceptedAttachmentIndexBinding(database, {
+          ...shared,
+          providerId: "provider-same-bytes-2",
+          originalFilename: "notes.txt",
+          relpath: "General/Attachment Test/Attachments/notes (2).txt",
+          sourceMessageId: "message-2",
+          occurrenceOrdinal: 1,
+          logicalIdentity: secondIdentity,
+        });
+        const legacy = applyAcceptedAttachmentIndexBinding(database, {
+          ...shared,
+          providerId: "provider-legacy",
+          originalFilename: "notes.txt",
+          relpath: "General/Attachment Test/Attachments/attachment_notes.txt",
+          logicalIdentity: legacyIdentity,
+        });
+        const reread = applyAcceptedAttachmentIndexBinding(database, {
+          ...shared,
+          providerId: "provider-legacy",
+          originalFilename: "notes.txt",
+          relpath: "General/Attachment Test/Attachments/attachment_notes.txt",
+          logicalIdentity: legacyIdentity,
+        });
+        expect(first.attachment.assetId).not.toBe(second.attachment.assetId);
+        expect(first.attachment.sha256).toBe(second.attachment.sha256);
+        expect(first.attachment.relpath).toBe("General/Attachment Test/Attachments/notes.txt");
+        expect(second.attachment.relpath).toBe("General/Attachment Test/Attachments/notes (2).txt");
+        expect(legacy.attachment.relpath).toBe("General/Attachment Test/Attachments/attachment_notes.txt");
+        expect(reread.assetCreated).toBe(false);
+        expect(reread.attachment.relpath).toBe(legacy.attachment.relpath);
+        expect(queryRows<{ count: number }>(database, "SELECT COUNT(*) AS count FROM assets")[0]?.count).toBe(3);
+      } finally {
+        database.close();
+      }
+    });
+  });
 });

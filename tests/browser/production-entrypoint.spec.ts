@@ -1571,6 +1571,13 @@ test("fresh Full Export persists its resumable run lineage before provider detai
     status: "RUNNING",
     ended_at: null,
   });
+  // Lane E (REQ-OUT-034): Refresh outputs is a mutation and stays disabled
+  // while a run is active; no local archive mutation may interleave with it.
+  await expect(
+    dialog.locator(
+      'button[data-cbm-action="refresh-outputs"]',
+    ),
+  ).toBeDisabled();
   const acquisitionScope =
     JSON.parse(
       duringAcquisition.runs[0]!
@@ -1638,6 +1645,12 @@ test("fresh Full Export persists its resumable run lineage before provider detai
       timeout: 60_000,
     },
   );
+  // Idle again: the same action is enabled once the run has settled.
+  await expect(
+    dialog.locator(
+      'button[data-cbm-action="refresh-outputs"]',
+    ),
+  ).toBeEnabled({ timeout: 30_000 });
   const settled =
     await inspectMockArchiveIndex(
       page,
@@ -3056,6 +3069,11 @@ test("built userscript executes all four canonical local/manual workflow modes w
     await inspectMockArchiveIndex(
       page,
     );
+  expect(fullExportScopeIndex.runs).toHaveLength(1);
+  expect(fullExportScopeIndex.runs[0]).toMatchObject({
+    status: "COMPLETED",
+    ended_at: expect.any(String),
+  });
   await expect(
     operational,
   ).toHaveAttribute(
@@ -3740,10 +3758,13 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "General/Production entrypoint import/Conversation.md",
       "General/Production entrypoint import/Conversation.docx",
       "General/Production entrypoint import/Conversation - Full Fidelity.md",
-      "General/Production entrypoint import/Conversation - Full Fidelity.docx",
       "General/Production entrypoint import/_verification.json",
-      "General/Production entrypoint import/Attachments/attachment_note.txt",
+      "General/Production entrypoint import/Attachments/note.txt",
     ]),
+  );
+  // Output Set v2 (spec 05 43.1): the retired Full Fidelity DOCX is never produced.
+  expect(archivePaths).not.toContain(
+    "General/Production entrypoint import/Conversation - Full Fidelity.docx",
   );
 
   const finalAuthorityEvidence =
@@ -4072,6 +4093,32 @@ test("built userscript executes all four canonical local/manual workflow modes w
     "trust structured-complete",
   );
 
+  // The automatic Offline Reader pass that follows a changed run ends with
+  // an Archive refresh that re-renders the Selection panel (replacing the
+  // native file input). Count its terminal writes so the second import is
+  // only selected after that pass has finished.
+  await page.evaluate(() => {
+    const host = document.querySelector(
+      "#chatgpt-backup-manager-ui",
+    ) as HTMLElement;
+    const counted = window as unknown as {
+      __cbmReaderPassesDone: number;
+    };
+    counted.__cbmReaderPassesDone = 0;
+    new MutationObserver(() => {
+      if (
+        host.dataset.cbmOfflineReader !==
+        "generating"
+      ) {
+        counted.__cbmReaderPassesDone += 1;
+      }
+    }).observe(host, {
+      attributes: true,
+      attributeFilter: [
+        "data-cbm-offline-reader",
+      ],
+    });
+  });
   await dialog
     .getByRole("tab", {
       name: "Overview",
@@ -4137,6 +4184,26 @@ test("built userscript executes all four canonical local/manual workflow modes w
   await expect(
     collisionDialog,
   ).toBeHidden();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __cbmReaderPassesDone: number;
+            }
+          ).__cbmReaderPassesDone,
+      ),
+    )
+    .toBeGreaterThan(0);
+  await expect(
+    page.locator(
+      "#chatgpt-backup-manager-ui",
+    ),
+  ).toHaveAttribute(
+    "data-cbm-workflow-actionable",
+    "true",
+  );
 
   await dialog
     .getByRole("tab", {
@@ -4485,7 +4552,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
           verification:
             "General/Production entrypoint import/_verification.json",
           attachment:
-            "General/Production entrypoint import/Attachments/attachment_note.txt",
+            "General/Production entrypoint import/Attachments/note.txt",
         },
         collisionQualification: {
           gate:
@@ -5579,6 +5646,13 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
   await expect(
     resumeButton,
   ).toBeEnabled();
+  // Lane E (REQ-OUT-034): a Resume-pending lineage also blocks Refresh
+  // outputs; the interrupted run must finish before any local mutation.
+  await expect(
+    dialog.locator(
+      'button[data-cbm-action="refresh-outputs"]',
+    ),
+  ).toBeDisabled();
   for (const mode of [
     "full-export",
     "incremental-sync",
@@ -5796,6 +5870,12 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
     "full-export settled: committed 2",
     30_000,
   );
+  // Lane E: once the resumed run settles the archive is idle again.
+  await expect(
+    dialog.locator(
+      'button[data-cbm-action="refresh-outputs"]',
+    ),
+  ).toBeEnabled({ timeout: 30_000 });
   const resumedCompletion =
     await page.evaluate(
       (runIdValue) => {
@@ -6881,4 +6961,251 @@ test("refresh and Resume do not treat a rewritten terminal summary as a successf
     { timeout: 30_000 },
   );
   await expect(resumeButton).toBeDisabled();
+});
+
+// ---- Current Thread durable target, Project routes, and selection isolation ----
+// Regression coverage for the 2026-11-28 integration review findings F1-F3.
+
+const CT_HOST = "chatgpt-backup-manager-ui";
+
+async function ctSnapshotFiles(page: Page) {
+  return page.evaluate(() => {
+    const host = window as unknown as {
+      __cbmMockFiles: Map<string, Uint8Array>;
+      __cbmMockDirectories: Set<string>;
+    };
+    return {
+      files: Array.from(host.__cbmMockFiles.entries(), ([p, b]) => [p, Array.from(b)] as const),
+      directories: Array.from(host.__cbmMockDirectories),
+    };
+  });
+}
+
+async function ctRestoreFiles(page: Page, snapshot: Awaited<ReturnType<typeof ctSnapshotFiles>>) {
+  await page.evaluate((snap) => {
+    const host = window as unknown as {
+      __cbmMockFiles: Map<string, Uint8Array>;
+      __cbmMockDirectories: Set<string>;
+    };
+    host.__cbmMockFiles.clear();
+    for (const [p, b] of snap.files) host.__cbmMockFiles.set(p, Uint8Array.from(b));
+    host.__cbmMockDirectories.clear();
+    for (const d of snap.directories) host.__cbmMockDirectories.add(d);
+  }, snapshot);
+}
+
+async function ctRoutes(page: Page, detailRequests: string[], gate: { hold: boolean }) {
+  await page.route("https://chatgpt.com/**", async (route) => {
+    const requestUrl = new URL(route.request().url());
+    const pathValue = requestUrl.pathname;
+    if (pathValue === "/api/auth/session") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accessToken: "mock-ct-session" }) });
+      return;
+    }
+    if (pathValue === "/backend-api/conversations") {
+      const extra = requestUrl.searchParams.get("is_archived") === "true" || requestUrl.searchParams.get("is_starred") === "true";
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+        total: extra ? 0 : 2,
+        items: extra ? [] : [
+          { id: "ct-current", title: "Current thread fixture", create_time: 1_700_004_000, update_time: 1_700_004_010 },
+          { id: "ct-other", title: "Other selected fixture", create_time: 1_700_004_100, update_time: 1_700_004_110 },
+        ],
+      }) });
+      return;
+    }
+    if (pathValue === "/backend-api/gizmos/snorlax/sidebar") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [], cursor: null }) });
+      return;
+    }
+    const detail = /^\/backend-api\/conversation\/([^/]+)$/.exec(pathValue);
+    if (detail !== null) {
+      const id = detail[1]!;
+      detailRequests.push(id);
+      if (gate.hold) {
+        // A provider delay that outlasts the page.
+        await new Promise<void>(() => undefined);
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: "application/json",
+        body: collisionExportFixture(id, "Fixture body " + id).slice(1, -1) });
+      return;
+    }
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "unexpected", path: pathValue }) });
+  });
+}
+
+async function ctInject(page: Page) {
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await page.waitForFunction((hostId) => document.getElementById(hostId)?.dataset.cbmProductionComposition === "production-entrypoint-1", CT_HOST);
+  await openForegroundManager(page);
+  return page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+}
+
+async function ctBoot(page: Page, url: string) {
+  await page.goto(url);
+  await installMockArchiveFileSystem(page);
+  return ctInject(page);
+}
+
+async function ctScanAndSelect(page: Page, conversationId: string) {
+  await page.evaluate((hostId) => {
+    (document.getElementById(hostId)!.shadowRoot!.querySelector('button[data-cbm-action="scan-live"]') as HTMLButtonElement).click();
+  }, CT_HOST);
+  await expect.poll(() => page.evaluate(([hostId, id]) =>
+    document.getElementById(hostId)!.shadowRoot!.querySelectorAll('input[data-conversation-id="' + id + '"]').length, [CT_HOST, conversationId] as const),
+  { timeout: 30_000 }).toBeGreaterThan(0);
+  await page.evaluate(([hostId, id]) => {
+    (document.getElementById(hostId)!.shadowRoot!.querySelector('input[data-conversation-id="' + id + '"]') as HTMLInputElement).click();
+  }, [CT_HOST, conversationId] as const);
+}
+
+async function ctSelectionState(page: Page) {
+  return page.evaluate((hostId) => Array.from(document.getElementById(hostId)!.shadowRoot!
+    .querySelectorAll<HTMLInputElement>("input[data-conversation-id]"), (box) => String(box.dataset.conversationId) + ":" + String(box.checked)).sort(), CT_HOST);
+}
+
+async function ctManagerText(page: Page) {
+  return page.evaluate((hostId) => document.getElementById(hostId)!.shadowRoot!.textContent ?? "", CT_HOST);
+}
+
+async function ctInterruptCurrentThread(page: Page, preselectOther: boolean) {
+  const detailRequests: string[] = [];
+  const gate = { hold: true };
+  await ctRoutes(page, detailRequests, gate);
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  if (preselectOther) {
+    await ctScanAndSelect(page, "ct-other");
+  }
+  await dialog.getByRole("tab", { name: "Overview" }).click().catch(() => undefined);
+  await dialog.locator('button[data-cbm-mode="current-thread"]').first().click();
+  await expect.poll(() => ctManagerText(page)).toContain("Conversation id: ct-current");
+  await confirmReview(page);
+  await expect.poll(() => detailRequests.length, { timeout: 30_000 }).toBeGreaterThan(0);
+  const during = await inspectMockArchiveIndex(page);
+  const runId = during.runs[0]!.run_id;
+  const duringScope = JSON.parse(during.runs[0]!.scope_json) as Record<string, unknown>;
+
+  await page.evaluate(() => { const latest = window.setTimeout(() => undefined, 0); for (let id = Number(latest); id >= 0; id -= 1) window.clearTimeout(id); });
+  const snapshot = await ctSnapshotFiles(page);
+  gate.hold = false;
+  await page.reload();
+  await installMockArchiveFileSystem(page);
+  await ctRestoreFiles(page, snapshot);
+  const reopen = async () => {
+    const reopened = await ctInject(page);
+    await reopened.getByRole("tab", { name: "Overview" }).click();
+    await reopened.locator('button[data-cbm-action="attach-archive"]').first().click();
+    await reopened.getByRole("tab", { name: "Run" }).click();
+    await expect(reopened.locator("[data-cbm-resume-state]")).toContainText(runId, { timeout: 30_000 });
+    return reopened;
+  };
+  return { detailRequests, during, duringScope, runId, reopen };
+}
+
+for (const preselectOther of [false, true]) {
+  test("Current Thread interrupted before scope resolution resumes the reviewed conversation (preselected other=" + String(preselectOther) + ")", async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const interrupted = await ctInterruptCurrentThread(page, preselectOther);
+    expect(interrupted.duringScope).toMatchObject({
+      selectedConversationIds: ["ct-current"],
+      currentThreadConversationId: "ct-current",
+      scopeResolution: "pending-provider-inventory",
+    });
+    expect(interrupted.during.runItems).toHaveLength(0);
+    const dialog = await interrupted.reopen();
+    const before = interrupted.detailRequests.length;
+    await dialog.getByRole("button", { name: "Resume interrupted run" }).click();
+    await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("current-thread settled", { timeout: 60_000 });
+    expect(interrupted.detailRequests.slice(before)).toEqual(["ct-current"]);
+    const after = await inspectMockArchiveIndex(page);
+    const run = after.runs.find((candidate) => candidate.run_id === interrupted.runId)!;
+    expect(run.status).toBe("COMPLETED");
+    expect(after.runItems.filter((item) => item.run_id === interrupted.runId).map((item) => item.conversation_id)).toEqual(["ct-current"]);
+  });
+}
+
+test("legacy Current Thread run without a durable target is closed safely instead of resuming the wrong conversation", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const interrupted = await ctInterruptCurrentThread(page, false);
+  // Rewrite the durable scope into the shape the 3.0.0 candidate persisted:
+  // no reviewed target, and an unrelated Select-tab selection.
+  await mutateMockArchiveIndex(page, (database) => {
+    execute(database,
+      "UPDATE runs SET scope_json = json_set(json_remove(scope_json, '$.currentThreadConversationId'), '$.selectedConversationIds', json(?)) WHERE run_id = ?",
+      [JSON.stringify(["ct-other"]), interrupted.runId]);
+  });
+  const dialog = await interrupted.reopen();
+  const before = interrupted.detailRequests.length;
+  await dialog.getByRole("button", { name: "Resume interrupted run" }).click();
+  await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("cannot be resumed safely", { timeout: 60_000 });
+  expect(interrupted.detailRequests.slice(before)).toEqual([]);
+  const after = await inspectMockArchiveIndex(page);
+  const run = after.runs.find((candidate) => candidate.run_id === interrupted.runId)!;
+  expect(run.status).toBe("FAILED");
+  expect(after.runItems.filter((item) => item.run_id === interrupted.runId)).toHaveLength(0);
+  const problem = after.problems.find((candidate) => candidate.run_id === interrupted.runId);
+  expect(problem?.detail_json).toContain("CURRENT_THREAD_TARGET_UNRECOVERABLE");
+  // The archive has a way forward: ordinary modes are available again.
+  await dialog.getByRole("tab", { name: "Overview" }).click().catch(() => undefined);
+  for (const mode of ["full-export", "incremental-sync", "current-thread"]) {
+    await expect(dialog.locator('button[data-cbm-mode="' + mode + '"]').first()).toBeEnabled({ timeout: 15_000 });
+  }
+});
+
+for (const [label, pathValue, contextText] of [
+  ["Project", "/g/g-p-6789abcdef0123456789abcdef012345-fixture-project/c/ct-current", "Project context: ChatGPT Project (g-p-6789abcdef0123456789abcdef012345-fixture-project)"],
+  ["custom GPT", "/g/g-fixturegpt01-helper/c/ct-current", "Project context: custom GPT (g-fixturegpt01-helper)"],
+] as const) {
+  test("Current Thread works on a " + label + " chat route", async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const detailRequests: string[] = [];
+    await ctRoutes(page, detailRequests, { hold: false });
+    const dialog = await ctBoot(page, "https://chatgpt.com" + pathValue);
+    await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+    await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+    await dialog.locator('button[data-cbm-mode="current-thread"]').first().click();
+    await expect.poll(() => ctManagerText(page)).toContain("Conversation id: ct-current");
+    expect(await ctManagerText(page)).toContain(contextText);
+    await expect(page.locator("[data-cbm-preflight-confirm]")).toBeEnabled();
+    await confirmReview(page);
+    await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("current-thread settled", { timeout: 60_000 });
+    expect(detailRequests).toEqual(["ct-current"]);
+  });
+}
+
+test("Current Thread leaves the Select-tab inventory and selection for the next Full Export", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const detailRequests: string[] = [];
+  await ctRoutes(page, detailRequests, { hold: false });
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await ctScanAndSelect(page, "ct-other");
+  const selectionBefore = await ctSelectionState(page);
+  expect(selectionBefore).toEqual(["ct-current:false", "ct-other:true"]);
+  await dialog.getByRole("tab", { name: "Overview" }).click().catch(() => undefined);
+  await dialog.locator('button[data-cbm-mode="current-thread"]').first().click();
+  await expect.poll(() => ctManagerText(page)).toContain("Your Select-tab selection is not changed by this run.");
+  await confirmReview(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("current-thread settled", { timeout: 60_000 });
+  expect(detailRequests).toEqual(["ct-current"]);
+  expect(await ctSelectionState(page)).toEqual(selectionBefore);
+
+  await dialog.getByRole("tab", { name: "Overview" }).click().catch(() => undefined);
+  await dialog.locator('button[data-cbm-mode="full-export"]').first().click();
+  await expect.poll(() => ctManagerText(page)).toContain("1 selected conversation(s) will enter this run.");
+  const before = detailRequests.length;
+  await confirmReview(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("full-export settled", { timeout: 60_000 });
+  expect(detailRequests.slice(before)).toEqual(["ct-other"]);
 });

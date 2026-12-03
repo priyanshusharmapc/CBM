@@ -175,34 +175,32 @@ describe("BUG-R8-10 identical Raw missing attachment binaries", () => {
       ),
       "utf8",
     );
+    // The pre-comparison hash shortcut was removed (it compared the stored
+    // bytes hash to the candidate canonical-JSON hash and bypassed T018).
+    // Identical-Raw handling is one post-comparison route decision.
     const start = source.indexOf(
-      "current.currentRawSha256 ===\n          candidate.rawSha256",
+      "const comparison =\n        compareCanonicalCandidates({",
     );
     expect(start).toBeGreaterThanOrEqual(0);
-    const end = source.indexOf(
-      "const comparison =\n        compareCanonicalCandidates({",
-      start,
-    );
-    expect(end).toBeGreaterThan(start);
-    const identicalBlock = source.slice(start, end);
+    const identicalBlock = source.slice(start);
+    const before = source.slice(0, start);
 
-    expect(identicalBlock).toContain(
-      "identicalRawAttachmentGapAction(",
-    );
-    expect(identicalBlock).toContain(
-      '"skip-unchanged"',
-    );
-    expect(identicalBlock).toContain(
+    expect(before).not.toContain(
       "Fall through to comparison",
+    );
+    expect(identicalBlock).toContain("sameRawRoute({");
+    expect(identicalBlock).toContain(
+      'case "skip-unchanged"',
+    );
+    expect(identicalBlock).toContain(
+      'case "complete-attachments-current-revision"',
     );
     expect(identicalBlock).not.toContain(
       "an identical Raw conversation references attachment identities that are missing from the accepted attachment index",
     );
-    expect(identicalBlock).not.toContain(
-      "ProductionCanonicalEngineError",
-    );
-    // Defense path after comparison also completes missing attachments.
-    expect(source).toContain(
+    // The fabricated PROCEED_INCREMENT "defense" for SKIP_IDENTICAL with
+    // missing attachments was removed: that case completes in place.
+    expect(source).not.toContain(
       "IDENTICAL_RAW_MISSING_ATTACHMENT_BINARIES",
     );
   });

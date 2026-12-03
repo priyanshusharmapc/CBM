@@ -58,13 +58,21 @@ describe("T004 archive path planner", () => {
       "General/General Conversation/Raw Conversation.json",
     );
     expect(conversation?.currentFiles).toContain(
-      "General/General Conversation/Conversation - Full Fidelity.docx",
+      "General/General Conversation/Conversation - Full Fidelity.md",
     );
+    // Output Set v2 (spec 05 s43.1): exactly five current files; the
+    // retired Full Fidelity DOCX is never planned.
+    expect(conversation?.currentFiles).toHaveLength(5);
+    expect(
+      conversation?.currentFiles.some((p) =>
+        p.endsWith("Conversation - Full Fidelity.docx"),
+      ),
+    ).toBe(false);
     expect(conversation?.attachments[0]).toEqual({
       originalName: "report?.pdf",
-      storedName: "attachment_report .pdf",
+      storedName: "report .pdf",
       relativePath:
-        "General/General Conversation/Attachments/attachment_report .pdf",
+        "General/General Conversation/Attachments/report .pdf",
     });
     expect(conversation?.revisionExampleRawPath).toBe(
       "General/General Conversation/Revisions/Revision 0000/Raw Conversation.json",
@@ -116,7 +124,7 @@ describe("T004 archive path planner", () => {
       "Projects/Project Alpha/Conversations/Conversation One",
     );
     expect(conversation?.attachments[0]?.storedName).toBe(
-      "attachment_image 1.png",
+      "image 1.png",
     );
   });
 

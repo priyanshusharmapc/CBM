@@ -519,7 +519,12 @@ for (const profile of [
       );
     },
   );
+}
 
+// Output Set v2 (spec 05 43.1): Conversation.docx is the only DOCX; the Full
+// Fidelity DOCX is retired and never produced or verified.
+{
+  const profile = "standard" as const;
   test(
     "T050 adversarial " +
       profile +
@@ -533,52 +538,18 @@ for (const profile of [
         createT050AdversarialConversation();
       const title =
         "T050 Recursive Visual QA Fixture";
-      const docxPairs =
-        await Promise.all(
-          (
-            [
-              "standard",
-              "full-fidelity",
-            ] as const
-          ).map(
-            async (candidateProfile) =>
-              [
-                candidateProfile,
-                await renderStructuralDocx({
-                  conversation,
-                  profile:
-                    candidateProfile,
-                  title,
-                }),
-              ] as const,
-          ),
-        );
-      const docxByProfile =
-        Object.fromEntries(
-          docxPairs,
-        ) as Record<
-          "standard" | "full-fidelity",
-          Uint8Array
-        >;
       const docx =
-        docxByProfile[profile];
+        await renderStructuralDocx({
+          conversation,
+          profile,
+          title,
+        });
 
       const verify =
         await verifyDocxPackage({
           conversation,
           title,
-          documents: (
-            [
-              "standard",
-              "full-fidelity",
-            ] as const
-          ).map((candidateProfile) => ({
-            profile: candidateProfile,
-            bytes:
-              docxByProfile[
-                candidateProfile
-              ],
-          })),
+          documents: [{ profile, bytes: docx }],
         });
       expect(verify.disposition).toBe(
         "pass",
@@ -691,35 +662,12 @@ for (const file of [
       const markdown =
         markdownByProfile.standard;
 
-      const docxPairs =
-        await Promise.all(
-          (
-            [
-              "standard",
-              "full-fidelity",
-            ] as const
-          ).map(
-            async (candidateProfile) =>
-              [
-                candidateProfile,
-                await renderStructuralDocx({
-                  conversation,
-                  profile:
-                    candidateProfile,
-                  title: raw.title,
-                }),
-              ] as const,
-          ),
-        );
-      const docxByProfile =
-        Object.fromEntries(
-          docxPairs,
-        ) as Record<
-          "standard" | "full-fidelity",
-          Uint8Array
-        >;
       const docx =
-        docxByProfile.standard;
+        await renderStructuralDocx({
+          conversation,
+          profile: "standard",
+          title: raw.title,
+        });
 
       const mdVerify =
         verifyMarkdownFidelity({
@@ -743,18 +691,9 @@ for (const file of [
         await verifyDocxPackage({
           conversation,
           title: raw.title,
-          documents: (
-            [
-              "standard",
-              "full-fidelity",
-            ] as const
-          ).map((candidateProfile) => ({
-            profile: candidateProfile,
-            bytes:
-              docxByProfile[
-                candidateProfile
-              ],
-          })),
+          documents: [
+            { profile: "standard", bytes: docx },
+          ],
         });
 
       expect(mdVerify.disposition).toBe(
@@ -801,16 +740,7 @@ for (const file of [
             readerEvidence,
             "Conversation.docx",
           ),
-          docxByProfile.standard,
-        ),
-        writeFile(
-          path.join(
-            readerEvidence,
-            "Conversation - Full Fidelity.docx",
-          ),
-          docxByProfile[
-            "full-fidelity"
-          ],
+          docx,
         ),
         writeFile(
           path.join(

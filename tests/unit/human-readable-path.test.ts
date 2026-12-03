@@ -128,11 +128,26 @@ describe("T034 shared human-readable path", () => {
       profile: "full-fidelity",
       title: "Path",
     });
+    // The off-path prompt is a legitimate "Other versions" entry in Full
+    // Fidelity (spec 05 section 43.9) and never part of the reading copy or
+    // of the Full Fidelity transcript itself.
+    const appendixAt = full.indexOf("\n## Other versions\n");
+    expect(appendixAt).toBeGreaterThan(0);
+    const fullBeforeAppendix = full.slice(0, appendixAt);
+    const appendix = full.slice(appendixAt);
+    const branchHeading = "### Branch 1 · edited prompt at the start of the conversation";
+    expect(standard).not.toContain(OFF_PATH);
+    expect(fullBeforeAppendix).not.toContain(OFF_PATH);
+    expect(appendix).toContain(branchHeading);
+    expect(appendix.indexOf(OFF_PATH)).toBeGreaterThan(appendix.indexOf(branchHeading));
+    expect(full.split(OFF_PATH).length - 1).toBe(1);
+
     for (const markdown of [standard, full]) {
       expect(markdown).toContain(LONG_PROMPT);
       expect(markdown).toContain("second block");
       expect(markdown).toContain("still the same exchange");
-      expect(markdown).not.toContain(OFF_PATH);
+      // Raw provider epoch values stay in JSON (spec 05 section 43.9).
+      expect(markdown).not.toContain("1700000000");
       expect(markdown).not.toContain("notes.txt");
       expect(markdown).not.toContain("Prompt text: absent");
       expect(markdown).not.toContain("1970-01-01T00:00:10.000Z");
@@ -140,24 +155,19 @@ describe("T034 shared human-readable path", () => {
       expect(markdown).not.toContain("...");
       expect(markdown).toContain("answer\u0000tail");
     }
-    // Full Fidelity keeps message headings, roles, exchange numbers, ids and
-    // every source timestamp in long form.
+    // Full Fidelity keeps message headings, speakers, turn numbers, ids and
+    // every source timestamp in readable form (43.9 transcript format).
     expect(full.split("### Message ").length - 1).toBe(3);
-    expect(full.split("Role: Assistant").length - 1).toBe(1);
     expect(full).toContain("### Message 3");
-    expect(full).toContain("Exchange 1 · Message ID:");
-    expect(full).toContain("1700000000");
-    expect(full).toContain("Created: source-clock");
-    expect(full).toContain("Created: unknown");
-    expect(full).toContain("Created: 1700000000; UTC derived from source seconds: 2023-11-14T22:13:20.000Z");
-    // REQ-OUT-027: the reading copy numbers the same three messages and
-    // carries no ids, exchange numbers or per-message timestamps.
-    expect(standard.match(/^### (You|ChatGPT) · #\d+$/gmu)).toEqual([
-      "### You · #1",
-      "### You · #2",
-      "### ChatGPT · #3",
-    ]);
-    for (const absent of ["Message ID", "Exchange", "Created:", "Updated:", "1700000000", "source-clock", "Role:"]) {
+    expect(full).toContain("- Turn 1 · **User** · 2023-11-14 22:13:20 UTC · ID `m-a`");
+    expect(full).toContain("- Turn 1 · **User** · source-clock (provider value) · ID `m-b`");
+    expect(full).toContain("- Turn 1 · **Assistant** · unknown · ID `m-c`");
+    expect(full).toContain("- Created: unknown");
+    // REQ-OUT-027 / 43.6: the reading copy has one "## You · N" turn and a
+    // "**ChatGPT**" reply, with no ids, message numbers or per-message times.
+    expect(standard.match(/^## You · \d+$/gmu)).toEqual(["## You · 1"]);
+    expect(standard.match(/^\*\*ChatGPT\*\*$/gmu)).toEqual(["**ChatGPT**"]);
+    for (const absent of ["Message ID", "Exchange", "Created:", "Updated:", "source-clock", "Role:", "Message 1", "· #"]) {
       expect(standard, absent).not.toContain(absent);
     }
   });
@@ -232,22 +242,24 @@ async function documentXml(bytes: Uint8Array): Promise<string> {
 }
 
 describe("T034 DOCX uses the same path projection", () => {
-  it("renders the full prompt index and skips off-path text", async () => {
+  it("renders the full prompt verbatim in the reading DOCX and skips off-path text", async () => {
+    // Spec 05 section 43.1: the Full Fidelity DOCX is retired; Conversation.docx
+    // is the reading copy, which has no Prompt Index, ids or timestamps.
     const bytes = await renderStructuralDocx({
       conversation: branched(),
-      profile: "full-fidelity",
+      profile: "standard",
       title: "Path",
     });
     const xml = await documentXml(bytes);
     expect(xml).toContain(LONG_PROMPT);
     expect(xml).toContain("second block");
+    expect(xml).toContain("still the same exchange");
     expect(xml).not.toContain(OFF_PATH);
     expect(xml).not.toContain("notes.txt");
-    expect(xml).toContain("Prompt Index");
-    expect(xml).toContain("Exchange 1 · ");
-    expect(xml).toContain("Message ID: m-a");
-    expect(xml).toContain("Created: 1700000000; UTC derived from source seconds: 2023-11-14T22:13:20.000Z");
-    expect(xml).toContain("Created: unknown");
+    expect(xml).not.toContain("Prompt Index");
+    expect(xml).not.toContain("Message ID");
+    expect(xml).not.toContain("Exchange 1");
+    expect(xml).not.toContain("1700000000");
     expect(xml).not.toContain("1970-01-01T00:00:10.000Z");
     expect(xml).toContain("w:bookmarkStart");
     expect(xml).not.toContain("…");

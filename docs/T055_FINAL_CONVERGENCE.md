@@ -9,7 +9,7 @@ T055 is the final implementation fixpoint and the only task allowed to convert t
 T055 consumes two different authorities without merging them:
 
 1. **Google Drive governance authority**
-   - 198 stable requirement registry:
+   - 207 stable requirement registry:
      `1K77RMFSPX4DFHLkWXGyMVvaPAUEb272xecio_tPAdu0`
    - 57-task graph:
      `1FKNdtRtV6eEcJV141JcVOBnLjvankvtHYwmCTBYaNUg`
@@ -28,7 +28,7 @@ T055 consumes two different authorities without merging them:
 
 The convergence script fails unless all of the following agree:
 
-- 198 unique stable requirements;
+- 207 unique stable requirements;
 - 57 unique implementation tasks;
 - exactly one primary task for every stable requirement;
 - zero uncovered or duplicate-primary requirements;
@@ -56,14 +56,45 @@ The convergence script fails unless all of the following agree:
 
 ## Blocker ledger
 
-`qualification/t055-release-blockers.json` is a merge-time evidence ledger. CI requires it to contain no P0/P1 or correctness blockers. Immediately before T055 merge, the live GitHub issue state must be queried again; if a blocker exists, the ledger and convergence result must fail rather than being ignored.
+`qualification/t055-release-blockers.json` is the tracked policy ledger. Both modes require empty `openP0P1Issues` and `openCorrectnessBlockers` lists in this ledger. T054 fingerprints the ledger as a critical asset. Keep its bytes fixed once the candidate is frozen.
+
+Plain `npm run convergence:t055` is the CI entry point. It reports `evidenceMode: INTEGRATION` and `blockerObservation: NOT_PROVIDED`. Release verification requires `FINAL_CANDIDATE` evidence.
+
+### Final-candidate observation
+
+After freezing the clean candidate and generating its prerequisite receipts, query the full open-issue list for the policy repository. Save the observation JSON at an absolute path outside the Git checkout, such as in a sibling evidence directory. Use this schema:
+
+| Field | Required value |
+| --- | --- |
+| `schemaVersion` | `1` |
+| `repository`, `query` | The policy repository and `repo:<repository> is:issue is:open` |
+| `candidateCommit`, `candidateSourceTree` | Full object IDs from `git rev-parse HEAD HEAD:./`, run in the package directory. This resolves the package tree in both the nested layout (`<repo>/source`) and the flattened layout (package at the repository root) |
+| `observedAtUtc` | ISO 8601 UTC with seconds and optional milliseconds, recorded at query time |
+| `observer` | Name of the connector or tool used |
+| `responsePayload` | The connector's received `structuredContent` object containing the full `issues` array |
+| `responseSha256` | SHA-256 of the UTF-8 bytes of `stableJson(responsePayload)` from `scripts/qualification-revalidation-core.mjs`. It sorts object keys recursively, preserves array order, and uses compact `JSON.stringify` serialization. This digest identifies the structured connector payload. |
+| `resultCount`, `openIssues` | The full issue count and ordered projection of each issue's `number`, `title`, and `labels` as label names |
+| `openP0P1Issues`, `openCorrectnessBlockers` | Issue numbers classified by the observer in each blocker category after reviewing the full results, including unlabelled issues |
+
+Confirm that the connector returned the full issue inventory before recording the result. Either nonempty blocker classification fails convergence, and labels identifying P0, P1, or correctness also fail. Unrelated open issues are permissible.
+
+From `source/`, generate and verify the report against the same observation:
+
+```sh
+npm run convergence:t055 -- --final-candidate <root-commit> --blocker-observation <absolute-path>
+npm run convergence:t055 -- --verify-final-candidate <root-commit> --blocker-observation <absolute-path>
+```
+
+Both commands check the exact root commit, its `HEAD:./` package tree (nested or flattened checkout), and worktree cleanliness at the start and end. The observation must be at or after the commit's committer time, at most 24 hours old, and no later than the current time. The final report stores the SHA-256 of the entire external JSON file and the separate SHA-256 of its structured response payload. The verifier revalidates the observation, rehashes its bytes, and checks the report and its sidecar. Preserve all three files with release evidence. Refresh the observation and rerun convergence and verification if the 24-hour window lapses. If the candidate changes, rerun the prerequisite qualification against the new candidate.
 
 ## Output
 
-T055 writes:
+Integration mode writes:
 
 - `test-results/convergence/t055/t055-convergence.json`
 - `test-results/convergence/t055/t055-convergence.sha256`
+
+Final-candidate mode writes `final-candidate-convergence.json` and `final-candidate-convergence.sha256` in the same directory, preserving the integration pair. If a final-candidate run builds a report with failed checks, it writes a uniquely named `final-candidate-convergence-failed-*.json` and matching sidecar. The release verifier reads the successful final-candidate receipt path.
 
 A passing automated-convergence report states `LIVE_BACKUP_RESTORATION_IN_PROGRESS` while `qualification/owner-live-qualification.json` is pending or failed. Only sanitized `PASS` evidence bound to the exact Git revision and exact built userscript SHA-256, with Current Thread, Incremental Sync, and Full Export all passing, may permit T055 to emit `PRIVATE_INTERNAL_RELEASE_READY`.
 

@@ -468,14 +468,14 @@ describe("BUG-R8-15 generated images stored with sniffed extension and MIME (eng
       .map((b) => [b["providerId"], b["originalFilename"], b["mimeType"], b["relpath"], b["byteSize"]])
       .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
     expect(rows).toEqual([
-      [PDF, "fake-invoice.pdf", "application/pdf", ROOT + "/Attachments/attachment_fake-invoice.pdf", 28],
-      [CSV, "fake-table.csv", "text/csv", ROOT + "/Attachments/attachment_fake-table.csv", 15],
-      [GEN, GEN + ".png", "image/png", ROOT + "/Attachments/attachment_" + GEN + ".png", 10],
-      [GENJ, GENJ + ".jpg", "image/jpeg", ROOT + "/Attachments/attachment_" + GENJ + ".jpg", 5],
+      [PDF, "fake-invoice.pdf", "application/pdf", ROOT + "/Attachments/fake-invoice.pdf", 28],
+      [CSV, "fake-table.csv", "text/csv", ROOT + "/Attachments/fake-table.csv", 15],
+      [GEN, "Generated image 1.png", "image/png", ROOT + "/Attachments/Generated image 1.png", 10],
+      [GENJ, "Generated image 2.jpg", "image/jpeg", ROOT + "/Attachments/Generated image 2.jpg", 5],
     ]);
-    expect(s.memory.getFile(ROOT + "/Attachments/attachment_" + GEN + ".png")).toEqual(ENTRY_BYTES["live/" + GEN]);
-    expect(s.memory.getFile(ROOT + "/Attachments/attachment_" + GENJ + ".jpg")).toEqual(ENTRY_BYTES["live/" + GENJ]);
-    expect(s.memory.getFile(ROOT + "/Attachments/attachment_" + GEN)).toBeUndefined();
-    expect(s.memory.getFile(ROOT + "/Attachments/attachment_" + GENJ)).toBeUndefined();
+    expect(s.memory.getFile(ROOT + "/Attachments/Generated image 1.png")).toEqual(ENTRY_BYTES["live/" + GEN]);
+    expect(s.memory.getFile(ROOT + "/Attachments/Generated image 2.jpg")).toEqual(ENTRY_BYTES["live/" + GENJ]);
+    expect(s.memory.getFile(ROOT + "/Attachments/attachment_" + GEN + ".png")).toBeUndefined();
+    expect(s.memory.getFile(ROOT + "/Attachments/attachment_" + GENJ + ".jpg")).toBeUndefined();
   });
 });

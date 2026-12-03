@@ -1,7 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
   readFile,
+  realpath,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
@@ -14,9 +16,45 @@ import {
 } from "./t049-release-evidence.mjs";
 import {
   computeQualificationFingerprint,
+  stableJson,
 } from "./qualification-revalidation-core.mjs";
 
 const root = process.cwd();
+const reportDirectory = "test-results/convergence/t055";
+const finalReportName = "final-candidate-convergence";
+const blockerPolicyPath = "qualification/t055-release-blockers.json";
+const observationRole = "github-blocker-observation";
+const gitObjectId = /^[a-f0-9]{40}$/u;
+const maxObservationAgeMs = 24 * 60 * 60 * 1000;
+const expectedRequirementCount = 207;
+const canonicalGovernanceSources = {
+  requirementRegistry: {
+    documentId: "1K77RMFSPX4DFHLkWXGyMVvaPAUEb272xecio_tPAdu0",
+    revisionId: "AHj4eMR5WjbUhdtxfrepv7Q0z0wVd3yApVrNfI_kvTvolAeIfi9RVYGK5WSMdubJVIvWGSbsGyLDrmK31A3_z7eyv3rA70uEBQcojUKtFaY",
+  },
+  taskGraph: {
+    documentId: "1FKNdtRtV6eEcJV141JcVOBnLjvankvtHYwmCTBYaNUg",
+    revisionId: "AHj4eMSdhD8MURHBmDmrH1SiSuWsUnOnvZpjDl9d30p2odrGM3Gzly46pvjHcM2ejODeW_xcd2",
+  },
+  conversationOutputs: {
+    documentId: "1_BLt157K5-UxaLGE_LOytgW0AfnRu9Wgmo9QH9NnoXs",
+    revisionId: "AHj4eMQMExhzGjB093vYRlSxhUoAurU8EZXd4XNeXnKEkkX2DAUqFU9_pbk3KvwIU6y8x8ESrHPF8MiHS1scfnGBnh-V2cRi8qC1_j1Lafk",
+  },
+};
+const addedRequirementOwners = {
+  "REQ-OUT-028": "T032",
+  "REQ-OUT-029": "T033",
+  "REQ-OUT-030": "T031",
+  "REQ-OUT-031": "T031",
+  "REQ-OUT-032": "T033",
+  "REQ-OUT-033": "T032",
+  "REQ-OUT-034": "T037",
+  "REQ-OUT-035": "T034",
+  "REQ-OUT-036": "T039",
+};
+// PR 119 and its historical CI receipts refer to this earlier task-graph revision.
+const historicalAcceptanceTaskGraphRevision =
+  "ANLCKQlQeFtt2JWQK-4R_dL0nAbsb4wNOzK-P0KufCYRtCHF60GMcgX2M28UnhVAC1_7oiks37JKtRutQyOe4ki0WnnQCMLWGTochbSeyS0";
 
 async function readJson(relativePath) {
   return JSON.parse(
@@ -27,10 +65,10 @@ async function readJson(relativePath) {
   );
 }
 
-function gitRevision() {
+function git(args) {
   const result = spawnSync(
     "git",
-    ["rev-parse", "HEAD"],
+    args,
     {
       cwd: root,
       encoding: "utf8",
@@ -41,7 +79,7 @@ function gitRevision() {
     result.status !== 0
   ) {
     throw new Error(
-      "T055 cannot resolve exact Git HEAD",
+      `T055 Git command failed: git ${args.join(" ")}`,
     );
   }
   return result.stdout.trim();
@@ -92,24 +130,157 @@ export function fingerprintDigestMatches(
   );
 }
 
-export function blockerLedgerMatchesHead(
-  blockers,
-  head,
-) {
+export function blockerObservationFailure(observation, candidate, now = Date.now()) {
   if (
-    typeof head !== "string" ||
-    typeof blockers?.observedAgainstMainCommit !==
-      "string"
+    observation?.schemaVersion !== 1 ||
+    observation.repository !== candidate.repository ||
+    observation.query !== `repo:${candidate.repository} is:issue is:open` ||
+    typeof observation.observer !== "string" || !observation.observer.trim() ||
+    !Array.isArray(observation.openIssues) ||
+    !Array.isArray(observation.openP0P1Issues) ||
+    !Array.isArray(observation.openCorrectnessBlockers) ||
+    observation.resultCount !== observation.openIssues.length
   ) {
-    return false;
+    return "invalid blocker observation metadata or issue count";
   }
-  const observed =
-    blockers.observedAgainstMainCommit.toLowerCase();
-  const current = head.toLowerCase();
-  return (
-    /^[a-f0-9]{40}$/.test(current) &&
-    observed === current
-  );
+  const payload = observation.responsePayload;
+  if (!Array.isArray(payload?.issues) || payload.issues.length !== observation.resultCount ||
+      payload.incomplete_results === true ||
+      [payload.total_count, payload.totalCount].some((count) => count !== undefined && count !== observation.resultCount) ||
+      observation.responseSha256 !== sha256(stableJson(payload))) {
+    return "blocker observation response payload is incomplete or has a mismatched SHA-256";
+  }
+  const projectedIssues = payload.issues.map((issue) => ({
+    number: issue?.number ?? null,
+    title: issue?.title ?? null,
+    labels: Array.isArray(issue?.labels)
+      ? issue.labels.map((label) => typeof label === "string" ? label : label?.name ?? null)
+      : null,
+  }));
+  if (stableJson(projectedIssues) !== stableJson(observation.openIssues)) {
+    return "blocker observation issue list differs from the response payload";
+  }
+  if (observation.candidateCommit !== candidate.head ||
+      observation.candidateSourceTree !== candidate.sourceTree) {
+    return "blocker observation does not match the candidate root commit and source tree";
+  }
+
+  const timestamp = observation.observedAtUtc;
+  const observed = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
+  if (!Number.isFinite(observed) ||
+      ![new Date(observed).toISOString(), new Date(observed).toISOString().replace(".000Z", "Z")].includes(timestamp)) {
+    return "blocker observation timestamp must be ISO 8601 UTC";
+  }
+  if (observed < candidate.committedAtMs || observed > now || now - observed > maxObservationAgeMs) {
+    return "blocker observation must be at or after the candidate commit, within 24 hours, and no later than now";
+  }
+  if (observation.openP0P1Issues.length || observation.openCorrectnessBlockers.length) {
+    return "blocker observation contains classified open P0/P1 or correctness blockers";
+  }
+
+  const issueNumbers = new Set();
+  for (const issue of observation.openIssues) {
+    if (!Number.isSafeInteger(issue?.number) || issue.number < 1 || issueNumbers.has(issue.number) ||
+        typeof issue.title !== "string" || !issue.title.trim() ||
+        !Array.isArray(issue.labels) || issue.labels.some((label) => typeof label !== "string" || !label.trim())) {
+      return "invalid or duplicate blocker observation issue";
+    }
+    issueNumbers.add(issue.number);
+    if (issue.labels.some((label) => /\b(?:p[01]|correctness)\b/iu.test(label.replaceAll("_", "-")))) {
+      return `open P0/P1 or correctness blocker: #${issue.number}`;
+    }
+  }
+  return null;
+}
+
+function requireCleanCandidate(expectedHead) {
+  const head = git(["rev-parse", "HEAD"]);
+  if (head !== expectedHead) throw new Error("T055 candidate root commit does not match HEAD");
+  if (git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"])) {
+    throw new Error("T055 final-candidate mode requires a clean worktree");
+  }
+  return head;
+}
+
+function isOutside(checkout, file) {
+  const relative = path.relative(checkout, file);
+  return relative === ".." || relative.startsWith(".." + path.sep) || path.isAbsolute(relative);
+}
+
+async function readCandidateObservation(expectedHead, observationPath, blockers) {
+  const head = requireCleanCandidate(expectedHead);
+  const sourceTree = git(["rev-parse", "HEAD:./"]);
+  const committedAtMs = Number(git(["show", "-s", "--format=%ct", head])) * 1000;
+  if (!gitObjectId.test(sourceTree) || git(["cat-file", "-t", sourceTree]) !== "tree" || !Number.isFinite(committedAtMs)) {
+    throw new Error("T055 cannot resolve candidate source tree and commit time");
+  }
+  const checkout = await realpath(git(["rev-parse", "--show-toplevel"]));
+  const suppliedPath = path.resolve(observationPath);
+  const resolvedPath = await realpath(suppliedPath);
+  if (!isOutside(checkout, suppliedPath) || !isOutside(checkout, resolvedPath) ||
+      !(await stat(resolvedPath)).isFile()) {
+    throw new Error("T055 blocker observation must be a file outside the checkout");
+  }
+  const bytes = await readFile(resolvedPath);
+  const observation = JSON.parse(bytes.toString("utf8"));
+  const failure = blockerObservationFailure(observation, {
+    head, sourceTree, committedAtMs, repository: blockers.repository,
+  });
+  if (failure) throw new Error(`T055 ${failure}`);
+  return {
+    head,
+    sourceTree,
+    evidence: {
+      role: observationRole,
+      path: resolvedPath,
+      sha256: sha256(bytes),
+      observedAtUtc: observation.observedAtUtc,
+      responseSha256: observation.responseSha256,
+    },
+  };
+}
+
+function blockerPolicyPasses(blockers) {
+  return blockers?.schemaVersion === 1 &&
+    blockers.task === "T055" &&
+    typeof blockers.repository === "string" && Boolean(blockers.repository.trim()) &&
+    Array.isArray(blockers.openP0P1Issues) && blockers.openP0P1Issues.length === 0 &&
+    Array.isArray(blockers.openCorrectnessBlockers) && blockers.openCorrectnessBlockers.length === 0;
+}
+
+function parseMode(args) {
+  if (args.length === 0) return { evidenceMode: "INTEGRATION" };
+  const [mode, expectedHead, flag, observationPath] = args;
+  if (args.length !== 4 || !["--final-candidate", "--verify-final-candidate"].includes(mode) ||
+      !gitObjectId.test(expectedHead) || flag !== "--blocker-observation" || !path.isAbsolute(observationPath)) {
+    throw new Error("Usage: node scripts/t055-convergence.mjs [--final-candidate|--verify-final-candidate <commit> --blocker-observation <absolute path>]");
+  }
+  return { evidenceMode: "FINAL_CANDIDATE", expectedHead, observationPath, verify: mode === "--verify-final-candidate" };
+}
+
+async function verifyFinalCandidate({ expectedHead, observationPath }) {
+  requireCleanCandidate(expectedHead);
+  const bytes = await readFile(path.join(root, reportDirectory, finalReportName + ".json"));
+  const report = JSON.parse(bytes.toString("utf8"));
+  if (report.evidenceMode !== "FINAL_CANDIDATE") {
+    throw new Error("T055 release verification requires FINAL_CANDIDATE evidence");
+  }
+  const blockers = await readJson(blockerPolicyPath);
+  const candidate = await readCandidateObservation(expectedHead, observationPath, blockers);
+  const sidecar = await readFile(path.join(root, reportDirectory, finalReportName + ".sha256"), "utf8");
+  const [evidence] = Array.isArray(report.externalEvidence) ? report.externalEvidence : [];
+  if (!blockerPolicyPasses(blockers) || report.task !== "T055" || report.schemaVersion !== 1 ||
+      report.status !== "PASS" || !Array.isArray(report.failedCheckIds) || report.failedCheckIds.length !== 0 ||
+      report.exactGitRevision !== candidate.head || report.exactSourceTree !== candidate.sourceTree ||
+      report.blockerObservation !== "VERIFIED" || report.externalEvidence?.length !== 1 ||
+      evidence?.role !== candidate.evidence.role || evidence.sha256 !== candidate.evidence.sha256 ||
+      evidence.observedAtUtc !== candidate.evidence.observedAtUtc ||
+      evidence.responseSha256 !== candidate.evidence.responseSha256 ||
+      sidecar.trim() !== sha256(bytes) + `  ${finalReportName}.json`) {
+    throw new Error("T055 final report, sidecar, or blocker observation does not match candidate evidence");
+  }
+  requireCleanCandidate(expectedHead);
+  console.log(`T055 FINAL_CANDIDATE evidence verified for ${candidate.head}`);
 }
 
 export function collectConvergenceHashGateFailures(
@@ -165,18 +336,6 @@ export function collectConvergenceHashGateFailures(
           : "recomputed T054 fingerprint differs from the stored digest",
     });
   }
-  if (
-    !blockerLedgerMatchesHead(
-      input.blockers,
-      input.head,
-    )
-  ) {
-    failures.push({
-      id: "blocker-ledger-observed-at-head",
-      detail:
-        "blocker ledger observedAgainstMainCommit differs from HEAD",
-    });
-  }
   return failures;
 }
 
@@ -199,11 +358,16 @@ function check(id, condition, detail) {
   });
 }
 
-async function main() {
+async function main({ evidenceMode, expectedHead, observationPath }) {
+  const finalCandidate = evidenceMode === "FINAL_CANDIDATE";
+  const head = finalCandidate ? requireCleanCandidate(expectedHead) : git(["rev-parse", "HEAD"]);
+  const blockers = await readJson(blockerPolicyPath);
+  const candidate = finalCandidate
+    ? await readCandidateObservation(expectedHead, observationPath, blockers)
+    : null;
   const [
     closure,
     taskAcceptance,
-    blockers,
     releaseEvidence,
     releaseFreshness,
     suiteB,
@@ -214,9 +378,6 @@ async function main() {
     ),
     readJson(
       "qualification/t055-task-acceptance-snapshot.json",
-    ),
-    readJson(
-      "qualification/t055-release-blockers.json",
     ),
     readJson(
       "test-results/release/t049/release-evidence.json",
@@ -240,8 +401,6 @@ async function main() {
       ),
       "utf8",
     );
-
-  const head = gitRevision();
 
   let currentUserscriptSha256 = null;
   let userscriptError = null;
@@ -299,8 +458,6 @@ async function main() {
           ?.dependencyRevalidation
           ?.fingerprint,
       fingerprintError,
-      blockers,
-      head,
     });
 
   const requirementIds =
@@ -337,12 +494,19 @@ async function main() {
     [...primaryOwners.keys()].filter(
       (id) => !requirementSet.has(id),
     );
+  const ownerMismatches = closure.requirements.filter(
+    ({ id, primaryTask }) => primaryOwners.get(id) !== primaryTask,
+  );
+  const addedStableRequirements = closure.addedStableRequirements;
+  const addedIds = new Set(
+    addedStableRequirements?.map(({ id }) => id),
+  );
 
   check(
     "canonical-requirement-count",
-    closure.requirementCount === 198 &&
-      requirementIds.length === 198 &&
-      requirementSet.size === 198,
+    closure.requirementCount === expectedRequirementCount &&
+      requirementIds.length === expectedRequirementCount &&
+      requirementSet.size === expectedRequirementCount,
     `requirementCount=${String(closure.requirementCount)} unique=${String(requirementSet.size)}`,
   );
   check(
@@ -354,35 +518,36 @@ async function main() {
   );
   check(
     "primary-coverage-fixpoint",
-    primaryOwners.size === 198 &&
+    primaryOwners.size === expectedRequirementCount &&
+      closure.requirementPrimaryCoverageCount === primaryOwners.size &&
+      closure.duplicatePrimaryCoverageCount === duplicatePrimary &&
+      closure.uncoveredRequirementCount === uncovered.length &&
       duplicatePrimary === 0 &&
       uncovered.length === 0 &&
-      unknownPrimary.length === 0,
-    `primary=${String(primaryOwners.size)} duplicate=${String(duplicatePrimary)} uncovered=${String(uncovered.length)} unknown=${String(unknownPrimary.length)}`,
+      unknownPrimary.length === 0 &&
+      ownerMismatches.length === 0,
+    `primary=${String(primaryOwners.size)} duplicate=${String(duplicatePrimary)} uncovered=${String(uncovered.length)} unknown=${String(unknownPrimary.length)} ownerMismatches=${ownerMismatches.map(({ id }) => id).join(",") || "none"}`,
+  );
+  check(
+    "added-stable-requirement-definitions",
+    addedStableRequirements?.length === Object.keys(addedRequirementOwners).length &&
+      addedIds.size === addedStableRequirements.length &&
+      Object.entries(addedRequirementOwners).every(
+        ([id, owner]) => addedIds.has(id) && primaryOwners.get(id) === owner,
+      ) &&
+      addedStableRequirements.every(
+        ({ definition }) => typeof definition === "string" && definition.trim().length > 0,
+      ),
+    `recorded additions=${[...addedIds].join(",") || "none"}`,
   );
   check(
     "canonical-governance-source-identities",
-    closure.canonicalSources
-        ?.requirementRegistry
-        ?.documentId ===
-        "1K77RMFSPX4DFHLkWXGyMVvaPAUEb272xecio_tPAdu0" &&
-      typeof closure.canonicalSources
-        ?.requirementRegistry
-        ?.revisionId === "string" &&
-      closure.canonicalSources
-        .requirementRegistry
-        .revisionId.length > 0 &&
-      closure.canonicalSources
-        ?.taskGraph
-        ?.documentId ===
-        "1FKNdtRtV6eEcJV141JcVOBnLjvankvtHYwmCTBYaNUg" &&
-      typeof closure.canonicalSources
-        ?.taskGraph
-        ?.revisionId === "string" &&
-      closure.canonicalSources
-        .taskGraph
-        .revisionId.length > 0,
-    "Drive authority IDs and revisions are pinned in the evidence snapshot",
+    Object.entries(canonicalGovernanceSources).every(
+      ([name, { documentId, revisionId }]) =>
+        closure.canonicalSources?.[name]?.documentId === documentId &&
+        closure.canonicalSources?.[name]?.revisionId === revisionId,
+    ),
+    "Drive authority IDs and revisions match the owner-approved governance readback",
   );
 
   const finalTask =
@@ -442,8 +607,7 @@ async function main() {
           .documentId &&
       taskAcceptance.canonicalTaskGraph
         ?.revisionId ===
-        closure.canonicalSources.taskGraph
-          .revisionId &&
+        historicalAcceptanceTaskGraphRevision &&
       historicalAccepted.length === 56 &&
       historicalAcceptedSet.size === 56 &&
       historicalMismatch.length === 0 &&
@@ -508,21 +672,8 @@ async function main() {
 
   check(
     "no-p0-p1-correctness-blockers",
-    Array.isArray(
-      blockers.openP0P1Issues,
-    ) &&
-      blockers.openP0P1Issues.length ===
-        0 &&
-      Array.isArray(
-        blockers.openCorrectnessBlockers,
-      ) &&
-      blockers.openCorrectnessBlockers
-        .length === 0 &&
-      blockerLedgerMatchesHead(
-        blockers,
-        head,
-      ),
-    `p0p1=${String(blockers.openP0P1Issues?.length ?? -1)} correctness=${String(blockers.openCorrectnessBlockers?.length ?? -1)} observedAgainstMainCommit=${String(blockers.observedAgainstMainCommit)} HEAD=${head}`,
+    blockerPolicyPasses(blockers),
+    "tracked T055 policy requires empty P0/P1 and correctness blocker lists",
   );
 
   check(
@@ -651,7 +802,7 @@ async function main() {
         .productionEntrypoint
         .canonicalArchiveEvidence
         ?.attachment ===
-        "General/Production entrypoint import/Attachments/attachment_note.txt" &&
+        "General/Production entrypoint import/Attachments/note.txt" &&
       releaseEvidence.qualification
         .productionEntrypoint
         .finalAuthorityEvidence
@@ -989,7 +1140,6 @@ async function main() {
     "userscript-hash-current",
     "suite-b-hash-bound",
     "t054-fingerprint-recomputed",
-    "blocker-ledger-observed-at-head",
   ]) {
     if (
       !hashGateFailures.some(
@@ -1004,23 +1154,31 @@ async function main() {
     }
   }
 
-  const failed =
-    checks.filter(
-      (entry) => !entry.pass,
-    );
-
-  const outputDirectory =
-    path.join(
-      root,
-      "test-results/convergence/t055",
-    );
+  const outputDirectory = path.join(root, reportDirectory);
   await mkdir(outputDirectory, {
     recursive: true,
   });
 
+  if (candidate) {
+    const endCandidate = await readCandidateObservation(expectedHead, observationPath, blockers);
+    if (endCandidate.evidence.path !== candidate.evidence.path ||
+        endCandidate.evidence.sha256 !== candidate.evidence.sha256) {
+      throw new Error("T055 blocker observation changed during convergence");
+    }
+    requireCleanCandidate(expectedHead);
+    check("blocker-observation", true, "fresh external observation bound to the clean candidate commit and source tree");
+  } else {
+    check("blocker-observation", true, "NOT_PROVIDED");
+  }
+
+  const failed = checks.filter((entry) => !entry.pass);
   const report = {
     schemaVersion: 1,
     task: "T055",
+    evidenceMode,
+    blockerObservation: candidate ? "VERIFIED" : "NOT_PROVIDED",
+    externalEvidence: candidate ? [candidate.evidence] : [],
+    ...(candidate && { exactSourceTree: candidate.sourceTree }),
     status:
       failed.length === 0
         ? "PASS"
@@ -1033,13 +1191,14 @@ async function main() {
           : "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
     publicReleaseAuthorized: false,
     exactGitRevision: head,
-    requirementCount: 198,
-    taskCount: 57,
+    requirementCount: requirementSet.size,
+    taskCount: taskSet.size,
     prerequisiteTaskCount:
       prerequisiteTaskIds.length,
     prerequisiteClosureBasis:
       "canonical task graph + structured historical acceptance snapshot + exact-source T054 freshness + hash-bound production-entrypoint revalidation; STATUS prose is not convergence evidence",
-    stableRequirementChanges: 0,
+    stableRequirementChanges: addedIds.size,
+    addedStableRequirements,
     checks,
     failedCheckIds:
       failed.map((entry) => entry.id),
@@ -1065,30 +1224,24 @@ async function main() {
       closure.canonicalSources,
   };
 
-  const reportPath =
-    path.join(
-      outputDirectory,
-      "t055-convergence.json",
-    );
+  const reportName = candidate
+    ? failed.length ? `${finalReportName}-failed-${randomUUID()}` : finalReportName
+    : "t055-convergence";
+  const reportPath = path.join(outputDirectory, reportName + ".json");
+  const bytes = JSON.stringify(report, null, 2) + "\n";
   await writeFile(
     reportPath,
-    JSON.stringify(report, null, 2) +
-      "\n",
+    bytes,
     "utf8",
   );
-  const bytes =
-    await readFile(reportPath);
   await writeFile(
-    path.join(
-      outputDirectory,
-      "t055-convergence.sha256",
-    ),
-    sha256(bytes) +
-      "  t055-convergence.json\n",
+    path.join(outputDirectory, reportName + ".sha256"),
+    sha256(bytes) + `  ${reportName}.json\n`,
     "utf8",
   );
 
   if (failed.length > 0) {
+    console.error(`T055 failed check report: ${reportPath}`);
     for (const failure of failed) {
       process.stderr.write(
         `T055 FAIL ${failure.id}: ${failure.detail}\n`,
@@ -1097,11 +1250,18 @@ async function main() {
     process.exitCode = 1;
   } else {
     process.stdout.write(
-      `T055 convergence PASS for ${head}: automated convergence is green; owner live qualification=${String(ownerLiveQualification.status)}; releaseDecision=${String(report.releaseDecision)}.\n`,
+      `T055 ${evidenceMode} convergence PASS for ${head}: automated convergence is green; owner live qualification=${String(ownerLiveQualification.status)}; releaseDecision=${String(report.releaseDecision)}.\n`,
     );
   }
 }
 
 if (invokedDirectly()) {
-  await main();
+  try {
+    const mode = parseMode(process.argv.slice(2));
+    if (mode.verify) await verifyFinalCandidate(mode);
+    else await main(mode);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  }
 }

@@ -1,33 +1,29 @@
-*ChatGPT · gpt-fake*
-
 # R9 corpus: \*every\* \<type\> \& feature
 
-21 Sep 2026 · 11 messages
+*21 Sep 2026 · 3 turns*
 
-## Conversation
+## You · 1
 
-### You · #1
-
-Please format this:\
-&#160;&#160;\- two leading spaces keep\
-\*\*not bold\*\* \_not italic\_ \# not heading\
-1\. not a list\
-\| not \| a table \|\
-\<b\>not html\</b\> \& entities \&amp; stay\
-\\(x\\) and \$y\$ are typed text\
-\---\
+Please format this:  
+&#160;&#160;\- two leading spaces keep  
+\*\*not bold\*\* \_not italic\_ # not heading  
+1\. not a list  
+| not | a table |  
+\<b>not html\</b> & entities \&amp; stay  
+\\(x\\) and \$y\$ are typed text  
+\---  
 line after rule
 
-### ChatGPT · #3
+**ChatGPT**
 
-#### Heading level one
-##### Heading level two
-###### Heading three with `code` and **bold**
+### Heading level one
+#### Heading level two
+##### Heading three with `code` and **bold**
 ###### Four
 ###### Five
 ###### Six
 
-#### Setext heading
+### Setext heading
 
 A paragraph with **bold**, *italic*, ***both***, ~~strike~~, `inline code`, ``code with ` backtick``, and a [link](https://example.com/a_b?x=1&y=2 "Title").
 Autolink <https://example.org/path> and bare www.example.net and https://bare.example.com/x.
@@ -102,19 +98,19 @@ tilde fence, no language
 
 HTML-looking text: &lt;div class="x">not html&lt;/div>, &lt;script>alert(1)&lt;/script>, a < b > c, x&lt;y.
 
-Footnote reference[^m3-1].
+Footnote reference[^t1-1].
 
-[^m3-1]: The footnote text.
+[^t1-1]: The footnote text.
 
 ---
 
 ![Diagram alt](https://example.com/img.png)
 
-Citation marker: see the source \[cite: turn0search0, turn0news3\] for details.
+Citation marker: see the source for details.
 
-:::writing{variant="document" id="1" title="Doc"}
+### Doc
+
 Directive body stays.
-:::
 
 RTL: مرحبا بالعالم and עברית mixed with English.
 Emoji ZWJ: 👩‍👩‍👧‍👦 flags 🇮🇳 skin 👍🏽.
@@ -125,64 +121,43 @@ Very long line: lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lorem-ipsum lore
 console.log("still code");
 ```
 
-### You · #4
+## You · 2
 
 ![fake-diagram.png](Attachments/fake-diagram.png)
 
-**Image** · `fake-diagram.png` · `image/png` · 70 bytes · [open file](Attachments/fake-diagram.png)
+*Attachment:* fake-notes.txt · TXT
 
 Edited question with an image attached.
 
-**Attachment** · `fake-notes.txt` · `text/plain`
+**ChatGPT**
 
-### ChatGPT · #7
+### Fake Doc
 
-```
-import math
-print(math.pi)
-```
-
-### ChatGPT · #9
-
-#### Fake Doc
-
-##### Canvas title
+#### Canvas title
 
 Canvas body with **bold**.
 
-Technical structure:
-
-```json
-{"name": "Fake Doc", "type": "document", "content": "# Canvas title\n\nCanvas body with **bold**."}
-```
-
-### ChatGPT · #10
-
-```
-search("fake query")
-```
-
-### ChatGPT · #12
-
-Final answer with a citation \[cite: turn0search0\] and a table:
+Final answer with a citation[\[1\]](https://example.com/source) and a table:
 
 | k | v |
 |---|---|
 | a | 1 |
 
-### You · #13
+*Sources*
+
+1. [Example Source](https://example.com/source)
+
+## You · 3
+
+*Voice message:* file
 
 This is a voice message transcript.
 
-**Voice message**
-
-### ChatGPT · #14
+**ChatGPT**
 
 Voice reply transcript with *markdown-looking* text.
 
-### ChatGPT · #15
-
-##### Deep research report
+#### Deep research report
 
 Findings paragraph with **bold**.
 
@@ -193,7 +168,5 @@ Findings paragraph with **bold**.
 ```python
 print('dr')
 ```
-
-### ChatGPT · #17
 
 Last message.

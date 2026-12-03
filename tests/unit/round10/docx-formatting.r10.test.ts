@@ -11,7 +11,7 @@ import {
 import { prepareProviderMarkdown } from "../../../src/render/provider-markdown.js";
 import { compactStampText, sameStamp } from "../../../src/render/presentation.js";
 
-async function documentXml(markdown: string): Promise<{ xml: string; numbering: DocxNumberingState }> {
+async function documentXml(markdown: string): Promise<{ xml: string; numberingXml: string; numbering: DocxNumberingState }> {
   const numbering = createDocxNumbering();
   const blocks = markdownToDocxBlocks(markdown, numbering);
   const document = new Document({
@@ -19,7 +19,11 @@ async function documentXml(markdown: string): Promise<{ xml: string; numbering: 
     sections: [{ children: blocks }],
   });
   const zip = await JSZip.loadAsync(await Packer.toArrayBuffer(document));
-  return { xml: (await zip.file("word/document.xml")?.async("string")) ?? "", numbering };
+  return {
+    xml: (await zip.file("word/document.xml")?.async("string")) ?? "",
+    numberingXml: (await zip.file("word/numbering.xml")?.async("string")) ?? "",
+    numbering,
+  };
 }
 
 function paragraphContaining(xml: string, text: string): string {
@@ -47,14 +51,47 @@ describe("R10 DOCX formatting", () => {
     expect(nested?.levels.find((level) => level.level === 0)?.start).toBeUndefined();
   });
 
+  it("restarts a blank-separated ordered list at its explicit source number", async () => {
+    const { xml, numberingXml } = await documentXml("1. one\n2. two\n3. three\n\n7. starts at seven\n8. eight");
+    const numId = (label: string): string | undefined =>
+      paragraphContaining(xml, label).match(/<w:numId w:val="(\d+)"\/>/u)?.[1];
+    const restart = numId("starts at seven");
+    expect(restart).toBeDefined();
+    expect(restart).toBe(numId("eight"));
+    expect(restart).not.toBe(numId("three"));
+    const instance = numberingXml.split(/(?=<w:num w:numId=)/u)
+      .find((part) => part.startsWith(`<w:num w:numId="${restart}">`));
+    expect(instance).toContain('<w:lvlOverride w:ilvl="0"><w:startOverride w:val="7"/>');
+  });
+
   it("indents a code block inside a list item under the item text", async () => {
     const { xml } = await documentXml("1. Install it:\n\n   ```bash\n   npm install\n   ```\n2. Done");
     expect(paragraphContaining(xml, "npm install")).toContain('<w:ind w:left="720"/>');
   });
 
+  it("centers a display on its own source line between prose without blank lines", async () => {
+    const { xml } = await documentXml("Before the equation\n\\[\nF(x)=x^2\n\\]\nAfter the equation");
+    const equation = paragraphContaining(xml, "<m:oMathPara>");
+    expect(equation).toContain('<w:jc w:val="center"/>');
+    expect(equation).toContain('<m:jc m:val="center"/>');
+    expect(equation).toContain("<m:sSup>");
+    expect(equation).not.toContain("Before the equation");
+    expect(equation).not.toContain("After the equation");
+    expect(xml.indexOf("Before the equation")).toBeLessThan(xml.indexOf("<m:oMathPara>"));
+    expect(xml.indexOf("</m:oMathPara>")).toBeLessThan(xml.indexOf("After the equation"));
+  });
+
   it("keeps the bullet when a list item starts with display math", async () => {
     const { xml } = await documentXml("- $$x^2 + y^2$$\n- plain item");
-    expect(paragraphContaining(xml, "x^2 + y^2")).toContain("<w:numPr>");
+    // REQ-OUT-029: the equation is native OMML, so the TeX is not literal text
+    // any more; the item is the paragraph that carries the equation.
+    const equation = paragraphContaining(xml, "<m:oMath>");
+    expect(equation).toContain("<m:sSup>");
+    expect(equation).toContain("<w:numPr>");
+    // ... and the plain item is a numbered paragraph of the same list.
+    const plain = paragraphContaining(xml, "plain item");
+    expect(plain).toContain("<w:numPr>");
+    expect(equation.match(/<w:numId w:val="(\d+)"\/>/u)?.[1]).toBe(plain.match(/<w:numId w:val="(\d+)"\/>/u)?.[1]);
   });
 });
 

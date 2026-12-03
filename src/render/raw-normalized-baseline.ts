@@ -1,17 +1,30 @@
-import type { RenderPresentation } from "./presentation.js";
+import {
+  assetEvidenceFor,
+  conversationStatus,
+  type RenderPresentation,
+} from "./presentation.js";
 import type {
   ConversationTransactionPreparation,
   TransactionArtifactRole,
 } from "../archive/conversation-transaction.js";
 import {
+  NORMALIZED_CONVERSATION_SCHEMA_ID,
+  NORMALIZED_CONVERSATION_SCHEMA_VERSION,
+  NORMALIZED_PIPELINE_STATE_KEYS,
   parseNormalizedConversation,
   serializeNormalizedConversation,
   type NormalizedAssetReference,
+  type NormalizedAttachmentKind,
+  type NormalizedAttachmentRecord,
   type NormalizedContentBlock,
   type NormalizedConversation,
+  type NormalizedConversationHeader,
   type NormalizedJsonObject,
   type NormalizedJsonValue,
+  type NormalizedMessage,
+  type NormalizedTimestamp,
 } from "../domain/normalized-content.js";
+import { buildReadingCopy } from "./reading-copy.js";
 import { serializeCanonicalJson } from "../ingest/canonical-candidate.js";
 import {
   CANONICAL_MARKDOWN_VERSION,
@@ -20,7 +33,6 @@ import {
 } from "./canonical-markdown.js";
 import {
   DOCX_MEDIA_TYPE,
-  FULL_FIDELITY_DOCX_FILENAME,
   STANDARD_DOCX_FILENAME,
   STRUCTURAL_DOCX_VERSION,
   renderStructuralDocx,
@@ -30,6 +42,7 @@ import {
   compareCodeUnitStrings,
 } from "../shared/deterministic-json.js";
 import { sha256Bytes } from "../shared/sha256.js";
+import { OUTPUT_FORMAT_VERSION } from "../domain/output-format-version.js";
 
 export const RAW_NORMALIZED_BASELINE_VERSION = 1 as const;
 export const RAW_CONVERSATION_FILENAME =
@@ -63,22 +76,19 @@ export const DOCX_TRANSCRIPT_OUTPUTS = [
     profile: "standard",
     filename: STANDARD_DOCX_FILENAME,
   },
-  {
-    role: "full-fidelity-docx",
-    profile: "full-fidelity",
-    filename: FULL_FIDELITY_DOCX_FILENAME,
-  },
 ] as const satisfies readonly {
-  readonly role: "standard-docx" | "full-fidelity-docx";
+  // Output Set v2: Conversation - Full Fidelity.docx is retired (spec 05 section 43.1).
+  readonly role: "standard-docx";
   readonly profile: StructuralDocxProfile;
   readonly filename: string;
 }[];
 
 const BASELINE_EXTRA_KEYS = [
-  "outputBaseline",
   "rawIntegrity",
   "branchTree",
 ] as const;
+
+const PLACEHOLDER_MODEL = /^(auto|default|unknown)$/i;
 
 export type RawByteAuthority =
   | "original-bytes"
@@ -92,6 +102,17 @@ export type RawBaselineSource =
   | {
       readonly authority: "canonical-object";
       readonly value: NormalizedJsonValue;
+    }
+  | {
+      /**
+       * Internal, for Refresh outputs only: an ACCEPTED canonical-object Raw
+       * whose stored bytes are kept exactly as they are (spec 05 43.3). The
+       * bytes are parsed but never re-serialized; the label stays
+       * canonical-object, there is no original byte hash, and the canonical
+       * hash is the stored bytes' hash, as when it was first accepted.
+       */
+      readonly authority: "canonical-object-stored-bytes";
+      readonly bytes: Uint8Array;
     };
 
 export interface RawNormalizedBaselineInput {
@@ -200,6 +221,82 @@ function decodeUtf8(bytes: Uint8Array): string {
   }
 }
 
+function hasUtf8Bom(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 3 &&
+    bytes[0] === 0xef &&
+    bytes[1] === 0xbb &&
+    bytes[2] === 0xbf
+  );
+}
+
+/**
+ * Section 4 / 43.3 acceptance check for one conversation-detail body.
+ * A failing body is not repaired. A UTF-8 BOM is rejected because JSON
+ * has no BOM and stripping it would change the source.
+ */
+export function assertAcceptableRawConversationBytes(
+  bytes: Uint8Array,
+  expectedConversationId?: string | null,
+): Record<string, unknown> {
+  if (hasUtf8Bom(bytes)) {
+    throw new RawNormalizedBaselineError(
+      "INVALID_RAW_JSON",
+      "UTF-8 BOM prefix is not accepted; stripping it would repair the source",
+    );
+  }
+  const text = decodeUtf8(bytes);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    throw new RawNormalizedBaselineError(
+      "INVALID_RAW_JSON",
+      "raw conversation JSON did not parse",
+    );
+  }
+  if (!isRecord(parsed)) {
+    throw new RawNormalizedBaselineError(
+      "INVALID_RAW_JSON",
+      "raw conversation JSON must be an object",
+    );
+  }
+  const conversationId = rawConversationId(parsed);
+  if (
+    expectedConversationId !== undefined &&
+    expectedConversationId !== null &&
+    conversationId !== expectedConversationId
+  ) {
+    throw new RawNormalizedBaselineError(
+      "IDENTITY_MISMATCH",
+      "raw conversation identity does not match the requested conversation",
+    );
+  }
+  extractBranchTree(parsed);
+  return parsed;
+}
+
+export function rejectedCandidateManifestBytes(input: {
+  readonly conversationId: string;
+  readonly reasonCode: string;
+  readonly reason: string;
+  readonly rawSha256: string;
+  readonly observedAt: string;
+  readonly byteLength: number;
+}): Uint8Array {
+  const text = `${serializeCanonicalJson({
+    schemaVersion: 1,
+    outcome: "rejected",
+    conversationId: input.conversationId,
+    reasonCode: input.reasonCode,
+    reason: input.reason,
+    rawSha256: input.rawSha256,
+    byteLength: input.byteLength,
+    observedAt: input.observedAt,
+  })}\n`;
+  return utf8(text);
+}
+
 function hashedJsonArtifact(input: {
   readonly kind: BaselineArtifact["kind"];
   readonly role: TransactionArtifactRole;
@@ -264,7 +361,7 @@ function assertNoHtmlPath(relativePath: string): void {
 }
 
 function docxTranscriptArtifact(input: {
-  readonly role: "standard-docx" | "full-fidelity-docx";
+  readonly role: "standard-docx";
   readonly relativePath: string;
   readonly bytes: Uint8Array;
 }): BaselineArtifact {
@@ -362,6 +459,16 @@ function extractBranchTree(
       throw new RawNormalizedBaselineError(
         "INCOMPLETE_BRANCH_TREE",
         "mapping contains a duplicate branch node id",
+      );
+    }
+    if (
+      rawNode.message !== undefined &&
+      rawNode.message !== null &&
+      !isRecord(rawNode.message)
+    ) {
+      throw new RawNormalizedBaselineError(
+        "INCOMPLETE_BRANCH_TREE",
+        "message structure is not a JSON object",
       );
     }
 
@@ -514,6 +621,7 @@ function branchTreeJson(
 function assetInventoryEntry(
   messageId: string,
   block: NormalizedContentBlock,
+  presentation: RenderPresentation | undefined,
 ): NormalizedJsonObject | null {
   const asset: NormalizedAssetReference | null =
     block.kind === "file-attachment" ||
@@ -526,17 +634,20 @@ function assetInventoryEntry(
   if (asset === null) {
     return null;
   }
+  const stored = assetEvidenceFor(presentation, asset);
   return {
     messageId,
     kind: block.kind,
     sourceId: asset.sourceId,
-    originalName: asset.originalName,
-    sha256: asset.sha256,
+    originalName: stored?.originalName ?? asset.originalName,
+    byteSize: stored === null ? asset.byteSize : stored.byteSize,
+    sha256: stored === null ? asset.sha256 : stored.sha256,
   };
 }
 
 function attachmentInventory(
   conversation: NormalizedConversation,
+  presentation: RenderPresentation | undefined,
 ): readonly NormalizedJsonObject[] {
   const entries: NormalizedJsonObject[] = [];
   for (const message of conversation.messages) {
@@ -544,6 +655,7 @@ function attachmentInventory(
       const entry = assetInventoryEntry(
         message.messageId,
         block,
+        presentation,
       );
       if (entry !== null) {
         entries.push(entry);
@@ -575,6 +687,12 @@ function attachmentInventory(
   return Object.freeze(entries);
 }
 
+function pipelineStateKey(key: string): boolean {
+  return (
+    NORMALIZED_PIPELINE_STATE_KEYS as readonly string[]
+  ).includes(key);
+}
+
 function withBaselineExtras(
   conversation: NormalizedConversation,
   extras: NormalizedJsonObject,
@@ -584,23 +702,25 @@ function withBaselineExtras(
   if (existing !== null) {
     for (const key of Object.keys(existing)) {
       if (
-        !BASELINE_EXTRA_KEYS.includes(
+        pipelineStateKey(key) ||
+        BASELINE_EXTRA_KEYS.includes(
           key as (typeof BASELINE_EXTRA_KEYS)[number],
         )
       ) {
-        const value = existing[key];
-        if (value !== undefined) {
-          Object.defineProperty(
-            preserved,
-            key,
-            {
-              value,
-              enumerable: true,
-              configurable: true,
-              writable: true,
-            },
-          );
-        }
+        continue;
+      }
+      const value = existing[key];
+      if (value !== undefined) {
+        Object.defineProperty(
+          preserved,
+          key,
+          {
+            value,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          },
+        );
       }
     }
   }
@@ -610,10 +730,519 @@ function withBaselineExtras(
     nonMessageObjects: conversation.nonMessageObjects,
     sourceExtras: Object.freeze({
       ...preserved,
-      outputBaseline: extras.outputBaseline ?? null,
       rawIntegrity: extras.rawIntegrity ?? null,
       branchTree: extras.branchTree ?? null,
     }),
+  });
+}
+
+function extraString(
+  extras: NormalizedJsonObject | null,
+  key: string,
+): string | null {
+  if (extras === null) {
+    return null;
+  }
+  const value = extras[key];
+  return typeof value === "string" && value.length > 0
+    ? value
+    : null;
+}
+
+function isoFromEpochSeconds(seconds: number): string | null {
+  const milliseconds = seconds * 1000;
+  if (!Number.isFinite(milliseconds)) {
+    return null;
+  }
+  const date = new Date(milliseconds);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  try {
+    return date.toISOString();
+  } catch {
+    return null;
+  }
+}
+
+/** Provider value unchanged, plus a derived UTC ISO-8601 instant or null. */
+function timestampOf(value: unknown): NormalizedTimestamp {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Object.freeze({
+      source: value,
+      iso: isoFromEpochSeconds(value),
+    });
+  }
+  if (typeof value === "string" && value.length > 0) {
+    const parsed = Date.parse(value);
+    return Object.freeze({
+      source: value,
+      iso: Number.isFinite(parsed)
+        ? new Date(parsed).toISOString()
+        : null,
+    });
+  }
+  if (
+    value === null ||
+    typeof value === "boolean" ||
+    (typeof value === "object" && value !== null)
+  ) {
+    return Object.freeze({
+      source:
+        value === undefined
+          ? null
+          : (value as NormalizedJsonValue),
+      iso: null,
+    });
+  }
+  return Object.freeze({ source: null, iso: null });
+}
+
+function providerTime(
+  raw: Record<string, unknown>,
+  rawKey: string,
+  extras: NormalizedJsonObject | null,
+  extraKey: string,
+): unknown {
+  if (Object.hasOwn(raw, rawKey)) {
+    return raw[rawKey];
+  }
+  if (extras !== null && Object.hasOwn(extras, extraKey)) {
+    return extras[extraKey];
+  }
+  return undefined;
+}
+
+function recordOrNull(
+  value: unknown,
+): Record<string, unknown> | null {
+  return isRecord(value) ? value : null;
+}
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0
+    ? value
+    : null;
+}
+
+function isProjectGizmo(
+  id: string | null,
+  type: string | null,
+): boolean {
+  return (
+    type === "snorlax" ||
+    (id !== null && id.startsWith("g-p-"))
+  );
+}
+
+function gizmoFields(raw: Record<string, unknown>): {
+  readonly id: string | null;
+  readonly type: string | null;
+} {
+  const directId = textOrNull(raw.gizmo_id);
+  const directType = textOrNull(raw.gizmo_type);
+  if (directId !== null || directType !== null) {
+    return { id: directId, type: directType };
+  }
+  const outer = recordOrNull(raw.gizmo);
+  if (outer === null) {
+    return { id: null, type: null };
+  }
+  const inner = recordOrNull(outer.gizmo) ?? outer;
+  return {
+    id:
+      textOrNull(inner.id) ?? textOrNull(inner.gizmo_id),
+    type:
+      textOrNull(inner.gizmo_type) ??
+      textOrNull(inner.type) ??
+      textOrNull(outer.gizmo_type),
+  };
+}
+
+function rawMappingMessage(
+  raw: Record<string, unknown>,
+  nodeId: string,
+): Record<string, unknown> | null {
+  const mapping = recordOrNull(raw.mapping);
+  if (mapping === null) {
+    return null;
+  }
+  const node = recordOrNull(mapping[nodeId]);
+  if (node === null) {
+    return null;
+  }
+  return recordOrNull(node.message);
+}
+
+function usableModelSlug(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (
+    trimmed.length === 0 ||
+    PLACEHOLDER_MODEL.test(trimmed)
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * Resolved slug first, then the provider slug. A placeholder such as
+ * "auto" is never a model (REQ-OUT-035).
+ */
+function resolvedModelSlug(
+  message: NormalizedMessage,
+  raw: Record<string, unknown>,
+): string | null {
+  const nodeId =
+    extraString(message.sourceExtras, "sourceNodeId") ??
+    message.messageId;
+  const rawMessage = rawMappingMessage(raw, nodeId);
+  const metadata =
+    rawMessage === null
+      ? null
+      : recordOrNull(rawMessage.metadata);
+  return (
+    (metadata === null
+      ? null
+      : usableModelSlug(metadata.resolved_model_slug)) ??
+    (metadata === null
+      ? null
+      : usableModelSlug(metadata.model_slug)) ??
+    usableModelSlug(message.sourceExtras?.modelSlug)
+  );
+}
+
+function countAlternateBranches(
+  conversation: NormalizedConversation,
+  activePathNodeIds: readonly string[],
+  designated: boolean,
+): number {
+  if (!designated) {
+    return 0;
+  }
+  const active = new Set(activePathNodeIds);
+  const byNode = new Map<string, NormalizedMessage>();
+  for (const message of conversation.messages) {
+    const nodeId = extraString(
+      message.sourceExtras,
+      "sourceNodeId",
+    );
+    if (nodeId !== null && !byNode.has(nodeId)) {
+      byNode.set(nodeId, message);
+    }
+  }
+  let count = 0;
+  for (const [nodeId, message] of byNode) {
+    if (active.has(nodeId)) {
+      continue;
+    }
+    const parent = extraString(
+      message.sourceExtras,
+      "parentNodeId",
+    );
+    if (
+      parent === null ||
+      active.has(parent) ||
+      !byNode.has(parent)
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function generatedImage(
+  message: NormalizedMessage,
+  asset: NormalizedAssetReference,
+): boolean {
+  const category = asset.category.sourceCategory.toLowerCase();
+  if (
+    category.includes("generat") ||
+    category.includes("dalle")
+  ) {
+    return true;
+  }
+  const contentType = asset.sourceExtras?.content_type;
+  if (
+    typeof contentType === "string" &&
+    /generat|dalle/i.test(contentType)
+  ) {
+    return true;
+  }
+  return (
+    asset.originalName === null &&
+    (message.role.role === "assistant" ||
+      message.role.role === "tool")
+  );
+}
+
+function attachmentKind(
+  message: NormalizedMessage,
+  block: NormalizedContentBlock,
+  asset: NormalizedAssetReference,
+): NormalizedAttachmentKind {
+  const mime = (asset.mimeType ?? "").toLowerCase();
+  const image =
+    block.kind === "image" || mime.startsWith("image/");
+  if (!image) {
+    return "file";
+  }
+  return generatedImage(message, asset)
+    ? "generated-image"
+    : "image";
+}
+
+function blockAsset(
+  block: NormalizedContentBlock,
+): NormalizedAssetReference | null {
+  if (
+    block.kind === "file-attachment" ||
+    block.kind === "image" ||
+    block.kind === "video-realtime-media-reference"
+  ) {
+    return block.asset;
+  }
+  if (block.kind === "audio-transcription") {
+    return block.asset;
+  }
+  return null;
+}
+
+function logicalAttachmentKey(
+  asset: NormalizedAssetReference,
+  messageId: string,
+  blockIndex: number,
+): string {
+  if (asset.providerId !== null) {
+    return "provider:" + asset.providerId;
+  }
+  if (asset.sourceId !== null) {
+    return "source:" + asset.sourceId;
+  }
+  return (
+    "occurrence:" +
+    messageId +
+    ":" +
+    String(blockIndex)
+  );
+}
+
+/**
+ * One record per logical attachment. Names and archive paths come from the
+ * stored-asset record when one was passed in; sizes and hashes are the
+ * stored bytes, or null when the bytes are not stored yet.
+ */
+function envelopeAttachments(
+  conversation: NormalizedConversation,
+  presentation: RenderPresentation | undefined,
+): readonly NormalizedAttachmentRecord[] {
+  const records = new Map<
+    string,
+    {
+      providerId: string | null;
+      originalName: string | null;
+      displayName: string | null;
+      kind: NormalizedAttachmentKind;
+      mimeType: string | null;
+      byteSize: number | null;
+      sha256: string | null;
+      archivePath: string | null;
+      messageIds: string[];
+    }
+  >();
+  for (const message of conversation.messages) {
+    message.content.forEach((block, blockIndex) => {
+      const asset = blockAsset(block);
+      if (asset === null) {
+        return;
+      }
+      const key = logicalAttachmentKey(
+        asset,
+        message.messageId,
+        blockIndex,
+      );
+      const existing = records.get(key);
+      if (existing !== undefined) {
+        if (
+          !existing.messageIds.includes(message.messageId)
+        ) {
+          existing.messageIds.push(message.messageId);
+        }
+        return;
+      }
+      const stored = assetEvidenceFor(presentation, asset);
+      const originalName =
+        stored?.originalName ?? asset.originalName;
+      records.set(key, {
+        providerId: asset.providerId,
+        originalName,
+        displayName: originalName,
+        kind: attachmentKind(message, block, asset),
+        mimeType: stored?.mimeType ?? asset.mimeType,
+        byteSize: stored === null ? null : stored.byteSize,
+        sha256: stored === null ? null : stored.sha256,
+        archivePath:
+          stored?.archiveRelpath ?? stored?.relpath ?? null,
+        messageIds: [message.messageId],
+      });
+    });
+  }
+  return Object.freeze(
+    [...records.values()].map((record) =>
+      Object.freeze({
+        ...record,
+        messageIds: Object.freeze(record.messageIds),
+      }),
+    ),
+  );
+}
+
+function schema2Header(input: {
+  readonly raw: Record<string, unknown>;
+  readonly conversation: NormalizedConversation;
+  readonly tree: ExtractedBranchTree;
+  readonly byteAuthority: RawByteAuthority;
+  readonly rawSha256: string;
+  readonly presentation: RenderPresentation | undefined;
+  readonly attachments: readonly NormalizedAttachmentRecord[];
+}): NormalizedConversationHeader {
+  const extras = input.conversation.sourceExtras;
+  const reading = buildReadingCopy({
+    conversation: input.conversation,
+    title: nonEmptyString(input.raw.title),
+    ...(input.presentation === undefined
+      ? {}
+      : { presentation: input.presentation }),
+  });
+  const designated =
+    reading.projection.designation.status ===
+    "provider-designated";
+  const activeNodeIds = designated
+    ? reading.projection.designation.activePathNodeIds
+    : input.tree.activePathNodeIds;
+  const activePath = reading.projection.messages.map(
+    (entry) => {
+      const nodeId =
+        extraString(entry.message.sourceExtras, "sourceNodeId") ??
+        entry.message.messageId;
+      return Object.freeze({
+        nodeId,
+        messageId: entry.message.messageId,
+        messageNumber: entry.messageNumber,
+        turnNumber:
+          reading.turnByMessageNumber.get(
+            entry.messageNumber,
+          ) ?? null,
+      });
+    },
+  );
+  const models: string[] = [];
+  for (const entry of reading.projection.messages) {
+    const slug = resolvedModelSlug(
+      entry.message,
+      input.raw,
+    );
+    if (slug !== null && !models.includes(slug)) {
+      models.push(slug);
+    }
+  }
+  const flags = conversationStatus(input.conversation);
+  const gizmo = gizmoFields(input.raw);
+  const projectId =
+    textOrNull(input.raw.project_id) ??
+    extraString(extras, "project_id");
+  const projectName =
+    textOrNull(input.raw.project_name) ??
+    extraString(extras, "project_name") ??
+    (input.presentation?.projectName === undefined
+      ? null
+      : textOrNull(input.presentation.projectName));
+  const projectGizmo = isProjectGizmo(gizmo.id, gizmo.type);
+  const project =
+    projectId === null &&
+    projectName === null &&
+    !projectGizmo
+      ? null
+      : Object.freeze({
+          id: projectId ?? (projectGizmo ? gizmo.id : null),
+          name: projectName,
+        });
+  return Object.freeze({
+    title: nonEmptyString(input.raw.title),
+    project,
+    gizmo:
+      gizmo.id === null || projectGizmo
+        ? null
+        : Object.freeze({ id: gizmo.id, type: gizmo.type }),
+    createdAt: timestampOf(
+      providerTime(input.raw, "create_time", extras, "createTime"),
+    ),
+    updatedAt: timestampOf(
+      providerTime(input.raw, "update_time", extras, "updateTime"),
+    ),
+    flags: Object.freeze({
+      archived: flags.archived,
+      starred: flags.starred,
+      pinned: flags.pinned,
+    }),
+    models: Object.freeze(models),
+    source: Object.freeze({
+      kind: extraString(extras, "sourceFormat"),
+      sourceRef:
+        extraString(extras, "sourcePath") ??
+        extraString(extras, "shardPath"),
+      rawSha256: input.rawSha256,
+      byteAuthority: input.byteAuthority,
+    }),
+    currentNodeId: input.tree.currentNodeId,
+    activePath: Object.freeze(activePath),
+    counts: Object.freeze({
+      treeNodes: input.tree.nodes.length,
+      messages: input.conversation.messages.length,
+      activePathMessages: activePath.length,
+      turns: reading.header.turnCount,
+      alternateBranches: countAlternateBranches(
+        input.conversation,
+        activeNodeIds,
+        designated,
+      ),
+      attachments: input.attachments.length,
+    }),
+  });
+}
+
+function schema2Document(input: {
+  readonly base: NormalizedConversation;
+  readonly raw: Record<string, unknown>;
+  readonly tree: ExtractedBranchTree;
+  readonly byteAuthority: RawByteAuthority;
+  readonly rawSha256: string;
+  readonly presentation: RenderPresentation | undefined;
+}): NormalizedConversation {
+  const attachments = envelopeAttachments(
+    input.base,
+    input.presentation,
+  );
+  return Object.freeze({
+    schema: NORMALIZED_CONVERSATION_SCHEMA_ID,
+    schemaVersion: NORMALIZED_CONVERSATION_SCHEMA_VERSION,
+    conversationId: input.base.conversationId,
+    conversation: schema2Header({
+      raw: input.raw,
+      conversation: input.base,
+      tree: input.tree,
+      byteAuthority: input.byteAuthority,
+      rawSha256: input.rawSha256,
+      presentation: input.presentation,
+      attachments,
+    }),
+    messages: input.base.messages,
+    attachments,
+    nonMessageObjects: input.base.nonMessageObjects,
+    sourceExtras: input.base.sourceExtras,
   });
 }
 
@@ -624,9 +1253,26 @@ function parseRawSource(source: RawBaselineSource): {
   readonly originalByteSha256: string | null;
   readonly canonicalObjectSha256: string;
 } {
-  if (source.authority === "original-bytes") {
+  if (
+    source.authority === "original-bytes" ||
+    source.authority === "canonical-object-stored-bytes"
+  ) {
     const storedBytes = new Uint8Array(source.bytes);
-    const parsed = JSON.parse(decodeUtf8(storedBytes)) as unknown;
+    if (hasUtf8Bom(storedBytes)) {
+      throw new RawNormalizedBaselineError(
+        "INVALID_RAW_JSON",
+        "UTF-8 BOM prefix is not accepted; stripping it would repair the source",
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(decodeUtf8(storedBytes)) as unknown;
+    } catch {
+      throw new RawNormalizedBaselineError(
+        "INVALID_RAW_JSON",
+        "raw conversation JSON did not parse",
+      );
+    }
     if (!isRecord(parsed)) {
       throw new RawNormalizedBaselineError(
         "INVALID_RAW_JSON",
@@ -636,6 +1282,15 @@ function parseRawSource(source: RawBaselineSource): {
     const canonicalText = `${serializeCanonicalJson(
       parsed as NormalizedJsonValue,
     )}\n`;
+    if (source.authority === "canonical-object-stored-bytes") {
+      return {
+        rawObject: parsed,
+        storedBytes,
+        byteAuthority: "canonical-object",
+        originalByteSha256: null,
+        canonicalObjectSha256: sha256Bytes(storedBytes),
+      };
+    }
     return {
       rawObject: parsed,
       storedBytes,
@@ -687,24 +1342,21 @@ export async function buildRawNormalizedBaseline(
 
   const tree = extractBranchTree(parsed.rawObject);
   const storedSha256 = sha256Bytes(parsed.storedBytes);
-  const normalized = withBaselineExtras(input.normalized, {
-    outputBaseline: {
-      schemaVersion: RAW_NORMALIZED_BASELINE_VERSION,
-      task: "T031",
-      htmlArtifactEmitted: false,
-      branchAnnexEmitted: false,
-      markdownTranscriptsEmitted: true,
-      docxTranscriptsEmitted: true,
-      canonicalTranscriptsEmitted: true,
-      verificationStatus: "not-independently-verified",
-    },
-    rawIntegrity: {
-      byteAuthority: parsed.byteAuthority,
-      originalByteSha256: parsed.originalByteSha256,
-      canonicalObjectSha256: parsed.canonicalObjectSha256,
-      storedSha256,
-    },
-    branchTree: branchTreeJson(tree),
+  const normalized = schema2Document({
+    base: withBaselineExtras(input.normalized, {
+      rawIntegrity: {
+        byteAuthority: parsed.byteAuthority,
+        originalByteSha256: parsed.originalByteSha256,
+        canonicalObjectSha256: parsed.canonicalObjectSha256,
+        storedSha256,
+      },
+      branchTree: branchTreeJson(tree),
+    }),
+    raw: parsed.rawObject,
+    tree,
+    byteAuthority: parsed.byteAuthority,
+    rawSha256: storedSha256,
+    presentation: input.presentation,
   });
 
   let normalizedText: string;
@@ -768,7 +1420,6 @@ export async function buildRawNormalizedBaseline(
   for (const output of DOCX_TRANSCRIPT_OUTPUTS) {
     const bytes = await renderStructuralDocx({
       conversation: normalized,
-      profile: output.profile,
       title,
       ...(input.presentation === undefined
         ? {}
@@ -797,6 +1448,7 @@ export async function buildRawNormalizedBaseline(
     value: {
       schemaVersion: RAW_NORMALIZED_BASELINE_VERSION,
       kind: "conversation-record",
+      outputFormatVersion: OUTPUT_FORMAT_VERSION,
       conversationId,
       title: nonEmptyString(parsed.rawObject.title),
       projectId: nonEmptyString(parsed.rawObject.project_id),
@@ -805,7 +1457,10 @@ export async function buildRawNormalizedBaseline(
       updateTime: optionalFiniteNumber(parsed.rawObject.update_time),
       messageCount: normalized.messages.length,
       activePathMessageCount,
-      attachmentInventory: attachmentInventory(normalized),
+      attachmentInventory: attachmentInventory(
+        normalized,
+        input.presentation,
+      ),
       raw: {
         path: rawArtifact.relativePath,
         sha256: rawArtifact.sha256,
@@ -885,12 +1540,10 @@ export async function buildRawNormalizedBaseline(
   const standardMarkdown = markdownByRole.get("standard-markdown");
   const fullFidelityMarkdown = markdownByRole.get("full-fidelity-markdown");
   const standardDocx = docxByRole.get("standard-docx");
-  const fullFidelityDocx = docxByRole.get("full-fidelity-docx");
   if (
     standardMarkdown === undefined ||
     fullFidelityMarkdown === undefined ||
-    standardDocx === undefined ||
-    fullFidelityDocx === undefined
+    standardDocx === undefined
   ) {
     throw new RawNormalizedBaselineError(
       "INCOMPLETE_BRANCH_TREE",
@@ -904,7 +1557,6 @@ export async function buildRawNormalizedBaseline(
     standardMarkdown,
     standardDocx,
     fullFidelityMarkdown,
-    fullFidelityDocx,
     record,
   ]);
 

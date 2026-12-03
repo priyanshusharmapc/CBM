@@ -224,6 +224,11 @@ export type ArchiveIndexWorkerRequest =
     }
   | {
       readonly id: string;
+      readonly type: "production-bind-current-derivatives";
+      readonly derivatives: CandidateDerivativeIndexBinding;
+    }
+  | {
+      readonly id: string;
       readonly type: "production-identical-raw-attachment-completion";
       readonly input: IdenticalRawAttachmentCompletionInput;
       readonly attachments:
@@ -467,6 +472,15 @@ export type ArchiveIndexWorkerSuccess =
       readonly result: {
         readonly acceptedRevisionNumber: number;
         readonly syncCheckCount: number;
+      };
+    }
+  | {
+      readonly id: string;
+      readonly ok: true;
+      readonly type: "production-bind-current-derivatives";
+      readonly result: {
+        readonly revisionNumber: number;
+        readonly outputFormatVersion: number;
       };
     }
   | {

@@ -41,8 +41,8 @@ import { PORTABLE_PRODUCTION_PATH_BUDGET, qualifySelectedRootPathBudget } from "
 describe("R8 mutation gaps 4b (path budget)", () => {
   it("an attachment under an empty conversation root has no leading slash or empty segment", () => {
     const b = { archiveRootAbsoluteLength: 30, maxAbsolutePathLength: 220, maxSegmentLength: 96, collisionSuffixReserve: 20 };
-    expect(planConversationAttachmentPath({ conversationRoot: "", originalFilename: "a.pdf", budget: b }).relativePath).toBe("Attachments/attachment_a.pdf");
-    expect(planConversationAttachmentPath({ conversationRoot: "General/Chat/", originalFilename: "a.pdf", budget: b }).relativePath).toBe("General/Chat/Attachments/attachment_a.pdf");
+    expect(planConversationAttachmentPath({ conversationRoot: "", originalFilename: "a.pdf", budget: b }).relativePath).toBe("Attachments/a.pdf");
+    expect(planConversationAttachmentPath({ conversationRoot: "General/Chat/", originalFilename: "a.pdf", budget: b }).relativePath).toBe("General/Chat/Attachments/a.pdf");
   });
   it("the root-qualification probe fills the budget exactly: no separator when the root length is 0, one when it is set", async () => {
     const memory = new MemoryFileSystemAccess();

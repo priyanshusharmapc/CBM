@@ -1,6 +1,8 @@
 # ADR-0033: Direct structural DOCX renderer
 
-Status: Accepted
+Status: Accepted. [ADR-0044](0044-output-set-v2.md) supersedes the output set
+and presentation described here. Direct structural OOXML remains the renderer
+approach for the single Standard DOCX.
 
 ## Context
 

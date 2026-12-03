@@ -195,25 +195,85 @@ export async function buildProductionImportInventory(
   );
 }
 
-export function currentChatConversationId(
-  locationValue:
-    Pick<Location, "pathname">,
+export interface CurrentChatRoute {
+  readonly conversationId: string;
+  /**
+   * `general` for `/c/<id>`; `project` for a ChatGPT Project chat
+   * (`/g/g-p-…/c/<id>`); `custom-gpt` for any other `/g/<gizmo>/c/<id>`.
+   */
+  readonly context:
+    | "general"
+    | "project"
+    | "custom-gpt";
+  /** The decoded `/g/<segment>` route segment, or null for a general chat. */
+  readonly gizmoSegment: string | null;
+}
+
+function decodeRouteSegment(
+  value: string | undefined,
 ): string | null {
-  const match =
-    /^\/c\/([^/?#]+)/.exec(
-      locationValue.pathname,
-    );
-  const id =
-    match?.[1]?.trim() ?? "";
-  if (id.length === 0) {
+  const raw = value?.trim() ?? "";
+  if (raw.length === 0) {
     return null;
   }
   try {
-    return decodeURIComponent(id);
+    return decodeURIComponent(raw);
   } catch (error) {
     if (error instanceof URIError) {
       return null;
     }
     throw error;
   }
+}
+
+/**
+ * Parses the open ChatGPT conversation from the page route. General chats use
+ * `/c/<id>`; Project and custom-GPT chats use `/g/<gizmo-segment>/c/<id>`.
+ * The conversation id is the same provider id in both shapes.
+ */
+export function currentChatRoute(
+  locationValue:
+    Pick<Location, "pathname">,
+): CurrentChatRoute | null {
+  const match =
+    /^(?:\/g\/([^/?#]+))?\/c\/([^/?#]+)/.exec(
+      locationValue.pathname,
+    );
+  if (match === null) {
+    return null;
+  }
+  const conversationId =
+    decodeRouteSegment(match[2]);
+  if (conversationId === null) {
+    return null;
+  }
+  if (match[1] === undefined) {
+    return Object.freeze({
+      conversationId,
+      context: "general" as const,
+      gizmoSegment: null,
+    });
+  }
+  const gizmoSegment =
+    decodeRouteSegment(match[1]);
+  if (gizmoSegment === null) {
+    return null;
+  }
+  return Object.freeze({
+    conversationId,
+    context: gizmoSegment.startsWith("g-p-")
+      ? ("project" as const)
+      : ("custom-gpt" as const),
+    gizmoSegment,
+  });
+}
+
+export function currentChatConversationId(
+  locationValue:
+    Pick<Location, "pathname">,
+): string | null {
+  return (
+    currentChatRoute(locationValue)
+      ?.conversationId ?? null
+  );
 }

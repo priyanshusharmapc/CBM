@@ -25,6 +25,14 @@ T049 consumes release-mode evidence when assembling the final release record. T0
 
 Old evidence is never rewritten to appear current. A previous T054 report can be supplied with `--prior`; if any critical version/integrity/hash changes, the report becomes `STALE` until every required gate is supplied as freshly passed.
 
+For G-OUT release evidence, run the following from `source/` with the pinned toolchain on the frozen candidate:
+
+```sh
+npm run qualification:g-out -- --final-candidate <full-commit-sha> <expected-build-id>
+```
+
+A clean run with the expected commit and build marker, all checks passing, and successful cleanup writes `FINAL_CANDIDATE_VERIFIED` with `evidenceClass` set to `final-candidate` and `finalCandidateRerunRequired` set to `false` in `test-results/g-out/final-candidate-receipt.json`. The receipt binds the commit, `source/` tree, and built artifact hashes. The default command still writes `test-results/g-out/receipt.json` as integration-checkpoint evidence. Use the successful final-candidate receipt when claiming fresh G-OUT evidence for the frozen release in T054.
+
 CI always runs the current support gate after T046/T047 qualification and writes:
 
 `test-results/revalidation/t054-status.json`

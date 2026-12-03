@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "qualification": "G-OUT",
+  "evidenceClass": "integration-checkpoint",
+  "contract": {
+    "specification": "Spec 05 §43.1–43.11",
+    "driveSpecificationId": "1_BLt157K5-UxaLGE_LOytgW0AfnRu9Wgmo9QH9NnoXs",
+    "acceptedRequirementCount": 207,
+    "normalizedSchemaVersion": "2.0.0"
+  },
+  "toolchain": { "node": "24.22.0", "npm": "11.19.0" },
+  "outputFiles": [
+    "Raw Conversation.json",
+    "Normalized Conversation.json",
+    "Conversation.md",
+    "Conversation.docx",
+    "Conversation - Full Fidelity.md"
+  ],
+  "samples": [
+    {
+      "id": "conv-r9-corpus",
+      "path": "1 - Feature sample (tables, code, lists, math, citations)/Raw Conversation.json",
+      "bytes": 12075,
+      "sha256": "b0e63458f60e3f257c18347f1fec9636e2aafe97235ca6d2c46c225a0ebe67b5"
+    },
+    {
+      "id": "6ac52d06-00e8-83ec-89c0-ae5a8d94fe6c",
+      "path": "2 - Math paper/Raw Conversation.json",
+      "bytes": 38122,
+      "sha256": "51808743f682b1b9a215e6ad2ff191568fd45aea67b07e94da5175a8881442fe"
+    },
+    {
+      "id": "6acfcd2b-ecf0-83ee-a669-09eac9e123b6",
+      "path": "3 - Attachments and generated image/Raw Conversation.json",
+      "bytes": 35772,
+      "sha256": "0afe19caf9a3b5201c33aadfa59e732ac1b74f1a032c01352f10c0eeb84a610e"
+    },
+    {
+      "id": "6acf1bd2-e6e8-83e8-ae73-00a17f124099",
+      "path": "4 - Project chat/Raw Conversation.json",
+      "bytes": 7724,
+      "sha256": "f7d2ff79d69f287284cd0a40fd68818263152aa1c2523f887e8fdeb7a7543767"
+    },
+    {
+      "id": "6acfd52a-99e8-83ee-90aa-a41bb2bfe46c",
+      "path": "5 - Long prompt, emoji headings, sections (synthetic)/Raw Conversation.json",
+      "bytes": 8000,
+      "sha256": "904f1ef4b4394a4940dcb22c706910defcfeb4b05b53d2c138a5dd65c1d30f0b"
+    }
+  ],
+  "r8": {
+    "path": "tests/fixtures/round8/fake-account.ts",
+    "bytes": 7345,
+    "sha256": "455eb4f579f9ee90a79d491dfef1135bf54a7cb32d7b25859dd31bc43dbd16a4",
+    "gOutIds": ["fake-conv-general-0001", "fake-conv-branchy-0002", "fake-conv-archived-0006"],
+    "suite": "tests/unit/round8/r8-pipeline.integration.test.ts"
+  },
+  "r9": {
+    "path": "tests/fixtures/round9/corpus-raw.json",
+    "bytes": 16002,
+    "sha256": "fc79d27816444f95e5151a815a420bb6f1440356d0005074de2984ae2b3565c1",
+    "suite": "tests/unit/round9/corpus-golden.r9.test.ts"
+  }
+}

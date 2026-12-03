@@ -414,6 +414,8 @@ describe("T027 settings schema, persistence, migration, and runtime binding", ()
       normalizedJson: true,
       markdown: true,
       docx: true,
+      // Spec 05 43.10: the derived Offline Reader is on by default.
+      offlineReader: true,
     });
     expect(runtime.archive.integrityLevel).toBe(
       "sha256",

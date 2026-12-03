@@ -1,5 +1,18 @@
+/**
+ * Conversation.docx: the beautified reading copy (Output Set v2, spec 05
+ * section 43.7, REQ-OUT-027/029/032). One design, approved by the owner on
+ * 2026-11-28:
+ * - a pale title band with a green edge (model line, title, date and turns);
+ * - a centred "TURN N" marker (Heading 2, bookmark turn-N) above each exchange;
+ * - "You" on the right with the prompt in a soft green bubble;
+ * - "ChatGPT · model" on the left with the reply as plain text;
+ * - a small footer with the title and "page / pages".
+ * There is no Contents list and no number on the speaker labels.
+ *
+ * Direct structural OOXML through dolanmiu/docx; HTML is never emitted or
+ * converted. Conversation - Full Fidelity.docx is retired (section 43.1).
+ */
 import {
-  ImageRun,
   AlignmentType,
   BookmarkEnd,
   BookmarkStart,
@@ -7,1666 +20,680 @@ import {
   Document,
   ExternalHyperlink,
   Footer,
-  Header,
   HeadingLevel,
-  InternalHyperlink,
-  LevelFormat,
+  ImageRun,
   Packer,
   PageNumber,
   Paragraph,
   Table,
   TableCell,
+  TableLayoutType,
   TableRow,
   TextRun,
   WidthType,
-  type INumberingOptions,
-  type IParagraphOptions,
   type ParagraphChild,
 } from "docx";
 
 import type {
-  NormalizedArtifactBlock,
   NormalizedAssetReference,
   NormalizedCitationReference,
-  NormalizedContentBlock,
   NormalizedConversation,
-  NormalizedDeepResearchBlock,
-  NormalizedJsonObject,
-  NormalizedJsonValue,
-  NormalizedMessageRole,
-  NormalizedNonMessageObject,
-  NormalizedRole,
 } from "../domain/normalized-content.js";
-import { serializeCanonicalJson } from "../ingest/canonical-candidate.js";
-import {
-  FIDELITY_EVENTS_VERSION,
-  blockIncludedInProfile,
-  deepResearchActivityRegions,
-  includeNonMessageObjects,
-  segmentResearchReport,
-} from "./fidelity-events.js";
-import {
-  HUMAN_READABLE_PATH_VERSION,
-  activePathStatement,
-  omissionStatement,
-  projectHumanReadablePath,
-  timestampStatement,
-  type HumanReadableMessage,
-  type HumanReadableProjection,
-  type PromptIndexEntry,
-} from "./human-readable-path.js";
 import {
   codeBlocks,
   createDocxNumbering,
   imageDimensions,
   markdownToDocxBlocks,
-  plainTextToDocxBlocks,
+  READING_CONTENT_WIDTH_DXA,
+  type DocxBlock,
+  type DocxNumberingState,
 } from "./docx-markdown.js";
 import {
   assetEvidenceFor,
-  compactStampText,
-  conversationModel,
-  conversationStatus,
   readingAssetFacts,
-  readingBlockVisible,
-  readingDate,
-  readingSpeaker,
-  sameStamp,
-  stampText,
-  statusLabel,
-  type ReadingAssetFacts,
   type RenderPresentation,
 } from "./presentation.js";
 import {
-  artifactDocumentBody,
-  canmoreTextdocBody,
-} from "./artifact-document.js";
-import type { CanmoreTextdocRender } from "./artifact-document.js";
+  buildReadingCopy,
+  fileTypeLabel,
+  type ReadingBlock,
+  type ReadingCopy,
+  type ReadingTurn,
+  isReadingSourceUrl,
+  READING_CITATION_PLACEHOLDER,
+} from "./reading-copy.js";
 
-export const STRUCTURAL_DOCX_VERSION = "t033-1" as const;
+export const STRUCTURAL_DOCX_VERSION = "reading-docx-4" as const;
 export const STRUCTURAL_DOCX_LIBRARY = "dolanmiu/docx" as const;
 export const STRUCTURAL_DOCX_LIBRARY_VERSION = "9.8.1" as const;
 export const STRUCTURAL_DOCX_LICENSE = "MIT" as const;
 export const DOCX_MEDIA_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document" as const;
 export const STANDARD_DOCX_FILENAME = "Conversation.docx" as const;
+/** Retired by Output Set v2; kept only so legacy files can be recognised and removed. */
 export const FULL_FIDELITY_DOCX_FILENAME =
   "Conversation - Full Fidelity.docx" as const;
 
-export type StructuralDocxProfile = "standard" | "full-fidelity";
+export type StructuralDocxProfile = "standard";
 
 export interface StructuralDocxInput {
   readonly conversation: NormalizedConversation;
-  readonly profile: StructuralDocxProfile;
+  /** Only the reading copy exists; the field is accepted for call-site compatibility. */
+  readonly profile?: StructuralDocxProfile;
   readonly title: string | null;
   readonly presentation?: RenderPresentation;
 }
 
 const FIXED_DOCUMENT_TIME_MS = Date.UTC(2020, 0, 1);
 const RANDOM_SEED = 0x1a2b3c4d;
-const CONTENT_WIDTH_DXA = 10080;
-const ROLE_LABELS: Record<NormalizedMessageRole, string> = {
-  user: "User",
-  assistant: "Assistant",
-  system: "System",
-  tool: "Tool",
-  other: "Other",
-};
-const ROLE_COLORS: Record<NormalizedMessageRole, string> = {
-  user: "1F4E79",
-  assistant: "0B6A3C",
-  system: "5C4B00",
-  tool: "5C4B00",
-  other: "5C4B00",
-};
-/** Heading offset for Canvas bodies: one level below the Canvas title. */
-const CANVAS_HEADING_OFFSET = 4;
-const AUXILIARY_PRESERVATION_NOTE =
-  "Provider-exposed auxiliary content for this message is preserved in the Full Fidelity transcript.";
-const THIN_BORDER = {
-  style: BorderStyle.SINGLE,
-  size: 4,
-  color: "CCCCCC",
-} as const;
 
-type Block = Paragraph | Table;
+// A4 portrait, 2 cm margins.
+const PAGE_WIDTH_DXA = 11906;
+const PAGE_HEIGHT_DXA = 16838;
+const MARGIN_DXA = 1134;
+const FULL = READING_CONTENT_WIDTH_DXA;
+const DXA_PER_PX = 1440 / 96;
 
-/** Assistant Markdown, a user's typed prompt (drawn as a tinted block), or other literal text. */
-type TextRenderMode = "markdown" | "plain" | "user";
+const UI_FONT = "Calibri";
+const TEXT = "1F2328";
+const MUTED = "6E7781";
+const LINK = "0969DA";
+const ACCENT = "10A37F";
+const NONE = { style: BorderStyle.NONE, size: 0, color: "auto" } as const;
 
-interface TextSegment {
-  readonly kind: "math" | "prose";
-  readonly text: string;
-}
-
-interface NumberingConfig {
-  reference: string;
-  levels: INumberingOptions["config"][number]["levels"];
-}
-
-interface NumberingState {
-  readonly config: NumberingConfig[];
-  orderedSerial: number;
-}
+const TITLE_COLOR = "0F3D2E";
+const TITLE_SIZE = 52;
+/** Reply heading sizes (half-points); reply headings start at level 3. */
+const HEADING_SIZES = { h3: 34, h4: 29, h5: 25, h6: 23 } as const;
+/** Width of the user's bubble (long prompts take the full width). */
+const BUBBLE_WIDTH = Math.round(FULL * 0.7);
 
 export async function renderStructuralDocx(
   input: StructuralDocxInput,
 ): Promise<Uint8Array> {
   const bufferPromise = withDeterministicDocumentGlobals(() => {
     const numbering = createDocxNumbering();
-    const children: Block[] = [];
-    // REQ-OUT-027: the standard transcript is a reading copy.
-    if (input.profile === "standard") {
-      renderReadingCopy(input, numbering, children);
-    } else {
-    children.push(
-      styledParagraph(displayTitle(input), {
-        heading: HeadingLevel.HEADING_1,
-        keepNext: true,
-      }),
-    );
-    children.push(
-      styledParagraph("Conversation metadata", {
-        heading: HeadingLevel.HEADING_2,
-        keepNext: true,
-      }),
-    );
-    children.push(
-      cardParagraph(
-        `Title: ${input.title === null ? "unavailable" : input.title}`,
-      ),
-    );
-    children.push(
-      cardParagraph(`Conversation ID: ${input.conversation.conversationId}`),
-    );
-    children.push(cardParagraph(`DOCX profile: ${input.profile}`));
-    const projection = projectHumanReadablePath(input.conversation);
-    // Title block: transcript type and size directly under the title.
-    const exchanges = projection.messages.reduce(
-      (highest, entry) => Math.max(highest, entry.exchangeNumber),
-      0,
-    );
-    children.splice(
-      1,
-      0,
-      subtitleParagraph(
-        `Full Fidelity transcript · ${String(projection.messages.length)} messages · ${String(exchanges)} exchanges · ChatGPT Backup Manager`,
-      ),
-    );
-    children.push(cardParagraph(activePathStatement(projection)));
-    children.push(cardParagraph(omissionStatement(projection)));
-    children.push(
-      cardParagraph(
-        stampText("Created", projection.conversationCreated, input.presentation),
-      ),
-    );
-    children.push(
-      cardParagraph(
-        stampText("Updated", projection.conversationUpdated, input.presentation),
-      ),
-    );
-    const status = conversationStatus(input.conversation);
-    children.push(cardParagraph(`Archived: ${statusLabel(status.archived)}`));
-    children.push(cardParagraph(`Starred: ${statusLabel(status.starred)}`));
-    children.push(cardParagraph(`Pinned: ${statusLabel(status.pinned)}`));
-    if (input.presentation?.buildId !== undefined) {
-      children.push(cardParagraph(`Product build: ${input.presentation.buildId}`));
+    const copy = buildReadingCopy({
+      conversation: input.conversation,
+      title: input.title,
+      ...(input.presentation === undefined ? {} : { presentation: input.presentation }),
+    });
+    const children: DocxBlock[] = [];
+    renderHeader(copy, children);
+    copy.turns.forEach((turn, index) => {
+      renderTurn(copy, turn, index, numbering, input.presentation, children);
+    });
+    if (copy.turns.length === 0) {
+      children.push(new Paragraph({ children: [run("This conversation has no visible messages.", { color: MUTED })] }));
     }
-    children.push(
-      cardParagraph(
-        `Generator: ${STRUCTURAL_DOCX_LIBRARY} ${STRUCTURAL_DOCX_LIBRARY_VERSION} (${STRUCTURAL_DOCX_LICENSE}), direct structural OOXML ${STRUCTURAL_DOCX_VERSION}. Human-readable path ${HUMAN_READABLE_PATH_VERSION}. Fidelity events ${FIDELITY_EVENTS_VERSION}. HTML is not emitted and HTML is not converted into this document.`,
-      ),
-    );
-    renderPromptIndex(projection, children);
-    // The transcript continues in the space left after the prompt index.
-    // An unconditional page break stranded a short final index entry on its
-    // own page and left most of that page empty.
-    children.push(
-      styledParagraph("Transcript", {
-        heading: HeadingLevel.HEADING_2,
-        keepNext: true,
-      }),
-    );
-    if (projection.messages.length === 0) {
-      children.push(
-        bodyParagraph(
-          "No messages are present on the rendered path.",
-        ),
-      );
-    }
-    for (const message of projection.messages) {
-      renderMessage(message, input.profile, numbering, children, input.presentation);
-    }
-    if (
-      includeNonMessageObjects(input.profile) &&
-      input.conversation.nonMessageObjects.length > 0
-    ) {
-      children.push(
-        styledParagraph("Non-message objects", {
-          heading: HeadingLevel.HEADING_2,
-          keepNext: true,
-        }),
-      );
-      for (const object of input.conversation.nonMessageObjects) {
-        renderNonMessageObject(object, numbering, children);
-      }
-    }
-
-    }
-
+    const { h3, h4, h5, h6 } = HEADING_SIZES;
+    const heading = (size: number, before: number) => ({
+      run: { font: UI_FONT, size, bold: true, italics: false, color: TEXT },
+      paragraph: { spacing: { before, after: 100 } },
+    });
     const document = new Document({
-      title: displayTitle(input),
+      title: xmlSafe(copy.header.title),
+      subject: "ChatGPT conversation",
       creator: "ChatGPT Backup Manager",
-      description:
-        "Direct structural OOXML/WordprocessingML. HTML is not emitted and HTML is not converted into this document.",
+      description: "Reading copy",
       numbering: { config: numbering.config },
-      // Every run inherits Calibri 11 pt, so runs without an explicit face
-      // (hyperlinks, list markers, readers' fallbacks) never drop to the
-      // application default serif font.
       styles: {
         default: {
           document: {
-            run: { font: "Calibri", size: 22, color: "1F2328" },
-            paragraph: { spacing: { line: 276 } },
+            run: { font: UI_FONT, size: 22, color: TEXT },
+            paragraph: { spacing: { line: 288, after: 140 } },
           },
-          // House style: one family, clear size steps, no italic headings.
-          heading1: { run: { font: "Calibri", size: 40, bold: true, color: "1F2328" } },
-          heading2: { run: { font: "Calibri", size: 30, bold: true, color: "1F3A5F" } },
-          heading3: { run: { font: "Calibri", size: 26, bold: true, color: "1F3A5F" } },
-          heading4: { run: { font: "Calibri", size: 24, bold: true, italics: false, color: "24292F" } },
-          heading5: { run: { font: "Calibri", size: 22, bold: true, italics: false, color: "24292F" } },
-          heading6: { run: { font: "Calibri", size: 22, bold: true, italics: true, color: "57606A" } },
+          heading1: { run: { font: UI_FONT, size: TITLE_SIZE, bold: true, color: TITLE_COLOR }, paragraph: { spacing: { before: 0, after: 80 } } },
+          heading2: heading(h3 + 4, 320),
+          heading3: heading(h3, 320),
+          heading4: heading(h4, 260),
+          heading5: heading(h5, 220),
+          heading6: heading(h6, 200),
         },
       },
       sections: [
         {
           properties: {
             page: {
-              size: { width: 12240, height: 15840 },
-              margin: {
-                top: 1080,
-                right: 1080,
-                bottom: 1080,
-                left: 1080,
-                header: 720,
-                footer: 720,
-              },
+              size: { width: PAGE_WIDTH_DXA, height: PAGE_HEIGHT_DXA },
+              margin: { top: MARGIN_DXA, right: MARGIN_DXA, bottom: MARGIN_DXA, left: MARGIN_DXA, header: 567, footer: 567 },
             },
           },
-          headers: {
-            default: new Header({
-              children: [
-                new Paragraph({
-                  children: [
-                    new TextRun({
-                      text: xmlSafe(
-                        input.profile === "standard" ? headerTitle(displayTitle(input)) : `${headerTitle(displayTitle(input))} · Full Fidelity transcript · ${input.conversation.conversationId}`,
-                      ),
-                      size: 16,
-                      color: "666666",
-                      font: "Calibri",
-                    }),
-                  ],
-                }),
-              ],
-            }),
-          },
-          footers: {
-            default: new Footer({
-              children: [
-                new Paragraph({
-                  children: [
-                    new TextRun({ text: "Page ", size: 16, font: "Calibri", color: "666666" }),
-                    new TextRun({
-                      children: [PageNumber.CURRENT],
-                      size: 16,
-                      font: "Calibri",
-                      color: "666666",
-                    }),
-                    new TextRun({ text: " of ", size: 16, font: "Calibri", color: "666666" }),
-                    new TextRun({
-                      children: [PageNumber.TOTAL_PAGES],
-                      size: 16,
-                      font: "Calibri",
-                      color: "666666",
-                    }),
-                  ],
-                }),
-              ],
-            }),
-          },
+          footers: { default: footer(copy) },
           children,
         },
       ],
     });
     return Packer.toArrayBuffer(document);
   });
-  const arrayBuffer =
-    await bufferPromise;
-  return new Uint8Array(
-    arrayBuffer,
-  );
+  return new Uint8Array(await bufferPromise);
 }
 
-/**
- * REQ-OUT-027 reading copy: model line, title, date and message count, then
- * each message that has standard content as a small "You · #N" /
- * "ChatGPT · #N" label followed by its formatted content. No provenance.
- */
-function renderReadingCopy(
-  input: StructuralDocxInput,
-  numbering: NumberingState,
-  children: Block[],
-): void {
-  const projection = projectHumanReadablePath(input.conversation);
-  const model = conversationModel(input.conversation);
-  const date = readingDate(projection.conversationCreated, input.presentation);
-  const visible = projection.messages.filter((entry) =>
-    entry.message.content.some((block) => includeInProfile(block, input.profile) && readingBlockVisible(block)),
-  );
-  children.push(
-    new Paragraph({
-      spacing: { after: 40 },
-      children: [
-        new TextRun({
-          text: xmlSafe(`ChatGPT${model === null ? "" : ` · ${model}`}`),
-          size: 20,
-          color: "57606A",
-          font: "Calibri",
-        }),
-      ],
-    }),
-  );
-  children.push(
-    styledParagraph(displayTitle(input), {
-      heading: HeadingLevel.HEADING_1,
-      keepNext: true,
-    }),
-  );
-  children.push(
-    subtitleParagraph(`${date === null ? "" : `${date} · `}${String(visible.length)} messages`),
-  );
-  if (visible.length === 0) {
-    children.push(bodyParagraph("No messages are present on the rendered path."));
-  }
-  for (const entry of visible) {
-    const message = entry.message;
-    const role = message.role.role;
-    const mode: TextRenderMode =
-      role === "assistant" ? "markdown" : role === "user" ? "user" : "plain";
-    children.push(
-      new Paragraph({
-        heading: HeadingLevel.HEADING_3,
-        keepNext: true,
-        keepLines: true,
-        spacing: { before: role === "user" ? 360 : 200, after: 80 },
-        // A hairline opens each of your turns, like a new exchange.
-        ...(role === "user"
-          ? { border: { top: { style: BorderStyle.SINGLE, size: 4, color: "E1E4E8", space: 12 } } }
-          : {}),
-        children: [
-          new BookmarkStart(entry.docxBookmark, entry.messageNumber),
-          new TextRun({
-            text: xmlSafe(`${readingSpeaker(role)} · #${String(entry.messageNumber)}`),
-            font: "Calibri",
-            size: 20,
-            color: role === "user" ? "2E7D4F" : "57606A",
-          }),
-          new BookmarkEnd(entry.messageNumber),
-        ] as unknown as readonly ParagraphChild[],
-      }),
-    );
-    for (const block of message.content) {
-      if (!includeInProfile(block, input.profile) || !readingBlockVisible(block)) {
-        continue;
-      }
-      if (block.kind === "code") {
-        const textdoc = canmoreTextdocBody(messageRecipient(message.sourceExtras), block.code);
-        if (textdoc !== null) {
-          renderCanmoreTextdoc(textdoc, block.code, block.language, numbering, children);
-          continue;
-        }
-      }
-      renderBlock(block, input.profile, numbering, children, mode, input.presentation);
-    }
-  }
-}
+/* ------------------------------------------------------------------------ */
+/* Small building blocks                                                     */
+/* ------------------------------------------------------------------------ */
 
-function renderPromptIndex(
-  projection: HumanReadableProjection,
-  children: Block[],
-): void {
-  children.push(
-    styledParagraph("Prompt Index", {
-      heading: HeadingLevel.HEADING_2,
-      keepNext: true,
-    }),
-  );
-  children.push(bodyParagraph(activePathStatement(projection)));
-  children.push(bodyParagraph(omissionStatement(projection)));
-  if (projection.prompts.length === 0) {
-    children.push(
-      bodyParagraph("No canonical-path user prompts are present."),
-    );
-    return;
-  }
-  for (const prompt of projection.prompts) {
-    children.push(
-      styledParagraph(
-        `Prompt for message ${String(prompt.messageNumber)}`,
-        {
-          heading: HeadingLevel.HEADING_3,
-          keepNext: true,
-        },
-      ),
-    );
-    children.push(
-      new Paragraph({
-        spacing: { after: 80 },
-        keepNext: true,
-        children: [
-          new TextRun({
-            text: `Exchange ${String(prompt.exchangeNumber)} · `,
-            font: "Calibri",
-            size: 18,
-            color: "595959",
-          }),
-          new InternalHyperlink({
-            anchor: prompt.docxBookmark,
-            children: [
-              new TextRun({
-                text: `Jump to message ${String(prompt.messageNumber)}`,
-                style: "Hyperlink",
-                font: "Calibri",
-              }),
-            ],
-          }),
-        ],
-      }),
-    );
-    renderVerbatimPrompt(prompt, children);
-  }
-}
-
-function renderVerbatimPrompt(
-  prompt: PromptIndexEntry,
-  children: Block[],
-): void {
-  if (prompt.textBlocks.length === 0) {
-    children.push(bodyParagraph("Prompt text: absent"));
-    return;
-  }
-  prompt.textBlocks.forEach((block, index) => {
-    children.push(
-      noteParagraph(
-        `Verbatim text block ${String(index + 1)} of ${String(prompt.textBlocks.length)}`,
-      ),
-    );
-    // The verbatim prompt is one shaded block with its line breaks kept
-    // (carriage returns are line breaks, never stray characters).
-    const lines = block.text
-      .replaceAll("\r\n", "\n")
-      .replaceAll("\r", "\n")
-      .split("\n");
-    const runs: TextRun[] = [];
-    lines.forEach((line, lineIndex) => {
-      if (lineIndex > 0) {
-        runs.push(new TextRun({ break: 1 }));
-      }
-      runs.push(
-        new TextRun({
-          text: xmlSafe(line),
-          font: "Consolas",
-          size: 20,
-        }),
-      );
-    });
-    children.push(
-      new Paragraph({
-        spacing: { before: 40, after: 160 },
-        indent: { left: 120 },
-        shading: { type: "clear", fill: "F5F7FA" },
-        border: {
-          left: { style: BorderStyle.SINGLE, size: 12, color: "9DB3CC", space: 6 },
-        },
-        children: runs,
-      }),
-    );
-  });
-}
-
-function renderMessage(
-  entry: HumanReadableMessage,
-  profile: StructuralDocxProfile,
-  numbering: NumberingState,
-  children: Block[],
-  presentation?: RenderPresentation,
-): void {
-  const message = entry.message;
-  const mode: TextRenderMode =
-    message.role.role === "assistant"
-      ? "markdown"
-      : message.role.role === "user"
-        ? "user"
-        : "plain";
-  children.push(
-    new Paragraph({
-      heading: HeadingLevel.HEADING_3,
-      keepNext: true,
-      keepLines: true,
-      // A hairline above each message separates turns in long transcripts.
-      spacing: { before: 360, after: 40 },
-      border: { top: { style: BorderStyle.SINGLE, size: 4, color: "E1E4E8", space: 10 } },
-      children: [
-        new BookmarkStart(entry.docxBookmark, entry.messageNumber),
-        new TextRun({
-          text: xmlSafe(`Message ${String(entry.messageNumber)}`),
-          font: "Calibri",
-          color: ROLE_COLORS[message.role.role],
-        }),
-        new BookmarkEnd(entry.messageNumber),
-      ] as unknown as readonly ParagraphChild[],
-    }),
-  );
-  // Compact message header: one small line in the standard transcript, plus
-  // the exact source timestamps in the Full Fidelity transcript.
-  const identity = `Role: ${roleLabel(message.role)} · Exchange ${String(entry.exchangeNumber)} · Message ID: ${message.messageId}`;
-  if (profile === "standard") {
-    const updated = sameStamp(entry.created, entry.updated)
-      ? ""
-      : ` · ${compactStampText("Updated", entry.updated, presentation)}`;
-    children.push(
-      metaParagraph(
-        `${identity} · ${compactStampText("Created", entry.created, presentation)}${updated}`,
-      ),
-    );
-  } else {
-    children.push(metaParagraph(identity));
-    children.push(metaParagraph(stampText("Created", entry.created, presentation)));
-    children.push(metaParagraph(stampText("Updated", entry.updated, presentation)));
-  }
-  let omittedAuxiliary = 0;
-  let rendered = 0;
-  for (const block of message.content) {
-    if (!includeInProfile(block, profile)) {
-      omittedAuxiliary += 1;
-      continue;
-    }
-    if (block.kind === "code") {
-      const textdoc = canmoreTextdocBody(
-        messageRecipient(message.sourceExtras),
-        block.code,
-      );
-      if (textdoc !== null) {
-        renderCanmoreTextdoc(
-          textdoc,
-          block.code,
-          block.language,
-          numbering,
-          children,
-        );
-        rendered += 1;
-        continue;
-      }
-    }
-    const before = children.length;
-    renderBlock(block, profile, numbering, children, mode, presentation);
-    if (children.length > before) {
-      rendered += 1;
-    }
-  }
-  if (rendered === 0 && omittedAuxiliary === 0) {
-    children.push(
-      bodyParagraph("No content blocks are present in this message."),
-    );
-  }
-  if (omittedAuxiliary > 0 && profile === "standard") {
-    children.push(
-      new Paragraph({
-        spacing: { before: 60, after: 80 },
-        children: [
-          new TextRun({
-            text: AUXILIARY_PRESERVATION_NOTE,
-            italics: true,
-            size: 18,
-            color: "6E7781",
-            font: "Calibri",
-          }),
-        ],
-      }),
-    );
-  }
-}
-
-function includeInProfile(
-  block: NormalizedContentBlock,
-  profile: StructuralDocxProfile,
-): boolean {
-  return blockIncludedInProfile(block.kind, profile);
-}
-
-function renderBlock(
-  block: NormalizedContentBlock,
-  profile: StructuralDocxProfile,
-  numbering: NumberingState,
-  children: Block[],
-  mode: TextRenderMode = "markdown",
-  presentation?: RenderPresentation,
-): void {
-  switch (block.kind) {
-    case "text":
-      renderText(block.text, numbering, children, mode);
-      return;
-    case "code":
-      renderCode(block.code, block.language, children);
-      return;
-    case "execution-output":
-      renderLabeledJson(
-        "Execution output",
-        [
-          `Stream: ${block.stream}`,
-          `Exit code: ${block.exitCode === null ? "unavailable" : String(block.exitCode)}`,
-        ],
-        block.output,
-        children,
-      );
-      return;
-    case "file-attachment":
-      renderAsset("Attachment", block.asset, null, null, null, children, presentation, profile === "standard");
-      return;
-    case "image": {
-      const embedded = renderAsset(
-        "Image",
-        block.asset,
-        block.altText,
-        block.caption,
-        null,
-        children,
-        presentation,
-        profile === "standard",
-      );
-      if (!embedded) {
-        children.push(
-          noteParagraph(
-            "Image bytes are not embedded. The normalized model stores an attachment reference, not image bytes.",
-          ),
-        );
-      }
-      return;
-    }
-    case "audio-transcription":
-      renderAudio(block, children, presentation, profile === "standard");
-      return;
-    case "video-realtime-media-reference":
-      renderAsset(
-        "Video or realtime media",
-        block.asset,
-        null,
-        null,
-        block.description,
-        children,
-        presentation,
-        profile === "standard",
-      );
-      return;
-    case "citation-reference":
-      renderCitation(block.reference, children, profile === "standard");
-      return;
-    case "search-source-group":
-      children.push(
-        noteParagraph(
-          `Search. Query: ${block.query === null ? "unavailable" : block.query}`,
-        ),
-      );
-      if (block.sources.length === 0) {
-        children.push(bodyParagraph("Sources: none"));
-      }
-      for (const source of block.sources) {
-        renderCitation(source, children, profile === "standard");
-      }
-      return;
-    case "tool-call":
-      renderLabeledJson(
-        "Tool call",
-        [
-          `Tool name: ${block.toolName}`,
-          `Call ID: ${block.callId === null ? "unavailable" : block.callId}`,
-        ],
-        serializeCanonicalJson(block.arguments),
-        children,
-      );
-      return;
-    case "tool-result":
-      renderLabeledJson(
-        "Tool result",
-        [
-          `Tool name: ${block.toolName}`,
-          `Call ID: ${block.callId === null ? "unavailable" : block.callId}`,
-        ],
-        serializeCanonicalJson(block.result),
-        children,
-      );
-      return;
-    case "artifact":
-      renderArtifact(block, children);
-      return;
-    case "deep-research":
-      renderDeepResearch(block, profile, numbering, children);
-      return;
-    case "reasoning-summary":
-      children.push(noteParagraph("Provider-exposed reasoning summary"));
-      renderText(block.summary, numbering, children, "markdown");
-      if (block.metadata !== null) {
-        renderCode(serializeCanonicalJson(block.metadata), "json", children);
-      }
-      return;
-    case "unknown":
-      renderLabeledJson(
-        "Unknown provider content",
-        [
-          `Source type: ${block.sourceType}`,
-          `Diagnostic: ${block.diagnostic}`,
-        ],
-        serializeCanonicalJson(block.raw),
-        children,
-      );
-      return;
-    default: {
-      const unreachable: never = block;
-      return unreachable;
-    }
-  }
-}
-
-function renderText(
+function run(
   text: string,
-  numbering: NumberingState,
-  children: Block[],
-  mode: TextRenderMode = "markdown",
-  headingOffset?: number,
-): void {
-  // BUG-R9-03: assistant Markdown becomes native Word structure; typed text
-  // stays literal with its line breaks.
-  children.push(
-    ...(mode === "markdown"
-      ? markdownToDocxBlocks(
-          text,
-          numbering,
-          headingOffset === undefined ? {} : { headingOffset },
-        )
-      : plainTextToDocxBlocks(text, { box: mode === "user" })),
-  );
-}
-
-function messageRecipient(
-  extras: NormalizedJsonObject | null,
-): string | null {
-  const recipient = extras?.recipient;
-  return typeof recipient === "string" ? recipient : null;
-}
-
-function renderCanmoreTextdoc(
-  textdoc: CanmoreTextdocRender,
-  code: string,
-  language: string | null,
-  numbering: NumberingState,
-  children: Block[],
-): void {
-  // The Canvas title nests below its "Message N" heading (level 3), and the
-  // Canvas body's own headings nest below the title.
-  children.push(
-    styledParagraph(textdoc.title, {
-      heading: HeadingLevel.HEADING_4,
-      keepNext: true,
-    }),
-  );
-  if (textdoc.language === null) {
-    renderText(textdoc.content, numbering, children, "markdown", CANVAS_HEADING_OFFSET);
-  } else {
-    renderCode(textdoc.content, textdoc.language, children);
-  }
-  children.push(noteParagraph("Technical structure"));
-  renderCode(code, language, children);
-}
-
-function renderCode(
-  code: string,
-  language: string | null,
-  children: Block[],
-): void {
-  // BUG-R9-07: the provider placeholder "unknown" is not a language label.
-  const label =
-    language === null || language.trim().toLowerCase() === "unknown"
-      ? null
-      : language;
-  children.push(...codeBlocks(code, label));
-}
-
-function readingAssetParagraph(
-  label: string,
-  facts: ReadingAssetFacts,
-  relpath: string | null,
-  pagination?: ParagraphPagination,
-): Paragraph {
-  const quiet = { font: "Calibri", size: 20, color: "57606A" } as const;
-  const runs: (TextRun | ExternalHyperlink)[] = [
-    new TextRun({ ...quiet, text: label, bold: true }),
-  ];
-  for (const piece of [facts.name, facts.mimeType, facts.size]) {
-    if (piece !== null) {
-      runs.push(new TextRun({ ...quiet, text: ` · ${xmlSafe(piece)}` }));
-    }
-  }
-  if (relpath !== null) {
-    runs.push(
-      new TextRun({ ...quiet, text: " · " }),
-      new ExternalHyperlink({
-        link: relpath
-          .split("/")
-          .map((segment) => encodeURIComponent(segment))
-          .join("/"),
-        children: [new TextRun({ text: "open file", style: "Hyperlink", font: "Calibri", size: 20 })],
-      }),
-    );
-  }
-  return new Paragraph({ ...pagination, spacing: { before: 60, after: 120 }, children: runs });
-}
-
-type ParagraphPagination = Pick<IParagraphOptions, "keepLines" | "keepNext">;
-
-// Only keep comfortably page-sized images and short, single-line source fields
-// together. Larger groups need natural page breaks.
-function compactImageFits(height: number, facts: ReadingAssetFacts, details: readonly string[]): boolean {
-  const fields = [facts.name, facts.mimeType, facts.size, ...details];
-  return height <= 360 &&
-    fields.reduce((length, field) => length + (field?.length ?? 0), 0) <= 320 &&
-    fields.every((field) => field === null || !/[\t\r\n\u2028\u2029]/u.test(field));
-}
-
-function renderAsset(
-  label: string,
-  asset: NormalizedAssetReference,
-  altText: string | null,
-  caption: string | null,
-  description: string | null,
-  children: Block[],
-  presentation?: RenderPresentation,
-  compact = false,
-): boolean {
-  if (!compact) {
-    children.push(noteParagraph(label));
-  }
-  const evidence = assetEvidenceFor(presentation, asset);
-  const readingFacts = compact ? readingAssetFacts(asset, evidence) : null;
-  const readingDetails = compact ? [
-    ...optionalLine("Alt text", altText),
-    ...optionalLine("Caption", caption),
-    ...optionalLine("Description", description),
-  ] : [];
-  let embedded = false;
-  let keepImageTogether = false;
-  if (evidence !== null) {
-    const bytes = evidence.bytes;
-    const size = bytes === undefined ? null : imageDimensions(bytes);
-    if (label === "Image" && bytes !== undefined && size !== null && size.width > 0 && size.height > 0) {
-      const maxWidth = 600;
-      const scale = Math.min(1, maxWidth / size.width);
-      const height = Math.max(1, Math.round(size.height * scale));
-      keepImageTogether = readingFacts !== null && compactImageFits(height, readingFacts, readingDetails);
-      children.push(
-        new Paragraph({
-          ...(keepImageTogether ? { keepNext: true } : {}),
-          spacing: { after: 80 },
-          children: [
-            new ImageRun({
-              type: size.type,
-              data: bytes,
-              transformation: {
-                width: Math.max(1, Math.round(size.width * scale)),
-                height,
-              },
-              altText: {
-                name: xmlSafe(evidence.originalName ?? asset.originalName ?? "image"),
-                title: xmlSafe(evidence.originalName ?? asset.originalName ?? "image"),
-                description: xmlSafe(altText ?? evidence.originalName ?? asset.originalName ?? "image"),
-              },
-            }),
-          ],
-        }),
-      );
-      embedded = true;
-    }
-  }
-  if (readingFacts !== null) {
-    // REQ-OUT-027: one quiet line (name, type, size, link); no hashes or ids.
-    const pagination = (keepNext: boolean): ParagraphPagination | undefined =>
-      keepImageTogether ? { keepLines: true, ...(keepNext ? { keepNext: true } : {}) } : undefined;
-    children.push(readingAssetParagraph(label, readingFacts, evidence?.relpath ?? null, pagination(readingDetails.length > 0)));
-    for (const [index, line] of readingDetails.entries()) {
-      children.push(bodyParagraph(line, pagination(index < readingDetails.length - 1)));
-    }
-    return embedded;
-  }
-  if (evidence !== null) {
-    children.push(
-      new Paragraph({
-        spacing: { after: 80 },
-        children: [
-          new TextRun({ text: "Stored file: ", font: "Calibri", size: 22 }),
-          new ExternalHyperlink({
-            link: evidence.relpath
-              .split("/")
-              .map((segment) => encodeURIComponent(segment))
-              .join("/"),
-            children: [
-              new TextRun({
-                text: xmlSafe(evidence.relpath),
-                style: "Hyperlink",
-              }),
-            ],
-          }),
-        ],
-      }),
-    );
-  }
-  for (const line of optionalLine("Alt text", altText)) {
-    children.push(bodyParagraph(line));
-  }
-  for (const line of optionalLine("Caption", caption)) {
-    children.push(bodyParagraph(line));
-  }
-  for (const line of optionalLine("Description", description)) {
-    children.push(bodyParagraph(line));
-  }
-  children.push(
-    bodyParagraph(
-      `Original name: ${asset.originalName ?? evidence?.originalName ?? "unavailable"}`,
-    ),
-    bodyParagraph(
-      `MIME type: ${asset.mimeType ?? evidence?.mimeType ?? "unavailable"}`,
-    ),
-    bodyParagraph(
-      `Byte size: ${asset.byteSize !== null ? String(asset.byteSize) : evidence !== null ? String(evidence.byteSize) : "unavailable"}`,
-    ),
-    bodyParagraph(
-      `SHA-256: ${asset.sha256 ?? evidence?.sha256 ?? "unavailable"}`,
-    ),
-    bodyParagraph(
-      `Source ID: ${asset.sourceId === null ? "unavailable" : asset.sourceId}`,
-    ),
-    bodyParagraph(
-      `Provider ID: ${asset.providerId === null ? "unavailable" : asset.providerId}`,
-    ),
-    bodyParagraph(`Category: ${asset.category.kind}`),
-    bodyParagraph(`Source category: ${asset.category.sourceCategory}`),
-  );
-  return embedded;
-}
-
-function renderAudio(
-  block: {
-    readonly asset: NormalizedAssetReference | null;
-    readonly transcript: string | null;
-    readonly durationMs: number | null;
-  },
-  children: Block[],
-  presentation?: RenderPresentation,
-  compact = false,
-): void {
-  if (compact) {
-    // REQ-OUT-027: one "Voice message" line, then the transcript.
-    if (block.asset === null) {
-      children.push(noteParagraph("Voice message"));
-    } else {
-      renderAsset("Voice message", block.asset, null, null, null, children, presentation, true);
-    }
-    if (block.transcript !== null) {
-      children.push(...plainTextToDocxBlocks(block.transcript));
-    }
-    return;
-  }
-  children.push(noteParagraph("Audio transcription"));
-  if (block.asset === null) {
-    children.push(bodyParagraph("Asset: unavailable"));
-  } else {
-    renderAsset("Audio asset", block.asset, null, null, null, children, presentation);
-  }
-  children.push(
-    bodyParagraph(
-      `Duration milliseconds: ${block.durationMs === null ? "unavailable" : String(block.durationMs)}`,
-    ),
-  );
-  if (block.transcript !== null) {
-    children.push(...plainTextToDocxBlocks(block.transcript));
-  }
-}
-
-function renderCitation(
-  reference: NormalizedCitationReference,
-  children: Block[],
-  reading = false,
-): void {
-  const label =
-    reference.title === null
-      ? reference.url === null
-        ? "Unresolved citation"
-        : reference.url
-      : reference.title;
-  // REQ-OUT-027: provider source ids and diagnostics are Full Fidelity detail.
-  const details = reading ? [] : [
-    reference.sourceId === null
-      ? null
-      : `Source ID: ${reference.sourceId}`,
-    reference.diagnostic === null
-      ? null
-      : `Diagnostic: ${reference.diagnostic}`,
-  ].filter((line): line is string => line !== null);
-  if (reference.url === null || !isHyperlinkSafe(reference.url)) {
-    const urlNote =
-      reference.url === null
-        ? "No URL is present. No destination was invented."
-        : `URL is preserved as text and was not used as a hyperlink: ${reference.url}`;
-    children.push(bodyParagraph(`${label}. ${urlNote}`));
-    for (const line of details) {
-      children.push(bodyParagraph(line));
-    }
-    return;
-  }
-  children.push(
-    new Paragraph({
-      spacing: { after: 80 },
-      children: [
-        new ExternalHyperlink({
-          link: reference.url,
-          children: [
-            new TextRun({
-              text: xmlSafe(label),
-              style: "Hyperlink",
-            }),
-          ],
-        }),
-      ],
-    }),
-  );
-  for (const line of details) {
-    children.push(bodyParagraph(line));
-  }
-}
-
-function renderArtifact(
-  block: NormalizedArtifactBlock,
-  children: Block[],
-): void {
-  renderLabeledJson(
-    "Artifact",
-    [
-      `Kind: ${block.artifactKind}`,
-      `Source type: ${block.sourceType}`,
-      `Source ID: ${block.sourceId === null ? "unavailable" : block.sourceId}`,
-      `Title: ${block.title === null ? "unavailable" : block.title}`,
-    ],
-    serializeCanonicalJson(block.rawPayload),
-    children,
-  );
-  children.push(
-    noteParagraph(
-      "Artifact payload is represented as visible text because this renderer does not embed a separate artifact package.",
-    ),
-  );
-}
-
-function renderDeepResearch(
-  block: NormalizedDeepResearchBlock,
-  profile: StructuralDocxProfile,
-  numbering: NumberingState,
-  children: Block[],
-): void {
-  children.push(noteParagraph("Deep Research"));
-  children.push(
-    bodyParagraph(
-      `Title: ${block.title === null ? "unavailable" : block.title}`,
-    ),
-  );
-  if (block.content !== null) {
-    for (const segment of segmentResearchReport(block.content)) {
-      if (segment.kind === "code") {
-        renderCode(segment.code, segment.language, children);
-        continue;
-      }
-      if (segment.kind === "heading") {
-        renderText(segment.sourceLine, numbering, children);
-        continue;
-      }
-      renderText(segment.text, numbering, children);
-    }
-  }
-  for (const source of block.sources) {
-    renderCitation(source, children, profile === "standard");
-  }
-  if (profile === "full-fidelity") {
-    for (const region of deepResearchActivityRegions(block.rawPayload)) {
-      children.push(
-        noteParagraph(`Deep Research activity: ${region.key}`),
-      );
-      renderCode(region.canonicalJson, "json", children);
-    }
-  }
-  const includePayload =
-    block.rawPayload !== null &&
-    (profile === "full-fidelity" || block.content === null);
-  if (includePayload && block.rawPayload !== null) {
-    children.push(noteParagraph("Technical structure"));
-    renderCode(serializeCanonicalJson(block.rawPayload), "json", children);
-  }
-}
-
-function renderNonMessageObject(
-  object: NormalizedNonMessageObject,
-  numbering: NumberingState,
-  children: Block[],
-): void {
-  const documentBody = artifactDocumentBody(object);
-  if (documentBody !== null) {
-    children.push(
-      styledParagraph(
-        object.title ?? "Canvas document",
-        {
-          heading: HeadingLevel.HEADING_3,
-          keepNext: true,
-        },
-      ),
-    );
-    children.push(
-      bodyParagraph(`Canvas source type: ${object.sourceType}`),
-      bodyParagraph(
-        `Canvas source ID: ${object.sourceId === null ? "unavailable" : object.sourceId}`,
-      ),
-    );
-    if (documentBody.language === null) {
-      renderText(documentBody.content, numbering, children);
-    } else {
-      renderCode(
-        documentBody.content,
-        documentBody.language,
-        children,
-      );
-    }
-    children.push(noteParagraph("Technical structure"));
-    renderCode(
-      serializeCanonicalJson(object.rawPayload),
-      "json",
-      children,
-    );
-    return;
-  }
-  children.push(
-    styledParagraph(object.objectKind, {
-      heading: HeadingLevel.HEADING_3,
-      keepNext: true,
-    }),
-  );
-  renderLabeledJson(
-    "Non-message object",
-    [
-      `Source type: ${object.sourceType}`,
-      `Source ID: ${object.sourceId === null ? "unavailable" : object.sourceId}`,
-      `Title: ${object.title === null ? "unavailable" : object.title}`,
-      `Diagnostic: ${object.diagnostic === null ? "unavailable" : object.diagnostic}`,
-    ],
-    serializeCanonicalJson(object.rawPayload),
-    children,
-  );
-}
-
-function renderLabeledJson(
-  label: string,
-  lines: readonly string[],
-  body: string,
-  children: Block[],
-): void {
-  children.push(noteParagraph(label));
-  for (const line of lines) {
-    children.push(bodyParagraph(line));
-  }
-  renderCode(body, null, children);
-}
-
-function consumeTable(
-  lines: readonly string[],
-  start: number,
-): { readonly table: Table; readonly nextIndex: number } {
-  const header = splitRow(lines[start] ?? "") ?? [];
-  const delimiter = splitRow(lines[start + 1] ?? "") ?? [];
-  const body: string[][] = [];
-  let index = start + 2;
-  while (index < lines.length) {
-    const line = lines[index] ?? "";
-    if (line.trim().length === 0) {
-      break;
-    }
-    const cells = splitRow(line);
-    if (cells === null) {
-      break;
-    }
-    body.push(cells);
-    index += 1;
-  }
-  const width = Math.max(
-    header.length,
-    delimiter.length,
-    ...body.map((row) => row.length),
-    1,
-  );
-  const columnWidth = Math.max(1, Math.floor(CONTENT_WIDTH_DXA / width));
-  const rows = [
-    tableRow(padRow(header, width), columnWidth, true),
-    ...body.map((row) => tableRow(padRow(row, width), columnWidth, false)),
-  ];
-  return {
-    table: new Table({
-      width: { size: CONTENT_WIDTH_DXA, type: WidthType.DXA },
-      columnWidths: Array.from({ length: width }, () => columnWidth),
-      rows,
-    }),
-    nextIndex: index,
-  };
-}
-
-function tableRow(
-  cells: readonly string[],
-  columnWidth: number,
-  header: boolean,
-): TableRow {
-  return new TableRow({
-    tableHeader: header,
-    cantSplit: true,
-    children: cells.map(
-      (cell) =>
-        new TableCell({
-          width: { size: columnWidth, type: WidthType.DXA },
-          margins: { top: 60, bottom: 60, left: 80, right: 80 },
-          ...(header
-            ? { shading: { type: "clear" as const, fill: "E8EEF4" } }
-            : {}),
-          borders: {
-            top: THIN_BORDER,
-            bottom: THIN_BORDER,
-            left: THIN_BORDER,
-            right: THIN_BORDER,
-          },
-          children: [
-            new Paragraph({
-              children: proseRuns(cell),
-            }),
-          ],
-        }),
-    ),
+  options: { readonly size?: number; readonly bold?: boolean; readonly italics?: boolean; readonly color?: string; readonly font?: string; readonly spacing?: number } = {},
+): TextRun {
+  return new TextRun({
+    text: xmlSafe(text),
+    font: options.font ?? UI_FONT,
+    size: options.size ?? 22,
+    ...(options.bold === undefined ? {} : { bold: options.bold }),
+    ...(options.italics === undefined ? {} : { italics: options.italics }),
+    ...(options.spacing === undefined ? {} : { characterSpacing: options.spacing }),
+    color: options.color ?? TEXT,
   });
 }
 
-function createNumberingState(): NumberingState {
-  const bulletLevels = [0, 1, 2].map((level) => ({
-    level,
-    format: LevelFormat.BULLET,
-    text: "•",
-    alignment: AlignmentType.LEFT,
-    style: {
-      paragraph: {
-        indent: { left: 720 * (level + 1), hanging: 360 },
-      },
-    },
-  }));
-  return {
-    orderedSerial: 0,
-    config: [
-      {
-        reference: "structural-bullets",
-        levels: bulletLevels,
-      },
-    ],
-  };
-}
-
-function nextOrderedReference(state: NumberingState): string {
-  const reference = `structural-ordered-${String(state.orderedSerial)}`;
-  state.orderedSerial += 1;
-  state.config.push({
-    reference,
-    levels: [0, 1, 2].map((level) => ({
-      level,
-      format: LevelFormat.DECIMAL,
-      text: `%${String(level + 1)}.`,
-      alignment: AlignmentType.LEFT,
-      style: {
-        paragraph: {
-          indent: { left: 720 * (level + 1), hanging: 360 },
-        },
-      },
-    })),
-  });
-  return reference;
-}
-
-function matchListItem(
-  line: string,
-): { readonly ordered: boolean; readonly level: number } | null {
-  const match = /^( *)([-*+]|\d{1,9}[.)])\s+\S/.exec(line);
-  if (match === null) {
-    return null;
-  }
-  const indent = match[1]?.length ?? 0;
-  const marker = match[2] ?? "-";
-  return {
-    ordered: /\d/.test(marker),
-    level: Math.min(2, Math.floor(indent / 2)),
-  };
-}
-
-function isTableStart(header: string, delimiter: string): boolean {
-  const headerCells = splitRow(header);
-  const delimiterCells = splitRow(delimiter);
-  if (headerCells === null || delimiterCells === null) {
-    return false;
-  }
-  return (
-    delimiterCells.length > 0 &&
-    delimiterCells.every((cell) => /^:?-{3,}:?$/.test(cell))
-  );
-}
-
-function splitRow(line: string): string[] | null {
-  if (!line.includes("|")) {
-    return null;
-  }
-  const cells: string[] = [];
-  let current = "";
-  for (let index = 0; index < line.length; index += 1) {
-    const character = line[index] ?? "";
-    if (character === "\\" && index + 1 < line.length) {
-      current += character + (line[index + 1] ?? "");
-      index += 1;
-      continue;
-    }
-    if (character === "|") {
-      cells.push(current.trim());
-      current = "";
-      continue;
-    }
-    current += character;
-  }
-  cells.push(current.trim());
-  if (cells[0] === "") {
-    cells.shift();
-  }
-  if (cells.length > 0 && cells[cells.length - 1] === "") {
-    cells.pop();
-  }
-  return cells.length >= 2 ? cells : null;
-}
-
-function padRow(cells: readonly string[], width: number): string[] {
-  const padded = [...cells];
-  while (padded.length < width) {
-    padded.push("");
-  }
-  return padded;
-}
-
-function proseRuns(text: string): TextRun[] {
+function textWithBreaks(
+  text: string,
+  options: { readonly color?: string; readonly font?: string; readonly size?: number; readonly italics?: boolean } = {},
+): TextRun[] {
+  const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").replace(/\n+$/, "").split("\n");
   const runs: TextRun[] = [];
-  const lines = text.split("\n");
-  lines.forEach((line, lineIndex) => {
-    if (lineIndex > 0) {
+  lines.forEach((line, index) => {
+    if (index > 0) {
       runs.push(new TextRun({ break: 1 }));
     }
-    for (const segment of segmentText(line)) {
-      if (segment.text.length === 0) {
-        continue;
-      }
-      runs.push(
-        new TextRun({
-          text: xmlSafe(segment.text),
-          italics: segment.kind === "math",
-          font: segment.kind === "math" ? "Cambria Math" : "Calibri",
-          size: 22,
-        }),
-      );
+    if (line.length > 0) {
+      runs.push(run(line, options));
     }
   });
-  if (runs.length === 0) {
-    runs.push(new TextRun({ text: "", font: "Calibri", size: 22 }));
-  }
   return runs;
 }
 
-function segmentText(text: string): readonly TextSegment[] {
-  const segments: TextSegment[] = [];
-  let proseStart = 0;
-  let index = 0;
-  while (index < text.length) {
-    const math = matchMathAt(text, index);
-    if (math !== null) {
-      if (index > proseStart) {
-        segments.push({
-          kind: "prose",
-          text: text.slice(proseStart, index),
-        });
-      }
-      segments.push({
-        kind: "math",
-        text: text.slice(index, math.end),
-      });
-      index = math.end;
-      proseStart = index;
-      continue;
-    }
-    index += 1;
-  }
-  if (proseStart < text.length || segments.length === 0) {
-    segments.push({ kind: "prose", text: text.slice(proseStart) });
-  }
-  return segments;
-}
-
-function matchMathAt(
-  text: string,
-  index: number,
-): { readonly end: number } | null {
-  if (isEscaped(text, index)) {
-    return null;
-  }
-  if (text.startsWith("$$", index)) {
-    const close = text.indexOf("$$", index + 2);
-    return close === -1 ? null : { end: close + 2 };
-  }
-  if (text.startsWith("\\[", index)) {
-    const close = text.indexOf("\\]", index + 2);
-    return close === -1 ? null : { end: close + 2 };
-  }
-  if (text.startsWith("\\(", index)) {
-    const close = text.indexOf("\\)", index + 2);
-    return close === -1 ? null : { end: close + 2 };
-  }
-  if (text[index] !== "$" || text[index + 1] === "$") {
-    return null;
-  }
-  const next = text[index + 1];
-  if (
-    next === undefined ||
-    next === " " ||
-    next === "\n" ||
-    next === "\t" ||
-    (next >= "0" && next <= "9")
-  ) {
-    return null;
-  }
-  for (let cursor = index + 1; cursor < text.length; cursor += 1) {
-    const character = text[cursor];
-    if (character === "\n") {
-      return null;
-    }
-    if (
-      character === "$" &&
-      !isEscaped(text, cursor) &&
-      text[cursor - 1] !== " " &&
-      text[cursor - 1] !== "\t"
-    ) {
-      return { end: cursor + 1 };
-    }
-  }
-  return null;
-}
-
-function isEscaped(text: string, index: number): boolean {
-  let count = 0;
-  for (
-    let cursor = index - 1;
-    cursor >= 0 && text[cursor] === "\\";
-    cursor -= 1
-  ) {
-    count += 1;
-  }
-  return count % 2 === 1;
-}
-
-function styledParagraph(
-  text: string,
+/** A single-cell layout table: a padded panel placed left or right. */
+function panel(
+  children: readonly DocxBlock[],
   options: {
-    readonly heading: (typeof HeadingLevel)[keyof typeof HeadingLevel];
-    readonly keepNext: boolean;
-    readonly color?: string;
+    readonly align: "left" | "right" | "center";
+    readonly width: number;
+    readonly fill?: string;
+    readonly leftBar?: { readonly size: number; readonly color: string };
+    readonly margins: { readonly top: number; readonly bottom: number; readonly left: number; readonly right: number };
+    /**
+     * One row per block: long panels then break between rows like ordinary
+     * text. (A single row whose first paragraphs are "keep with next" makes
+     * Word move the whole row to a new page.)
+     */
+    readonly rowPerBlock?: boolean;
+    /** Keep a short panel on one page. */
+    readonly cantSplit?: boolean;
   },
-): Paragraph {
-  return new Paragraph({
-    heading: options.heading,
-    keepNext: options.keepNext,
-    keepLines: true,
-    spacing: { before: 200, after: 80 },
-    children: [
-      new TextRun({
-        text: xmlSafe(text),
-        font: "Calibri",
-        ...(options.color === undefined ? {} : { color: options.color }),
-      }),
-    ],
+): Table {
+  const cell = (content: readonly DocxBlock[], top: number, bottom: number): TableCell =>
+    new TableCell({
+      width: { size: options.width, type: WidthType.DXA },
+      margins: { ...options.margins, top, bottom },
+      ...(options.fill === undefined ? {} : { shading: { type: "clear" as const, fill: options.fill, color: "auto" } }),
+      borders: {
+        top: NONE,
+        bottom: NONE,
+        right: NONE,
+        left: options.leftBar === undefined ? NONE : { style: BorderStyle.SINGLE, size: options.leftBar.size, color: options.leftBar.color },
+      },
+      children: content.length === 0 ? [new Paragraph({ children: [] })] : [...content],
+    });
+  const groups = options.rowPerBlock === true && children.length > 1 ? children.map((block) => [block]) : [children];
+  return new Table({
+    alignment: options.align === "right" ? AlignmentType.RIGHT : options.align === "center" ? AlignmentType.CENTER : AlignmentType.LEFT,
+    width: { size: options.width, type: WidthType.DXA },
+    columnWidths: [options.width],
+    layout: TableLayoutType.FIXED,
+    borders: { top: NONE, bottom: NONE, left: NONE, right: NONE, insideHorizontal: NONE, insideVertical: NONE },
+    rows: groups.map(
+      (group, index) =>
+        new TableRow({
+          ...(options.cantSplit === true ? { cantSplit: true } : {}),
+          children: [
+            cell(group, index === 0 ? options.margins.top : 0, index === groups.length - 1 ? options.margins.bottom : 0),
+          ],
+        }),
+    ),
   });
 }
 
-function bodyParagraph(text: string, pagination?: ParagraphPagination): Paragraph {
-  return new Paragraph({
-    ...pagination,
-    spacing: { after: 80 },
-    children: proseRuns(text),
-  });
+function spacer(after: number): Paragraph {
+  return new Paragraph({ spacing: { before: 0, after, line: 120 }, children: [] });
 }
 
-function noteParagraph(text: string): Paragraph {
-  return new Paragraph({
-    spacing: { before: 120, after: 80 },
-    keepNext: true,
-    children: [
-      new TextRun({
-        text: xmlSafe(text),
-        bold: true,
-        font: "Calibri",
-        size: 22,
-      }),
-    ],
-  });
+function relativeTarget(relpath: string): string {
+  return relpath
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
 }
 
-function roleLabel(role: NormalizedRole): string {
-  const label = ROLE_LABELS[role.role];
-  if (role.sourceRole === role.role) {
-    return label;
+/* ------------------------------------------------------------------------ */
+/* Header and footer                                                         */
+/* ------------------------------------------------------------------------ */
+
+/** Date, turn count and Project; the model is already on the band's top line. */
+function metaParts(copy: ReadingCopy): string[] {
+  const parts: string[] = [];
+  if (copy.header.date !== null) {
+    parts.push(copy.header.date);
   }
-  return `${label} (${role.sourceRole})`;
+  parts.push(`${String(copy.header.turnCount)} ${copy.header.turnCount === 1 ? "turn" : "turns"}`);
+  if (copy.header.projectName !== null && copy.header.projectName.trim().length > 0) {
+    parts.push(`Project: ${copy.header.projectName.trim()}`);
+  }
+  return parts;
 }
 
-/** Running-header title, shortened so the header stays on one line. */
-function headerTitle(title: string): string {
-  const characters = [...title];
-  return characters.length <= 60 ? title : `${characters.slice(0, 57).join("")}...`;
+/** The title band: a pale panel with a strong green edge. */
+function renderHeader(copy: ReadingCopy, children: DocxBlock[]): void {
+  const models = copy.header.models.join(", ");
+  children.push(
+    panel(
+      [
+        new Paragraph({
+          spacing: { after: 100 },
+          children: [run(`CHATGPT${models.length > 0 ? `  ·  ${models.toUpperCase()}` : ""}`, { size: 15, bold: true, color: ACCENT, spacing: 40 })],
+        }),
+        new Paragraph({
+          heading: HeadingLevel.HEADING_1,
+          keepNext: true,
+          spacing: { before: 0, after: 120 },
+          children: [run(copy.header.title, { size: TITLE_SIZE, bold: true, color: TITLE_COLOR })],
+        }),
+        new Paragraph({ spacing: { after: 0 }, children: [run(metaParts(copy).join("   ·   "), { size: 18, color: "4B6B5E" })] }),
+      ],
+      { align: "left", width: FULL, fill: "EEF7F2", leftBar: { size: 48, color: ACCENT }, margins: { top: 360, bottom: 360, left: 420, right: 420 } },
+    ),
+    spacer(300),
+  );
 }
 
-const CARD_BORDER = { style: BorderStyle.SINGLE, size: 4, color: "D8DEE4", space: 6 } as const;
+function footer(copy: ReadingCopy): Footer {
+  const page = [
+    new TextRun({ children: [PageNumber.CURRENT], size: 16, font: UI_FONT, color: MUTED }),
+    new TextRun({ text: " / ", size: 16, font: UI_FONT, color: MUTED }),
+    new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 16, font: UI_FONT, color: MUTED }),
+  ];
+  return new Footer({
+    children: [
+      new Paragraph({
+        alignment: AlignmentType.CENTER,
+        children: [run(`${copy.header.title}   ·   `, { size: 16, color: MUTED }), ...page],
+      }),
+    ],
+  });
+}
+
+/* ------------------------------------------------------------------------ */
+/* Turns                                                                     */
+/* ------------------------------------------------------------------------ */
 
 /**
- * One "Label: value" line of the conversation details card. Consecutive card
- * lines share identical borders, so Word and LibreOffice draw one box. The
- * text stays exactly "Label: value".
+ * The turn marker is a Heading 2 so Word's Navigation Pane lists every turn
+ * (and the reply's own sections under it). It carries the turn-N bookmark.
  */
-function cardParagraph(text: string): Paragraph {
-  const split = text.indexOf(": ");
-  const label = split === -1 ? "" : text.slice(0, split + 1);
-  const value = split === -1 ? text : text.slice(split + 1);
+function turnHeading(turnNumber: number, first: boolean): Paragraph {
   return new Paragraph({
-    spacing: { before: 0, after: 0 },
-    shading: { type: "clear", fill: "F6F8FA" },
-    border: { top: CARD_BORDER, bottom: CARD_BORDER, left: CARD_BORDER, right: CARD_BORDER },
-    indent: { left: 120, right: 120 },
-    children: [
-      ...(label.length === 0
-        ? []
-        : [new TextRun({ text: xmlSafe(label), bold: true, color: "57606A", size: 19, font: "Calibri" })]),
-      new TextRun({ text: xmlSafe(value), color: "24292F", size: 19, font: "Calibri" }),
-    ],
-  });
-}
-
-function subtitleParagraph(text: string): Paragraph {
-  return new Paragraph({
-    spacing: { before: 0, after: 240 },
-    children: [new TextRun({ text: xmlSafe(text), size: 20, color: "57606A", font: "Calibri" })],
-  });
-}
-
-function metaParagraph(text: string): Paragraph {
-  return new Paragraph({
-    spacing: { after: 40 },
+    heading: HeadingLevel.HEADING_2,
+    alignment: AlignmentType.CENTER,
     keepNext: true,
+    keepLines: true,
+    spacing: { before: first ? 60 : 520, after: 240 },
+    // Explicit bookmark ids (the turn number) keep the package reproducible;
+    // the library's Bookmark draws ids from a process-wide counter.
     children: [
-      new TextRun({
-        text: xmlSafe(text),
-        font: "Calibri",
-        size: 18,
-        color: "595959",
-      }),
+      new BookmarkStart(`turn-${String(turnNumber)}`, turnNumber),
+      run(`—   TURN ${String(turnNumber)}   —`, { size: 15, bold: true, color: ACCENT, spacing: 30 }),
+      new BookmarkEnd(turnNumber),
     ],
   });
 }
 
-function displayTitle(input: StructuralDocxInput): string {
-  return input.title === null
-    ? input.conversation.conversationId
-    : input.title.replaceAll("\r", " ").replaceAll("\n", " ");
+/** "● You" (right) or "● ChatGPT · model" (left), kept with what follows. */
+function speakerLine(
+  name: string,
+  options: { readonly color: string; readonly detail?: string; readonly align?: "left" | "right"; readonly after?: number },
+): Paragraph {
+  const detail = options.detail !== undefined && options.detail.length > 0 ? [run(`  ·  ${options.detail}`, { size: 16, color: MUTED })] : [];
+  return new Paragraph({
+    alignment: options.align === "right" ? AlignmentType.RIGHT : AlignmentType.LEFT,
+    keepNext: true,
+    keepLines: true,
+    spacing: { before: 0, after: options.after ?? 80 },
+    children: [run("● ", { size: 16, color: ACCENT }), run(name, { size: 19, bold: true, color: options.color }), ...detail],
+  });
 }
 
-function optionalLine(
+interface BubbleStyle {
+  readonly width: number;
+  readonly fill: string;
+  readonly text: string;
+  readonly link: string;
+  readonly muted: string;
+}
+
+const LONG_PROMPT_LINES = 18;
+const LONG_PROMPT_CHARACTERS = 1200;
+const SHORT_PROMPT_LINES = 15;
+
+function promptLineCount(turn: ReadingTurn): { readonly lines: number; readonly characters: number } {
+  let lines = 0;
+  let characters = 0;
+  for (const block of turn.promptBlocks) {
+    if (block.kind === "prompt-text") {
+      lines += block.text.split("\n").length;
+      characters += block.text.length;
+    } else {
+      lines += 3;
+    }
+  }
+  return { lines, characters };
+}
+
+/** The user's prompt as a right-hand bubble: files and images first, then the text. */
+function promptBubble(
+  turn: ReadingTurn,
+  style: BubbleStyle,
+  presentation: RenderPresentation | undefined,
+): Table {
+  // Long prompts take the full width so a pasted document stays readable;
+  // short prompts never split across a page break.
+  const size = promptLineCount(turn);
+  const long = size.lines > LONG_PROMPT_LINES || size.characters > LONG_PROMPT_CHARACTERS;
+  const width = long ? FULL : style.width;
+  const inner: DocxBlock[] = [];
+  const innerWidthPx = Math.floor((width - 440) / DXA_PER_PX);
+  const ordered = [
+    ...turn.promptBlocks.filter((block) => block.kind !== "prompt-text"),
+    ...turn.promptBlocks.filter((block) => block.kind === "prompt-text"),
+  ];
+  ordered.forEach((block, index) => {
+    const last = index === ordered.length - 1;
+    switch (block.kind) {
+      case "prompt-text":
+        inner.push(new Paragraph({ spacing: { before: 0, after: last ? 0 : 120 }, children: textWithBreaks(block.text, { color: style.text }) }));
+        return;
+      case "image": {
+        const image = imageRun(block.block.asset, block.block.altText, presentation, innerWidthPx);
+        const caption = block.block.caption;
+        inner.push(
+          new Paragraph({
+            spacing: { before: 0, after: caption ? 60 : last ? 0 : 120 },
+            children: image === null ? fileLine(block.block.asset, presentation, "Image", style) : [image],
+          }),
+        );
+        if (caption) {
+          inner.push(new Paragraph({
+            spacing: { before: 0, after: last ? 0 : 120 },
+            children: textWithBreaks(caption, { size: 16, italics: true, color: style.muted }),
+          }));
+        }
+        return;
+      }
+      case "attachment":
+        inner.push(new Paragraph({ spacing: { before: 0, after: last ? 0 : 100 }, children: fileLine(block.asset, presentation, "Attachment", style) }));
+        return;
+      case "audio":
+        if (block.block.asset !== null) {
+          inner.push(new Paragraph({ spacing: { after: 80 }, children: fileLine(block.block.asset, presentation, "Voice message", style) }));
+        }
+        if (block.block.transcript !== null) {
+          inner.push(new Paragraph({ spacing: { after: last ? 0 : 120 }, children: textWithBreaks(block.block.transcript, { color: style.text }) }));
+        }
+        return;
+      case "video":
+        inner.push(new Paragraph({ spacing: { after: last ? 0 : 100 }, children: fileLine(block.block.asset, presentation, "Video", style) }));
+        return;
+      default:
+        return;
+    }
+  });
+  return panel(inner, {
+    align: "right",
+    width,
+    fill: style.fill,
+    margins: { top: 170, bottom: 170, left: 240, right: 240 },
+    cantSplit: size.lines <= SHORT_PROMPT_LINES,
+  });
+}
+
+/** One line for a file inside a prompt bubble: a small label, the linked name, then type and size. */
+function fileLine(
+  asset: NormalizedAssetReference,
+  presentation: RenderPresentation | undefined,
   label: string,
-  value: string | null,
-): readonly string[] {
-  return value === null ? [] : [`${label}: ${value}`];
+  style: BubbleStyle,
+): ParagraphChild[] {
+  const evidence = assetEvidenceFor(presentation, asset);
+  const facts = readingAssetFacts(asset, evidence);
+  const name = facts.name ?? evidence?.relpath.split("/").pop() ?? label;
+  const nameRun = run(name, { size: 20, bold: true, color: evidence === null ? style.text : style.link });
+  const details = [fileTypeLabel(facts.name, facts.mimeType), facts.size].filter((part): part is string => part !== null);
+  return [
+    run(`${label}   `, { size: 15, color: style.muted }),
+    evidence === null ? nameRun : new ExternalHyperlink({ link: relativeTarget(evidence.relpath), children: [nameRun] }),
+    ...(details.length === 0 ? [] : [run(`   ${details.join(" · ")}`, { size: 16, color: style.muted })]),
+  ];
 }
 
-function contentHeading(
-  marks: number,
-): (typeof HeadingLevel)[keyof typeof HeadingLevel] {
-  if (marks <= 1) {
-    return HeadingLevel.HEADING_4;
+function imageRun(
+  asset: NormalizedAssetReference,
+  altText: string | null,
+  presentation: RenderPresentation | undefined,
+  maxWidthPx: number,
+): ImageRun | null {
+  const evidence = assetEvidenceFor(presentation, asset);
+  const bytes = evidence?.bytes;
+  const size = bytes === undefined ? null : imageDimensions(bytes);
+  if (evidence === null || bytes === undefined || size === null || size.width <= 0 || size.height <= 0) {
+    return null;
   }
-  if (marks === 2) {
-    return HeadingLevel.HEADING_5;
-  }
-  return HeadingLevel.HEADING_6;
+  const scale = Math.min(1, maxWidthPx / size.width);
+  const storedLeaf = evidence.relpath.split("/").pop();
+  const name = evidence.originalName ?? asset.originalName ?? (storedLeaf !== undefined && storedLeaf.length > 0 ? storedLeaf : "image");
+  return new ImageRun({
+    type: size.type,
+    data: bytes,
+    transformation: { width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) },
+    altText: { name: xmlSafe(name), title: xmlSafe(name), description: xmlSafe(altText ?? name) },
+  });
 }
 
-function isHyperlinkSafe(url: string): boolean {
-  if (/[\s<>`]/.test(url)) {
-    return false;
+/** A picture up to this height (about 9.5 cm) is kept on one page with its note. */
+const KEEP_IMAGE_MAX_HEIGHT_PX = 360;
+const KEEP_NOTE_MAX_CHARACTERS = 160;
+
+/** Rendered height of an embedded picture in CSS pixels, or Infinity when it is not embedded. */
+function scaledImageHeightPx(
+  asset: NormalizedAssetReference,
+  presentation: RenderPresentation | undefined,
+  maxWidthPx: number,
+): number {
+  const bytes = assetEvidenceFor(presentation, asset)?.bytes;
+  const size = bytes === undefined ? null : imageDimensions(bytes);
+  if (size === null || size.width <= 0 || size.height <= 0) {
+    return Number.POSITIVE_INFINITY;
   }
-  return /^(https?:|mailto:)/i.test(url);
+  return Math.max(1, Math.round(size.height * Math.min(1, maxWidthPx / size.width)));
 }
+
+function renderTurn(
+  copy: ReadingCopy,
+  turn: ReadingTurn,
+  index: number,
+  numbering: DocxNumberingState,
+  presentation: RenderPresentation | undefined,
+  children: DocxBlock[],
+): void {
+  const number = turn.turnNumber;
+  const replies: DocxBlock[] = [];
+  for (const block of turn.replyBlocks) {
+    renderReplyBlock(block, numbering, presentation, replies);
+  }
+  if (number !== null) {
+    children.push(
+      turnHeading(number, index === 0),
+      speakerLine("You", { color: "0E6B4F", align: "right" }),
+      promptBubble(turn, { width: BUBBLE_WIDTH, fill: "E7F5EE", text: TEXT, link: LINK, muted: MUTED }, presentation),
+      spacer(260),
+    );
+  }
+  if (replies.length > 0) {
+    children.push(speakerLine("ChatGPT", { color: TEXT, detail: copy.header.models.join(", "), after: 100 }), ...replies);
+  }
+}
+
+function docTitle(title: string): Paragraph {
+  return new Paragraph({ heading: HeadingLevel.HEADING_3, keepNext: true, children: [run(title, { size: 30, bold: true })] });
+}
+
+function renderReplyBlock(
+  block: ReadingBlock,
+  numbering: DocxNumberingState,
+  presentation: RenderPresentation | undefined,
+  children: DocxBlock[],
+): void {
+  const markdown = (text: string, headingOffset: number, citationMarker?: RegExp) =>
+    markdownToDocxBlocks(text, numbering, {
+      headingOffset,
+      contentWidth: FULL,
+      bodyFont: UI_FONT,
+      headingFont: UI_FONT,
+      sectionRules: true,
+      ...(citationMarker === undefined ? {} : { citationMarker }),
+    });
+  switch (block.kind) {
+    case "reply-markdown":
+      children.push(...markdown(block.text, 2, READING_CITATION_PLACEHOLDER));
+      return;
+    case "document":
+      children.push(docTitle(block.title));
+      children.push(...(block.language === null ? markdown(block.content, 3) : codeBlocks(block.content, block.language)));
+      return;
+    case "image": {
+      const maxWidthPx = Math.floor((FULL / DXA_PER_PX) * 0.75);
+      const image = imageRun(block.block.asset, block.block.altText, presentation, maxWidthPx);
+      const note = [block.block.caption, block.generated ? "Generated by ChatGPT" : null].filter((part): part is string => part !== null);
+      // Bounded pagination: a compact picture and its one-line note stay on
+      // one page, so the note is never stranded alone at the top of the next
+      // page. A tall picture or a long note flows normally, so a large
+      // keep-together group can never leave a big gap behind.
+      const noteText = note.join("  ·  ");
+      const keepGroup =
+        image !== null &&
+        note.length > 0 &&
+        !/[\r\n]/.test(noteText) &&
+        noteText.length <= KEEP_NOTE_MAX_CHARACTERS &&
+        scaledImageHeightPx(block.block.asset, presentation, maxWidthPx) <= KEEP_IMAGE_MAX_HEIGHT_PX;
+      children.push(
+        image === null
+          ? new Paragraph({ children: replyFileLine(block.block.asset, presentation, "Image") })
+          : new Paragraph({
+              spacing: { before: 60, after: 60 },
+              ...(keepGroup ? { keepNext: true, keepLines: true } : {}),
+              children: [image],
+            }),
+      );
+      if (note.length > 0) {
+        children.push(
+          new Paragraph({
+            spacing: { after: 160 },
+            ...(keepGroup ? { keepLines: true } : {}),
+            children: [run(noteText, { size: 16, italics: true, color: MUTED })],
+          }),
+        );
+      }
+      return;
+    }
+    case "attachment":
+      children.push(new Paragraph({ children: replyFileLine(block.asset, presentation, "File") }));
+      return;
+    case "audio":
+      if (block.block.asset !== null) {
+        children.push(new Paragraph({ children: replyFileLine(block.block.asset, presentation, "Voice message") }));
+      }
+      if (block.block.transcript !== null) {
+        children.push(...markdown(block.block.transcript, 2));
+      }
+      return;
+    case "video":
+      children.push(new Paragraph({ children: replyFileLine(block.block.asset, presentation, "Video") }));
+      if (block.block.description !== null) {
+        children.push(new Paragraph({ children: [run(block.block.description)] }));
+      }
+      return;
+    case "artifact":
+      children.push(docTitle(block.block.title ?? "Document"));
+      if (typeof block.block.rawPayload === "string" && block.block.rawPayload.trim().length > 0) {
+        children.push(...markdown(block.block.rawPayload, 3));
+      }
+      return;
+    case "deep-research":
+      if (block.block.title !== null) {
+        children.push(docTitle(block.block.title));
+      }
+      if (block.block.content !== null) {
+        children.push(...markdown(block.block.content, 3));
+      }
+      renderSources(block.block.sources, children);
+      return;
+    case "sources":
+      renderSources(block.sources, children);
+      return;
+    default:
+      return;
+  }
+}
+
+function replyFileLine(
+  asset: NormalizedAssetReference,
+  presentation: RenderPresentation | undefined,
+  label: string,
+): ParagraphChild[] {
+  const evidence = assetEvidenceFor(presentation, asset);
+  const facts = readingAssetFacts(asset, evidence);
+  const name = facts.name ?? evidence?.relpath.split("/").pop() ?? label;
+  const nameRun = run(name, { size: 20, bold: true, color: evidence === null ? TEXT : LINK });
+  const details = [fileTypeLabel(facts.name, facts.mimeType), facts.size].filter((part): part is string => part !== null);
+  return [
+    run(`${label}   `, { size: 15, color: MUTED }),
+    evidence === null ? nameRun : new ExternalHyperlink({ link: relativeTarget(evidence.relpath), children: [nameRun] }),
+    ...(details.length === 0 ? [] : [run(`   ${details.join(" · ")}`, { size: 16, color: MUTED })]),
+  ];
+}
+
+function sourceHost(url: string): string | null {
+  try {
+    return new URL(url).host.replace(/^www\./, "") || null;
+  } catch {
+    return null;
+  }
+}
+
+/** A small numbered source list under the reply. */
+function renderSources(sources: readonly NormalizedCitationReference[], children: DocxBlock[]): void {
+  const usable = sources.filter((source) => isReadingSourceUrl(source.url));
+  if (usable.length === 0) {
+    return;
+  }
+  children.push(new Paragraph({ keepNext: true, spacing: { before: 160, after: 40 }, children: [run("Sources", { size: 17, bold: true, color: MUTED })] }));
+  usable.forEach((source, index) => {
+    const label = source.title ?? sourceHost(source.url!) ?? source.url!;
+    children.push(
+      new Paragraph({
+        spacing: { before: 0, after: 20 },
+        children: [
+          run(`${String(index + 1)}. `, { size: 17, color: MUTED }),
+          new ExternalHyperlink({ link: source.url!, children: [run(label, { size: 17, color: LINK })] }),
+        ],
+      }),
+    );
+  });
+}
+
+/* ------------------------------------------------------------------------ */
+/* Determinism                                                               */
+/* ------------------------------------------------------------------------ */
 
 function xmlSafe(text: string): string {
   let safe = "";
@@ -1682,7 +709,7 @@ function xmlSafe(text: string): string {
     ) {
       safe += character;
     } else {
-      safe += "\uFFFD";
+      safe += "�";
     }
   }
   return safe;

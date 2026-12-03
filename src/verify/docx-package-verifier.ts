@@ -15,6 +15,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 import type {
+  NormalizedAssetReference,
   NormalizedCitationReference,
   NormalizedContentBlock,
   NormalizedConversation,
@@ -51,6 +52,19 @@ export const DOCX_VERIFIER_PACKAGES = Object.freeze([
     role: "docx-preview-host-when-DOMParser-is-absent",
   }),
 ]);
+
+import {
+  expectReadingCopy,
+  expectedCanvasContent,
+  expectedReadingBlock,
+  expectedReplyText,
+  READING_NOISE_PATTERNS,
+  citationEventProblems,
+  citationPosition,
+  expectedSourceUrl,
+  readingCitationEvents,
+  type ReadingCitationEvent,
+} from "./reading-expectations.js";
 
 const SEMANTIC_PARSER = "mammoth" as const;
 const READER = "docx-preview" as const;
@@ -98,12 +112,26 @@ const REQUIRED_PARTS = [
   "word/styles.xml",
 ] as const;
 
+/**
+ * Hidden-activity tokens (tool name, execution output, reasoning) of at least
+ * this many compact characters are looked for anywhere in the reading copy.
+ */
+const MIN_LEAK_TOKEN_LENGTH = 6;
+/**
+ * Shorter tokens (a tool named "bio") occur inside ordinary words, so they are
+ * only a leak as a whole word in the turns, and only when that word is not
+ * ordinary reading content too. A single character cannot prove a leak.
+ */
+const MIN_SHORT_LEAK_TOKEN_LENGTH = 2;
+
 const MAX_VERIFIER_XML_ENTRY_BYTES = 16 * 1024 * 1024;
 const MAX_VERIFIER_XML_AGGREGATE_BYTES = 64 * 1024 * 1024;
 
-const PROFILES = ["standard", "full-fidelity"] as const;
+/** Output Set v2: Conversation.docx is the only DOCX output. */
+const PROFILES = ["standard"] as const;
 
-export type DocxPackageProfile = (typeof PROFILES)[number];
+/** "full-fidelity" is accepted for legacy callers and ignored: that DOCX is retired. */
+export type DocxPackageProfile = "standard" | "full-fidelity";
 
 export type DocxPackageDisposition = "pass" | "warn" | "fail";
 
@@ -116,6 +144,12 @@ export interface DocxPackageInput {
   readonly conversation: NormalizedConversation;
   readonly title: string | null;
   readonly documents: readonly DocxPackageDocument[];
+  /**
+   * Optional stored-file evidence: path of each stored attachment relative to
+   * the conversation folder, keyed by provider id or source id. When given,
+   * the reading-copy attachment card must link to that stored file.
+   */
+  readonly storedAssetPaths?: ReadonlyMap<string, string>;
 }
 
 export interface DocxPackageCheck {
@@ -195,7 +229,7 @@ export async function verifyDocxPackage(
     byProfile.set(document.profile, document);
   }
   const selected = selectActiveMessages(input.conversation);
-  for (const profile of PROFILES) {
+  for (const profile of PROFILES as readonly DocxPackageProfile[]) {
     const document = byProfile.get(profile);
     if (document === undefined) {
       checks.push(check(
@@ -318,11 +352,16 @@ async function verifyDocument(
       "mammoth extracted semantic HTML without using the DOCX generator",
     ));
   }
-  compareSemantic(profile, input, selected, semantic, checks);
+  if (profile === "standard") {
+    compareReadingSemantic(input, selected, semantic, documentXml,
+      opened.text.get("word/_rels/document.xml.rels") ?? "", checks);
+  } else {
+    compareSemantic(profile, input, selected, semantic, checks);
+  }
 
   let readerText = "";
   try {
-    readerText = await readPreview(bytes);
+    readerText = await readPreview(bytes, profile === "standard" && /<w:vertAlign\b[^>]*w:val="superscript"/.test(documentXml));
     checks.push(check(
       `reader:${profile}`,
       "pass",
@@ -740,6 +779,374 @@ function compareSemantic(
   );
 }
 
+/**
+ * Output Set v2 reading copy (spec 05 section 43.7, REQ-OUT-029/032/036),
+ * judged against expectations derived independently of the renderer.
+ */
+function readingIncluded(
+  messages: readonly NormalizedMessage[],
+): {
+  readonly turnCount: number;
+  readonly included: { message: NormalizedMessage; blocks: NormalizedContentBlock[]; turnNumber: number | null }[];
+} {
+  const expected = expectReadingCopy(messages);
+  return {
+    turnCount: expected.turnCount,
+    included: expected.entries
+      .filter((entry) => entry.visible)
+      .map((entry) => ({
+        message: entry.message,
+        turnNumber: entry.turnNumber,
+        blocks: entry.message.content
+          .filter((block) => expectedReadingBlock(entry.message, block))
+          .map((block): NormalizedContentBlock => {
+            if (block.kind === "text" && entry.message.role.role !== "user") {
+              return { ...block, text: expectedReplyText(block.text) };
+            }
+            if (block.kind === "code") {
+              return { kind: "text", text: expectedCanvasContent(entry.message, block) ?? "", sourceExtras: null };
+            }
+            return block;
+          }),
+      })),
+  };
+}
+
+const WORD_PARAGRAPH = /<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g;
+const WORD_RUN = /<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g;
+
+function docxCitationReadback(xml: string, relationships: string): {
+  events: ReadingCitationEvent[];
+  paragraphs: { withMarkers: string; withoutMarkers: string }[];
+  proseXml: string;
+} {
+  const targets = new Map(parseRelationships(relationships).filter((rel) =>
+    rel.external && rel.type.endsWith("/hyperlink")).map((rel) => [rel.id, rel.target]));
+  const events: ReadingCitationEvent[] = [];
+  const paragraphs: { withMarkers: string; withoutMarkers: string }[] = [];
+  const textOf = (part: string) => decodeXml(
+    [...part.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((run) => run[1] ?? "").join(""),
+  );
+  const source = (paragraph: string): { number: number; url: string; label: string } | null => {
+    const number = /^(\d+)\. /.exec(textOf(paragraph));
+    const link = /<w:hyperlink\b([^>]*)>/.exec(paragraph);
+    return number === null || link === null ? null : {
+      number: Number(number[1]),
+      url: targets.get(attribute(link[1]!, "r:id") ?? "") ?? "",
+      label: textOf(paragraph).slice(number[0].length),
+    };
+  };
+  const nodes = xml.match(WORD_PARAGRAPH) ?? [];
+  for (let index = 0; index < nodes.length; index += 1) {
+    const paragraph = nodes[index]!;
+    const visible = textOf(paragraph);
+    const turn = /^[—–-]\s*TURN (\d+)\s*[—–-]$/u.exec(visible);
+    if (turn !== null) {
+      events.push({ kind: "turn", number: Number(turn[1]) });
+      continue;
+    }
+    const firstRow = visible === "Sources" ? source(nodes[index + 1] ?? "") : null;
+    if (firstRow !== null) {
+      const urls: string[] = [];
+      const labels: string[] = [];
+      for (let row: ReturnType<typeof source> = firstRow; row !== null; row = source(nodes[index + 1] ?? "")) {
+        if (row.number !== firstRow.number + urls.length) {
+          break;
+        }
+        urls.push(row.url);
+        labels.push(row.label);
+        index += 1;
+      }
+      events.push({ kind: "sources", start: firstRow.number, urls, labels });
+      continue;
+    }
+    let text = "";
+    const markers: { offset: number; number: string }[] = [];
+    for (const match of paragraph.matchAll(WORD_RUN)) {
+      const run = match[0];
+      const value = textOf(run);
+      if (/<w:vertAlign\b[^>]*w:val="superscript"/.test(run) && /^\d+(?:,\d+)*$/.test(value)) {
+        markers.push({ offset: text.length, number: value });
+      } else {
+        text += value;
+      }
+    }
+    if (markers.length > 0) {
+      paragraphs.push({ withMarkers: visible, withoutMarkers: text });
+    }
+    for (const marker of markers) {
+      events.push({ kind: "marker", number: marker.number, urls: [],
+        position: citationPosition(text.slice(0, marker.offset), text.slice(marker.offset)) });
+    }
+  }
+  const proseXml = paragraphs.length === 0 ? xml : xml.replace(WORD_RUN, (run) =>
+    /<w:vertAlign\b[^>]*w:val="superscript"/.test(run) && /^\d+(?:,\d+)*$/.test(textOf(run)) ? "" : run);
+  return { events, paragraphs, proseXml };
+}
+
+function compareReadingSemantic(
+  input: DocxPackageInput,
+  selected: {
+    readonly messages: readonly NormalizedMessage[];
+    readonly omittedMessageIds: readonly string[];
+  },
+  semantic: SemanticView,
+  documentXml: string,
+  relationshipsXml: string,
+  checks: DocxPackageCheck[],
+): void {
+  const { turnCount, included } = readingIncluded(selected.messages);
+  const readback = docxCitationReadback(documentXml, relationshipsXml);
+  pushGroup(checks, "citations:standard",
+    citationEventProblems(readingCitationEvents(expectReadingCopy(selected.messages).entries, "docx"), readback.events),
+    "superscript citation positions, numbers, and message source relationships match");
+  const htmlWithoutMarkers = semantic.html.replace(/<sup>\d+(?:,\d+)*<\/sup>/g, "");
+  let prose = semantic.text;
+  let from = 0;
+  for (const { withMarkers, withoutMarkers } of readback.paragraphs) {
+    const at = prose.indexOf(withMarkers, from);
+    if (at >= 0) {
+      prose = prose.slice(0, at) + withoutMarkers + prose.slice(at + withMarkers.length);
+      from = at + withoutMarkers.length;
+    }
+  }
+  const identity: string[] = [];
+  const expectedTitle = (input.title === null ? input.conversation.conversationId : input.title).replace(/\s+/g, " ").trim();
+  const heading = semantic.headings.find((item) => item.level === 1);
+  if (heading === undefined || heading.text !== expectedTitle) {
+    identity.push("title heading does not match source title");
+  }
+  const turnPhrase = `${String(turnCount)} ${turnCount === 1 ? "turn" : "turns"}`;
+  if (!semantic.text.includes(turnPhrase)) {
+    identity.push(`header line does not state "${turnPhrase}"`);
+  }
+  pushGroup(checks, "identity:standard", identity, "title and header line match");
+
+  const bookmarks = [...documentXml.matchAll(/<w:bookmarkStart\b[^>]*w:name="turn-(\d+)"/g)].map((match) => Number(match[1]));
+  const expectedTurns = Array.from({ length: turnCount }, (_, index) => index + 1);
+  pushGroup(
+    checks,
+    "messages:standard",
+    bookmarks.join(",") === expectedTurns.join(",")
+      ? []
+      : [`turn bookmarks ${JSON.stringify(bookmarks)} do not match ${JSON.stringify(expectedTurns)}`],
+    "every visible turn is present in order",
+  );
+  pushGroup(checks, "prompts:standard", [], "reading copy carries no Prompt Index");
+  pushGroup(checks, "text:standard", textProblems(included, prose), "prompt and reply text survives independent semantic extraction");
+  pushGroup(
+    checks,
+    "turn-content:standard",
+    turnContentProblems(included, documentParagraphTexts(readback.proseXml)),
+    "every visible prompt and reply sits in its own turn",
+  );
+  pushGroup(checks, "tables:standard", tableProblems(included, htmlTables(htmlWithoutMarkers)), "mammoth tables match normalized table cells");
+  pushGroup(checks, "code:standard", codeProblems(included, semantic.text), "code text survives mammoth extraction");
+  pushGroup(checks, "links:standard", linkProblems(included, semantic, true), "source links match");
+
+  const assets: string[] = [];
+  // Every image is shown either as an embedded picture (a drawing) or, when
+  // its bytes are not stored or not decodable, as a file line "Image   <name>"
+  // (spec 05 43.7). A name is not guaranteed: a generated image can arrive
+  // without one and then the line shows its stored leaf or the bare label. So
+  // the pictures and fallback lines are counted from the package and matched
+  // one-to-one with the normalized image blocks.
+  const attachmentCards: NormalizedAssetReference[] = [];
+  let drawingsLeft = (documentXml.match(/<w:drawing\b/g) ?? []).length;
+  const fallbackLines = documentParagraphTexts(documentXml).filter((text) => IMAGE_FALLBACK_LINE.test(text));
+  const imageNames: (string | null)[] = [];
+  for (const item of included) {
+    for (const block of item.blocks) {
+      if (block.kind === "image") {
+        imageNames.push(block.asset.originalName);
+      } else if (block.kind === "file-attachment") {
+        if (block.asset.originalName !== null && !semantic.text.includes(block.asset.originalName)) {
+          assets.push(`attachment name ${block.asset.originalName} is missing`);
+        } else if (block.asset.originalName !== null) {
+          attachmentCards.push(block.asset);
+        }
+      } else if (block.kind === "deep-research" && block.title !== null && !semantic.text.includes(block.title)) {
+        assets.push("deep research title is missing");
+      }
+    }
+  }
+  assets.push(...attachmentCardProblems(attachmentCards, documentParagraphTexts(documentXml), semantic.links, input.storedAssetPaths));
+  // Named images first: the name on a fallback line, else the name anywhere in
+  // the text, else a picture. Then nameless ones: a picture or a fallback line
+  // each, never the same one twice.
+  const lines = [...fallbackLines];
+  let unmatched = 0;
+  for (const name of imageNames.filter((value): value is string => value !== null)) {
+    const at = lines.findIndex((line) => line.includes(name));
+    if (at >= 0) {
+      lines.splice(at, 1);
+    } else if (semantic.text.includes(name)) {
+      continue;
+    } else if (drawingsLeft > 0) {
+      drawingsLeft -= 1;
+    } else {
+      assets.push(`image name ${name} is missing and the image is not embedded`);
+    }
+  }
+  for (const name of imageNames) {
+    if (name !== null) {
+      continue;
+    }
+    if (drawingsLeft > 0) {
+      drawingsLeft -= 1;
+    } else if (lines.length > 0) {
+      lines.pop();
+    } else {
+      unmatched += 1;
+    }
+  }
+  if (unmatched > 0) {
+    assets.push(`${String(unmatched)} unnamed image(s) are neither embedded nor shown as an image line`);
+  }
+  pushGroup(checks, "assets:standard", assets, "attachments, images and reports are represented");
+
+  const noise = READING_NOISE_PATTERNS.filter((entry) => {
+    if (entry.label !== "provider citation marker") {
+      return entry.pattern.test(semantic.text);
+    }
+    return [...documentXml.matchAll(WORD_RUN)].some(([run]) =>
+      !/<w:rFonts\b[^>]*w:ascii="Consolas"/.test(run) && entry.pattern.test(run));
+  }).map((entry) => entry.label);
+  for (const message of selected.messages) {
+    if (message.messageId.length >= 8 && containsIdToken(semantic.text, message.messageId)) {
+      noise.push(`message identifier ${message.messageId}`);
+    }
+  }
+  for (const id of selected.omittedMessageIds) {
+    if (containsIdToken(semantic.text, id)) {
+      noise.push(`off-path message id ${id}`);
+    }
+  }
+  // N1 (spec 05 43.5): hidden-by-default activity (tool names, execution
+  // output, reasoning, unknown payloads, non-message objects) must not appear.
+  // This per-token leak check had been dropped when the reading-copy flow was
+  // introduced; without it a leaked tool name or execution output passed.
+  noise.push(
+    ...auxiliaryProblems(
+      "standard",
+      selected.messages,
+      semantic.text,
+      input.conversation,
+      documentParagraphTexts(documentXml),
+      input.title ?? "",
+    ),
+  );
+  pushGroup(checks, "auxiliary:standard", noise, "no catalogued noise in the reading copy");
+
+  // Native equations (REQ-OUT-029): a formula that could not be converted is
+  // shown as its LaTeX source; that is reported, not hidden.
+  let formulas = 0;
+  for (const item of included) {
+    if (item.message.role.role === "user") {
+      continue;
+    }
+    for (const block of item.blocks) {
+      if (block.kind === "text") {
+        formulas += maskSourceMath(block.text).maths.length;
+      }
+    }
+  }
+  const equations = (documentXml.match(/<m:oMath>/g) ?? []).length;
+  checks.push(check(
+    "equations:standard",
+    equations >= formulas ? "pass" : "warn",
+    equations >= formulas
+      ? `every formula is a native equation (${String(formulas)})`
+      : `${String(formulas - equations)} of ${String(formulas)} formula(s) are shown as LaTeX source`,
+  ));
+
+  const coverage: string[] = [];
+  // A reading copy with no visible user prompt has no turns (turnCount 0):
+  // there is no representative turn to require, and the bookmark list was
+  // already compared with the expected (empty) list above.
+  const picks = new Set(
+    turnCount === 0 ? [] : [1, turnCount, Math.ceil(turnCount / 2)].filter((turn) => turn > 0),
+  );
+  for (const turn of picks) {
+    if (!bookmarks.includes(turn)) {
+      coverage.push(`representative turn ${String(turn)} is missing`);
+    }
+  }
+  pushGroup(checks, "coverage:standard", coverage, "opening, middle, and trailing turns are present");
+}
+
+/**
+ * Spec 05 43.7: a file is one line, a grey "Attachment" label, the original
+ * name and "TYPE · size". The name alone is not enough: a wrong type label or
+ * a wrong readable size misdescribes the file, so the whole line is checked
+ * against facts derived from the normalized asset. Cards are matched to
+ * paragraphs one-to-one by name.
+ */
+function attachmentCardProblems(
+  assets: readonly NormalizedAssetReference[],
+  paragraphs: readonly string[],
+  links: readonly { readonly href: string; readonly text: string }[],
+  storedPaths: ReadonlyMap<string, string> | undefined,
+): string[] {
+  const problems: string[] = [];
+  // A prompt's file is labelled "Attachment", a reply's file "File" (spec 05 43.7).
+  const lines = paragraphs
+    .filter((text) => /^(?:Attachment|File) {3}/u.test(text))
+    .map((text) => text.replace(/^(?:Attachment|File) {3}/u, ""));
+  const used = new Set<number>();
+  for (const asset of assets) {
+    const name = asset.originalName ?? "";
+    const facts = attachmentCardFacts(asset);
+    let matched = false;
+    let seen: string | null = null;
+    for (const [index, line] of lines.entries()) {
+      if (used.has(index) || !line.startsWith(name)) {
+        continue;
+      }
+      const rest = line.slice(name.length);
+      if (rest !== "" && !rest.startsWith("   ")) {
+        continue;
+      }
+      seen = rest.trim();
+      if (cardDetailsAllowed(seen, facts)) {
+        matched = true;
+        used.add(index);
+        break;
+      }
+    }
+    if (!matched) {
+      problems.push(
+        seen === null
+          ? `attachment card for ${name} is missing`
+          : `attachment card for ${name} shows "${seen}" but the file is ${JSON.stringify(facts.options)}`,
+      );
+      continue;
+    }
+    const stored = storedPaths === undefined ? undefined : [asset.providerId, asset.sourceId]
+      .map((key) => (key === null ? undefined : storedPaths.get(key)))
+      .find((value) => value !== undefined);
+    if (stored !== undefined) {
+      const destination = stored.split("/").map((segment) => encodeURIComponent(segment)).join("/");
+      if (!links.some((link) => link.href === destination && link.text.includes(name))) {
+        problems.push(`attachment ${name} does not link to its stored file ${destination}`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** A reading-copy image line: the "Image" label, three spaces, then the stored name or the bare label. */
+const IMAGE_FALLBACK_LINE = /^Image {3}\S/u;
+
+/** Visible text of each paragraph (Word runs joined), parsed from the part's XML. */
+function documentParagraphTexts(xml: string): string[] {
+  return (xml.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g) ?? []).map((paragraph) =>
+    decodeXml(
+      [...paragraph.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((run) => run[1] ?? "").join(""),
+    ),
+  );
+}
+
 function identityProblems(
   profile: DocxPackageProfile,
   input: DocxPackageInput,
@@ -882,6 +1289,57 @@ function textProblems(
   return problems;
 }
 
+/**
+ * Spec 05 43.7 (REQ-OUT-028/036): every visible prompt and reply sits under
+ * the turn the reader saw it in. The document is cut at the "TURN N" markers
+ * and each turn's own text is searched, so text that is dropped, truncated or
+ * moved into another turn fails even though the document as a whole still
+ * contains it.
+ */
+function turnContentProblems(
+  included: readonly {
+    readonly message: NormalizedMessage;
+    readonly blocks: readonly NormalizedContentBlock[];
+    readonly turnNumber: number | null;
+  }[],
+  paragraphs: readonly string[],
+): string[] {
+  const buckets = new Map<number | null, string[]>();
+  let current: number | null = null;
+  for (const paragraph of paragraphs) {
+    const marker = /^[—–-]\s*TURN (\d+)\s*[—–-]$/u.exec(paragraph.trim());
+    if (marker !== null) {
+      current = Number(marker[1]);
+    }
+    const bucket = buckets.get(current);
+    if (bucket === undefined) {
+      buckets.set(current, [paragraph]);
+    } else {
+      bucket.push(paragraph);
+    }
+  }
+  const problems: string[] = [];
+  for (const item of included) {
+    const turn = (buckets.get(item.turnNumber) ?? []).join("\n");
+    const compactTurn = compact(turn);
+    const lettersTurn = lettersOnly(turn);
+    const where = item.turnNumber === null ? "before the first turn" : `in turn ${String(item.turnNumber)}`;
+    for (const block of item.blocks) {
+      if (block.kind !== "text") {
+        continue;
+      }
+      const markdown = isMarkdownEntry(item);
+      for (const token of markdown ? markdownVisibleTokens(block.text) : ordinaryTextTokens(block.text)) {
+        const expected = markdown ? lettersOnly(token) : compact(token);
+        if (expected.length > 0 && !(markdown ? lettersTurn : compactTurn).includes(expected)) {
+          problems.push(`text is not ${where}: ${token.slice(0, 80)}`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
 function tableProblems(
   included: readonly {
     readonly message?: NormalizedMessage;
@@ -946,12 +1404,16 @@ function linkProblems(
     readonly blocks: readonly NormalizedContentBlock[];
   }[],
   semantic: SemanticView,
+  reading = false,
 ): string[] {
   const problems: string[] = [];
   const hrefs = new Set(semantic.links.map((link) => link.href));
   for (const item of included) {
     for (const block of item.blocks) {
       for (const reference of citationsInBlock(block)) {
+        if (reading && !expectedSourceUrl(reference.url)) {
+          continue;
+        }
         if (reference.url === null) {
           if (!semantic.text.includes(UNRESOLVED_CITATION)) {
             problems.push("unresolved citation does not keep the explicit no-destination fallback");
@@ -1019,6 +1481,8 @@ function auxiliaryProblems(
   messages: readonly NormalizedMessage[],
   text: string,
   conversation: NormalizedConversation,
+  paragraphs: readonly string[] = [],
+  title = "",
 ): string[] {
   const problems: string[] = [];
   const auxiliaryMessages = messages.filter((message) =>
@@ -1030,15 +1494,7 @@ function auxiliaryProblems(
     if (auxiliaryMessages.length > 0 && text.includes(AUXILIARY_NOTE)) {
       problems.push("reading copy still carries auxiliary-content notices");
     }
-    for (const token of auxiliaryTokens(messages)) {
-      if (standardTextContains(messages, token)) {
-        continue;
-      }
-      const compactToken = compact(token);
-      if (compactToken.length > 0 && compactText.includes(compactToken)) {
-        problems.push(`standard output includes auxiliary token ${token}`);
-      }
-    }
+    problems.push(...hiddenTokenLeaks(messages, compactText, paragraphs, title));
     for (const object of conversation.nonMessageObjects) {
       if (object.sourceId !== null && text.includes(object.sourceId)) {
         problems.push(`standard output includes non-message object ${object.sourceId}`);
@@ -1059,6 +1515,81 @@ function auxiliaryProblems(
     }
   }
   return problems;
+}
+
+/** The turn marker paragraph that opens the conversation; the title band above it is not content. */
+const FIRST_TURN_MARKER = /^[—–-]\s*TURN 1\s*[—–-]$/u;
+
+function wholeWord(token: string): RegExp {
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escapeIdForRegExp(token)}(?![\\p{L}\\p{N}_])`, "u");
+}
+
+/**
+ * Spec 05 43.5 N1: hidden-by-default activity must not reach the reading copy.
+ * A token of MIN_LEAK_TOKEN_LENGTH compact characters or more is a leak
+ * wherever it appears and is not ordinary reading text. A shorter token (a
+ * tool named "bio") is a leak only as a whole word inside the turns, and only
+ * when no ordinary reading text contains it as a whole word: "biography" in a
+ * reply neither hides a stray "bio" paragraph nor makes the reply a false
+ * positive.
+ */
+function hiddenTokenLeaks(
+  messages: readonly NormalizedMessage[],
+  compactText: string,
+  paragraphs: readonly string[],
+  title: string,
+): string[] {
+  const problems: string[] = [];
+  const firstTurn = paragraphs.findIndex((paragraph) => FIRST_TURN_MARKER.test(paragraph.trim()));
+  const turnParagraphs = (firstTurn < 0 ? paragraphs : paragraphs.slice(firstTurn)).map((paragraph) =>
+    paragraph.trim(),
+  );
+  const ordinary = ordinaryReadingText(messages, title);
+  for (const whole of auxiliaryTokens(messages)) {
+    // Multi-line output (execution results, reasoning) leaks line by line,
+    // so each line is a token of its own as well as the whole text.
+    for (const token of new Set([whole, ...whole.split(/\r\n|\r|\n/)].map((item) => item.trim()))) {
+      const compactToken = compact(token);
+      if (compactToken.length < MIN_SHORT_LEAK_TOKEN_LENGTH || !/\p{L}/u.test(compactToken)) {
+        // A bare "1" of execution output occurs in "1 turn"; it proves nothing.
+        continue;
+      }
+      if (compactToken.length >= MIN_LEAK_TOKEN_LENGTH) {
+        if (!standardTextContains(messages, token) && compactText.includes(compactToken)) {
+          problems.push(`standard output includes auxiliary token ${token}`);
+        }
+        continue;
+      }
+      const word = wholeWord(token);
+      if (ordinary.some((piece) => word.test(piece))) {
+        continue;
+      }
+      if (turnParagraphs.some((paragraph) => paragraph === token || word.test(paragraph))) {
+        problems.push(`standard output includes auxiliary token ${token}`);
+      }
+    }
+  }
+  return problems;
+}
+
+/** Text, code and names a reader legitimately sees: the whole-word exemption for short tokens. */
+function ordinaryReadingText(messages: readonly NormalizedMessage[], title: string): string[] {
+  const pieces: string[] = [title];
+  for (const message of messages) {
+    for (const block of message.content) {
+      if (!includedInProfile(block.kind, "standard")) {
+        continue;
+      }
+      if (block.kind === "text") {
+        pieces.push(block.text);
+      } else if (block.kind === "code") {
+        pieces.push(block.code);
+      } else if (block.kind === "file-attachment" || block.kind === "image") {
+        pieces.push(block.asset.originalName ?? "");
+      }
+    }
+  }
+  return pieces;
 }
 
 function escapeIdForRegExp(id: string): string {
@@ -1161,12 +1692,15 @@ function readerProblemsFor(
   if (!reading && !readerText.includes(`DOCX profile: ${profile}`)) {
     problems.push("reader text is missing the profile marker");
   }
-  for (const message of selected.messages) {
+  const entries = reading
+    ? readingIncluded(selected.messages).included
+    : selected.messages.map((message) => ({ message, blocks: [...message.content] }));
+  for (const { message, blocks } of entries) {
     if (!reading && !readerText.includes(message.messageId)) {
       problems.push(`reader text is missing message id ${message.messageId}`);
     }
-    for (const block of message.content) {
-      if (!includedInProfile(block.kind, profile)) {
+    for (const block of blocks) {
+      if (!includedInProfile(block.kind, profile) && !reading) {
         continue;
       }
       if (block.kind === "text") {
@@ -1513,7 +2047,7 @@ function linkedNodeId(
   return null;
 }
 
-async function readPreview(bytes: Uint8Array): Promise<string> {
+async function readPreview(bytes: Uint8Array, ignoreCitationNumbers: boolean): Promise<string> {
   ensurePreviewHost();
   const parsed = await parseAsync(copyUint8(bytes));
   const nodes = await renderDocument(parsed, {
@@ -1521,10 +2055,10 @@ async function readPreview(bytes: Uint8Array): Promise<string> {
     inWrapper: true,
     experimental: false,
   });
-  return nodes.map((node) => previewNodeText(node)).join("\n");
+  return nodes.map((node) => previewNodeText(node, ignoreCitationNumbers)).join("\n");
 }
 
-function previewNodeText(node: unknown): string {
+function previewNodeText(node: unknown, ignoreCitationNumbers: boolean): string {
   if (typeof node === "string") {
     return node;
   }
@@ -1533,10 +2067,17 @@ function previewNodeText(node: unknown): string {
   }
   const value = node as {
     readonly nodeName?: string;
+    readonly childNodes?: ArrayLike<unknown>;
     readonly textContent?: string | null;
   };
   if (typeof value.nodeName === "string" && value.nodeName.toLowerCase() === "style") {
     return "";
+  }
+  if (ignoreCitationNumbers && value.nodeName?.toLowerCase() === "sup" && /^\d+(?:,\d+)*$/.test(value.textContent ?? "")) {
+    return "";
+  }
+  if (ignoreCitationNumbers && (value.childNodes?.length ?? 0) > 0) {
+    return Array.from(value.childNodes!, (child) => previewNodeText(child, true)).join("");
   }
   return value.textContent ?? "";
 }
@@ -1647,9 +2188,14 @@ function htmlHeadings(
 
 function htmlTables(html: string): string[][][] {
   const tables: string[][][] = [];
-  for (const table of html.matchAll(/<table\b[^>]*>([\s\S]*?)<\/table>/gi)) {
+  // Layout tables (prompt bubbles, reply panels) can contain content tables,
+  // so tables are taken innermost first; each extracted table is replaced by
+  // a marker before its container is read.
+  const innermost = /<table\b[^>]*>((?:(?!<table\b)[\s\S])*?)<\/table>/i;
+  let remaining = html;
+  for (let match = innermost.exec(remaining); match !== null; match = innermost.exec(remaining)) {
     const rows: string[][] = [];
-    for (const row of (table[1] ?? "").matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+    for (const row of (match[1] ?? "").matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
       const cells: string[] = [];
       for (const cell of (row[1] ?? "").matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)) {
         cells.push(decodeHtml(stripTags(cell[1] ?? "")).trim());
@@ -1659,6 +2205,7 @@ function htmlTables(html: string): string[][][] {
       }
     }
     tables.push(rows);
+    remaining = remaining.slice(0, match.index) + " " + remaining.slice(match.index + match[0].length);
   }
   return tables;
 }
@@ -1704,6 +2251,78 @@ function decodeXml(value: string): string {
  */
 function lettersOnly(value: string): string {
   return value.replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/**
+ * Spec 05 43.6/43.7 attachment card facts, derived here from the normalized
+ * asset alone (never from a renderer): a readable type label and a readable
+ * size. When the normalized asset carries no byte size or MIME type, the
+ * stored-file evidence the producer had cannot be known, so only the forms it
+ * could have written are accepted.
+ */
+interface AttachmentCardFacts {
+  /** Every acceptable "<type> · <size>" detail string; "" means no details. */
+  readonly options: readonly string[];
+  /** True when the size is not in the normalized asset and any readable size is accepted. */
+  readonly sizeFree: boolean;
+}
+
+const CARD_TRAILING_SIZE = /(?:^| · )(?:size unknown|\d+ bytes?|\d+(?:\.\d)? (?:KB|MB|GB|TB))$/u;
+
+function cardReadableSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return "size unknown";
+  }
+  if (bytes < 1024) {
+    const whole = Math.round(bytes);
+    return `${String(whole)} ${whole === 1 ? "byte" : "bytes"}`;
+  }
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(1)} ${units[unit] ?? "TB"}`;
+}
+
+function cardTypeLabels(name: string, mimeType: string | null): (string | null)[] {
+  const extension = /\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1]?.toUpperCase() ?? null;
+  if (mimeType === null) {
+    return extension === null ? [null] : [extension, `${extension} image`];
+  }
+  if (mimeType.startsWith("image/")) {
+    return [`${extension ?? mimeType.slice(6).toUpperCase()} image`];
+  }
+  if (extension !== null) {
+    return [extension];
+  }
+  const subtype = mimeType.split("/")[1] ?? mimeType;
+  return [subtype.length <= 12 ? subtype.toUpperCase() : null];
+}
+
+function attachmentCardFacts(asset: {
+  readonly originalName: string | null;
+  readonly mimeType: string | null;
+  readonly byteSize: number | null;
+}): AttachmentCardFacts {
+  const sizes = asset.byteSize === null ? [null] : [cardReadableSize(asset.byteSize)];
+  const options = new Set<string>();
+  for (const type of cardTypeLabels(asset.originalName ?? "", asset.mimeType)) {
+    for (const size of sizes) {
+      options.add([type, size].filter((part): part is string => part !== null).join(" · "));
+    }
+  }
+  return { options: [...options], sizeFree: asset.byteSize === null };
+}
+
+/** Whether the card's details (the text after the name) are one the normalized asset allows. */
+function cardDetailsAllowed(details: string, facts: AttachmentCardFacts): boolean {
+  if (facts.options.includes(details)) {
+    return true;
+  }
+  return facts.sizeFree && facts.options.includes(details.replace(CARD_TRAILING_SIZE, "").trim());
 }
 
 function compact(value: string): string {
@@ -1906,10 +2525,14 @@ function liteVisibleParts(node: MdNodeLite): string[] {
 function markdownVisibleTokens(text: string): string[] {
   const { masked, maths } = maskSourceMath(text);
   const tokens: string[] = [];
+  void maths;
   const push = (value: string): void => {
-    for (const line of restoreMath(value, maths).split("\n")) {
-      if (line.trim().length > 0) {
-        tokens.push(line.trim());
+    // Text on either side of an equation is checked as its own segment.
+    for (const line of value.split("\n")) {
+      for (const segment of line.split(/QZMATH\d+QZ/)) {
+        if (lettersOnly(segment).length > 0) {
+          tokens.push(segment.trim());
+        }
       }
     }
   };
@@ -1932,12 +2555,13 @@ function markdownVisibleTokens(text: string): string[] {
 }
 
 function markdownSourceTables(text: string): ExpectedTable[] {
-  const { masked, maths } = maskSourceMath(text);
+  const { masked } = maskSourceMath(text);
   const tables: ExpectedTable[] = [];
   const visit = (node: MdNodeLite): void => {
     if (node.type === "table") {
       const rows = (node.children ?? []).map((row) =>
-        (row.children ?? []).map((cell) => restoreMath(litePlain(cell), maths)),
+        // A formula in a cell is a native equation, which is not cell text.
+        (row.children ?? []).map((cell) => litePlain(cell).replace(/QZMATH\d+QZ/g, "")),
       );
       // GFM: the header row fixes the column count; excess cells are ignored.
       const width = rows[0]?.length ?? 0;

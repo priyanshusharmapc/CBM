@@ -108,7 +108,7 @@ describe("production archive runtime source invariants", () => {
       "compareCanonicalCandidates({",
     );
     const end = source.indexOf(
-      "if (\n        comparison.disposition ===",
+      "const storedRawUnchanged =",
       start,
     );
     expect(start).toBeGreaterThanOrEqual(0);
@@ -551,7 +551,7 @@ describe("production archive runtime source invariants", () => {
     );
   });
 
-  it("uses reserved collision-suffix headroom for attachment Version N paths after base fitting", () => {
+  it("fits attachment (2) suffixes into the path budget instead of Version N", () => {
     const source = readFileSync(
       new URL(
         "../../src/application/production-canonical-engine.ts",
@@ -571,13 +571,13 @@ describe("production archive runtime source invariants", () => {
     const body = source.slice(start, end);
 
     expect(source).toContain(
-      "versionedCollisionPath,",
+      "attachmentStoredNameForCopy,",
     );
     expect(body).toContain(
-      "versionedCollisionPath(",
+      "attachmentStoredNameForCopy(",
     );
     expect(body).not.toContain(
-      "versionedAttachmentFilename(",
+      "versionedCollisionPath(",
     );
     expect(body).toContain(
       "planConversationAttachmentPath({",

@@ -12,8 +12,13 @@ import type {
  * Normalized JSON; it only makes the human-readable transcripts complete.
  */
 export interface RenderAssetEvidence {
-  /** Path relative to the conversation folder, e.g. `Attachments/attachment_a.png`. */
+  /** Path relative to the conversation folder, e.g. `Attachments/a.png`. */
   readonly relpath: string;
+  /**
+   * Archive-root path of the stored object (the index relpath). The normalized
+   * envelope copies this as `archivePath` and does not rebuild the name.
+   */
+  readonly archiveRelpath?: string;
   readonly originalName: string | null;
   readonly mimeType: string | null;
   readonly byteSize: number;
@@ -29,6 +34,8 @@ export interface RenderPresentation {
   readonly assets?: ReadonlyMap<string, RenderAssetEvidence>;
   /** Product build id recorded in the transcript metadata. */
   readonly buildId?: string;
+  /** Project the conversation belongs to, for the reading-copy header line. */
+  readonly projectName?: string | null;
 }
 
 export function assetEvidenceFor(
@@ -293,8 +300,12 @@ export function readingAssetFacts(
   evidence: RenderAssetEvidence | null,
 ): ReadingAssetFacts {
   const bytes = asset.byteSize ?? evidence?.byteSize ?? null;
+  const storedLeaf = evidence?.relpath.split("/").pop() ?? null;
   return {
-    name: asset.originalName ?? evidence?.originalName ?? null,
+    name:
+      asset.originalName ??
+      evidence?.originalName ??
+      (storedLeaf !== null && storedLeaf.length > 0 ? storedLeaf : null),
     mimeType: asset.mimeType ?? evidence?.mimeType ?? null,
     size: bytes === null ? null : readableByteSize(bytes),
   };

@@ -44,7 +44,6 @@ const REQUIRED_RECOVERY_FILES = [
   "Conversation.md",
   "Conversation.docx",
   "Conversation - Full Fidelity.md",
-  "Conversation - Full Fidelity.docx",
   "_verification.json",
   "_record.json",
 ] as const;
@@ -55,7 +54,6 @@ const TRANSACTION_TARGETS = [
   ["standard-markdown", "Conversation.md"],
   ["standard-docx", "Conversation.docx"],
   ["full-fidelity-markdown", "Conversation - Full Fidelity.md"],
-  ["full-fidelity-docx", "Conversation - Full Fidelity.docx"],
 ] as const;
 
 function seedHealthyConversation(

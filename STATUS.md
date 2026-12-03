@@ -1,8 +1,53 @@
 # Project Status
 
-Last reconciled: 2026-11-14
+Last reconciled: 2026-12-02
 
-## Simplified Development Sprint
+## Phase 1 status
+
+Product version is **3.1.0**. Builds stamp `3.1.0+src.<fingerprint>` from the
+package version and the contents of `src/`. Phase 1 source includes
+[Output Set v2](docs/adr/0044-output-set-v2.md), inline citation placement, a
+default-on archive-level Offline Reader, and local refresh of accepted Raw.
+The five files and support limitations are listed in the
+[release notes](CHANGELOG.md#310--qualification-pending). Output Format
+Version 2, Archive Contract 1.2.0, Normalized schema 2.0.0 and Archive Index
+schema 3 describe the integrated source.
+
+At integration merge `9f96f79`, the 2,000-conversation synthetic Reader check
+returned GO. The maximum traced task was 972.587 ms against a 1,000 ms limit,
+observed JS heap was 371,334,760 bytes, visible rows took 2,780.7 ms, and search
+took 61.8 ms, with zero external requests or failures. G-OUT and G-READER-SCALE
+are dirty integration checkpoints. Both require reruns on the frozen 3.1.0
+candidate.
+
+The Archive Contract migration was exercised with a synthetic older archive.
+The replay attached directly after regenerating 24 Archive System artifacts.
+Refresh then regenerated the older derivatives without provider requests or
+a new revision, preserving accepted Raw and attachment bytes.
+
+Final G-OUT, G-READER-SCALE, LibreOffice G-VQA, T048, T049, T054 and T055 remain
+open, along with two-checkout reproduction, package assembly and
+canonical-lineage proof. Fresh signed-in qualification and ADR-0043 owner
+acceptance must bind to the exact build. Publication requires separate owner
+approval.
+
+[ADR-0043](docs/adr/0043-current-thread-durable-target.md) remains Proposed.
+The release lifecycle remains `LIVE_BACKUP_RESTORATION_IN_PROGRESS` with
+`PENDING_OWNER_QUALIFICATION`. Phase 2 stays active on the [roadmap](ROADMAP.md).
+
+## Current stable requirement baseline
+
+The accepted registry has 207 unique requirements and 57 tasks, with 207/207
+assigned exactly one primary task. The prior 198-ID ledger and its acceptance
+receipts are historical. [Traceability](docs/REQUIREMENT_TRACEABILITY.md)
+
+## Historical status and evidence
+
+The sections below retain the status and acceptance claims of their dated
+checkpoints. Their build IDs, automated results and owner records apply to
+those checkpoints.
+
+### Simplified Development Sprint — 2026-11-14
 
 Current execution follows `../PROMPTS/03_SIMPLIFIED_DEVELOPMENT_EXECUTION_MASTER.md`.
 The development harness passed static checks, 1163 unit/contract tests and all 14
@@ -11,7 +56,7 @@ Real certification then exposed QA-BRIDGE-CSP-001. The CSP-safe, fixed-endpoint
 anonymous transport repair has passing focused security/filesystem tests and a
 full physical-output browser regression under `connect-src 'self'`.
 
-Working candidate `3.0.0+src.16a041468c85` is built from current source. The
+The sprint built `3.0.0+src.16a041468c85`. The
 updated deterministic harness passes: 1,164 ordinary Vitest tests (16 documented
 slow tests skipped), 11 dedicated loopback filesystem tests, 3 SQLite-worker
 tests, and 15 synthetic browser tests, plus typecheck/lint/build. It covers
@@ -25,7 +70,7 @@ envelopes, so those real claims are not transferred. Older sections are history.
 
 - Target: Google Chrome desktop with Violentmonkey; other browsers and
   userscript managers are outside this release scope.
-- Current candidate: version 3.0.0, build id
+- Candidate at that checkpoint: version 3.0.0, build id
   `3.0.0+src.b551d8563a70`, userscript SHA-256
   `a5d554275be2ad39714cab502cfa10c12b41852036a1f100663814f3e9d87e28`,
   8,760,723 bytes; full `src/` digest
@@ -67,7 +112,7 @@ envelopes, so those real claims are not transferred. Older sections are history.
 - Earlier sections remain historical evidence; the release program under
   RELEASE_PROGRAM remains the governing release gate.
 
-## Lifecycle
+## Historical lifecycle
 
 | Stage | Status |
 | --- | --- |
@@ -80,7 +125,7 @@ envelopes, so those real claims are not transferred. Older sections are history.
 | Implement | **OWNER-DIRECTIVE IMPLEMENTATION PRESENT. Signed-in live client, live-first workflow wiring, PS-grade UI/UX, mocked acceptance, and exact-build readiness controls are implemented on the remediation stack.** |
 | Release | **NOT READY. READY is forbidden until signed-in chatgpt.com Full Export, Incremental Sync, and Current Thread work without a privacy-export ZIP and pass the restored acceptance gates.** |
 
-## Stable requirement baseline
+## Historical 198-ID requirement baseline
 
 - Requirement definitions: **198**
 - Unique stable `REQ-*` IDs: **198**

@@ -18,6 +18,7 @@ import {
   isRedactedShareCopyPath,
 } from "../../src/render/redacted-share-copy.js";
 import { createDerivedShareCopy } from "../../src/security/privacy-redaction.js";
+import { sha256Text } from "../../src/shared/sha256.js";
 
 const SHA = "ab".repeat(32);
 const LONG_PROMPT = `${"A".repeat(4000)}END-OF-PROMPT-UNIQUE`;
@@ -195,7 +196,7 @@ describe("T036 redacted share copy and offline reader", () => {
     );
   });
 
-  it("builds a read-only local reader whose cache deletion cannot touch canonical paths", () => {
+  it("builds a read-only local reader whose cache deletion cannot touch canonical paths", async () => {
     const accepted = acceptedMarkdown();
     const other = normalizeProviderExposedConversation({
       conversationId: "conv-project",
@@ -253,19 +254,9 @@ describe("T036 redacted share copy and offline reader", () => {
       conversations: {
         canonicalConversationId: string;
         canonicalProjectId: string | null;
-        standardMarkdown: string;
-        fullFidelityMarkdown: string;
-        display: { standardHtml: string; fullFidelityHtml: string };
-        attachments: {
-          contentType: string;
-          archiveRelativePath: string | null;
-        }[];
-        branch: {
-          nodes: { id: string; onActivePath: boolean }[];
-          offPathMessages: { text: string }[];
-        };
-        prompts: { text: string; anchor: string }[];
+        dataFile: string;
       }[];
+      searchRecords: { conversationId: string; field: string; text: string }[];
     };
     expect(reader.manifest.archiveAuthority).toBe(false);
     expect(reader.manifest.readOnly).toBe(true);
@@ -297,30 +288,48 @@ describe("T036 redacted share copy and offline reader", () => {
     expect(
       reader.files.some((file) => file.relativePath.endsWith(".pdf")),
     ).toBe(false);
-    const general = data.conversations[0];
-    expect(general?.canonicalProjectId).toBeNull();
-    expect(general?.standardMarkdown).toBe(accepted.standard);
-    expect(general?.fullFidelityMarkdown).toContain("FULL-ONLY-MARKER");
-    expect(general?.standardMarkdown).not.toContain("FULL-ONLY-MARKER");
-    expect(general?.prompts.some((prompt) => prompt.text.includes(LONG_PROMPT))).toBe(true);
-    expect(general?.display.standardHtml).toContain("reader-math");
-    expect(general?.display.standardHtml).toContain("x^2");
-    expect(general?.display.standardHtml).toContain("$5");
-    expect(general?.display.standardHtml).toContain("<table>");
-    expect(general?.display.standardHtml).toContain("print('keep')");
-    expect(general?.display.standardHtml).not.toContain("<script>");
-    expect(general?.attachments[0]?.contentType).toBe("text/plain");
-    expect(general?.attachments[0]?.archiveRelativePath).toContain(
+
+    // The index carries the list and search data, not conversation content.
+    expect(data.conversations[0]?.canonicalProjectId).toBeNull();
+    expect(data.conversations[1]?.canonicalProjectId).toBe("project-1");
+    expect(JSON.stringify(data)).not.toContain("reader-math");
+    expect(JSON.stringify(data)).not.toContain("FULL-ONLY-MARKER");
+
+    const general = conversationData(
+      reader.files,
+      data.conversations[0]?.canonicalConversationId ?? "",
+    );
+    expect(general.source.standardMarkdownSha256).toBe(
+      sha256Text(accepted.standard),
+    );
+    expect(general.source.fullFidelityMarkdownSha256).toBe(
+      sha256Text(accepted.full),
+    );
+    expect(general.display.fullFidelityHtml).toContain("FULL-ONLY-MARKER");
+    expect(general.display.standardHtml).not.toContain("FULL-ONLY-MARKER");
+    expect(
+      general.prompts.some((prompt) => prompt.text.includes(LONG_PROMPT)),
+    ).toBe(true);
+    expect(general.display.standardHtml).toContain("reader-math");
+    expect(general.display.standardHtml).toContain("x^2");
+    expect(general.display.standardHtml).toContain("$5");
+    expect(general.display.standardHtml).toContain("<table>");
+    // Spec 05 43.6 (N1): code the assistant ran is hidden in the reading
+    // copy and kept in Full Fidelity.
+    expect(general.display.standardHtml).not.toContain("print('keep')");
+    expect(general.display.fullFidelityHtml).toContain("print('keep')");
+    expect(general.display.standardHtml).not.toContain("<script>");
+    expect(general.attachments[0]?.contentType).toBe("text/plain");
+    expect(general.attachments[0]?.archiveRelativePath).toContain(
       "Attachments/attachment_notes.txt",
     );
     expect(
-      general?.branch.nodes.find((node) => node.id === "c")?.onActivePath,
+      general.branch.nodes.find((node) => node.id === "c")?.onActivePath,
     ).toBe(true);
     expect(
-      general?.branch.nodes.find((node) => node.id === "d")?.onActivePath,
+      general.branch.nodes.find((node) => node.id === "d")?.onActivePath,
     ).toBe(false);
-    expect(general?.branch.offPathMessages[0]?.text).toBe("OFF-PATH-TEXT");
-    expect(data.conversations[1]?.canonicalProjectId).toBe("project-1");
+    expect(general.branch.offPathMessages[0]?.text).toBe("OFF-PATH-TEXT");
 
     const canonical = {
       relativePath: "General/Share/Conversation.md",
@@ -344,8 +353,9 @@ describe("T036 redacted share copy and offline reader", () => {
     expect(rebuiltCache).toContain(LONG_PROMPT);
     expect(JSON.parse(rebuiltCache).evidenceAuthority).toBe(false);
 
-    const context = readerContext(textOf(reader.files, "/reader-data.json"));
-    vm.runInNewContext(script, context);
+    const context = readerContext(reader.files);
+    vm.runInContext(script, context);
+    await flush();
     const sanitized = context.sanitized as string[];
     expect(sanitized.some((html) => html.includes(LONG_PROMPT))).toBe(true);
     expect(sanitized.join("\n")).not.toContain("<script>");
@@ -355,10 +365,12 @@ describe("T036 redacted share copy and offline reader", () => {
     context.document.getElementById("print").listeners.click?.({});
     expect(context.window.printed).toBe(true);
     context.document.getElementById("profile-full").listeners.click?.({});
+    await flush();
     expect(sanitized.some((html) => html.includes("FULL-ONLY-MARKER"))).toBe(true);
     context.document.getElementById("search").listeners.input?.({
       target: { value: "END-OF-PROMPT-UNIQUE" },
     });
+    await flush();
     const projects = String(context.document.getElementById("projects").innerHTML);
     expect(projects).toContain("conv-share");
     expect(projects).not.toContain("conv-project");
@@ -415,22 +427,84 @@ describe("T036 redacted share copy and offline reader", () => {
   });
 });
 
-function readerContext(readerData: string) {
+type Listener = (event?: {
+  target?: { value?: string; getAttribute?: (name: string) => string | null };
+}) => void;
+
+/** The index page's embedded document, which is what reader.js parses. */
+function embeddedReaderIndex(
+  files: readonly { relativePath: string; bytes: Uint8Array }[],
+): string {
+  const html = textOf(files, "/index.html");
+  const match =
+    /<script id="reader-data" type="application\/json">([\s\S]*?)<\/script>/u.exec(
+      html,
+    );
+  return match?.[1] ?? "";
+}
+
+/** Reads one conversation's data file the way the browser does: as a script. */
+function conversationData(
+  files: readonly { relativePath: string; bytes: Uint8Array }[],
+  id: string,
+): ReaderConversationData {
+  const index = JSON.parse(textOf(files, "/reader-data.json")) as {
+    conversations: { canonicalConversationId: string; dataFile: string }[];
+  };
+  const entry = index.conversations.find(
+    (item) => item.canonicalConversationId === id,
+  );
+  expect(entry).toBeDefined();
+  const sandbox = { window: {} as { CBM_READER_DATA?: Record<string, unknown> } };
+  vm.runInNewContext(
+    textOf(files, "/" + (entry?.dataFile ?? "")),
+    sandbox,
+  );
+  return sandbox.window.CBM_READER_DATA?.[id] as ReaderConversationData;
+}
+
+interface ReaderConversationData {
+  source: { standardMarkdownSha256: string; fullFidelityMarkdownSha256: string };
+  display: { standardHtml: string; fullFidelityHtml: string };
+  prompts: { text: string; anchor: string }[];
+  attachments: { contentType: string; archiveRelativePath: string | null }[];
+  branch: {
+    nodes: { id: string; onActivePath: boolean }[];
+    offPathMessages: { text: string }[];
+  };
+}
+
+async function flush(): Promise<void> {
+  for (let round = 0; round < 6; round += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+/**
+ * A minimal DOM for reader.js. Conversation data files are served from the
+ * generated file set when the reader appends a script element, exactly like
+ * the browser loads them over file://.
+ */
+function readerContext(
+  files: readonly { relativePath: string; bytes: Uint8Array }[],
+) {
   const sanitized: string[] = [];
+  const loadedScripts: string[] = [];
   function element() {
     return {
       textContent: "",
       innerHTML: "",
       value: "",
-      listeners: {} as Record<string, (event?: { target?: { value?: string; getAttribute?: (name: string) => string | null } }) => void>,
-      addEventListener(
-        type: string,
-        fn: (event?: { target?: { value?: string; getAttribute?: (name: string) => string | null } }) => void,
-      ) {
+      listeners: {} as Record<string, Listener>,
+      addEventListener(type: string, fn: Listener) {
         this.listeners[type] = fn;
       },
+      attributes: {} as Record<string, string>,
+      setAttribute(name: string, value: string) {
+        this.attributes[name] = value;
+      },
       getAttribute(name: string) {
-        return name === "data-display" ? null : null;
+        return this.attributes[name] ?? null;
       },
     };
   }
@@ -444,14 +518,43 @@ function readerContext(readerData: string) {
     elements.set(id, created);
     return created;
   }
-  getElementById("reader-data").textContent = readerData;
+  getElementById("reader-data").textContent = embeddedReaderIndex(files);
   const document = {
     getElementById,
     querySelectorAll() {
       return [];
     },
+    createElement(tag: string) {
+      return {
+        tagName: tag,
+        src: "",
+        onload: null as null | (() => void),
+        onerror: null as null | (() => void),
+      };
+    },
+    head: {
+      appendChild(node: {
+        src: string;
+        onload: null | (() => void);
+        onerror: null | (() => void);
+      }) {
+        loadedScripts.push(node.src);
+        setTimeout(() => {
+          const file = files.find(
+            (entry) =>
+              entry.relativePath === "Derived/Offline Reader/" + node.src,
+          );
+          if (file === undefined) {
+            node.onerror?.();
+            return;
+          }
+          vm.runInContext(new TextDecoder().decode(file.bytes), context);
+          node.onload?.();
+        }, 0);
+      },
+    },
   };
-  const context = {
+  const context = vm.createContext({
     document,
     window: { print() { context.window.printed = true; }, printed: false, document },
     DOMPurify: {
@@ -463,6 +566,12 @@ function readerContext(readerData: string) {
     },
     katex: { render() { return; } },
     sanitized,
+    loadedScripts,
+  }) as {
+    document: typeof document;
+    window: { print(): void; printed: boolean; document: typeof document };
+    sanitized: string[];
+    loadedScripts: string[];
   };
   return context;
 }
@@ -471,7 +580,7 @@ describe("offline reader verified findings", () => {
   const assetHref =
     "../../General/Alpha%20conversation/Attachments/chart.png";
 
-  function openReader(
+  async function openReader(
     conversations: Parameters<typeof generateOfflineReader>[0]["conversations"],
   ) {
     const reader = generateOfflineReader({
@@ -479,25 +588,20 @@ describe("offline reader verified findings", () => {
       conversations,
     });
     const script = textOf(reader.files, "/reader.js");
-    const data = JSON.parse(textOf(reader.files, "/reader-data.json")) as {
-      conversations: {
-        canonicalConversationId: string;
-        display: { standardHtml: string; fullFidelityHtml: string };
-        standardMarkdown: string;
-      }[];
-    };
-    const context = readerContext(textOf(reader.files, "/reader-data.json"));
-    vm.runInNewContext(script, context);
-    return { data, context };
+    const context = readerContext(reader.files);
+    vm.runInContext(script, context);
+    await flush();
+    return { files: reader.files, context };
   }
 
-  function search(
+  async function search(
     context: ReturnType<typeof readerContext>,
     query: string,
-  ): { projects: string; view: string; attachments: string } {
+  ): Promise<{ projects: string; view: string; attachments: string }> {
     context.document.getElementById("search").listeners.input?.({
       target: { value: query },
     });
+    await flush();
     return {
       projects: String(context.document.getElementById("projects").innerHTML),
       view: String(context.document.getElementById("view").innerHTML),
@@ -507,7 +611,7 @@ describe("offline reader verified findings", () => {
     };
   }
 
-  it("rebases reader asset links onto the same archive files as Conversation.md", () => {
+  it("rebases reader asset links onto the same archive files as Conversation.md", async () => {
     const conversation = normalizeProviderExposedConversation({
       conversationId: "conv-alpha",
       messages: [
@@ -540,7 +644,7 @@ describe("offline reader verified findings", () => {
       "",
       "- Stored file: [chart.png](Attachments/chart.png)",
     ].join("\n");
-    const { data, context } = openReader([
+    const { files, context } = await openReader([
       {
         conversationId: "conv-alpha",
         projectId: null,
@@ -558,7 +662,7 @@ describe("offline reader verified findings", () => {
         ],
       },
     ]);
-    const display = data.conversations[0]?.display.standardHtml ?? "";
+    const display = conversationData(files, "conv-alpha").display.standardHtml;
     expect(display).toContain(`src="${assetHref}"`);
     expect(display).toContain(`href="${assetHref}"`);
     expect(display).not.toMatch(/\b(?:href|src)="Attachments\/chart\.png"/);
@@ -571,7 +675,7 @@ describe("offline reader verified findings", () => {
     );
   });
 
-  it("replaces a filtered selection in the article and print surface", () => {
+  it("replaces a filtered selection in the article and print surface, loading data only on demand", async () => {
     const alpha = normalizeProviderExposedConversation({
       conversationId: "conv-alpha",
       messages: [
@@ -592,7 +696,7 @@ describe("offline reader verified findings", () => {
         },
       ],
     });
-    const { context } = openReader([
+    const { context } = await openReader([
       {
         conversationId: "conv-alpha",
         projectId: null,
@@ -615,18 +719,25 @@ describe("offline reader verified findings", () => {
     expect(String(context.document.getElementById("view").innerHTML)).toContain(
       "VISIBLE-ASSISTANT-MARKER",
     );
-    const matched = search(context, "BETA-ONLY-PROMPT");
+    // Only the first conversation's file has been requested so far.
+    expect(context.loadedScripts).toHaveLength(1);
+    const matched = await search(context, "BETA-ONLY-PROMPT");
     expect(matched.projects).toContain("conv-beta");
     expect(matched.projects).not.toContain("conv-alpha");
     expect(matched.view).toContain("BETA-ONLY-PROMPT");
     expect(matched.view).not.toContain("VISIBLE-ASSISTANT-MARKER");
-    const empty = search(context, "NO-MATCH-SENTINEL");
+    expect(context.loadedScripts).toHaveLength(2);
+    const empty = await search(context, "NO-MATCH-SENTINEL");
     expect(empty.projects).not.toContain("conv-alpha");
     expect(empty.projects).not.toContain("conv-beta");
     expect(empty.view).toBe("");
+    // A conversation that was already opened is never requested twice.
+    await search(context, "");
+    await search(context, "BETA-ONLY-PROMPT");
+    expect(context.loadedScripts).toHaveLength(2);
   });
 
-  it("stamps message ids only on the canonical h3 transcript heading", () => {
+  it("stamps message ids only on the canonical h3 transcript heading of Full Fidelity", () => {
     const conversation = normalizeProviderExposedConversation({
       conversationId: "conv-headings",
       messages: [
@@ -644,26 +755,137 @@ describe("offline reader verified findings", () => {
         },
       ],
     });
+    // The transcript heading "### Message N" exists only in Full Fidelity
+    // (spec 05 43.9); reply headings are demoted, so a reply that imitates
+    // the heading is an h4 and never receives the navigation id.
     const html = renderReaderDisplayHtml(
       renderCanonicalMarkdown({
         conversation,
-        profile: "standard",
+        profile: "full-fidelity",
         title: "Headings",
       }),
+      "full-fidelity",
     );
     expect(html.match(/id="message-2"/g)).toEqual(['id="message-2"']);
     expect(html).toContain("<h4>Message 2</h4>");
     expect(html).not.toContain('<h4 id="message-2">');
     const fake = html.indexOf("FAKE-HEADING-BODY");
-    // REQ-OUT-027: the reading copy labels the message "You · #2".
-    const heading = html.indexOf('<h3 id="message-2">You · #2</h3>');
+    const heading = html.indexOf('<h3 id="message-2">Message 2</h3>');
     const prompt = html.indexOf("REAL-PROMPT-TWO", heading);
     expect(fake).toBeGreaterThan(-1);
     expect(heading).toBeGreaterThan(fake);
     expect(prompt).toBeGreaterThan(heading);
   });
 
-  it("searches off-path text, project titles, attachment names, and decoded article text", () => {
+  it("in the reading copy a reply heading can never claim a message anchor (regression: demoted reply heading was stamped message-2)", () => {
+    const conversation = normalizeProviderExposedConversation({
+      conversationId: "conv-headings",
+      messages: [
+        {
+          messageId: "m1",
+          sourceRole: "assistant",
+          content: [
+            { type: "text", text: "# Message 2\n\nFAKE-HEADING-BODY" },
+          ],
+        },
+        {
+          messageId: "m2",
+          sourceRole: "user",
+          content: [{ type: "text", text: "REAL-PROMPT-TWO" }],
+        },
+      ],
+    });
+    const markdown = renderCanonicalMarkdown({
+      conversation,
+      profile: "standard",
+      title: "Headings",
+    });
+    // The reading copy demotes the reply's "# Message 2" to an h3 (REQ-OUT-033).
+    expect(markdown).toContain("### Message 2");
+    const html = renderReaderDisplayHtml(markdown, "reading");
+    expect(html).toContain("<h3>Message 2</h3>");
+    expect(html).not.toContain('id="message-');
+    expect(html).toContain('<h2 id="turn-1">You · 1</h2>');
+  });
+
+  it("keeps visible fenced code carried in reply Markdown in the reading copy (spec 05 43.6)", () => {
+    const conversation = normalizeProviderExposedConversation({
+      conversationId: "conv-fenced",
+      messages: [
+        {
+          messageId: "f1",
+          sourceRole: "user",
+          content: [{ type: "text", text: "show code" }],
+        },
+        {
+          messageId: "f2",
+          sourceRole: "assistant",
+          content: [
+            {
+              type: "text",
+              text: "Here:\n\n```js\nconsole.log('visible-in-reading-copy');\n```",
+            },
+          ],
+        },
+      ],
+    });
+    const markdown = renderCanonicalMarkdown({
+      conversation,
+      profile: "standard",
+      title: "Fenced",
+    });
+    const html = renderReaderDisplayHtml(markdown, "reading");
+    expect(html).toContain("<pre><code");
+    expect(html).toContain("visible-in-reading-copy");
+  });
+
+  it("stamps turn ids only on the reading copy's '## You · N' headings, in order", () => {
+    const conversation = normalizeProviderExposedConversation({
+      conversationId: "conv-turns",
+      messages: [
+        {
+          messageId: "m1",
+          sourceRole: "user",
+          content: [{ type: "text", text: "FIRST-PROMPT" }],
+        },
+        {
+          messageId: "m2",
+          sourceRole: "assistant",
+          content: [
+            {
+              type: "text",
+              text: "# You · 2\n\n## You · 1\n\nFAKE-TURN-BODY",
+            },
+          ],
+        },
+        {
+          messageId: "m3",
+          sourceRole: "user",
+          content: [{ type: "text", text: "SECOND-PROMPT" }],
+        },
+      ],
+    });
+    const markdown = renderCanonicalMarkdown({
+      conversation,
+      profile: "standard",
+      title: "Turns",
+    });
+    const html = renderReaderDisplayHtml(markdown, "reading");
+    expect(html.match(/id="turn-1"/g)).toEqual(['id="turn-1"']);
+    expect(html.match(/id="turn-2"/g)).toEqual(['id="turn-2"']);
+    expect(html).not.toContain("id=\"message-");
+    // The reply's imitation of "You · 2" is a demoted heading without an id:
+    // two such headings exist, only the real turn marker is an anchor.
+    expect(html.match(/<h[1-6][^>]*>You · 2<\/h[1-6]>/gu)).toHaveLength(2);
+    expect(html.match(/<h2 id="turn-2">You · 2<\/h2>/gu)).toHaveLength(1);
+    expect(html.indexOf('id="turn-1"')).toBeLessThan(html.indexOf("FIRST-PROMPT"));
+    expect(html.indexOf('id="turn-2"')).toBeGreaterThan(
+      html.indexOf("FAKE-TURN-BODY"),
+    );
+    expect(html.indexOf('id="turn-2"')).toBeLessThan(html.indexOf("SECOND-PROMPT"));
+  });
+
+  it("searches off-path text, project titles, attachment names, and decoded article text", async () => {
     const offPath = normalizeProviderExposedConversation({
       conversationId: "conv-offpath",
       sourceExtras: {
@@ -724,7 +946,7 @@ describe("offline reader verified findings", () => {
       ],
     });
     const entityMarkdown = "Entity AT&amp;T stays encoded in source.";
-    const { data, context } = openReader([
+    const { context } = await openReader([
       {
         conversationId: "conv-offpath",
         projectId: null,
@@ -751,27 +973,17 @@ describe("offline reader verified findings", () => {
         conversation: titled,
       },
     ]);
-    expect(data.conversations[0]?.standardMarkdown).not.toContain("AT&T");
-    expect(data.conversations[0]?.standardMarkdown).not.toContain(
-      "OFFPATH-VISIBLE-ONLY",
-    );
-    expect(data.conversations[0]?.standardMarkdown).not.toContain(
-      "PANEL-SEARCH-NAME.txt",
-    );
-    expect(data.conversations[1]?.standardMarkdown).not.toContain(
-      "PROJECT-TITLE-ONLY",
-    );
-    expect(search(context, "OFFPATH-VISIBLE-ONLY").projects).toContain(
+    expect((await search(context, "OFFPATH-VISIBLE-ONLY")).projects).toContain(
       "conv-offpath",
     );
-    expect(search(context, "PROJECT-TITLE-ONLY").projects).toContain(
+    expect((await search(context, "PROJECT-TITLE-ONLY")).projects).toContain(
       "conv-title",
     );
-    expect(search(context, "PROJECT-TITLE-ONLY").projects).not.toContain(
+    expect((await search(context, "PROJECT-TITLE-ONLY")).projects).not.toContain(
       "conv-offpath",
     );
-    expect(search(context, "AT&T").projects).toContain("conv-offpath");
-    expect(search(context, "PANEL-SEARCH-NAME.txt").projects).toContain(
+    expect((await search(context, "AT&T")).projects).toContain("conv-offpath");
+    expect((await search(context, "PANEL-SEARCH-NAME.txt")).projects).toContain(
       "conv-offpath",
     );
   });

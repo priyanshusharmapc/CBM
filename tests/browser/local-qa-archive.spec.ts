@@ -162,7 +162,7 @@ test("fixed-root archive runs Full Export, repeated Sync, Current Thread and gen
   });
   await page.addScriptTag({ content: await wrappedUserscriptSource() });
   const host = page.locator("#chatgpt-backup-manager-ui");
-  await expect(host).toHaveAttribute("data-cbm-build-id", /^3\.0\.0\+src\.[a-f0-9]{12}$/);
+  await expect(host).toHaveAttribute("data-cbm-build-id", /^3\.1\.0\+src\.[a-f0-9]{12}$/);
   await expect(host).toHaveAttribute("data-cbm-archive-provider", "local-qa");
   async function openManager() {
     await page.getByRole("button", { name: "Open ChatGPT Backup Manager" }).click();
@@ -223,21 +223,18 @@ test("fixed-root archive runs Full Export, repeated Sync, Current Thread and gen
   expect(fidelity).toContain("Prompt Index");
   const raw = JSON.parse(await readFile(path.join(conversationDirectory, "Raw Conversation.json"), "utf8"));
   expect(JSON.stringify(raw)).toContain("qa-assistant-message");
-  for (const filename of ["Conversation.docx", "Conversation - Full Fidelity.docx"]) {
-    const bytes = await readFile(path.join(conversationDirectory, filename));
+  // Output Set v2 (spec 05 43.1): Conversation - Full Fidelity.docx is retired and never produced.
+  expect((await readdir(conversationDirectory)).filter((file) => /Full Fidelity.docx$/u.test(file))).toEqual([]);
+  {
+    const bytes = await readFile(path.join(conversationDirectory, "Conversation.docx"));
     const zip = await JSZip.loadAsync(bytes);
     const document = await zip.file("word/document.xml")!.async("string");
     const text = (await extractRawText({ buffer: bytes })).value;
     expect(text).toContain("Final output sentinel.");
     expect(document).toContain("<w:tbl>");
     expect(text).toContain("const answer = 42;");
-    if (filename === "Conversation.docx") {
-      expect(text).not.toContain("qa-user-message");
-      expect(text).not.toContain("Prompt Index");
-    } else {
-      expect(text).toContain("qa-user-message");
-      expect(text).toContain("Prompt Index");
-    }
+    expect(text).not.toContain("qa-user-message");
+    expect(text).not.toContain("Prompt Index");
   }
   await dialog.getByRole("tab", { name: "Archive", exact: true }).click();
   await dialog.locator('[data-cbm-action="generate-derived"]').click();

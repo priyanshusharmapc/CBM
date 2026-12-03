@@ -65,10 +65,12 @@ import type {
 import {
   DOWNSTREAM_REGENERATION_VERSION,
   DOWNSTREAM_VERIFICATION_FILENAME,
+  storedAssetPathsFromAttachments,
 } from "./downstream-regeneration.js";
 import {
   verifyCoreSourceOutput,
   type CoreVerificationResult,
+  type StoredAttachmentEvidence,
 } from "../verify/core-source-output-verifier.js";
 import {
   verifyMarkdownFidelity,
@@ -113,8 +115,6 @@ const REQUIRED_PATH_BY_ROLE:
       "Conversation.docx",
     "full-fidelity-markdown":
       "Conversation - Full Fidelity.md",
-    "full-fidelity-docx":
-      "Conversation - Full Fidelity.docx",
   });
 
 const VERIFIER_RECORD_PATH =
@@ -399,18 +399,26 @@ function comparableVerifierChecks(
   }
   return checks.map((item) => {
     const record = evidenceRecord(item);
-    if (
-      record === null ||
-      record.id !==
-        "source-completeness"
-    ) {
+    if (record === null) {
       return item;
     }
-    return Object.freeze({
-      ...record,
-      detail:
-        "<durable-source-completeness-detail>",
-    });
+    if (record.id === "source-completeness") {
+      return Object.freeze({
+        ...record,
+        detail: "<durable-source-completeness-detail>",
+      });
+    }
+    if (record.id === "normalized:attachment-evidence") {
+      // At initial acceptance this check has no VERIFIED index rows to compare;
+      // T030 reopens it after promotion with authoritative rows. Preserve and
+      // compare the check id and disposition, while treating its detail as
+      // completion-time evidence that is expected to differ.
+      return Object.freeze({
+        ...record,
+        detail: "<accepted-attachment-evidence-detail>",
+      });
+    }
+    return item;
   });
 }
 
@@ -421,8 +429,6 @@ const COMPLETION_ROLE_PATHS = Object.freeze({
   "standard-docx": "Conversation.docx",
   "full-fidelity-markdown":
     "Conversation - Full Fidelity.md",
-  "full-fidelity-docx":
-    "Conversation - Full Fidelity.docx",
 } as const);
 
 const INDEX_OUTPUT_ROLE = Object.freeze({
@@ -430,7 +436,6 @@ const INDEX_OUTPUT_ROLE = Object.freeze({
   "standard-markdown": "standard-markdown",
   "standard-docx": "standard-docx",
   "full-fidelity-markdown": "full-fidelity-markdown",
-  "full-fidelity-docx": "full-fidelity-docx",
 } as const);
 
 const VERIFIER_SCOPE = Object.freeze({
@@ -841,9 +846,6 @@ async function verifyConversation(
     "Conversation.docx":
       root +
       "/Conversation.docx",
-    "Conversation - Full Fidelity.docx":
-      root +
-      "/Conversation - Full Fidelity.docx",
   } as const;
 
   const entries =
@@ -885,8 +887,38 @@ async function verifyConversation(
       fallback: null,
     });
 
+  // The accepted index rows are the authority for where each stored
+  // attachment lives and for the size and hash measured from its bytes: the
+  // rendered card must link to that file and the Normalized record must agree.
+  const attachments =
+    await runtime.worker.client
+      .productionConversationAttachments(
+        conversationId,
+      );
+  const storedAttachments =
+    new Map<string, StoredAttachmentEvidence>();
+  for (const attachment of attachments) {
+    if (
+      attachment.integrityState === "VERIFIED" &&
+      attachment.providerId !== null &&
+      attachment.providerId.length > 0 &&
+      !storedAttachments.has(
+        attachment.providerId,
+      )
+    ) {
+      storedAttachments.set(
+        attachment.providerId,
+        {
+          byteSize: attachment.byteSize,
+          sha256: attachment.sha256,
+          archivePath: attachment.relpath,
+        },
+      );
+    }
+  }
   const core =
     await verifyCoreSourceOutput({
+      storedAttachments,
       artifacts:
         artifactBytes.filter(
           (artifact) =>
@@ -934,19 +966,19 @@ async function verifyConversation(
         path ===
         "Conversation.docx",
     )?.[1] ?? null;
-  const fullDocx =
-    entries.find(
-      ([path]) =>
-        path ===
-        "Conversation - Full Fidelity.docx",
-    )?.[1] ?? null;
 
+  const storedAssetPaths =
+    storedAssetPathsFromAttachments(
+      root,
+      attachments,
+    );
   const markdown =
     verifyMarkdownFidelity({
       conversation:
         normalized,
       title:
         state.displayTitle,
+      storedAssetPaths,
       documents:
         [
           ...(standardMarkdown === null
@@ -977,6 +1009,7 @@ async function verifyConversation(
         normalized,
       title:
         state.displayTitle,
+      storedAssetPaths,
       documents:
         [
           ...(standardDocx === null
@@ -987,16 +1020,6 @@ async function verifyConversation(
                     "standard" as const,
                   bytes:
                     standardDocx,
-                },
-              ]),
-          ...(fullDocx === null
-            ? []
-            : [
-                {
-                  profile:
-                    "full-fidelity" as const,
-                  bytes:
-                    fullDocx,
                 },
               ]),
         ],
@@ -1030,11 +1053,6 @@ async function verifyConversation(
       },
     });
 
-  const attachments =
-    await runtime.worker.client
-      .productionConversationAttachments(
-        conversationId,
-      );
   const attachmentPresent =
     new Map<string, boolean>();
   let filesystemIssueCount = 0;

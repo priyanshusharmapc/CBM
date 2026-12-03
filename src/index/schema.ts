@@ -1,4 +1,6 @@
-export const ARCHIVE_INDEX_SCHEMA_VERSION = 2 as const;
+export const ARCHIVE_INDEX_SCHEMA_VERSION = 3 as const;
+/** Schema 2 is the flag-column index (starred/archived/pinned) before output format version. */
+export const ARCHIVE_INDEX_SCHEMA_VERSION_V2 = 2 as const;
 export const ARCHIVE_INDEX_PREVIOUS_SCHEMA_VERSION = 1 as const;
 export const ARCHIVE_INDEX_CONTRACT_VERSION = "1.0.0" as const;
 export const CANONICAL_ARCHIVE_INDEX_PATH =
@@ -84,7 +86,8 @@ CREATE TABLE IF NOT EXISTS conversations (
   sync_check_count INTEGER NOT NULL DEFAULT 0 CHECK (sync_check_count >= 0),
   increment_count INTEGER NOT NULL DEFAULT 0 CHECK (increment_count >= 0),
   repair_count INTEGER NOT NULL DEFAULT 0 CHECK (repair_count >= 0),
-  rejected_candidate_count INTEGER NOT NULL DEFAULT 0 CHECK (rejected_candidate_count >= 0)
+  rejected_candidate_count INTEGER NOT NULL DEFAULT 0 CHECK (rejected_candidate_count >= 0),
+  output_format_version INTEGER CHECK (output_format_version IS NULL OR output_format_version >= 1)
 );
 
 CREATE TABLE IF NOT EXISTS conversation_revisions (
@@ -105,6 +108,7 @@ CREATE TABLE IF NOT EXISTS conversation_revisions (
   acceptance_reason TEXT NOT NULL,
   run_id TEXT REFERENCES runs(run_id) ON DELETE SET NULL,
   is_current INTEGER NOT NULL CHECK (is_current IN (0, 1)),
+  output_format_version INTEGER CHECK (output_format_version IS NULL OR output_format_version >= 1),
   PRIMARY KEY (conversation_id, revision_no)
 );
 

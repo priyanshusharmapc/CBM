@@ -35,7 +35,6 @@ function emitArtifacts(input: {
   standardMarkdown: string;
   fullMarkdown: string;
   standardDocx: Uint8Array;
-  fullDocx: Uint8Array;
 }): void {
   const root =
     "test-results/visual/t050";
@@ -56,10 +55,8 @@ function emitArtifacts(input: {
     root + "/Conversation.docx",
     input.standardDocx,
   );
-  writeFileSync(
-    root + "/Conversation - Full Fidelity.docx",
-    input.fullDocx,
-  );
+  // Output Set v2 (spec 05 43.1): Conversation - Full Fidelity.docx is retired
+  // and is never produced.
 }
 
 describe("T050 semantic completeness before visual acceptance", () => {
@@ -85,12 +82,6 @@ describe("T050 semantic completeness before visual acceptance", () => {
       await renderStructuralDocx({
         conversation,
         profile: "standard",
-        title,
-      });
-    const fullDocx =
-      await renderStructuralDocx({
-        conversation,
-        profile: "full-fidelity",
         title,
       });
 
@@ -121,10 +112,6 @@ describe("T050 semantic completeness before visual acceptance", () => {
           {
             profile: "standard",
             bytes: standardDocx,
-          },
-          {
-            profile: "full-fidelity",
-            bytes: fullDocx,
           },
         ],
       });
@@ -163,16 +150,16 @@ describe("T050 semantic completeness before visual acceptance", () => {
       docxVerification.cleanFidelityAllowed,
     ).toBe(true);
 
-    // REQ-OUT-027: the reading copy labels prompts in place; the Prompt
-    // Index lives in Full Fidelity.
+    // Spec 05 43.6/43.9 (REQ-OUT-028/036): the reading copy numbers turns
+    // ("## You · N"); the Prompt Index lives in Full Fidelity.
     expect(
       standardMarkdown.match(
-        /^### You · #\d+$/gmu,
+        /^## You · \d+$/gmu,
       )?.length ?? 0,
     ).toBeGreaterThanOrEqual(25);
     expect(
       fullMarkdown.match(
-        /^### Prompt for message \d+$/gm,
+        /^### Turn \d+ · \[Message \d+\]/gm,
       )?.length ?? 0,
     ).toBeGreaterThanOrEqual(25);
 
@@ -188,7 +175,6 @@ describe("T050 semantic completeness before visual acceptance", () => {
       standardMarkdown,
       fullMarkdown,
       standardDocx,
-      fullDocx,
     });
   });
 

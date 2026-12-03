@@ -126,6 +126,7 @@ describe("T011 SQLite Archive Index schema", () => {
           "is_starred",
           "is_archived",
           "is_pinned",
+          "output_format_version",
         ]),
       );
       expect(
@@ -140,6 +141,83 @@ describe("T011 SQLite Archive Index schema", () => {
           "SELECT value AS schema_version FROM schema_meta WHERE key = 'schema_version'",
         ),
       ).toEqual([{ schema_version: String(ARCHIVE_INDEX_SCHEMA_VERSION) }]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("migrates a v2 index forward and keeps a missing output format version", async () => {
+    const sqlite = await runtime();
+    const database = openTransientSqliteDatabase(sqlite);
+    try {
+      database.exec(`
+        CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO schema_meta(key, value) VALUES
+          ('schema_version', '2'),
+          ('archive_contract_version', '1.0.0');
+        CREATE TABLE archive_state(
+          id INTEGER PRIMARY KEY,
+          archive_uuid TEXT NOT NULL UNIQUE,
+          schema_version INTEGER NOT NULL,
+          archive_contract_version TEXT NOT NULL,
+          current_index_generation INTEGER NOT NULL,
+          current_index_sha256 TEXT,
+          last_commit_id TEXT,
+          updated_at TEXT NOT NULL
+        );
+        INSERT INTO archive_state(
+          id, archive_uuid, schema_version, archive_contract_version,
+          current_index_generation, current_index_sha256, last_commit_id, updated_at
+        ) VALUES(1, 'archive-v2', 2, '1.0.0', 3, NULL, NULL, '2026-10-11T00:00:00.000Z');
+        CREATE TABLE conversations(
+          conversation_id TEXT PRIMARY KEY,
+          project_id TEXT,
+          display_title TEXT NOT NULL,
+          canonical_relpath TEXT NOT NULL UNIQUE,
+          source_scope TEXT NOT NULL,
+          current_revision INTEGER NOT NULL DEFAULT 0,
+          current_raw_sha256 TEXT,
+          current_normalized_sha256 TEXT,
+          completeness_state TEXT NOT NULL,
+          status TEXT NOT NULL,
+          is_starred INTEGER,
+          is_archived INTEGER,
+          is_pinned INTEGER,
+          first_archived_at TEXT,
+          last_checked_at TEXT,
+          last_accepted_at TEXT,
+          sync_check_count INTEGER NOT NULL DEFAULT 0,
+          increment_count INTEGER NOT NULL DEFAULT 0,
+          repair_count INTEGER NOT NULL DEFAULT 0,
+          rejected_candidate_count INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO conversations(
+          conversation_id, display_title, canonical_relpath, source_scope,
+          current_revision, completeness_state, status, sync_check_count
+        ) VALUES('legacy-v2', 'Legacy v2', 'General/Legacy v2/', 'general', 1, 'COMPLETE', 'ACCEPTED', 4);
+      `);
+      const state = initializeArchiveIndex(database, {
+        archiveUuid: "archive-v2",
+        now: "2026-10-11T00:01:00.000Z",
+      });
+      expect(state.schemaVersion).toBe(ARCHIVE_INDEX_SCHEMA_VERSION);
+      expect(validateArchiveIndex(database).quickCheck).toBe("ok");
+      expect(
+        queryRows<{
+          readonly conversation_id: string;
+          readonly output_format_version: number | null;
+          readonly sync_check_count: number | bigint;
+        }>(
+          database,
+          "SELECT conversation_id, output_format_version, sync_check_count FROM conversations",
+        ),
+      ).toEqual([
+        {
+          conversation_id: "legacy-v2",
+          output_format_version: null,
+          sync_check_count: 4,
+        },
+      ]);
     } finally {
       database.close();
     }

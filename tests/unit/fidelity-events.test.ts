@@ -204,18 +204,31 @@ describe("T035 fidelity events", () => {
       title: "Events",
     });
     for (const markdown of [standard, full]) {
-      expect(markdown).toContain("## Findings heading");
+      expect(markdown).toContain("Findings heading");
       expect(markdown).toContain("cell-keep");
       expect(markdown).toContain(REPORT_CODE);
       expect(markdown).toContain("Body sentence stays whole.");
       expect(markdown).toContain("Research source");
       expect(markdown).toContain("https://example.com/research");
-      expect(markdown).toContain("visible-search-query");
-      expect(markdown).toContain("artifact-body-token");
+      expect(markdown).toContain("Canvas title");
       expect(markdown).toContain("diagram.png");
-      expect(markdown).toContain("system event text stays available");
       expect(markdown).not.toContain("<html");
     }
+    // Spec 05 section 43.6: report headings are demoted by two levels
+    // (research H2 -> H5 below the reply's H3 title); Full Fidelity keeps them.
+    expect(standard).toContain("### Report title");
+    expect(standard).toContain("##### Findings heading");
+    expect(full).toContain("\n## Findings heading");
+    // N1: search activity and system messages are Full Fidelity detail (kept
+    // there, left out of the reading copy). Canvas documents are kept: the
+    // body of an object payload sits under the document title (43.6).
+    expect(standard).toMatch(/Canvas title[\s\S]*artifact-body-token/u);
+    expect(standard).not.toContain('"body"');
+    expect(standard).not.toContain("visible-search-query");
+    expect(standard).not.toContain("system event text stays available");
+    expect(full).toContain("visible-search-query");
+    expect(full).toContain("system event text stays available");
+    expect(full).toContain("artifact-body-token");
     // REQ-OUT-027: source ids are Full Fidelity detail.
     expect(standard).not.toContain("src-research");
     expect(full).toContain("src-research");
@@ -285,55 +298,48 @@ describe("T035 fidelity events", () => {
       profile: "standard",
       title: "Payload",
     });
+    // Spec 05 section 43.5 N1: Deep Research reports are kept in the reading
+    // copy, also when the provider carries the report text only in the payload.
     expect(markdown).toContain("only-body-token");
     expect(markdown).not.toContain("Deep Research activity");
+    expect(markdown).not.toContain('"report"');
   });
 
-  it("serializes the same research regions into DOCX without HTML", async () => {
+  it("serializes the research report into the reading DOCX without HTML or activity", async () => {
+    // Spec 05 section 43.1: Conversation.docx is the only DOCX; the retired
+    // Full Fidelity DOCX carried the activity regions, which now live only in
+    // Conversation - Full Fidelity.md (asserted in the Markdown test above).
     const conversation = eventConversation();
-    const standard = await docxXml(
-      await renderStructuralDocx({
-        conversation,
-        profile: "standard",
-        title: "Events",
-      }),
-    );
-    const full = await docxXml(
-      await renderStructuralDocx({
-        conversation,
-        profile: "full-fidelity",
-        title: "Events",
-      }),
-    );
+    const bytes = await renderStructuralDocx({
+      conversation,
+      profile: "standard",
+      title: "Events",
+    });
+    const standard = await docxXml(bytes);
     expect(standard).toContain("Findings heading");
     expect(standard).toContain("w:tbl");
     expect(standard).toContain("cell-keep");
     expect(standard).toContain("still report code");
     expect(standard).toContain("Research source");
     expect(standard).not.toContain("src-research");
-    expect(full).toContain("src-research");
-    expect(standard).toContain("visible-search-query");
+    // N1: search activity, tool calls/results, execution output, reasoning
+    // summaries, unknown content and system messages stay out of the reading copy.
+    expect(standard).not.toContain("visible-search-query");
     expect(standard).not.toContain(ACTIVITY_TEXT);
+    expect(standard).not.toContain("search-activity-token");
     expect(standard).not.toContain("tool-arg-token");
+    expect(standard).not.toContain("tool-result-token");
     expect(standard).not.toContain("exec-token-");
-    expect(full).toContain(ACTIVITY_TEXT);
-    expect(full).toContain("search-activity-token");
-    expect(full).toContain("tool-result-token");
-    expect(full).toContain("exec-token-" + "e".repeat(3000));
-    expect(full).toContain("exposed reasoning summary token");
-    expect(full).toContain("unknown-detail-token");
-    expect(full).not.toContain("altChunk");
-    expect(full).not.toContain("<html");
+    expect(standard).not.toContain("exposed reasoning summary token");
+    expect(standard).not.toContain("unknown-detail-token");
+    expect(standard).not.toContain("system event text stays available");
+    expect(standard).not.toContain("altChunk");
+    expect(standard).not.toContain("<html");
     const again = await renderStructuralDocx({
       conversation,
-      profile: "full-fidelity",
+      profile: "standard",
       title: "Events",
     });
-    const first = await renderStructuralDocx({
-      conversation,
-      profile: "full-fidelity",
-      title: "Events",
-    });
-    expect(Buffer.from(again).equals(Buffer.from(first))).toBe(true);
+    expect(Buffer.from(again).equals(Buffer.from(bytes))).toBe(true);
   });
 });

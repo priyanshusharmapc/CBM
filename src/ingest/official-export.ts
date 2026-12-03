@@ -19,6 +19,7 @@ import {
 } from "./canonical-candidate.js";
 import {
   compareCodeUnitStrings,
+  stringifyDeterministicJson,
 } from "../shared/deterministic-json.js";
 import {
   sha256Blob,
@@ -1210,6 +1211,35 @@ function citationFromUnknown(
   };
 }
 
+function citationsFromMessageMetadata(metadata: Record<string, unknown> | null): ProviderExposedContentBlock[] {
+  const references = metadata?.content_references;
+  if (!Array.isArray(references)) {
+    return [];
+  }
+  return references.flatMap((entry: unknown): ProviderExposedContentBlock[] => {
+    if (!isRecord(entry) || (entry.type !== "grouped_webpages" && entry.type !== "webpage") ||
+        typeof entry.matched_text !== "string" ||
+        !/^\uE200cite(?:\uE202[^\s\uE200-\uE204]+)+\uE201(?![\s\S])/u.test(entry.matched_text) ||
+        !Array.isArray(entry.items)) {
+      return [];
+    }
+    const sourceExtras = redactAccountIdentifiers(asJsonObject({
+      matched_text: entry.matched_text,
+      type: entry.type,
+    }));
+    return entry.items.flatMap((item: unknown): ProviderExposedContentBlock[] => {
+      if (!isRecord(item)) {
+        return [];
+      }
+      const reference = citationFromUnknown(redactAccountIdentifiers(asJsonObject(item)));
+      if (reference === null || (reference.title === null && reference.url === null && reference.sourceId === null)) {
+        return [];
+      }
+      return [{ type: "citation-reference", reference, sourceExtras }];
+    });
+  });
+}
+
 function contentToBlocks(
   content: unknown,
   catalog: readonly OfficialExportAssetCatalogEntry[],
@@ -1626,7 +1656,23 @@ function messageSourceExtras(
   const author = isRecord(message.author)
     ? message.author
     : {};
+  const metadata = isRecord(message.metadata)
+    ? message.metadata
+    : {};
+  const content = isRecord(message.content)
+    ? message.content
+    : {};
+  // Output Set v2 (REQ-OUT-028/035): the facts the reading copies need to
+  // drop hidden-by-default messages and to name the model that answered.
+  const modelSlug =
+    optionalString(metadata.resolved_model_slug) ??
+    optionalString(metadata.model_slug);
   return asJsonObject({
+    contentType:
+      optionalString(content.content_type),
+    modelSlug,
+    visuallyHidden:
+      metadata.is_visually_hidden_from_conversation === true,
     sourceNodeId: node.nodeId,
     parentNodeId: node.parentId,
     childNodeIds: node.childIds,
@@ -1816,6 +1862,7 @@ function messageInputFromNode(
   }
   const contentBlocks = [
     ...partBlocks,
+    ...citationsFromMessageMetadata(rawMetadata),
     ...attachmentsFromMessageMetadata(
       rawMessage,
       catalog,
@@ -2057,6 +2104,387 @@ export function normalizeProviderConversationRecord(
   });
 }
 
+function utf8ByteLength(
+  text: string,
+  start: number,
+  end: number,
+): number {
+  let total = 0;
+  for (let index = start; index < end; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code < 0x80) {
+      total += 1;
+    } else if (code < 0x800) {
+      total += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      total += 4;
+      index += 1;
+    } else {
+      total += 3;
+    }
+  }
+  return total;
+}
+
+function skipJsonWhitespace(
+  text: string,
+  index: number,
+): number {
+  while (index < text.length) {
+    const code = text.charCodeAt(index);
+    if (
+      code !== 0x20 &&
+      code !== 0x09 &&
+      code !== 0x0a &&
+      code !== 0x0d
+    ) {
+      break;
+    }
+    index += 1;
+  }
+  return index;
+}
+
+function scanJsonString(
+  text: string,
+  index: number,
+): number {
+  index += 1;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (char === "\"") {
+      return index + 1;
+    }
+    index += 1;
+  }
+  throw new Error("unterminated string");
+}
+
+function scanJsonNumber(
+  text: string,
+  index: number,
+): number {
+  if (text[index] === "-") {
+    index += 1;
+  }
+  if (text[index] === "0") {
+    index += 1;
+  } else if (
+    text[index] !== undefined &&
+    text[index]! >= "1" &&
+    text[index]! <= "9"
+  ) {
+    while (
+      text[index] !== undefined &&
+      text[index]! >= "0" &&
+      text[index]! <= "9"
+    ) {
+      index += 1;
+    }
+  } else {
+    throw new Error("invalid number");
+  }
+  if (text[index] === ".") {
+    index += 1;
+    if (
+      text[index] === undefined ||
+      text[index]! < "0" ||
+      text[index]! > "9"
+    ) {
+      throw new Error("invalid fraction");
+    }
+    while (
+      text[index] !== undefined &&
+      text[index]! >= "0" &&
+      text[index]! <= "9"
+    ) {
+      index += 1;
+    }
+  }
+  if (text[index] === "e" || text[index] === "E") {
+    index += 1;
+    if (text[index] === "+" || text[index] === "-") {
+      index += 1;
+    }
+    if (
+      text[index] === undefined ||
+      text[index]! < "0" ||
+      text[index]! > "9"
+    ) {
+      throw new Error("invalid exponent");
+    }
+    while (
+      text[index] !== undefined &&
+      text[index]! >= "0" &&
+      text[index]! <= "9"
+    ) {
+      index += 1;
+    }
+  }
+  return index;
+}
+
+function scanJsonLiteral(
+  text: string,
+  index: number,
+  literal: string,
+): number {
+  if (text.slice(index, index + literal.length) !== literal) {
+    throw new Error("invalid literal");
+  }
+  return index + literal.length;
+}
+
+function scanJsonContainer(
+  text: string,
+  index: number,
+  open: "{" | "[",
+  close: "}" | "]",
+): number {
+  const object = open === "{";
+  index += 1;
+  index = skipJsonWhitespace(text, index);
+  if (text[index] === close) {
+    return index + 1;
+  }
+  while (index < text.length) {
+    if (object) {
+      index = skipJsonWhitespace(text, index);
+      if (text[index] !== "\"") {
+        throw new Error("expected key");
+      }
+      index = scanJsonString(text, index);
+      index = skipJsonWhitespace(text, index);
+      if (text[index] !== ":") {
+        throw new Error("expected colon");
+      }
+      index += 1;
+    }
+    index = scanJsonValue(
+      text,
+      skipJsonWhitespace(text, index),
+    );
+    index = skipJsonWhitespace(text, index);
+    if (text[index] === close) {
+      return index + 1;
+    }
+    if (text[index] !== ",") {
+      throw new Error("expected comma");
+    }
+    index += 1;
+  }
+  throw new Error("unterminated container");
+}
+
+function scanJsonValue(
+  text: string,
+  index: number,
+): number {
+  const char = text[index];
+  if (char === "\"") {
+    return scanJsonString(text, index);
+  }
+  if (char === "{" || char === "[") {
+    return scanJsonContainer(
+      text,
+      index,
+      char,
+      char === "{" ? "}" : "]",
+    );
+  }
+  if (char === "t") {
+    return scanJsonLiteral(text, index, "true");
+  }
+  if (char === "f") {
+    return scanJsonLiteral(text, index, "false");
+  }
+  if (char === "n") {
+    return scanJsonLiteral(text, index, "null");
+  }
+  if (
+    char === "-" ||
+    (char !== undefined && char >= "0" && char <= "9")
+  ) {
+    return scanJsonNumber(text, index);
+  }
+  throw new Error("invalid value");
+}
+
+function topLevelArrayElementSpans(
+  text: string,
+): readonly { readonly start: number; readonly end: number }[] | null {
+  try {
+    let index = skipJsonWhitespace(text, 0);
+    if (text[index] !== "[") {
+      return null;
+    }
+    index += 1;
+    const spans: { start: number; end: number }[] = [];
+    index = skipJsonWhitespace(text, index);
+    if (text[index] === "]") {
+      index = skipJsonWhitespace(text, index + 1);
+      return index === text.length ? spans : null;
+    }
+    while (index < text.length) {
+      index = skipJsonWhitespace(text, index);
+      const start = index;
+      index = scanJsonValue(text, index);
+      spans.push({ start, end: index });
+      index = skipJsonWhitespace(text, index);
+      if (text[index] === "]") {
+        index = skipJsonWhitespace(text, index + 1);
+        return index === text.length ? spans : null;
+      }
+      if (text[index] !== ",") {
+        return null;
+      }
+      index += 1;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function originalSlice(
+  fileBytes: Uint8Array,
+  text: string,
+  bomLength: number,
+  start: number,
+  end: number,
+): Uint8Array | null {
+  const startByte =
+    bomLength + utf8ByteLength(text, 0, start);
+  const endByte =
+    startByte + utf8ByteLength(text, start, end);
+  if (endByte > fileBytes.length) {
+    return null;
+  }
+  const slice = fileBytes.subarray(startByte, endByte);
+  const encoded = new TextEncoder().encode(
+    text.slice(start, end),
+  );
+  if (encoded.byteLength !== slice.byteLength) {
+    return null;
+  }
+  for (let index = 0; index < encoded.byteLength; index += 1) {
+    if (encoded[index] !== slice[index]) {
+      return null;
+    }
+  }
+  return new Uint8Array(slice);
+}
+
+/**
+ * Exact source bytes of one conversation object inside an official-export
+ * shard. Null when the object cannot be isolated without rewriting it.
+ */
+export function isolateOfficialExportConversationBytes(
+  shardBytes: Uint8Array,
+  conversation: Record<string, unknown>,
+): Uint8Array | null {
+  const isolated = isolateOfficialExportConversationElements(
+    shardBytes,
+  );
+  if (isolated === null) {
+    return null;
+  }
+  const expected = stringifyDeterministicJson(
+    conversation as NormalizedJsonValue,
+  );
+  for (const bytes of isolated) {
+    try {
+      const parsed = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      ) as unknown;
+      if (
+        stringifyDeterministicJson(
+          parsed as NormalizedJsonValue,
+        ) === expected
+      ) {
+        return bytes;
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function isolatedElementMatches(
+  bytes: Uint8Array,
+  conversation: Record<string, unknown>,
+): boolean {
+  try {
+    const parsed = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    ) as unknown;
+    return (
+      stringifyDeterministicJson(
+        parsed as NormalizedJsonValue,
+      ) ===
+      stringifyDeterministicJson(
+        conversation as NormalizedJsonValue,
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isolateOfficialExportConversationElements(
+  shardBytes: Uint8Array,
+): readonly Uint8Array[] | null {
+  const bom =
+    shardBytes.length >= 3 &&
+    shardBytes[0] === 0xef &&
+    shardBytes[1] === 0xbb &&
+    shardBytes[2] === 0xbf
+      ? 3
+      : 0;
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", {
+      fatal: true,
+    }).decode(shardBytes);
+  } catch {
+    return null;
+  }
+  const body = shardBytes.subarray(bom);
+  const reencoded = new TextEncoder().encode(text);
+  if (reencoded.byteLength !== body.byteLength) {
+    return null;
+  }
+  for (let index = 0; index < reencoded.byteLength; index += 1) {
+    if (reencoded[index] !== body[index]) {
+      return null;
+    }
+  }
+  const spans = topLevelArrayElementSpans(text);
+  if (spans === null) {
+    return null;
+  }
+  const elements: Uint8Array[] = [];
+  for (const span of spans) {
+    const slice = originalSlice(
+      shardBytes,
+      text,
+      bom,
+      span.start,
+      span.end,
+    );
+    if (slice === null) {
+      return null;
+    }
+    elements.push(slice);
+  }
+  return elements;
+}
+
 function parseConversationShard(
   bytes: Uint8Array,
   path: string,
@@ -2195,6 +2623,8 @@ export async function ingestOfficialOpenAiExport(
       bytes,
       shardPath,
     );
+    const isolatedElements =
+      isolateOfficialExportConversationElements(bytes);
     conversationCount += conversations.length;
     if (conversationCount > maxConversations) {
       throw new OfficialExportIngestError(
@@ -2203,8 +2633,15 @@ export async function ingestOfficialOpenAiExport(
       );
     }
 
-    for (const conversation of conversations) {
-      const candidate = normalizeProviderConversationRecord(
+    for (
+      const [index, conversation] of conversations.entries()
+    ) {
+      const isolated =
+        isolatedElements?.[index];
+      const lossless =
+        isolated !== undefined &&
+        isolatedElementMatches(isolated, conversation);
+      const normalized = normalizeProviderConversationRecord(
         conversation,
         {
           sourcePath: shardPath,
@@ -2215,6 +2652,13 @@ export async function ingestOfficialOpenAiExport(
           producerId: "t016-official-export-adapter",
         },
       );
+      const candidate =
+        lossless && isolated !== undefined
+          ? Object.freeze({
+              ...normalized,
+              originalRawBytes: isolated,
+            })
+          : normalized;
       const existing = candidatesById.get(
         candidate.identity.id,
       );

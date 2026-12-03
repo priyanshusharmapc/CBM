@@ -373,7 +373,7 @@ async function main() {
         "General/Production entrypoint import/_verification.json" ||
     productionEntrypoint.canonicalArchiveEvidence
         ?.attachment !==
-        "General/Production entrypoint import/Attachments/attachment_note.txt" ||
+        "General/Production entrypoint import/Attachments/note.txt" ||
     productionEntrypoint.finalAuthorityEvidence
         ?.t030ExecutionReportCount !== 4 ||
     productionEntrypoint.finalAuthorityEvidence
@@ -448,8 +448,11 @@ async function main() {
 
   const limitations = [
     "Signed-in ChatGPT acquisition is implemented and exercised with mocked provider traffic, but release readiness remains withheld until the owner-authorized exact-build live qualification passes. Official export/manual input remains fallback and Recovery remains local-first.",
-    "Browser/userscript-manager support is claimed only for Chromium + Violentmonkey 2.49.0 in this release evidence.",
+    "Browser/userscript-manager support is claimed only for desktop Chromium + Violentmonkey 2.49.0 in this release evidence.",
     "Chromium + Tampermonkey, Edge + Violentmonkey, Edge + Tampermonkey, Firefox + Violentmonkey, and Firefox + Tampermonkey are NOT SUPPORTED for this release.",
+    "The native archive folder must be reattached after reload.",
+    "Identical-filename behavior and the distinct Project Attachments surface still require signed-in verification.",
+    "Full Fidelity DOCX is retired. Cross-reader qualification covers Conversation.docx.",
     "Google Docs cross-reader compatibility was not executed and is not claimed.",
     "The product remains private/internal; no public release number is asserted.",
   ];

@@ -34,6 +34,14 @@ export const REQUIRED_TRANSACTION_ARTIFACT_ROLES = [
   "standard-markdown",
   "standard-docx",
   "full-fidelity-markdown",
+] as const;
+
+/**
+ * Output Set v2 retired Conversation - Full Fidelity.docx. Transactions
+ * journalled by earlier builds may still carry that role, so recovery keeps
+ * accepting it; new transactions never require or produce it.
+ */
+export const LEGACY_TRANSACTION_ARTIFACT_ROLES = [
   "full-fidelity-docx",
 ] as const;
 
@@ -83,6 +91,8 @@ export interface ConversationTransactionManifest {
   readonly updatedAt: string;
   readonly baseRevision: number | null;
   readonly candidateRevision: number;
+  /** When true, candidateRevision equals baseRevision and Raw bytes are unchanged. */
+  readonly preservesAcceptedRevision?: boolean;
   readonly baseRawSha256: string | null;
   /** Optional relocation-aware source for the previously accepted Raw bytes. */
   readonly baseRawSourcePath?: string;
@@ -110,6 +120,8 @@ export interface ConversationTransactionPreparation {
   readonly startedAt: string;
   readonly baseRevision: number | null;
   readonly candidateRevision: number;
+  /** When true, candidateRevision equals baseRevision and Raw bytes are unchanged. */
+  readonly preservesAcceptedRevision?: boolean;
   readonly baseRawSha256: string | null;
   readonly baseRawSourcePath?: string;
   readonly candidateRawSha256: string;
@@ -218,6 +230,7 @@ function assertSha256(
 function assertRevisionPair(
   baseRevision: number | null,
   candidateRevision: number,
+  preservesAcceptedRevision = false,
 ): void {
   if (
     baseRevision !== null &&
@@ -227,6 +240,19 @@ function assertRevisionPair(
       "INVALID_REVISION",
       "baseRevision must be null or a positive safe integer",
     );
+  }
+  if (preservesAcceptedRevision) {
+    if (
+      baseRevision === null ||
+      !Number.isSafeInteger(candidateRevision) ||
+      candidateRevision !== baseRevision
+    ) {
+      throw new ConversationTransactionError(
+        "INVALID_REVISION",
+        "in-place output refresh must keep the accepted revision number",
+      );
+    }
+    return;
   }
   const expected = (baseRevision ?? 0) + 1;
   if (
@@ -1214,6 +1240,7 @@ const TRANSACTION_STATES =
 const TRANSACTION_ARTIFACT_ROLES =
   new Set<string>([
     ...REQUIRED_TRANSACTION_ARTIFACT_ROLES,
+    ...LEGACY_TRANSACTION_ARTIFACT_ROLES,
     "other",
   ]);
 
@@ -1409,8 +1436,18 @@ function assertManifest(
     !Number.isSafeInteger(
       candidateRevision,
     ) ||
-    candidateRevision !==
-      (baseRevision ?? 0) + 1
+    (
+      manifest.preservesAcceptedRevision === true
+        ? baseRevision === null ||
+          candidateRevision !== baseRevision ||
+          manifest.baseRawSha256 !==
+            manifest.candidateRawSha256
+        : manifest.preservesAcceptedRevision !== undefined &&
+            manifest.preservesAcceptedRevision !== false
+          ? true
+          : candidateRevision !==
+            (baseRevision ?? 0) + 1
+    )
   ) {
     durableManifestCorrupt(
       "transaction revision lineage is invalid",
@@ -2117,9 +2154,22 @@ export async function prepareConversationTransaction(
   });
   assertCommitId(input.commitId);
   assertConversationId(input.conversationId);
-  assertRevisionPair(input.baseRevision, input.candidateRevision);
+  assertRevisionPair(
+    input.baseRevision,
+    input.candidateRevision,
+    input.preservesAcceptedRevision === true,
+  );
   assertSha256(input.baseRawSha256, "baseRawSha256");
   assertSha256(input.candidateRawSha256, "candidateRawSha256");
+  if (
+    input.preservesAcceptedRevision === true &&
+    input.candidateRawSha256 !== input.baseRawSha256
+  ) {
+    throw new ConversationTransactionError(
+      "INVALID_ARTIFACT_SET",
+      "in-place output refresh cannot change the accepted Raw hash",
+    );
+  }
   assertSha256(input.baseIndexSha256, "baseIndexSha256");
   assertSha256(input.candidateIndexSha256, "candidateIndexSha256");
   if (input.baseRawSourcePath !== undefined) {
@@ -2304,6 +2354,9 @@ export async function prepareConversationTransaction(
     updatedAt: input.startedAt,
     baseRevision: input.baseRevision,
     candidateRevision: input.candidateRevision,
+    ...(input.preservesAcceptedRevision === true
+      ? { preservesAcceptedRevision: true as const }
+      : {}),
     baseRawSha256: input.baseRawSha256,
     ...(input.baseRawSourcePath === undefined
       ? {}

@@ -40,7 +40,11 @@ interface ParsedArchiveContract {
   readonly authority: {
     readonly producerNeutralAcceptance: boolean;
   };
+  readonly outputBaseline?: {
+    readonly retiredOutputFilenames?: readonly string[];
+  };
   readonly pathPlanning: {
+    readonly currentConversationFiles?: readonly string[];
     readonly generalConversationRootTemplate: string;
     readonly titleSanitization: {
       readonly replacement: string;
@@ -176,7 +180,7 @@ export function bootstrapIndependentHarness(
   );
 
   if (
-    contract.contractVersion !== "1.0.0" ||
+    contract.contractVersion !== "1.2.0" ||
     contract.archiveSchemaVersion !== "1.0.0" ||
     contract.semanticSchemaVersion !== "1.0.0" ||
     contract.externalHarness.protocolVersion !== "1.0.0" ||
@@ -208,6 +212,22 @@ export function bootstrapIndependentHarness(
     throw new IndependentHarnessError(
       "INVALID_CONTRACT",
       "archive does not advertise producer-neutral harness interoperability",
+    );
+  }
+
+  // Contract 1.2.0 (Output Set v2): the published contract itself names the
+  // five current files and the one retired legacy file the harness must
+  // never write or require.
+  const retired = contract.outputBaseline?.retiredOutputFilenames ?? [];
+  const current = contract.pathPlanning.currentConversationFiles ?? [];
+  if (
+    current.length !== 5 ||
+    retired.length !== 1 ||
+    current.includes(retired[0] as string)
+  ) {
+    throw new IndependentHarnessError(
+      "INVALID_CONTRACT",
+      "archive contract 1.2.0 must publish five current files and the retired legacy file",
     );
   }
 
@@ -576,15 +596,6 @@ export async function createIndependentHarnessRoundTrip(
         sha256: await sha256Hex(
           new TextEncoder().encode(
             "full-fidelity-markdown:" + rawSha256,
-          ),
-        ),
-      },
-      {
-        kind: "full-fidelity-docx",
-        filename: "Conversation - Full Fidelity.docx",
-        sha256: await sha256Hex(
-          new TextEncoder().encode(
-            "full-fidelity-docx:" + rawSha256,
           ),
         ),
       },

@@ -422,10 +422,22 @@ describe(
           ).resolves.toBe(true);
         }
 
-        const readerData = JSON.parse(await readText(filesystem, "Derived/Offline Reader/reader-data.json")) as { conversations: { attachments: { name: string; archiveRelativePath: string | null; onActivePath: boolean }[] }[] };
-        expect(readerData.conversations[0]!.attachments.map((a) => [a.name, a.archiveRelativePath, a.onActivePath])).toEqual([
+        // Spec 05 43.10: the index carries the list and search data; each
+        // conversation's content is its own on-demand data file.
+        const indexText = await readText(filesystem, "Derived/Offline Reader/reader-data.json");
+        const readerIndex = JSON.parse(indexText) as { conversations: { canonicalConversationId: string; dataFile: string }[] };
+        expect(readerIndex.conversations.map((entry) => entry.canonicalConversationId)).toEqual(["conv-derived-production"]);
+        expect(Object.keys(readerIndex.conversations[0]!)).not.toContain("attachments");
+        expect(Object.keys(readerIndex.conversations[0]!)).not.toContain("display");
+        expect(indexText).not.toContain("reader-math");
+        expect(readerIndex.conversations[0]!.dataFile).toMatch(/^data\/c-[0-9a-f]{32}\.js$/u);
+        // Small local decoder: the data file is "...CBM_READER_DATA[id]=<json>;".
+        const dataText = await readText(filesystem, "Derived/Offline Reader/" + readerIndex.conversations[0]!.dataFile);
+        const readerData = JSON.parse(dataText.slice(dataText.indexOf("]=") + 2, dataText.lastIndexOf(";"))) as { attachments: { name: string; archiveRelativePath: string | null; onActivePath: boolean }[]; display: { standardHtml: string } };
+        expect(readerData.attachments.map((a) => [a.name, a.archiveRelativePath, a.onActivePath])).toEqual([
           ["fake-invoice.pdf", "General/Derived Production/Attachments/file-fakeattach-pdf-fake-invoice.pdf", true],
         ]);
+        expect(readerData.display.standardHtml).toContain("reader-math");
         const redacted =
           await readText(
             filesystem,

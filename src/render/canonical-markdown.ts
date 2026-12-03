@@ -1,3 +1,7 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
+import type { Nodes } from "mdast";
 import {
   serializeCanonicalJson,
 } from "../ingest/canonical-candidate.js";
@@ -10,6 +14,7 @@ import type {
   NormalizedDeepResearchBlock,
   NormalizedJsonObject,
   NormalizedJsonValue,
+  NormalizedMessage,
   NormalizedMessageRole,
   NormalizedNonMessageObject,
   NormalizedRole,
@@ -34,13 +39,24 @@ import {
 import {
   escapePlainLine,
   escapePlainText,
+  escapeUserLiteral,
   prepareProviderMarkdown,
 } from "./provider-markdown.js";
+import {
+  buildReadingCopy,
+  fileTypeLabel,
+  readingHeaderParts,
+  type ReadingBlock,
+  type ReadingCopy,
+  isReadingSourceUrl,
+  READING_CITATION_PLACEHOLDER,
+} from "./reading-copy.js";
 import {
   assetEvidenceFor,
   compactStampText,
   conversationModel,
   conversationStatus,
+  localTimeLabel,
   readingAssetFacts,
   readingBlockVisible,
   readingDate,
@@ -139,21 +155,21 @@ export function renderCanonicalMarkdown(
   const citationPresentation =
     input.citationPresentation ?? "inline";
   const citations: CitationDefinition[] = [];
-  const projection = projectHumanReadablePath(input.conversation);
-  // REQ-OUT-027: the standard transcript is a reading copy (title, model,
-  // date and the conversation); provenance stays in Full Fidelity.
-  const sections =
-    input.profile === "standard"
-      ? [
-          renderReadingHeader(input, projection),
-          renderReadingConversation(input, projection, citationPresentation, citations),
-        ]
-      : [
-          renderTitle(input),
-          renderMetadata(input, projection),
-          renderPromptIndex(projection),
-          renderTranscript(input, projection, citationPresentation, citations),
-        ];
+  if (input.profile === "standard") {
+    return renderReadingMarkdown(input);
+  }
+  const reading = buildReadingCopy({
+    conversation: input.conversation,
+    title: input.title,
+    ...(input.presentation === undefined ? {} : { presentation: input.presentation }),
+  });
+  const projection = reading.projection;
+  const sections = [
+    renderTitle(input),
+    renderMetadata(input, projection, reading),
+    renderPromptIndex(projection, reading),
+    renderTranscript(input, projection, citationPresentation, citations, reading),
+  ];
   if (
     includeNonMessageObjects(input.profile) &&
     input.conversation.nonMessageObjects.length > 0
@@ -202,71 +218,221 @@ export function applyMarkdownPresentationAddition(
   return insertTableOfContents(canonicalMarkdown);
 }
 
-function renderReadingHeader(
-  input: CanonicalMarkdownInput,
-  projection: HumanReadableProjection,
-): string {
-  const model = conversationModel(input.conversation);
-  const date = readingDate(projection.conversationCreated, input.presentation);
-  const visible = projection.messages.filter((entry) => readingVisible(entry, input.profile)).length;
-  return [
-    `*ChatGPT${model === null ? "" : ` · ${escapePlainLine(model)}`}*`,
-    "",
-    renderTitle(input),
-    "",
-    `${date === null ? "" : `${date} · `}${String(visible)} messages`,
-  ].join("\n");
-}
-
-/** A message appears in the reading copy when it has content for that profile. */
-function readingVisible(entry: HumanReadableMessage, profile: CanonicalMarkdownProfile): boolean {
-  return entry.message.content.some((block) => includeInProfile(block, profile) && readingBlockVisible(block));
-}
-
-function renderReadingConversation(
-  input: CanonicalMarkdownInput,
-  projection: HumanReadableProjection,
-  citationPresentation: CitationPresentation,
-  citations: CitationDefinition[],
-): string {
-  const parts = ["## Conversation"];
-  for (const entry of projection.messages) {
-    if (!readingVisible(entry, input.profile)) {
-      continue;
-    }
-    const message = entry.message;
-    const mode = textModeForRole(message.role.role);
-    const scope = `m${String(entry.messageNumber)}`;
-    parts.push(`### ${readingSpeaker(message.role.role)} · #${String(entry.messageNumber)}`);
-    for (const block of message.content) {
-      if (!includeInProfile(block, input.profile) || !readingBlockVisible(block)) {
-        continue;
-      }
-      if (block.kind === "code") {
-        const textdoc = canmoreTextdocBody(messageRecipient(message.sourceExtras), block.code);
-        if (textdoc !== null) {
-          parts.push(renderCanmoreTextdoc(textdoc, block.code, block.language, scope));
-          continue;
+/**
+ * Output Set v2 reading copy (spec 05 section 43.6, REQ-OUT-027/028/033):
+ * title, one italic header line, then "## You · N" turns with the verbatim
+ * prompt and a "**ChatGPT**" reply. Everything the noise catalogue lists is
+ * already gone from the reading-copy model.
+ */
+function renderReadingMarkdown(input: CanonicalMarkdownInput): string {
+  const copy = buildReadingCopy({
+    conversation: input.conversation,
+    title: input.title,
+    ...(input.presentation === undefined ? {} : { presentation: input.presentation }),
+  });
+  const parts = [
+    `# ${escapePlainLine(copy.header.title)}`,
+    `*${readingHeaderParts(copy.header).map((part) => escapeUserLiteral(part)).join(" · ")}*`,
+  ];
+  for (const turn of copy.turns) {
+    if (turn.turnNumber !== null) {
+      parts.push(`## You · ${String(turn.turnNumber)}`);
+      // As in ChatGPT, files and images sit above the prompt text.
+      const ordered = [
+        ...turn.promptBlocks.filter((block) => block.kind !== "prompt-text"),
+        ...turn.promptBlocks.filter((block) => block.kind === "prompt-text"),
+      ];
+      for (const block of ordered) {
+        const rendered = renderReadingBlock(block, input.presentation, `t${String(turn.turnNumber)}`);
+        if (rendered.length > 0) {
+          parts.push(rendered);
         }
       }
-      const rendered = renderBlock(
-        block,
-        input.profile,
-        citationPresentation,
-        citations,
-        mode,
-        input.presentation,
-        scope,
-      );
-      if (rendered.length > 0) {
-        parts.push(rendered);
+    }
+    if (turn.replyBlocks.length > 0) {
+      parts.push(`**${turn.replyLabel}**`);
+      for (const block of turn.replyBlocks) {
+        const rendered = renderReadingBlock(
+          block,
+          input.presentation,
+          `t${String(turn.turnNumber ?? 0)}`,
+        );
+        if (rendered.length > 0) {
+          parts.push(rendered);
+        }
       }
     }
   }
-  if (parts.length === 1) {
-    parts.push("No messages are present on the rendered path.");
+  return `${parts.join("\n\n")}\n`;
+}
+
+/** Reply headings sit two levels below the title (H1 -> H3). */
+const READING_HEADING_OFFSET = 2;
+
+function readingAssetLink(
+  asset: NormalizedAssetReference,
+  presentation: RenderPresentation | undefined,
+): { readonly name: string; readonly destination: string | null; readonly facts: ReturnType<typeof readingAssetFacts> } {
+  const evidence = assetEvidenceFor(presentation, asset);
+  const facts = readingAssetFacts(asset, evidence);
+  const name = facts.name ?? evidence?.relpath.split("/").pop() ?? "file";
+  return {
+    name,
+    destination: evidence === null ? null : relativeLinkDestination(evidence.relpath),
+    facts,
+  };
+}
+
+function readingAttachmentCard(
+  asset: NormalizedAssetReference,
+  presentation: RenderPresentation | undefined,
+  label = "Attachment",
+): string {
+  const link = readingAssetLink(asset, presentation);
+  const parts = [
+    link.destination === null
+      ? escapeUserLiteral(link.name)
+      : `[${escapeLinkLabel(link.name)}](${link.destination})`,
+  ];
+  const type = fileTypeLabel(link.facts.name, link.facts.mimeType);
+  if (type !== null) {
+    parts.push(type);
   }
-  return parts.join("\n\n");
+  if (link.facts.size !== null) {
+    parts.push(link.facts.size);
+  }
+  return `*${label}:* ${parts.join(" · ")}`;
+}
+
+function renderReadingBlock(
+  block: ReadingBlock,
+  presentation: RenderPresentation | undefined,
+  scope: string,
+): string {
+  switch (block.kind) {
+    case "prompt-text":
+      return escapeUserLiteral(block.text);
+    case "reply-markdown":
+      return renderReadingCitations(prepareProviderMarkdown(block.text, {
+        headingOffset: READING_HEADING_OFFSET,
+        footnoteScope: scope,
+      }), block.sources);
+    case "document": {
+      const body =
+        block.language === null
+          ? prepareProviderMarkdown(block.content, { headingOffset: READING_HEADING_OFFSET + 1, footnoteScope: scope })
+          : renderCode(block.content, block.language);
+      return `### ${escapePlainLine(block.title)}\n\n${body}`;
+    }
+    case "image": {
+      const link = readingAssetLink(block.block.asset, presentation);
+      const alt = block.block.altText ?? link.name;
+      const image =
+        link.destination === null || !(link.facts.mimeType ?? "image/").startsWith("image/")
+          ? readingAttachmentCard(block.block.asset, presentation, "Image")
+          : `![${escapeLinkLabel(alt)}](${link.destination})`;
+      const note = [
+        block.block.caption === null ? null : escapeUserLiteral(block.block.caption),
+        block.generated ? "Generated by ChatGPT" : null,
+      ]
+        .filter((part): part is string => part !== null)
+        .join(" · ");
+      return note.length === 0 ? image : `${image}\n\n*${note}*`;
+    }
+    case "attachment":
+      return readingAttachmentCard(block.asset, presentation);
+    case "audio": {
+      const card =
+        block.block.asset === null ? "*Voice message*" : readingAttachmentCard(block.block.asset, presentation, "Voice message");
+      return block.block.transcript === null ? card : `${card}\n\n${escapeUserLiteral(block.block.transcript)}`;
+    }
+    case "video": {
+      const card = readingAttachmentCard(block.block.asset, presentation, "Video");
+      return block.block.description === null ? card : `${card}\n\n${escapeUserLiteral(block.block.description)}`;
+    }
+    case "artifact": {
+      const title = block.block.title ?? "Document";
+      return typeof block.block.rawPayload === "string" && block.block.rawPayload.trim().length > 0
+        ? `### ${escapePlainLine(title)}\n\n${prepareProviderMarkdown(block.block.rawPayload, { headingOffset: READING_HEADING_OFFSET + 1, footnoteScope: scope })}`
+        : `*Document:* ${escapeUserLiteral(title)}`;
+    }
+    case "deep-research": {
+      const research = block.block;
+      const parts: string[] = [];
+      if (research.title !== null) {
+        parts.push(`### ${escapePlainLine(research.title)}`);
+      }
+      if (research.content !== null) {
+        parts.push(prepareProviderMarkdown(research.content, { headingOffset: READING_HEADING_OFFSET + 1, footnoteScope: scope }));
+      }
+      const sources = research.sources.filter((source) => isReadingSourceUrl(source.url));
+      if (sources.length > 0) {
+        parts.push(readingSourceList(sources));
+      }
+      return parts.join("\n\n");
+    }
+    case "sources":
+      return readingSourceList(block.sources);
+    default:
+      return "";
+  }
+}
+
+function renderReadingCitations(markdown: string, sources: readonly NormalizedCitationReference[]): string {
+  if (sources.length === 0 || !markdown.includes("\uE2F0")) {
+    return markdown;
+  }
+  const markerLinks = (_marker: string, numbers: string): string => numbers.split(",").map((number) => {
+    const url = sources[Number(number) - 1]?.url ?? null;
+    return isReadingSourceUrl(url)
+      ? "[" + escapeLinkLabel("[" + number + "]") + "](" + readingCitationDestination(url) + ")" : "";
+  }).join("");
+  const edits: { start: number; end: number; text: string }[] = [];
+  function visit(node: Nodes): void {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (start === undefined || end === undefined) {
+      return;
+    }
+    const raw = markdown.slice(start, end);
+    if (!raw.includes("\uE2F0")) {
+      return;
+    }
+    if (node.type === "text") {
+      edits.push({ start, end, text: raw.replace(READING_CITATION_PLACEHOLDER, markerLinks) });
+    } else if ("children" in node) {
+      node.children.forEach(visit);
+    }
+  }
+  visit(fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }));
+  let result = markdown;
+  for (const edit of edits.reverse()) {
+    result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
+  }
+  return result;
+}
+
+function readingSourceList(sources: readonly NormalizedCitationReference[]): string {
+  if (sources.length === 0) {
+    return "";
+  }
+  const items = sources.map((source, index) => {
+    const label = source.title ?? sourceHost(source.url!) ?? source.url!;
+    return `${String(index + 1)}. [${escapeLinkLabel(label)}](${readingCitationDestination(source.url!)})`;
+  });
+  return `*Sources*\n\n${items.join("\n")}`;
+}
+
+function readingCitationDestination(url: string): string {
+  return linkDestination(url.replaceAll("\\", "\\\\").replaceAll("&", "&amp;").replaceAll("|", "\\|"));
+}
+
+function sourceHost(url: string): string | null {
+  try {
+    return new URL(url).host.replace(/^www\./, "") || null;
+  } catch {
+    return null;
+  }
 }
 
 function renderTitle(input: CanonicalMarkdownInput): string {
@@ -280,40 +446,61 @@ function renderTitle(input: CanonicalMarkdownInput): string {
 function renderMetadata(
   input: CanonicalMarkdownInput,
   projection: HumanReadableProjection,
+  reading: ReadingCopy,
 ): string {
-  const title =
-    input.title === null
-      ? "unavailable"
-      : codeSpan(input.title);
-  return [
-    "## Conversation metadata",
-    "",
-    `- Title: ${title}`,
-    `- Conversation ID: ${codeSpan(input.conversation.conversationId)}`,
-    `- Markdown profile: ${input.profile}`,
-    `- Serializer: project-owned canonical markdown ${CANONICAL_MARKDOWN_VERSION}`,
-    `- Human-readable path: ${HUMAN_READABLE_PATH_VERSION}`,
-    `- Fidelity events: ${FIDELITY_EVENTS_VERSION}`,
-    `- ${activePathStatement(projection)}`,
-    `- ${omissionStatement(projection)}`,
-    `- ${stampLine("Created", projection.conversationCreated, input.presentation)}`,
-    `- ${stampLine("Updated", projection.conversationUpdated, input.presentation)}`,
-    ...statusLines(input),
-  ].join("\n");
-}
-
-function statusLines(input: CanonicalMarkdownInput): string[] {
   const status = conversationStatus(input.conversation);
-  const lines = [
-    `- Archived: ${statusLabel(status.archived)}`,
-    `- Starred: ${statusLabel(status.starred)}`,
-    `- Pinned: ${statusLabel(status.pinned)}`,
-  ];
+  const extras = input.conversation.sourceExtras;
+  const integrity =
+    extras !== null && typeof extras.rawIntegrity === "object" && extras.rawIntegrity !== null && !Array.isArray(extras.rawIntegrity)
+      ? (extras.rawIntegrity as NormalizedJsonObject)
+      : null;
+  const branches = alternateBranches(input.conversation, projection);
+  const lines = ["## Conversation details", "", `- Conversation ID: ${codeSpan(input.conversation.conversationId)}`];
+  if (input.presentation?.projectName !== undefined && input.presentation.projectName !== null) {
+    lines.push(`- Project: ${escapePlainLine(input.presentation.projectName)}`);
+  }
+  if (reading.header.models.length > 0) {
+    lines.push(`- Models: ${reading.header.models.join(", ")}`);
+  }
+  lines.push(
+    `- Created: ${readableStamp(projection.conversationCreated, input.presentation)}`,
+    `- Updated: ${readableStamp(projection.conversationUpdated, input.presentation)}`,
+    `- Archived: ${statusLabel(status.archived)} · Starred: ${statusLabel(status.starred)} · Pinned: ${statusLabel(status.pinned)}`,
+  );
+  const sourceFormat = extras !== null && typeof extras.sourceFormat === "string" ? extras.sourceFormat : null;
+  const authority = integrity !== null && typeof integrity.byteAuthority === "string" ? integrity.byteAuthority : null;
+  if (sourceFormat !== null || authority !== null) {
+    lines.push(
+      `- Source: ${[sourceFormat === null ? null : codeSpan(sourceFormat), authority === null ? null : `Raw byte authority ${codeSpan(authority)}`]
+        .filter((part): part is string => part !== null)
+        .join(" · ")}`,
+    );
+  }
+  if (integrity !== null && typeof integrity.storedSha256 === "string") {
+    lines.push(`- Raw SHA-256: ${codeSpan(integrity.storedSha256)}`);
+  }
+  lines.push(
+    `- ${projection.designation.status === "provider-designated" ? `Current node: ${codeSpan(projection.designation.currentNodeId)}` : activePathStatement(projection)}`,
+    `- Messages: ${String(projection.messages.length)} · Turns: ${String(reading.header.turnCount)} · Alternate branches: ${String(branches.length)}`,
+  );
+  if (projection.omittedMessageIds.length > 0) {
+    lines.push(`- ${omissionStatement(projection)}`);
+  }
   const buildId = input.presentation?.buildId;
   if (buildId !== undefined) {
     lines.push(`- Product build: ${codeSpan(buildId)}`);
   }
-  return lines;
+  return lines.join("\n");
+}
+
+/** One readable time: local wall clock with zone and offset when known, otherwise UTC. */
+function readableStamp(stamp: SourceTimestamp, presentation: RenderPresentation | undefined): string {
+  if (stamp.status === "unknown" || stamp.derivedUtc === null) {
+    return stamp.source === null ? "unknown" : `${stamp.source} (provider value)`;
+  }
+  const zone = presentation?.timeZone;
+  const local = zone === undefined ? null : localTimeLabel(stamp.derivedUtc, zone);
+  return local ?? stamp.derivedUtc.replace("T", " ").replace(/\.\d+Z$/, " UTC").replace(/Z$/, " UTC");
 }
 
 export function stampLine(
@@ -324,30 +511,27 @@ export function stampLine(
   return stampText(label, stamp, presentation);
 }
 
+function turnLabel(reading: ReadingCopy, messageNumber: number): string {
+  const turn = reading.turnByMessageNumber.get(messageNumber) ?? null;
+  return turn === null ? "Before first turn" : `Turn ${String(turn)}`;
+}
+
 function renderPromptIndex(
   projection: HumanReadableProjection,
+  reading: ReadingCopy,
 ): string {
-  const lines = [
-    "## Prompt Index",
-    "",
-    activePathStatement(projection),
-    "",
-    omissionStatement(projection),
-    "",
-  ];
+  const lines = ["## Prompt Index", ""];
   if (projection.prompts.length === 0) {
     lines.push("No canonical-path user prompts are present.");
     return lines.join("\n");
   }
   for (const prompt of projection.prompts) {
-    lines.push(`### Prompt for message ${String(prompt.messageNumber)}`);
-    lines.push("");
     lines.push(
-      `- Exchange ${String(prompt.exchangeNumber)} · [Jump to message ${String(prompt.messageNumber)}](#${prompt.markdownAnchor})`,
+      `### ${turnLabel(reading, prompt.messageNumber)} · [Message ${String(prompt.messageNumber)}](#${prompt.markdownAnchor})`,
+      "",
+      renderVerbatimPrompt(prompt),
+      "",
     );
-    lines.push("");
-    lines.push(renderVerbatimPrompt(prompt));
-    lines.push("");
   }
   return lines.join("\n").replace(/\n+$/, "");
 }
@@ -356,12 +540,7 @@ function renderVerbatimPrompt(prompt: PromptIndexEntry): string {
   if (prompt.textBlocks.length === 0) {
     return "Prompt text: absent";
   }
-  return prompt.textBlocks
-    .map((block, index) => {
-      const label = `Verbatim text block ${String(index + 1)} of ${String(prompt.textBlocks.length)}:`;
-      return `${label}\n\n${fenced(block.text, "")}`;
-    })
-    .join("\n\n");
+  return prompt.textBlocks.map((block) => fenced(block.text, "")).join("\n\n");
 }
 
 function renderTranscript(
@@ -369,95 +548,205 @@ function renderTranscript(
   projection: HumanReadableProjection,
   citationPresentation: CitationPresentation,
   citations: CitationDefinition[],
+  reading: ReadingCopy,
 ): string {
-  const messages = projection.messages.map((message) =>
-    renderMessage(
-      message,
-      input.profile,
+  const messages = projection.messages.map((entry) =>
+    renderFullFidelityMessage(
+      `### Message ${String(entry.messageNumber)}`,
+      `${turnLabel(reading, entry.messageNumber)} · `,
+      entry.message,
+      entry.created,
+      entry.updated,
+      `m${String(entry.messageNumber)}`,
       citationPresentation,
       citations,
       input.presentation,
     ),
   );
-  return ["## Transcript", ...messages].join("\n\n");
+  const sections = ["## Transcript", ...messages];
+  const appendix = renderBranchAppendix(input, projection, citationPresentation, citations);
+  if (appendix !== null) {
+    sections.push(appendix);
+  }
+  return sections.join("\n\n");
 }
 
-function renderMessage(
-  entry: HumanReadableMessage,
-  profile: CanonicalMarkdownProfile,
+/** Full Fidelity message: heading, one metadata line, then every block. */
+function renderFullFidelityMessage(
+  heading: string,
+  prefix: string,
+  message: NormalizedMessage,
+  created: SourceTimestamp,
+  updated: SourceTimestamp,
+  scope: string,
   citationPresentation: CitationPresentation,
   citations: CitationDefinition[],
-  presentation?: RenderPresentation,
+  presentation: RenderPresentation | undefined,
 ): string {
-  const message = entry.message;
   const mode = textModeForRole(message.role.role);
-  // Compact message header: the role, then exchange/id/time on one line in
-  // the standard transcript; the Full Fidelity transcript keeps the exact
-  // source timestamps on their own lines.
-  const identity = `Exchange ${String(entry.exchangeNumber)} · Message ID: ${codeSpan(message.messageId)}`;
-  const header =
-    profile === "standard"
-      ? [
-          `- Role: ${roleLabel(message.role)}`,
-          `- ${identity} · ${compactStampText("Created", entry.created, presentation)}${
-            sameStamp(entry.created, entry.updated)
-              ? ""
-              : ` · ${compactStampText("Updated", entry.updated, presentation)}`
-          }`,
-        ]
-      : [
-          `- Role: ${roleLabel(message.role)}`,
-          `- ${identity}`,
-          `- ${stampLine("Created", entry.created, presentation)}`,
-          `- ${stampLine("Updated", entry.updated, presentation)}`,
-        ];
-  const parts = [
-    `### Message ${String(entry.messageNumber)}`,
-    header.join("\n"),
-  ];
-  let omittedAuxiliary = 0;
+  const facts = [`${prefix}**${roleLabel(message.role)}**`, readableStamp(created, presentation)];
+  if (!sameStamp(created, updated) && updated.status !== "unknown") {
+    facts.push(`edited ${readableStamp(updated, presentation)}`);
+  }
+  const model = message.sourceExtras?.modelSlug;
+  if (typeof model === "string" && model.length > 0) {
+    facts.push(codeSpan(model));
+  }
+  facts.push(`ID ${codeSpan(message.messageId)}`);
+  const parts = [heading, `- ${facts.join(" · ")}`];
   for (const block of message.content) {
-    if (!includeInProfile(block, profile)) {
-      omittedAuxiliary += 1;
-      continue;
-    }
     if (block.kind === "code") {
-      const textdoc = canmoreTextdocBody(
-        messageRecipient(message.sourceExtras),
-        block.code,
-      );
+      const textdoc = canmoreTextdocBody(messageRecipient(message.sourceExtras), block.code);
       if (textdoc !== null) {
-        parts.push(
-          renderCanmoreTextdoc(
-            textdoc,
-            block.code,
-            block.language,
-            `m${String(entry.messageNumber)}`,
-          ),
-        );
+        parts.push(renderCanmoreTextdoc(textdoc, block.code, block.language, scope));
         continue;
       }
     }
-    const rendered = renderBlock(
-      block,
-      profile,
-      citationPresentation,
-      citations,
-      mode,
-      presentation,
-      `m${String(entry.messageNumber)}`,
-    );
+    const rendered = renderBlock(block, "full-fidelity", citationPresentation, citations, mode, presentation, scope);
     if (rendered.length > 0) {
       parts.push(rendered);
     }
-  }
-  if (omittedAuxiliary > 0 && profile === "standard") {
-    parts.push(AUXILIARY_PRESERVATION_NOTE);
   }
   if (parts.length === 2) {
     parts.push(EMPTY_MESSAGE_NOTE);
   }
   return parts.join("\n\n");
+}
+
+interface AlternateBranch {
+  readonly from: number | null;
+  readonly kind: string;
+  readonly messages: readonly { readonly message: NormalizedMessage; readonly parentIndex: number | null }[];
+}
+
+function extrasText(message: NormalizedMessage, key: string): string | null {
+  const value = message.sourceExtras?.[key];
+  return typeof value === "string" ? value : null;
+}
+
+function extrasList(message: NormalizedMessage, key: string): string[] {
+  const value = message.sourceExtras?.[key];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+/**
+ * Alternate branches (edited prompts, regenerated replies) are the subtrees
+ * that leave the provider-designated active path. They are listed depth-first
+ * in tree order (spec 05 section 43.9).
+ */
+function alternateBranches(
+  conversation: NormalizedConversation,
+  projection: HumanReadableProjection,
+): AlternateBranch[] {
+  if (projection.designation.status !== "provider-designated") {
+    return [];
+  }
+  const active = new Set(projection.designation.activePathNodeIds);
+  const byNode = new Map<string, NormalizedMessage>();
+  for (const message of conversation.messages) {
+    const nodeId = extrasText(message, "sourceNodeId");
+    if (nodeId !== null) {
+      byNode.set(nodeId, message);
+    }
+  }
+  const messageNumberByNode = new Map<string, number>();
+  for (const entry of projection.messages) {
+    const nodeId = extrasText(entry.message, "sourceNodeId");
+    if (nodeId !== null) {
+      messageNumberByNode.set(nodeId, entry.messageNumber);
+    }
+  }
+  const activeOrder = new Map(projection.designation.activePathNodeIds.map((id, index) => [id, index] as const));
+  const roots = [...byNode.entries()]
+    .filter(([nodeId, message]) => {
+      const parent = extrasText(message, "parentNodeId");
+      return !active.has(nodeId) && (parent === null || active.has(parent) || !byNode.has(parent));
+    })
+    .sort(([leftId, left], [rightId, right]) => {
+      const leftParent = activeOrder.get(extrasText(left, "parentNodeId") ?? "") ?? -1;
+      const rightParent = activeOrder.get(extrasText(right, "parentNodeId") ?? "") ?? -1;
+      return leftParent - rightParent || (leftId < rightId ? -1 : leftId > rightId ? 1 : 0);
+    });
+  return roots.map(([rootId, root]) => {
+    const ordered: { message: NormalizedMessage; parentIndex: number | null }[] = [];
+    const indexByNode = new Map<string, number>();
+    const visit = (nodeId: string): void => {
+      const message = byNode.get(nodeId);
+      if (message === undefined || indexByNode.has(nodeId) || active.has(nodeId)) {
+        return;
+      }
+      const parent = extrasText(message, "parentNodeId");
+      indexByNode.set(nodeId, ordered.length);
+      ordered.push({ message, parentIndex: parent === null ? null : indexByNode.get(parent) ?? null });
+      for (const child of extrasList(message, "childNodeIds")) {
+        visit(child);
+      }
+    };
+    visit(rootId);
+    const parent = extrasText(root, "parentNodeId");
+    return {
+      from: parent === null ? null : messageNumberByNode.get(parent) ?? null,
+      kind: root.role.role === "user" ? "edited prompt" : root.role.role === "assistant" ? "regenerated reply" : "alternative",
+      messages: ordered,
+    };
+  });
+}
+
+function renderBranchAppendix(
+  input: CanonicalMarkdownInput,
+  projection: HumanReadableProjection,
+  citationPresentation: CitationPresentation,
+  citations: CitationDefinition[],
+): string | null {
+  const branches = alternateBranches(input.conversation, projection);
+  if (branches.length === 0) {
+    return null;
+  }
+  const parts = [
+    "## Other versions",
+    "Edited prompts and regenerated replies that are not on the current conversation path. Raw and Normalized JSON keep the complete tree.",
+  ];
+  branches.forEach((branch, branchIndex) => {
+    const number = String(branchIndex + 1);
+    parts.push(
+      `### Branch ${number} · ${branch.kind} ${branch.from === null ? "at the start of the conversation" : `after Message ${String(branch.from)}`}`,
+    );
+    branch.messages.forEach((item, index) => {
+      const follows =
+        index > 0 && item.parentIndex !== null && item.parentIndex !== index - 1
+          ? `follows Branch ${number} · ${String(item.parentIndex + 1)} · `
+          : "";
+      const created = messageStamp(item.message, "createTime");
+      const updated = messageStamp(item.message, "updateTime");
+      parts.push(
+        renderFullFidelityMessage(
+          `#### Branch ${number} · ${String(index + 1)}`,
+          follows,
+          item.message,
+          created,
+          updated,
+          `b${number}-${String(index + 1)}`,
+          citationPresentation,
+          citations,
+          input.presentation,
+        ),
+      );
+    });
+  });
+  return parts.join("\n\n");
+}
+
+function messageStamp(message: NormalizedMessage, key: "createTime" | "updateTime"): SourceTimestamp {
+  const value = message.sourceExtras?.[key];
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return { status: "unknown", source: null, derivedUtc: null };
+  }
+  const instant = new Date(value * 1000);
+  return {
+    status: "present",
+    source: String(value),
+    derivedUtc: Number.isNaN(instant.getTime()) ? null : instant.toISOString(),
+  };
 }
 
 function includeInProfile(
@@ -804,7 +1093,8 @@ function renderAsset(
   }
   const lines = [`**${label}**`, ""];
   if (evidence !== null) {
-    const shown = evidence.originalName ?? asset.originalName ?? evidence.relpath;
+    const storedLeaf = evidence.relpath.split("/").pop() ?? evidence.relpath;
+    const shown = evidence.originalName ?? asset.originalName ?? storedLeaf;
     const destination = relativeLinkDestination(evidence.relpath);
     if (label === "Image" && (evidence.mimeType ?? asset.mimeType ?? "").startsWith("image/")) {
       lines.push(`![${escapeLinkLabel(altText ?? shown)}](${destination})`, "");

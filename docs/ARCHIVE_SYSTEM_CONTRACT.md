@@ -15,14 +15,28 @@ Primary task requirements:
 
 ## Generated artifact set
 
-The generator produces 20 artifacts beneath `Archive System/`:
+The generator produces 24 artifacts beneath `Archive System/` (contract 1.2.0):
 
 - 10 human-readable guides/register views;
-- 4 machine contract/register/lineage files;
-- 3 JSON schemas;
+- 5 machine contract/register/lineage files (the archive contract, the archive schema catalog, the source lineage, the source register and the external harness protocol);
+- 5 JSON schemas: the archive contract, the source register, the semantic write, the external harness protocol and `schemas/normalized-conversation.schema.json` (the published Normalized Conversation schema 2, JSON Schema 2020-12);
+- 1 executable SQLite index schema (`sql/archive-index-schema.sql`);
 - 3 versioned product-local methodology adaptations.
 
 The machine contract is intentionally usable without prior chat history.
+
+## Output Set v2 as the contract describes it
+
+The contract documents the per-conversation output set of spec 05 section 43, and `archive-schema.json` repeats it in the machine-readable `outputSet` block:
+
+- Five current outputs: `Raw Conversation.json`, `Normalized Conversation.json`, the reading copies `Conversation.md` and `Conversation.docx`, and `Conversation - Full Fidelity.md`. `Conversation - Full Fidelity.docx` is retired: it is not produced and not verified, an older archive may still hold one (tolerated as inert), and regenerating that conversation's outputs deletes it.
+- Raw byte authority: `original-bytes` (the exact served body) or `canonical-object`. The label is never omitted or overstated and the Normalized envelope repeats it.
+- Normalized schema 2.0.0: a self-contained envelope with one attachment record per logical attachment (provider ID, original name, display name, kind, MIME type, byte size, SHA-256, archive-relative path, message IDs), no pipeline state, and the published schema above.
+- Attachment names: the sanitized original name, `name (2).ext` on a clash, `Generated image N.ext` or `Generated file N.ext` for unnamed generated files; the provider ID, never the name, is the identity; existing names are not renamed.
+- Output format version: one constant, recorded in the Archive Index and in `_record.json`. An older (or missing) version means the conversation's derivatives are regenerated locally from the accepted Raw, with no provider request and no new revision, when it is next processed or through the Archive tab's Refresh outputs action.
+- Offline Reader: archive-level, at `Derived/Offline Reader/index.html` with per-conversation data files loaded on demand under `Derived/Offline Reader/data/`; generated after runs that changed the archive, regenerated from the Archive tab, on by default (switch it off in Settings); it opens over `file://` with no network, shows the reading copy by default with a Full Fidelity toggle, and is derived and disposable.
+
+`tests/contract/archive-system-contract.test.ts` checks the generated guides, the machine contract and the published schema against these statements.
 
 ## Boundaries
 

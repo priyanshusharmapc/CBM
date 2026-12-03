@@ -88,7 +88,6 @@ const files = Object.freeze([
   { relativePath: "Conversation.md", bytes: bytes("standard markdown\n") },
   { relativePath: "Conversation.docx", bytes: bytes("standard docx") },
   { relativePath: "Conversation - Full Fidelity.md", bytes: bytes("full markdown\n") },
-  { relativePath: "Conversation - Full Fidelity.docx", bytes: bytes("full docx") },
 ]);
 
 const roleByPath = new Map([
@@ -97,7 +96,6 @@ const roleByPath = new Map([
   ["Conversation.md", "standard-markdown"],
   ["Conversation.docx", "standard-docx"],
   ["Conversation - Full Fidelity.md", "full-fidelity-markdown"],
-  ["Conversation - Full Fidelity.docx", "full-fidelity-docx"],
 ]);
 
 const outputKindByRole = new Map([
@@ -105,7 +103,6 @@ const outputKindByRole = new Map([
   ["standard-markdown", "standard-markdown"],
   ["standard-docx", "standard-docx"],
   ["full-fidelity-markdown", "full-fidelity-markdown"],
-  ["full-fidelity-docx", "full-fidelity-docx"],
 ]);
 
 const checks = {
@@ -980,7 +977,30 @@ describe("production completion durable evidence reconciliation", () => {
     expect(result.issueCodes).toEqual([]);
   });
 
-  it("accepts canonical record evidence in addition to the six required completion roles", () => {
+  it("requires exactly the five current roles and does not require, list or verify the retired Full Fidelity DOCX (spec 05 s43.1)", () => {
+    expect(files.map((f) => f.relativePath)).toHaveLength(5);
+    const value = verificationValue();
+    expect(value.outputs.map((o) => o.relativePath)).not.toContain(
+      "Conversation - Full Fidelity.docx",
+    );
+    // A completion that lacks one of the five current outputs is rejected.
+    const missing = reconcileProductionCompletionEvidence({
+      state: state(),
+      indexEvidence: indexEvidence(),
+      artifacts: files.filter(
+        (f) => f.relativePath !== "Conversation - Full Fidelity.md",
+      ),
+      verificationArtifactBytes: artifactBytes(),
+      freshVerification: {
+        core: { disposition: "pass", checks: checks.T038 },
+        markdown: { disposition: "pass", checks: checks.T039 },
+        docx: { disposition: "pass", checks: checks.T040 },
+      },
+    });
+    expect(missing.valid).toBe(false);
+  });
+
+  it("accepts canonical record evidence in addition to the five required completion roles", () => {
     const record = {
       relativePath: "_record.json",
       bytes: bytes('{"record":true}\n'),
@@ -1074,6 +1094,84 @@ describe("production completion durable evidence reconciliation", () => {
 
     expect(result.valid).toBe(true);
     expect(result.issueCodes).toEqual([]);
+  });
+
+  it("reconciles completion-time attachment evidence without ignoring a failed disposition", () => {
+    const persistedCoreChecks = [
+      {
+        id: "normalized:attachment-evidence",
+        disposition: "pass",
+        detail: "no accepted stored attachment evidence was supplied; nothing was compared",
+      },
+      ...checks.T038,
+    ];
+    const freshCoreChecks = [
+      {
+        id: "normalized:attachment-evidence",
+        disposition: "pass",
+        detail: "Normalized attachment size and hash match the VERIFIED index row",
+      },
+      ...checks.T038,
+    ];
+    const baseValue = verificationValue();
+    const value = {
+      ...baseValue,
+      verifiers: {
+        ...baseValue.verifiers,
+        T038: {
+          ...baseValue.verifiers.T038,
+          checks: persistedCoreChecks,
+        },
+      },
+    };
+    const evidence = indexEvidence();
+    const reboundEvidence: ProductionCompletionIndexEvidence = {
+      ...evidence,
+      verifications: evidence.verifications.map((verification) =>
+        verification.verifier === "T038"
+          ? {
+              ...verification,
+              checksJson: JSON.stringify(persistedCoreChecks),
+            }
+          : verification,
+      ),
+    };
+    const baseInput = {
+      state: state(),
+      indexEvidence: reboundEvidence,
+      artifacts: files,
+      verificationArtifactBytes: artifactBytes(value),
+      freshVerification: {
+        markdown: { disposition: "pass" as const, checks: checks.T039 },
+        docx: { disposition: "pass" as const, checks: checks.T040 },
+      },
+    };
+    const accepted = reconcileProductionCompletionEvidence({
+      ...baseInput,
+      freshVerification: {
+        ...baseInput.freshVerification,
+        core: { disposition: "pass", checks: freshCoreChecks },
+      },
+    });
+    expect(accepted.valid).toBe(true);
+    expect(accepted.issueCodes).toEqual([]);
+
+    const failedEvidence = freshCoreChecks.map((check) =>
+      check.id === "normalized:attachment-evidence"
+        ? { ...check, disposition: "fail" }
+        : check,
+    );
+    const rejected = reconcileProductionCompletionEvidence({
+      ...baseInput,
+      freshVerification: {
+        ...baseInput.freshVerification,
+        core: { disposition: "fail", checks: failedEvidence },
+      },
+    });
+    expect(rejected.valid).toBe(false);
+    expect(rejected.issueCodes).toContain(
+      "verification-artifact-verifier-mismatch",
+    );
   });
 
   it("fails closed when persisted _verification.json is tampered", () => {

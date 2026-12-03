@@ -1,0 +1,169 @@
+// Run via npm run qualification:g-out from source/. The JSON receipt is content-free.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const cwd = fileURLToPath(new URL("../", import.meta.url));
+const manifestPath = path.join(cwd, "qualification/g-out-manifest.json");
+const manifestBytes = readFileSync(manifestPath);
+const manifest = JSON.parse(manifestBytes);
+const args = process.argv.slice(2);
+const [mode, expectedCommit, expectedBuildId] = args;
+const finalCandidate = mode === "--final-candidate";
+if (args.length !== 0 && (!finalCandidate || args.length !== 3 ||
+    !/^[0-9a-f]{40}$/u.test(expectedCommit) || !expectedBuildId)) {
+  console.error("Usage: npm run qualification:g-out -- [--final-candidate <commit> <build-id>]");
+  process.exit(1);
+}
+const statusArgs = ["status", "--porcelain", ...(finalCandidate ? ["--untracked-files=all", "--ignore-submodules=none"] : [])];
+const samples = path.resolve(process.env.CBM_G_OUT_SAMPLES ??
+  path.join(cwd, "../../runtime/output-samples-final"));
+const receiptPath = path.join(cwd, "test-results/g-out", finalCandidate ? "final-candidate-receipt.json" : "receipt.json");
+const workspace = mkdtempSync(path.join(tmpdir(), "cbm-g-out-"));
+const env = {
+  ...process.env,
+  TZ: "Asia/Calcutta",
+  R8_WRITE_GOLDEN: "0",
+  CBM_G_OUT_WORKSPACE: workspace,
+  CBM_G_OUT_SAMPLES: samples,
+  CBM_QA_ARCHIVE: path.join(workspace, "accepted-raw"),
+  CBM_QA_OUT: path.join(workspace, "qa-rerender"),
+  CBM_QA_CONTENT_FREE: "1",
+};
+const digest = (bytes) => ({
+  bytes: bytes.length,
+  sha256: createHash("sha256").update(bytes).digest("hex"),
+});
+const receipt = {
+  schemaVersion: 1,
+  status: "INCOMPLETE",
+  evidenceClass: manifest.evidenceClass,
+  finalCandidateRerunRequired: true,
+  ...(finalCandidate && { expectedCandidate: { commit: expectedCommit, buildId: expectedBuildId } }),
+  manifest: { path: manifestPath, ...digest(manifestBytes) },
+  contract: manifest.contract,
+  toolchain: { node: process.versions.node, npm: null },
+  inputs: [],
+  commands: [],
+};
+
+function command(scope, executable, args) {
+  const result = spawnSync(executable, args, {
+    cwd, env, encoding: "utf8", timeout: 900_000, windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  receipt.commands.push({
+    scope, executable, args, exitCode: result.status, signal: result.signal,
+    errorCode: result.error?.code ?? null,
+  });
+  // Vitest and browser errors may contain product output. Only retain statuses.
+  return result;
+}
+
+function identify(input, root) {
+  const source = path.resolve(root, input.path);
+  const entry = { path: source, ...digest(readFileSync(source)) };
+  receipt.inputs.push(entry);
+  if (entry.bytes !== input.bytes || entry.sha256 !== input.sha256) {
+    throw new Error("INPUT_IDENTITY_MISMATCH");
+  }
+}
+
+try {
+  const npm = process.env.npm_execpath;
+  if (!npm) throw new Error("RUN_VIA_NPM");
+  receipt.toolchain.npm = command("npm-version", process.execPath, [npm, "--version"]).stdout?.trim();
+  if (receipt.toolchain.node !== manifest.toolchain.node || receipt.toolchain.npm !== manifest.toolchain.npm) {
+    throw new Error("TOOLCHAIN_MISMATCH");
+  }
+  receipt.commit = command("commit", "git", ["rev-parse", "HEAD"]).stdout?.trim();
+  const status = command("worktree", "git", statusArgs);
+  if (!/^[0-9a-f]{40}$/u.test(receipt.commit ?? "") || status.status !== 0) {
+    throw new Error("GIT_IDENTITY_UNAVAILABLE");
+  }
+  receipt.worktreeDirty = status.stdout.trim().length !== 0;
+  if (finalCandidate) {
+    if (receipt.worktreeDirty || receipt.commit !== expectedCommit) throw new Error("CANDIDATE_WORKTREE_MISMATCH");
+    const sourceTree = command("source-tree", "git", ["rev-parse", "HEAD:./"]);
+    receipt.sourceTree = sourceTree.stdout?.trim();
+    if (sourceTree.status !== 0 || !/^[0-9a-f]{40}$/u.test(receipt.sourceTree ?? "")) {
+      throw new Error("GIT_IDENTITY_UNAVAILABLE");
+    }
+  }
+  for (const input of manifest.samples) identify(input, samples);
+  identify(manifest.r8, cwd);
+  identify(manifest.r9, cwd);
+
+  const build = command("build", process.execPath, [npm, "run", "build"]);
+  const vitest = [path.join(cwd, "node_modules/vitest/vitest.mjs"), "run", "--reporter=dot"];
+  if (build.status === 0) {
+    receipt.build = ["chatgpt-backup-manager.user.js", "local-processing-worker.js",
+      "sqlite-index-worker.js", "sqlite3.wasm"].map((name) => {
+      const bytes = readFileSync(path.join(cwd, "dist", name));
+      if (name.endsWith(".user.js")) {
+        receipt.buildId = /\bPRODUCT_BUILD_ID\s*=\s*(?:true\s*\?\s*)?["']([^"']+)["']/u.exec(bytes.toString())?.[1];
+      }
+      return { path: "dist/" + name, ...digest(bytes) };
+    });
+    if (finalCandidate && receipt.buildId !== expectedBuildId) throw new Error("CANDIDATE_BUILD_MISMATCH");
+    command("G-OUT eight approved records", process.execPath,
+      [...vitest, "tests/release/g-out-qualification.test.ts"]);
+    try {
+      receipt.qualification = JSON.parse(readFileSync(path.join(workspace, "evidence.json"), "utf8"));
+    } catch {
+      receipt.qualification = null;
+    }
+  }
+  if (receipt.qualification?.inputs?.length === 8) {
+    mkdirSync(env.CBM_QA_OUT);
+    command("Round 11 QA rerender cross-check of the eight approved Raw records", process.execPath,
+      [...vitest, "tests/unit/round11/qa-archive-rerender.test.ts"]);
+    try {
+      receipt.qaRerender = JSON.parse(readFileSync(path.join(env.CBM_QA_OUT, "verification.json"), "utf8"));
+    } catch {
+      receipt.qaRerender = null;
+    }
+  }
+  command("R8 complete fake-account fixture", process.execPath, [...vitest, manifest.r8.suite]);
+  command("R9 separate golden corpus", process.execPath, [...vitest, manifest.r9.suite]);
+  receipt.inputsUnchanged = receipt.inputs.every((input) => {
+    const observed = digest(readFileSync(input.path));
+    return observed.sha256 === input.sha256 && observed.bytes === input.bytes;
+  });
+  if (receipt.inputsUnchanged && receipt.buildId && receipt.qaRerender?.length === 8 && receipt.qualification?.phase === "complete" && receipt.qualification.conversations.length === 8 &&
+      receipt.commands.every((item) => item.exitCode === 0)) {
+    if (finalCandidate) {
+      const endCommit = command("final-commit", "git", ["rev-parse", "HEAD"]);
+      const endStatus = command("final-worktree", "git", statusArgs);
+      if (endCommit.status !== 0 || endCommit.stdout?.trim() !== expectedCommit ||
+          endStatus.status !== 0 || endStatus.stdout?.trim() !== "") {
+        throw new Error("CANDIDATE_WORKTREE_MISMATCH");
+      }
+    }
+    receipt.status = finalCandidate ? "FINAL_CANDIDATE_VERIFIED" : "CHECKPOINT_VERIFIED";
+  }
+} catch (error) {
+  const known = ["RUN_VIA_NPM", "INPUT_IDENTITY_MISMATCH", "TOOLCHAIN_MISMATCH", "GIT_IDENTITY_UNAVAILABLE",
+    "CANDIDATE_WORKTREE_MISMATCH", "CANDIDATE_BUILD_MISMATCH"];
+  receipt.failure = known.includes(error.message) ? error.message : (error.code ?? "EXECUTION_ERROR");
+} finally {
+  try {
+    // This is the exact directory created by mkdtemp above.
+    rmSync(workspace, { recursive: true, force: true, maxRetries: 3 });
+    receipt.disposableArchiveRemoved = true;
+  } catch {
+    receipt.disposableArchiveRemoved = false;
+    receipt.status = "INCOMPLETE";
+  }
+  if (receipt.status === "FINAL_CANDIDATE_VERIFIED") {
+    receipt.evidenceClass = "final-candidate";
+    receipt.finalCandidateRerunRequired = false;
+  }
+  mkdirSync(path.dirname(receiptPath), { recursive: true });
+  writeFileSync(receiptPath, JSON.stringify(receipt, null, 2) + "\n");
+  console.log(`G-OUT ${receipt.status}. Receipt written to ${receiptPath}`);
+}
+process.exitCode = receipt.status === "INCOMPLETE" ? 1 : 0;

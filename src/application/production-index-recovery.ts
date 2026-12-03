@@ -26,7 +26,6 @@ const REQUIRED_OUTPUTS = Object.freeze([
   "Conversation.md",
   "Conversation.docx",
   "Conversation - Full Fidelity.md",
-  "Conversation - Full Fidelity.docx",
   "_verification.json",
   CONVERSATION_RECORD,
 ] as const);
@@ -348,8 +347,6 @@ function outputRows(
     "Conversation.docx": "standard-docx",
     "Conversation - Full Fidelity.md":
       "full-fidelity-markdown",
-    "Conversation - Full Fidelity.docx":
-      "full-fidelity-docx",
   };
   return Object.entries(outputKinds)
     .filter(([filename]) => existing.has(filename))

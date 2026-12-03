@@ -15,6 +15,7 @@ import {
 import {
   applyCandidateDerivativeIndexBinding,
 } from "../application/downstream-regeneration.js";
+import { OUTPUT_FORMAT_VERSION } from "../domain/output-format-version.js";
 import {
   applyAcceptedAttachmentIndexBinding,
 } from "../archive/attachment-store.js";
@@ -598,6 +599,22 @@ export function createArchiveIndexWorkerSession(
                   .revisionNumber,
               transactionState:
                 accepted.transactionState,
+            },
+          });
+        }
+        case "production-bind-current-derivatives": {
+          applyCandidateDerivativeIndexBinding(
+            requireDatabase(),
+            request.derivatives,
+          );
+          return success({
+            id: request.id,
+            ok: true,
+            type: request.type,
+            result: {
+              revisionNumber:
+                request.derivatives.candidateRevision,
+              outputFormatVersion: OUTPUT_FORMAT_VERSION,
             },
           });
         }

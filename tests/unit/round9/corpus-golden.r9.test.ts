@@ -23,9 +23,10 @@ describe("R9 synthetic corpus goldens", () => {
       "Conversation - Full Fidelity.md",
       "Conversation - Full Fidelity.md.gfm.html",
       "Conversation.docx.paragraphs.txt",
-      "Conversation - Full Fidelity.docx.paragraphs.txt",
       "hashes.json",
     ].sort((a, b) => files.findIndex(([n]) => n === a) - files.findIndex(([n]) => n === b)));
+    // Output Set v2 (spec 05 s43.1): the retired Full Fidelity DOCX has no golden.
+    expect(files.some(([name]) => name.includes("Full Fidelity.docx"))).toBe(false);
     for (const [name, text] of files) {
       expect(text, name).toBe(readFileSync(`${GOLDEN_DIR}${name}`, "utf8"));
     }
@@ -68,6 +69,18 @@ describe("R9 synthetic corpus goldens", () => {
     ]) {
       expect(text, line).toContain(line);
     }
-    expect(text).not.toContain("Original question (edited away)");
+    // Spec 05 s43.9: the edited-away prompt is an alternate branch. It is
+    // absent from the transcript and present only in the "Other versions"
+    // appendix; the reading copy never shows it.
+    const appendixStart = text.indexOf("\n## Other versions\n");
+    expect(appendixStart).toBeGreaterThan(0);
+    expect(text.slice(0, appendixStart)).not.toContain("Original question (edited away)");
+    expect(text.slice(appendixStart)).toContain("Original question (edited away)");
+    const reading = new TextDecoder().decode(baseline.artifacts.find((artifact) => artifact.relativePath === "Conversation.md")!.bytes);
+    expect(reading).toContain("Final answer with a citation[\\[1\\]](https://example.com/source) and a table:");
+    expect(reading).toContain("*Sources*\n\n1. [Example Source](https://example.com/source)");
+    expect(reading).toContain("Citation marker: see the source for details.");
+    expect(reading).not.toContain("Original question (edited away)");
+    expect(reading).not.toContain("Other versions");
   });
 });

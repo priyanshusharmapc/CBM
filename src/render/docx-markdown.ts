@@ -32,6 +32,7 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 
 import { highlightCode, type CodeTokenKind } from "./code-highlight.js";
+import { latexToOmml } from "./omml.js";
 import { prepareProviderMarkdown } from "./provider-markdown.js";
 
 export type DocxBlock = Paragraph | Table;
@@ -48,14 +49,25 @@ export interface DocxNumberingState {
 
 export const LIST_LEVELS = 6;
 export const BULLET_REFERENCE = "structural-bullets";
-const CONTENT_WIDTH_DXA = 10080;
-const BODY_FONT = "Calibri";
+/** A4 portrait with 2 cm margins (reading copy, spec 05 section 43.7). */
+export const READING_CONTENT_WIDTH_DXA = 11906 - 2 * 1134;
+/** Set per conversion (markdownToDocxBlocks options) so replies can sit inside a narrower panel. */
+let CONTENT_WIDTH_DXA: number = READING_CONTENT_WIDTH_DXA;
+let BODY_FONT = "Calibri";
+let HEADING_FONT = "Calibri";
+/** Colour emoji in Word (Calibri has no emoji glyphs). */
+const EMOJI_FONT = "Segoe UI Emoji";
+const EMOJI = /(\p{Regional_Indicator}{2}|\p{Extended_Pictographic}(?:️|\p{Emoji_Modifier}|‍\p{Extended_Pictographic}️?)*)/u;
 const CODE_FONT = "Consolas";
 const MATH_FONT = "Cambria Math";
 const THIN = { style: BorderStyle.SINGLE, size: 4, color: "CCCCCC" } as const;
 
 interface MdNode {
   readonly type: string;
+  readonly position?: {
+    readonly start: { readonly offset: number; readonly line: number };
+    readonly end: { readonly line: number };
+  };
   readonly children?: MdNode[];
   readonly value?: string;
   readonly depth?: number;
@@ -76,13 +88,17 @@ interface RunStyle {
   readonly italics?: boolean;
   readonly strike?: boolean;
   readonly inLink?: boolean;
+  /** Heading text takes its size from the heading style, not the body size. */
+  readonly inHeading?: boolean;
 }
 
 interface Ctx {
   readonly numbering: DocxNumberingState;
+  readonly source: string;
   readonly maths: readonly { readonly tex: string; readonly display: boolean }[];
   readonly open: string;
   readonly close: string;
+  readonly citationMarker?: RegExp;
 }
 
 export function xmlSafeText(text: string): string {
@@ -142,7 +158,12 @@ function nextOrdered(
 }
 
 function headingFor(depth: number): (typeof HeadingLevel)[keyof typeof HeadingLevel] {
-  if (depth <= 4) {
+  // Spec 05 43.6/43.7: reply headings are demoted two levels (H1 -> H3,
+  // clamped at H6), so the outline reads title (H1) > turn (H2) > reply (H3+).
+  if (depth <= 3) {
+    return HeadingLevel.HEADING_3;
+  }
+  if (depth === 4) {
     return HeadingLevel.HEADING_4;
   }
   if (depth === 5) {
@@ -153,7 +174,9 @@ function headingFor(depth: number): (typeof HeadingLevel)[keyof typeof HeadingLe
 
 function textRuns(text: string, style: RunStyle, ctx: Ctx): ParagraphChild[] {
   const runs: ParagraphChild[] = [];
-  const pattern = new RegExp(`${ctx.open}(\\d+)${ctx.close}`, "g");
+  const mathPattern = ctx.open + "(\\d+)" + ctx.close;
+  const pattern = new RegExp(ctx.citationMarker === undefined
+    ? mathPattern : mathPattern + "|" + ctx.citationMarker.source, "g");
   let last = 0;
   const push = (value: string): void => {
     const lines = value.split("\n");
@@ -161,13 +184,18 @@ function textRuns(text: string, style: RunStyle, ctx: Ctx): ParagraphChild[] {
       if (index > 0) {
         runs.push(new TextRun({ break: 1 }));
       }
-      if (line.length > 0) {
+      for (const piece of line.split(EMOJI)) {
+        if (piece.length === 0) {
+          continue;
+        }
         runs.push(
           new TextRun({
-            text: xmlSafeText(line),
-            font: BODY_FONT,
-            size: 22,
-            ...style,
+            text: xmlSafeText(piece),
+            font: EMOJI.test(piece) && piece.length <= 16 ? EMOJI_FONT : style.inHeading === true ? HEADING_FONT : BODY_FONT,
+            ...(style.inHeading === true ? {} : { size: 22 }),
+            ...(style.bold === undefined ? {} : { bold: style.bold }),
+            ...(style.italics === undefined ? {} : { italics: style.italics }),
+            ...(style.strike === undefined ? {} : { strike: style.strike }),
           }),
         );
       }
@@ -176,12 +204,14 @@ function textRuns(text: string, style: RunStyle, ctx: Ctx): ParagraphChild[] {
   for (const match of text.matchAll(pattern)) {
     push(text.slice(last, match.index));
     const math = ctx.maths[Number(match[1])];
-    if (math !== undefined) {
+    if (match[2] !== undefined) {
+      runs.push(new TextRun({ text: match[2], superScript: true, font: BODY_FONT }));
+    } else if (math !== undefined) {
       // Display math inside a running paragraph sits on its own line.
       if (math.display && runs.length > 0) {
         runs.push(new TextRun({ break: 1 }));
       }
-      runs.push(mathRun(math.tex, style));
+      runs.push(mathRun(math.tex, style, false));
       if (math.display) {
         runs.push(new TextRun({ break: 1 }));
       }
@@ -192,7 +222,32 @@ function textRuns(text: string, style: RunStyle, ctx: Ctx): ParagraphChild[] {
   return runs;
 }
 
-function mathRun(tex: string, style: RunStyle = {}): TextRun {
+/** Formulas the last render could not convert (REQ-OUT-029 fallback accounting). */
+let equationFallbacks = 0;
+
+export function takeEquationFallbackCount(): number {
+  const count = equationFallbacks;
+  equationFallbacks = 0;
+  return count;
+}
+
+/** Native Word equation for the LaTeX source, or its source in a math font. */
+function mathRun(tex: string, style: RunStyle = {}, display = false): ParagraphChild {
+  // Bold Markdown around a formula (**$x^2$**) must stay bold: the equation
+  // carries it in its math run style (m:sty "b"), not in a Word run. \mathbf
+  // keeps the structure (superscripts, fractions); \boldsymbol was tried and
+  // flattens x^2 to the plain text "x2".
+  const native =
+    (style.bold === true ? latexToOmml(`\\mathbf{${tex}}`, display) : null) ??
+    latexToOmml(tex, display);
+  if (native !== null) {
+    return native.component as unknown as ParagraphChild;
+  }
+  equationFallbacks += 1;
+  return mathSourceRun(tex, style);
+}
+
+function mathSourceRun(tex: string, style: RunStyle = {}): TextRun {
   return new TextRun({
     text: xmlSafeText(tex.trim()),
     font: MATH_FONT,
@@ -400,6 +455,7 @@ export function codeBlocks(
 }
 
 const CODE_BORDER = { style: BorderStyle.SINGLE, size: 4, color: "D0D7DE", space: 4 } as const;
+const TABLE_BORDER = { style: BorderStyle.SINGLE, size: 4, color: "CFE3DA" } as const;
 const CODE_COLORS: Record<CodeTokenKind, string> = {
   plain: "24292F",
   comment: "6E7781",
@@ -421,6 +477,56 @@ function displayMathIndex(node: MdNode, ctx: Ctx): number | null {
   }
   const index = Number(match[1]);
   return ctx.maths[index]?.display === true ? index : null;
+}
+
+function splitDisplayMathLines(node: MdNode, ctx: Ctx): readonly MdNode[] {
+  if (node.type !== "paragraph") {
+    return [node];
+  }
+  // A display on its own source line can still be inside an mdast
+  // paragraph when the provider omitted the blank lines around it.
+  const pattern = new RegExp(`^[ \\t]*${ctx.open}(\\d+)${ctx.close}[ \\t]*$`, "gm");
+  const paragraphs: MdNode[] = [];
+  let children: MdNode[] = [];
+  const flush = (): void => {
+    if (children.length > 0) {
+      paragraphs.push({ type: "paragraph", children });
+      children = [];
+    }
+  };
+  for (const child of node.children ?? []) {
+    if (child.type !== "text") {
+      children.push(child);
+      continue;
+    }
+    const value = child.value ?? "";
+    if (!value.includes("\n")) {
+      children.push(child);
+      continue;
+    }
+    let end = 0;
+    for (const match of value.matchAll(pattern)) {
+      if (ctx.maths[Number(match[1])]?.display !== true) {
+        continue;
+      }
+      const preceding = (end === 0 ? value.slice(0, match.index) : value.slice(end, match.index).trimStart()).trimEnd();
+      if (preceding.length > 0) {
+        children.push({ type: "text", value: preceding });
+      }
+      flush();
+      paragraphs.push({ type: "paragraph", children: [{ type: "text", value: match[0] }] });
+      end = match.index + match[0].length;
+    }
+    const remainder = end === 0 ? value : value.slice(end).trimStart();
+    if (remainder.length > 0) {
+      children.push({ type: "text", value: remainder });
+    }
+  }
+  if (paragraphs.length === 0) {
+    return [node];
+  }
+  flush();
+  return paragraphs;
 }
 
 interface ParagraphDecoration {
@@ -445,8 +551,8 @@ function paragraphFor(
     ...(decoration.indentLeft === undefined ? {} : { indent: { left: decoration.indentLeft } }),
     ...(decoration.quote === true
       ? {
-          border: { left: { style: BorderStyle.SINGLE, size: 18, color: "D0D7DE", space: 10 } },
-          shading: { type: "clear" as const, fill: "F8FAFC" },
+          border: { left: { style: BorderStyle.SINGLE, size: 18, color: "9FD8C1", space: 10 } },
+          shading: { type: "clear" as const, fill: "F5FAF7" },
         }
       : {}),
     children: children.length === 0 ? [new TextRun({ text: "", font: BODY_FONT })] : children,
@@ -486,14 +592,17 @@ function table(node: MdNode, ctx: Ctx, indentLeft?: number): Table {
             margins: { top: 60, bottom: 60, left: 80, right: 80 },
             // Header row tinted; body rows banded for easier scanning.
             ...(rowIndex === 0
-              ? { shading: { type: "clear" as const, fill: "EAEEF2" } }
+              ? { shading: { type: "clear" as const, fill: "E2F1EA" } }
               : rowIndex % 2 === 0
-                ? { shading: { type: "clear" as const, fill: "F6F8FA" } }
+                ? { shading: { type: "clear" as const, fill: "F6FAF8" } }
                 : {}),
-            borders: { top: CODE_BORDER, bottom: CODE_BORDER, left: CODE_BORDER, right: CODE_BORDER },
+            // A plain thin grid: cell borders carry no spacing (spacing
+            // opened white gaps between cells in Word).
+            borders: { top: TABLE_BORDER, bottom: TABLE_BORDER, left: TABLE_BORDER, right: TABLE_BORDER },
             children: [
               new Paragraph({
                 alignment: alignment(cellIndex),
+                spacing: { before: 0, after: 0 },
                 children: (() => {
                   const runs = inlines(cell.children ?? [], rowIndex === 0 ? { bold: true } : {}, ctx);
                   return runs.length === 0 ? [new TextRun({ text: "" })] : runs;
@@ -514,7 +623,7 @@ function blocks(
   context: { readonly listLevel: number; readonly quote: boolean; readonly item?: ParagraphDecoration },
 ): void {
   let firstInItem = context.item !== undefined;
-  for (const node of nodes) {
+  for (const node of nodes.flatMap((child) => splitDisplayMathLines(child, ctx))) {
     const decoration: ParagraphDecoration = firstInItem && context.item !== undefined
       ? { ...context.item, quote: context.quote }
       : context.listLevel > 0
@@ -532,15 +641,18 @@ function blocks(
           new Paragraph({
             heading: headingFor(node.depth ?? 4),
             keepNext: true,
-            spacing: { before: 200, after: 80 },
-            children: inlines(node.children ?? [], {}, ctx),
+            spacing: { before: (node as { sectionRule?: boolean }).sectionRule === true ? 360 : 200, after: 80 },
+            ...((node as { sectionRule?: boolean }).sectionRule === true
+              ? { border: { top: { style: BorderStyle.SINGLE, size: 4, color: "D5E3DC", space: 14 } } }
+              : {}),
+            children: inlines(node.children ?? [], { inHeading: true }, ctx),
           }),
         );
         break;
       case "paragraph": {
         const mathIndex = displayMathIndex(node, ctx);
         if (mathIndex !== null) {
-          const math = mathRun(ctx.maths[mathIndex]?.tex ?? "");
+          const math = mathRun(ctx.maths[mathIndex]?.tex ?? "", {}, decoration.numbering === undefined);
           out.push(
             decoration.numbering !== undefined
               ? // A list item whose first block is an equation keeps its
@@ -565,8 +677,26 @@ function blocks(
       case "list": {
         const ordered = node.ordered === true;
         const level = Math.min(LIST_LEVELS - 1, context.listLevel);
-        const reference = ordered ? nextOrdered(ctx.numbering, node.start ?? 1, level) : BULLET_REFERENCE;
+        let number = node.start ?? 1;
+        let reference = ordered ? nextOrdered(ctx.numbering, number, level) : BULLET_REFERENCE;
+        let previousEndLine: number | undefined;
         for (const item of node.children ?? []) {
+          const position = item.position;
+          if (ordered && position !== undefined && previousEndLine !== undefined && position.start.line > previousEndLine + 1) {
+            // Markdown merges same-marker lists separated only by blank lines.
+            // An explicit jump starts a new Word list. Repeated "1." is the
+            // conventional Markdown shorthand for automatic numbering.
+            const marker = /^(\d{1,9})[.)]/u.exec(ctx.source.slice(position.start.offset, position.start.offset + 10));
+            if (marker !== null) {
+              const start = Number(marker[1]);
+              if (start !== 1 && start !== number) {
+                number = start;
+                reference = nextOrdered(ctx.numbering, start, level);
+              }
+            }
+          }
+          previousEndLine = position?.end.line;
+          number += 1;
           const prefix =
             item.checked === true ? "☑ " : item.checked === false ? "☐ " : undefined;
           const itemChildren = item.children ?? [];
@@ -599,8 +729,8 @@ function blocks(
       case "thematicBreak":
         out.push(
           new Paragraph({
-            border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: "999999", space: 1 } },
-            spacing: { after: 160 },
+            border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: "CFDCD6", space: 1 } },
+            spacing: { before: 120, after: 240 },
             children: [],
           }),
         );
@@ -630,11 +760,62 @@ function blocks(
   }
 }
 
+/**
+ * Pdfcrowd-style partitions: when a reply has three or more top-level
+ * sections, each section heading after the first gets a thin rule above it,
+ * unless the reply already separates it with its own thematic break.
+ */
+function markSectionHeadings(tree: MdNode): void {
+  const top = tree.children ?? [];
+  const depths = top.filter((node) => node.type === "heading").map((node) => node.depth ?? 6);
+  if (depths.length === 0) {
+    return;
+  }
+  const sectionDepth = Math.min(...depths);
+  const sections = top.filter((node) => node.type === "heading" && node.depth === sectionDepth);
+  if (sections.length < 3) {
+    return;
+  }
+  top.forEach((node, index) => {
+    if (node.type === "heading" && node.depth === sectionDepth && index > 0 && top[index - 1]?.type !== "thematicBreak") {
+      (node as { sectionRule?: boolean }).sectionRule = true;
+    }
+  });
+}
+
 /** Renders assistant Markdown text as native DOCX blocks. */
 export function markdownToDocxBlocks(
   text: string,
   numbering: DocxNumberingState,
-  options: { readonly headingOffset?: number } = {},
+  options: {
+    readonly headingOffset?: number;
+    readonly contentWidth?: number;
+    readonly bodyFont?: string;
+    readonly headingFont?: string;
+    /** Thin rule above each top-level section heading of a long reply. */
+    readonly sectionRules?: boolean;
+    readonly citationMarker?: RegExp;
+  } = {},
+): DocxBlock[] {
+  const previousWidth = CONTENT_WIDTH_DXA;
+  const previousFont = BODY_FONT;
+  const previousHeadingFont = HEADING_FONT;
+  CONTENT_WIDTH_DXA = options.contentWidth ?? READING_CONTENT_WIDTH_DXA;
+  BODY_FONT = options.bodyFont ?? "Calibri";
+  HEADING_FONT = options.headingFont ?? BODY_FONT;
+  try {
+    return convertMarkdown(text, numbering, options);
+  } finally {
+    CONTENT_WIDTH_DXA = previousWidth;
+    BODY_FONT = previousFont;
+    HEADING_FONT = previousHeadingFont;
+  }
+}
+
+function convertMarkdown(
+  text: string,
+  numbering: DocxNumberingState,
+  options: { readonly headingOffset?: number; readonly sectionRules?: boolean; readonly citationMarker?: RegExp },
 ): DocxBlock[] {
   const maths: { tex: string; display: boolean }[] = [];
   let open = "\uE010";
@@ -654,8 +835,14 @@ export function markdownToDocxBlocks(
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   }) as unknown as MdNode;
+  if (options.sectionRules === true) {
+    markSectionHeadings(tree);
+  }
   const out: DocxBlock[] = [];
-  blocks(tree.children ?? [], { numbering, maths, open, close }, out, { listLevel: 0, quote: false });
+  blocks(tree.children ?? [], {
+    numbering, source: prepared, maths, open, close,
+    ...(options.citationMarker === undefined ? {} : { citationMarker: options.citationMarker }),
+  }, out, { listLevel: 0, quote: false });
   return out;
 }
 

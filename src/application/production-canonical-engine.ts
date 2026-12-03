@@ -20,9 +20,13 @@ import {
   buildDownstreamVerificationArtifact,
   candidateVerificationEvidenceIds,
   createCandidateDerivativeIndexBinding,
+  executeInPlaceOutputFormatRefresh,
   verifyCandidateDerivatives,
   type CandidateVerificationBundle,
 } from "./downstream-regeneration.js";
+import { outputFormatNeedsRefresh } from "../domain/output-format-version.js";
+import { buildAcceptedOutputBaseline } from "./output-format-refresh.js";
+import { FULL_FIDELITY_DOCX_FILENAME } from "../render/structural-docx.js";
 import {
   inspectConversationTransactionRecoveryHealth,
   markConversationTransactionVerified,
@@ -43,7 +47,6 @@ import {
   openCollisionDecisionWindow,
   resolveCollisionAfterTimeout,
   resolveCollisionManually,
-  versionedCollisionPath,
   type CollisionDecisionWindow,
   type CollisionResolutionRecord,
 } from "../archive/collision-resolver.js";
@@ -52,9 +55,14 @@ import {
   type AcceptedAttachmentIndexBinding,
 } from "../archive/attachment-store.js";
 import {
+  ArchivePathPlanningError,
   archivePathEquivalenceKey,
+  assertArchiveRelativePathFits,
+  generatedAttachmentFilename,
+  attachmentStoredNameForCopy,
   planArchiveLayout,
   planConversationAttachmentPath,
+  REJECTED_CANDIDATES_DIRECTORY,
   type PlannedCanonicalPathOwner,
 } from "../archive/path-planner.js";
 import {
@@ -93,13 +101,21 @@ import type {
   PaginationProof,
 } from "../ingest/pagination-progress.js";
 import {
+  assertAcceptableRawConversationBytes,
   baselineArtifact,
   buildRawNormalizedBaseline,
   createBaselineTransactionPreparation,
+  RAW_CONVERSATION_FILENAME,
+  rejectedCandidateManifestBytes,
   reopenNormalizedBaseline,
   reopenRawBaseline,
+  RawNormalizedBaselineError,
+  type RawBaselineSource,
   type RawNormalizedBaseline,
 } from "../render/raw-normalized-baseline.js";
+import {
+  rejectedLiveConversationBodies,
+} from "./production-live-source.js";
 import {
   projectHumanReadablePath,
 } from "../render/human-readable-path.js";
@@ -207,7 +223,8 @@ export class ProductionCanonicalEngineError
     | "ASSET_SOURCE_UNRESOLVED"
     | "ASSET_TOO_LARGE"
     | "ASSET_HASH_DRIFT"
-    | "IDENTICAL_RAW_LOCATION_MISMATCH";
+    | "IDENTICAL_RAW_LOCATION_MISMATCH"
+    | "SAME_RAW_CHANGED_REVISION";
 
   constructor(
     code: ProductionCanonicalEngineError["code"],
@@ -283,6 +300,79 @@ export type IdenticalRawAttachmentRoute =
   | "complete-attachments-current-revision"
   | "preserve-accepted";
 
+/**
+ * Exhaustive post-comparison route for a candidate against an accepted
+ * conversation. One decision point; first match wins:
+ *
+ *  1. T018 REJECT/HOLD always preserves accepted state (any Raw, any assets).
+ *  2. Stored Raw unchanged + missing assets -> complete assets in place.
+ *  3. Stored Raw unchanged, nothing missing -> UNCHANGED (even when T018 said
+ *     PROCEED_*; the caller emits RAW_UNCHANGED_PROCEED_SUPPRESSED).
+ *  4. SKIP_IDENTICAL + missing assets -> complete assets in place.
+ *  5. SKIP_IDENTICAL -> UNCHANGED.
+ *  6. PROCEED_INCREMENT/REPAIR with changed Raw -> changed-revision commit.
+ *
+ * T007 forbids a changed revision with an unchanged Raw hash, so
+ * `commit-changed` is never returned when `storedRawUnchanged` is true.
+ */
+export type SameRawRoute =
+  | "preserve-accepted"
+  | "complete-attachments-current-revision"
+  | "skip-unchanged"
+  | "commit-changed";
+
+export function sameRawRoute(input: {
+  readonly storedRawUnchanged: boolean;
+  readonly newAssetIds: readonly string[];
+  readonly comparisonDisposition:
+    CandidateComparisonResult["disposition"];
+}): SameRawRoute {
+  const missingAssets =
+    identicalRawAttachmentGapAction(
+      input.newAssetIds,
+    ) === "complete-missing-attachments";
+  const disposition =
+    input.comparisonDisposition;
+  if (
+    disposition ===
+      "REJECT_PRESERVE_ACCEPTED" ||
+    disposition === "HOLD_UNCERTAIN"
+  ) {
+    return "preserve-accepted";
+  }
+  if (input.storedRawUnchanged) {
+    return missingAssets
+      ? "complete-attachments-current-revision"
+      : "skip-unchanged";
+  }
+  if (disposition === "SKIP_IDENTICAL") {
+    return missingAssets
+      ? "complete-attachments-current-revision"
+      : "skip-unchanged";
+  }
+  if (
+    disposition === "PROCEED_INCREMENT" ||
+    disposition === "PROCEED_REPAIR"
+  ) {
+    return "commit-changed";
+  }
+  return assertNeverDisposition(disposition);
+}
+
+function assertNeverDisposition(
+  value: never,
+): never {
+  throw new ProductionCanonicalEngineError(
+    "ACCEPTED_STATE_CORRUPT",
+    "unhandled comparison disposition " +
+      String(value),
+  );
+}
+
+/**
+ * Legacy BUG-R8-11 view of {@link sameRawRoute}: only meaningful for an
+ * identical-Raw candidate.
+ */
 export function identicalRawAttachmentRoute(input: {
   readonly rawUnchanged: boolean;
   readonly newAssetIds: readonly string[];
@@ -292,22 +382,19 @@ export function identicalRawAttachmentRoute(input: {
   if (!input.rawUnchanged) {
     return "not-identical-raw";
   }
-  if (
-    identicalRawAttachmentGapAction(
-      input.newAssetIds,
-    ) === "skip-unchanged"
-  ) {
-    return "skip-unchanged";
+  const route = sameRawRoute({
+    storedRawUnchanged: true,
+    newAssetIds: input.newAssetIds,
+    comparisonDisposition:
+      input.comparisonDisposition,
+  });
+  if (route === "commit-changed") {
+    throw new ProductionCanonicalEngineError(
+      "SAME_RAW_CHANGED_REVISION",
+      "unchanged stored Raw can never route to a changed revision",
+    );
   }
-  if (
-    input.comparisonDisposition ===
-      "REJECT_PRESERVE_ACCEPTED" ||
-    input.comparisonDisposition ===
-      "HOLD_UNCERTAIN"
-  ) {
-    return "preserve-accepted";
-  }
-  return "complete-attachments-current-revision";
+  return route;
 }
 
 function rawRecord(
@@ -874,27 +961,43 @@ async function allocateAttachmentPath(
   originalFilename: string,
   reservedPathKeys: Set<string>,
 ): Promise<string> {
-  const requestedPath =
+  const requested =
     planConversationAttachmentPath({
       conversationRoot,
       originalFilename,
       budget:
         runtime.pathBudget,
-    }).relativePath;
+    });
+  const slash = requested.relativePath.lastIndexOf("/");
+  const parent =
+    slash < 0
+      ? ""
+      : requested.relativePath.slice(0, slash);
 
   for (
-    let version = 0;
-    version <= 1000;
-    version += 1
+    let copy = 1;
+    copy <= 1000;
+    copy += 1
   ) {
-    const candidatePath =
-      version === 0
-        ? requestedPath
-        : versionedCollisionPath(
-            requestedPath,
-            version,
-            runtime.pathBudget,
-          ).relativePath;
+    let candidatePath: string;
+    try {
+      const storedName =
+        attachmentStoredNameForCopy(
+          requested.storedName,
+          copy,
+          parent,
+          runtime.pathBudget,
+        );
+      candidatePath =
+        parent.length === 0
+          ? storedName
+          : parent + "/" + storedName;
+    } catch (error) {
+      if (error instanceof ArchivePathPlanningError) {
+        break;
+      }
+      throw error;
+    }
     const equivalenceKey =
       archivePathEquivalenceKey(
         candidatePath,
@@ -920,6 +1023,134 @@ async function allocateAttachmentPath(
     "TRUE_COLLISION",
     "no non-overwriting attachment path was available inside the production path budget",
   );
+}
+
+async function allocateGeneratedAttachmentPath(
+  runtime: ProductionArchiveRuntime,
+  conversationRoot: string,
+  kind: "image" | "file",
+  extension: string,
+  reservedPathKeys: Set<string>,
+  nextOrdinal: { image: number; file: number },
+): Promise<string> {
+  for (
+    let ordinal = nextOrdinal[kind];
+    ordinal <= 1000;
+    ordinal += 1
+  ) {
+    const filename =
+      generatedAttachmentFilename(
+        kind,
+        ordinal,
+        extension,
+      );
+    let candidatePath: string;
+    try {
+      candidatePath =
+        planConversationAttachmentPath({
+          conversationRoot,
+          originalFilename: filename,
+          budget: runtime.pathBudget,
+        }).relativePath;
+      assertArchiveRelativePathFits(
+        candidatePath,
+        runtime.pathBudget,
+      );
+    } catch (error) {
+      if (error instanceof ArchivePathPlanningError) {
+        break;
+      }
+      throw error;
+    }
+    const equivalenceKey =
+      archivePathEquivalenceKey(
+        candidatePath,
+      );
+    if (
+      !reservedPathKeys.has(
+        equivalenceKey,
+      ) &&
+      !(await runtime.filesystem.fileExists(
+        candidatePath,
+      ))
+    ) {
+      reservedPathKeys.add(
+        equivalenceKey,
+      );
+      nextOrdinal[kind] = ordinal + 1;
+      return candidatePath;
+    }
+    reservedPathKeys.add(
+      equivalenceKey,
+    );
+  }
+  throw new ProductionCanonicalEngineError(
+    "TRUE_COLLISION",
+    "no non-overwriting generated attachment path was available inside the production path budget",
+  );
+}
+
+function observeGeneratedLeaf(
+  name: string,
+  nextOrdinal: { image: number; file: number },
+): void {
+  const match =
+    /^(Generated image|Generated file) (\d+)(?:\.[A-Za-z0-9]{1,10})?$/iu.exec(
+      name,
+    );
+  if (match === null) {
+    return;
+  }
+  const kind =
+    match[1]!.toLowerCase() === "generated image"
+      ? "image"
+      : "file";
+  const value = Number(match[2]);
+  if (
+    Number.isInteger(value) &&
+    value >= nextOrdinal[kind]
+  ) {
+    nextOrdinal[kind] = value + 1;
+  }
+}
+
+async function reserveStoredAttachmentNames(
+  runtime: ProductionArchiveRuntime,
+  conversationRoot: string,
+  reservedPathKeys: Set<string>,
+  nextOrdinal: { image: number; file: number },
+): Promise<void> {
+  const root =
+    conversationRoot.replace(/\/+$/, "");
+  const attachmentsDir =
+    root.length === 0
+      ? "Attachments"
+      : root + "/Attachments";
+  if (
+    !(await runtime.filesystem.directoryExists(
+      attachmentsDir,
+    ))
+  ) {
+    return;
+  }
+  const entries =
+    await runtime.filesystem.listDirectory(
+      attachmentsDir,
+    );
+  for (const entry of entries) {
+    if (entry.kind !== "file") {
+      continue;
+    }
+    reservedPathKeys.add(
+      archivePathEquivalenceKey(
+        attachmentsDir + "/" + entry.name,
+      ),
+    );
+    observeGeneratedLeaf(
+      entry.name,
+      nextOrdinal,
+    );
+  }
 }
 
 async function productionSha256(
@@ -1061,9 +1292,26 @@ async function prepareCandidateAttachments(
       PreparedProductionAttachmentArtifact
     >();
   const relpathByAssetId =
-    new Map<string, string>();
+    new Map<
+      string,
+      {
+        readonly relpath: string;
+        readonly bindingName: string;
+        readonly evidenceName: string;
+      }
+    >();
   const reservedPathKeys =
     new Set<string>();
+  const nextGeneratedOrdinal = {
+    image: 1,
+    file: 1,
+  };
+  await reserveStoredAttachmentNames(
+    input.runtime,
+    input.conversationRoot,
+    reservedPathKeys,
+    nextGeneratedOrdinal,
+  );
   const newAssetIds =
     new Set<string>();
   const evidence =
@@ -1114,25 +1362,36 @@ async function prepareCandidateAttachments(
         bytes,
         input.localProcessingPool,
       );
-    // BUG-R8-15: nameless generated images / tool outputs get the
-    // extension and MIME of their sniffed bytes.
-    const { originalFilename, mimeType } =
+    // BUG-R8-15: nameless bytes still get a sniffed extension and MIME.
+    // 43.8: a provider display name is stored under that name; a tool
+    // output with no original name is "Generated image N" / "Generated file N".
+    // The legacy filename stays the fallback-identity input so an existing
+    // provider-less row is found and its path is not renamed.
+    const rawName =
+      reference.displayName ??
+      sourceBasename(
+        reference.sourceEntryPath,
+      );
+    const named =
+      reference.displayName !== null &&
+      reference.displayName.trim().length > 0;
+    const media =
       resolveAttachmentMediaNaming({
-        originalFilename:
-          reference.displayName ??
-          sourceBasename(
-            reference.sourceEntryPath,
-          ),
+        originalFilename: rawName,
         declaredMimeType:
           reference.mimeType,
         bytes,
       });
-
-    const provisional =
+    const mimeType = media.mimeType;
+    const legacyName = media.originalFilename;
+    const extension =
+      /\.[A-Za-z0-9]{1,10}$/.exec(legacyName)?.[0] ??
+      "";
+    const probePath =
       planConversationAttachmentPath({
         conversationRoot:
           input.conversationRoot,
-        originalFilename,
+        originalFilename: legacyName,
         budget:
           input.runtime.pathBudget,
       }).relativePath;
@@ -1147,13 +1406,13 @@ async function prepareCandidateAttachments(
             input.revisionNumber,
           providerId:
             reference.providerId,
-          originalFilename,
+          originalFilename: legacyName,
           mimeType,
           byteSize:
             bytes.byteLength,
           sha256,
           relpath:
-            provisional,
+            probePath,
           firstSeenAt:
             input.firstSeenAt,
           role: "attachment",
@@ -1164,25 +1423,29 @@ async function prepareCandidateAttachments(
         },
       );
 
+    const probeId =
+      binding.logicalIdentity.assetId;
     const alreadyPlanned =
-      relpathByAssetId.get(
-        binding.logicalIdentity.assetId,
-      );
-    let acceptedRelpath:
-      string;
-    let requiresArtifact =
-      false;
+      relpathByAssetId.get(probeId);
+    let acceptedRelpath: string;
+    let bindingName: string;
+    let evidenceName: string;
+    let requiresArtifact = false;
 
     if (
       alreadyPlanned !== undefined
     ) {
       acceptedRelpath =
-        alreadyPlanned;
+        alreadyPlanned.relpath;
+      bindingName =
+        alreadyPlanned.bindingName;
+      evidenceName =
+        alreadyPlanned.evidenceName;
     } else {
       const existing =
         await input.runtime.worker.client
           .productionAttachmentState(
-            binding.logicalIdentity.assetId,
+            probeId,
           );
       if (existing !== null) {
         if (
@@ -1194,7 +1457,7 @@ async function prepareCandidateAttachments(
           throw new ProductionCanonicalEngineError(
             "ASSET_HASH_DRIFT",
             "stable attachment identity produced different bytes: " +
-              binding.logicalIdentity.assetId,
+              probeId,
           );
         }
         await verifyExistingAttachment(
@@ -1211,28 +1474,55 @@ async function prepareCandidateAttachments(
         );
         acceptedRelpath =
           existing.relpath;
+        // Keep the name that identifies an existing row. The file is not renamed.
+        bindingName = legacyName;
+        const storedLeaf =
+          existing.relpath.split("/").at(-1) ??
+          existing.relpath;
+        evidenceName = named
+          ? legacyName
+          : storedLeaf;
+      } else if (!named) {
+        const kind =
+          mimeType.toLowerCase().startsWith("image/")
+            ? "image"
+            : "file";
+        acceptedRelpath =
+          await allocateGeneratedAttachmentPath(
+            input.runtime,
+            input.conversationRoot,
+            kind,
+            extension,
+            reservedPathKeys,
+            nextGeneratedOrdinal,
+          );
+        bindingName =
+          acceptedRelpath.split("/").at(-1) ??
+          acceptedRelpath;
+        evidenceName = bindingName;
+        requiresArtifact = true;
       } else {
         acceptedRelpath =
           await allocateAttachmentPath(
             input.runtime,
             input.conversationRoot,
-            originalFilename,
+            legacyName,
             reservedPathKeys,
           );
+        bindingName = legacyName;
+        evidenceName = legacyName;
         requiresArtifact = true;
-        newAssetIds.add(
-          binding.logicalIdentity.assetId,
-        );
       }
-      relpathByAssetId.set(
-        binding.logicalIdentity.assetId,
-        acceptedRelpath,
-      );
+      relpathByAssetId.set(probeId, {
+        relpath: acceptedRelpath,
+        bindingName,
+        evidenceName,
+      });
     }
 
     if (
-      acceptedRelpath !==
-      binding.relpath
+      acceptedRelpath !== binding.relpath ||
+      bindingName !== binding.originalFilename
     ) {
       binding =
         await createAcceptedAttachmentIndexBinding(
@@ -1244,7 +1534,7 @@ async function prepareCandidateAttachments(
               input.revisionNumber,
             providerId:
               reference.providerId,
-            originalFilename,
+            originalFilename: bindingName,
             mimeType,
             byteSize:
               bytes.byteLength,
@@ -1260,6 +1550,19 @@ async function prepareCandidateAttachments(
             occurrenceOrdinal,
           },
         );
+      relpathByAssetId.set(
+        binding.logicalIdentity.assetId,
+        {
+          relpath: acceptedRelpath,
+          bindingName,
+          evidenceName,
+        },
+      );
+    }
+    if (requiresArtifact) {
+      newAssetIds.add(
+        binding.logicalIdentity.assetId,
+      );
     }
 
     bindings.push(binding);
@@ -1268,7 +1571,10 @@ async function prepareCandidateAttachments(
         input.conversationRoot,
         acceptedRelpath,
       ),
-      originalName: originalFilename,
+      // Keep the index path as authority for Normalized archivePath.
+      archiveRelpath: acceptedRelpath,
+      // Preserve the readable source name selected alongside the stored asset.
+      originalName: evidenceName,
       mimeType,
       byteSize: bytes.byteLength,
       sha256,
@@ -1986,7 +2292,8 @@ async function observedBase(
   });
 }
 
-async function commitAcceptedCandidate(input: {
+/** Exported only so the same-Raw guard can be tested before any staging. */
+export async function commitAcceptedCandidate(input: {
   readonly request:
     CanonicalArchiveObjectRequest;
   readonly runtime:
@@ -2015,6 +2322,22 @@ async function commitAcceptedCandidate(input: {
     CandidateComparisonResult | null;
   readonly now: () => string;
 }): Promise<CanonicalArchiveObjectResult> {
+  if (
+    input.current !== null &&
+    input.comparison !== null &&
+    input.current.currentRawSha256 ===
+      baselineArtifact(
+        input.baseline,
+        "raw",
+      ).sha256
+  ) {
+    // Defence in depth (before any staging): T007 forbids a changed revision
+    // whose Raw hash is unchanged. Routing must never reach here.
+    throw new ProductionCanonicalEngineError(
+      "SAME_RAW_CHANGED_REVISION",
+      "refusing to stage a changed revision whose stored Raw hash is unchanged",
+    );
+  }
   const archiveFlags = candidateArchiveFlags(
     input.candidate,
   );
@@ -2924,6 +3247,268 @@ async function persistIndexOnly(
   }
 }
 
+async function refreshUnchangedOutputFormat(input: {
+  readonly request: CanonicalArchiveObjectRequest;
+  readonly runtime: ProductionArchiveRuntime;
+  readonly candidate: CanonicalIngestionCandidate;
+  readonly location: CandidateLocation;
+  readonly baseline: RawNormalizedBaseline;
+  readonly verification: CandidateVerificationBundle;
+  readonly current: NonNullable<
+    Awaited<
+      ReturnType<
+        ProductionArchiveRuntime["worker"]["client"]["productionConversationState"]
+      >
+    >
+  >;
+  readonly classification: string;
+  readonly now: () => string;
+}): Promise<CanonicalArchiveObjectResult | null> {
+  if (
+    !outputFormatNeedsRefresh(
+      input.current.outputFormatVersion,
+    ) ||
+    input.current.currentRawSha256 === null ||
+    input.current.currentRevision < 1 ||
+    input.current.rawRelpath === null
+  ) {
+    return null;
+  }
+  // REQ-OUT-034/43.2: regenerate from the ACCEPTED Raw bytes and stored
+  // attachment evidence. The candidate detail may be formatted differently
+  // while T018 still says SKIP_IDENTICAL; it is never written.
+  const acceptedRoot = input.current.canonicalRelpath.replace(
+    /\/+$/,
+    "",
+  );
+  let accepted: Awaited<
+    ReturnType<typeof buildAcceptedOutputBaseline>
+  > | null = null;
+  try {
+    accepted = await buildAcceptedOutputBaseline({
+      runtime: input.runtime,
+      conversationId: String(input.candidate.identity.id),
+      state: input.current,
+      root: acceptedRoot,
+    });
+  } catch {
+    accepted = null;
+  }
+  if (
+    accepted === null ||
+    !allRequiredVerificationPassed(accepted.bundle)
+  ) {
+    return Object.freeze({
+      conversationId:
+        input.candidate.identity.id,
+      terminalDisposition: "FAILED" as const,
+      comparisonDisposition:
+        "SKIP_IDENTICAL" as const,
+      transactionState: null,
+      outputState: "FAILED" as const,
+      indexState: "PRESERVED" as const,
+      verificationState: "FAIL" as const,
+      archiveAuthority:
+        CANONICAL_ARCHIVE_AUTHORITY,
+      commitId: null,
+      evidenceIds: Object.freeze([
+        "OUTPUT_FORMAT_REFRESH_BLOCKED",
+      ]),
+    });
+  }
+  const acceptedBaseline = accepted.baseline;
+  const acceptedVerification = accepted.bundle;
+
+  const commitId = identifier("refresh", [
+    input.request.runId,
+    input.candidate.identity.id,
+    input.current.currentRawSha256,
+  ]);
+  const root = acceptedRoot;
+  const legacyPath =
+    root + "/" + FULL_FIDELITY_DOCX_FILENAME;
+  const startedAt = input.now();
+  const observeAcceptedBase = async () => {
+    const indexHash =
+      await input.runtime.currentIndexSha256();
+    const rawBytes =
+      await input.runtime.filesystem.readAllBytes(
+        input.current.rawRelpath ?? "",
+        { maxBytes: 256 * 1024 * 1024 },
+      );
+    return {
+      baseRevision: input.current.currentRevision,
+      baseRawSha256: sha256Bytes(rawBytes),
+      baseIndexSha256: indexHash,
+    };
+  };
+  const coordinator =
+    input.runtime.createCoordinator(
+      commitId,
+      observeAcceptedBase,
+    );
+  try {
+    const promotion =
+      await coordinator.runExclusive(
+        await observeAcceptedBase(),
+        async (context) => {
+          await context.assertHeld();
+          const base = await observeAcceptedBase();
+          if (
+            base.baseRawSha256 !==
+              input.current.currentRawSha256 ||
+            base.baseRevision !==
+              input.current.currentRevision
+          ) {
+            throw new ProductionCanonicalEngineError(
+              "ACCEPTED_STATE_CORRUPT",
+              "accepted Raw changed before output format refresh",
+            );
+          }
+          const binding =
+            createCandidateDerivativeIndexBinding({
+              baseline: acceptedBaseline,
+              candidateRevision:
+                input.current.currentRevision,
+              runId: input.request.runId,
+              verifiedAt: startedAt,
+              conversationRoot: root,
+              bundle: acceptedVerification,
+            });
+          await input.runtime.worker.client.applyCurrentOutputBindings(
+            binding,
+          );
+          await input.runtime.worker.client.applyUnchangedProductionCheck(
+            {
+              conversationId:
+                input.candidate.identity.id,
+              runId: input.request.runId,
+              checkedAt: startedAt,
+              classification:
+                input.classification,
+              candidateRawSha256:
+                input.candidate.rawSha256,
+              ...candidateArchiveFlags(
+                input.candidate,
+              ),
+            },
+          );
+          const candidateIndexBytes =
+            await input.runtime.worker.client.exportDatabase();
+          const legacyExists =
+            await input.runtime.filesystem.fileExists(
+              legacyPath,
+            );
+          return executeInPlaceOutputFormatRefresh({
+            filesystem: input.runtime.filesystem,
+            baseline: acceptedBaseline,
+            bundle: acceptedVerification,
+            conversationRoot: root,
+            commitId,
+            runId: input.request.runId,
+            baseRevision:
+              input.current.currentRevision,
+            baseRawSha256:
+              input.current.currentRawSha256 ?? "",
+            baseIndexSha256:
+              base.baseIndexSha256 ?? "",
+            candidateIndexBytes,
+            timestamps: {
+              startedAt,
+              stagedAt: input.now(),
+              verifiedAt: input.now(),
+              indexStagedAt: input.now(),
+            },
+            guard: context.guard,
+            promotionGuard: context.guard,
+            promotedAt: input.now(),
+            ...(legacyExists
+              ? {
+                  obsoleteAcceptedPaths:
+                    Object.freeze([legacyPath]),
+                }
+              : {}),
+          });
+        },
+      );
+    recordOperationalActivity({
+      category: "processing",
+      eventType: "outputs.refresh-committed",
+      message:
+        "Older output format regenerated locally from the accepted Raw without a new revision.",
+      data: Object.freeze({
+        runId: input.request.runId,
+        conversationId:
+          input.candidate.identity.id,
+        revision: input.current.currentRevision,
+        commitId,
+      }),
+    });
+    return Object.freeze({
+      conversationId:
+        input.candidate.identity.id,
+      terminalDisposition: "UNCHANGED" as const,
+      comparisonDisposition:
+        "SKIP_IDENTICAL" as const,
+      transactionState:
+        promotion.promotion.manifest.state,
+      outputState: "SATISFIED" as const,
+      indexState: "UPDATED" as const,
+      verificationState: "PASS" as const,
+      archiveAuthority:
+        CANONICAL_ARCHIVE_AUTHORITY,
+      commitId,
+      evidenceIds: Object.freeze([
+        "OUTPUT_FORMAT_REFRESH",
+        "DETERMINISTIC_CANONICAL_RAW_HASH_MATCH",
+      ]),
+    });
+  } catch (error) {
+    try {
+      await input.runtime.reloadWorkerFromCanonicalIndex();
+    } catch {
+      // Keep the refresh failure.
+    }
+    recordOperationalActivity({
+      category: "error",
+      eventType: "outputs.refresh-failed",
+      severity: "error",
+      message:
+        "Local output format refresh failed before the conversation was published.",
+      data: Object.freeze({
+        runId: input.request.runId,
+        conversationId:
+          input.candidate.identity.id,
+        errorName:
+          error instanceof Error
+            ? error.name
+            : "UnknownError",
+        errorMessage:
+          error instanceof Error
+            ? error.message
+            : String(error),
+      }),
+    });
+    return Object.freeze({
+      conversationId:
+        input.candidate.identity.id,
+      terminalDisposition: "FAILED" as const,
+      comparisonDisposition:
+        "SKIP_IDENTICAL" as const,
+      transactionState: null,
+      outputState: "FAILED" as const,
+      indexState: "PRESERVED" as const,
+      verificationState: "FAIL" as const,
+      archiveAuthority:
+        CANONICAL_ARCHIVE_AUTHORITY,
+      commitId: null,
+      evidenceIds: Object.freeze([
+        "OUTPUT_FORMAT_REFRESH_FAILED",
+      ]),
+    });
+  }
+}
+
 export async function reconcileProductionTransactionRecovery(
   runtime: ProductionArchiveRuntime,
   now: string,
@@ -2959,7 +3544,6 @@ const REQUIRED_PRODUCTION_RECOVERY_FILES = Object.freeze([
   "Conversation.md",
   "Conversation.docx",
   "Conversation - Full Fidelity.md",
-  "Conversation - Full Fidelity.docx",
   "_verification.json",
   "_record.json",
 ]);
@@ -3138,6 +3722,156 @@ async function healthyRecoveryResult(
   });
 }
 
+function rawBaselineSource(
+  candidate: CanonicalIngestionCandidate,
+): RawBaselineSource {
+  const bytes = candidate.originalRawBytes;
+  if (bytes !== undefined) {
+    return Object.freeze({
+      authority: "original-bytes",
+      bytes,
+    });
+  }
+  return Object.freeze({
+    authority: "canonical-object",
+    value: candidate.rawSource,
+  });
+}
+
+function contentFreeRejection(
+  error: unknown,
+): {
+  readonly reasonCode: string;
+  readonly reason: string;
+} {
+  if (error instanceof RawNormalizedBaselineError) {
+    return Object.freeze({
+      reasonCode: error.code,
+      reason: error.message,
+    });
+  }
+  return Object.freeze({
+    reasonCode: "INVALID_RAW_JSON",
+    reason: "raw conversation JSON did not parse",
+  });
+}
+
+async function preserveRejectedConversationBody(input: {
+  readonly runtime: ProductionArchiveRuntime;
+  readonly request: CanonicalArchiveObjectRequest;
+  readonly conversationId: string;
+  readonly bytes: Uint8Array;
+  readonly reasonCode: string;
+  readonly reason: string;
+  readonly now: () => string;
+}): Promise<CanonicalArchiveObjectResult> {
+  const state =
+    await input.runtime.worker.client.productionConversationState(
+      input.conversationId,
+    );
+  const planned =
+    state?.canonicalRelpath.replace(/\/+$/, "") ??
+    planArchiveLayout({
+      budget: input.runtime.pathBudget,
+      generalConversations: [
+        {
+          identity: conversationIdentity(
+            input.conversationId,
+          ),
+          originalTitle: input.conversationId,
+        },
+      ],
+    }).generalConversations[0]?.root;
+  if (planned === undefined) {
+    throw new ProductionCanonicalEngineError(
+      "SOURCE_CONVERSATION_MISSING",
+      "rejected conversation bytes could not be placed",
+    );
+  }
+  const rawSha256 = sha256Bytes(input.bytes);
+  // One directory per rejected body (keyed by its SHA-256) so a later
+  // rejection never replaces an earlier rejected artifact.
+  const directory =
+    planned +
+    "/" +
+    REJECTED_CANDIDATES_DIRECTORY +
+    "/" +
+    rawSha256;
+  await input.runtime.filesystem.writeBytes(
+    directory + "/" + RAW_CONVERSATION_FILENAME,
+    input.bytes,
+  );
+  await input.runtime.filesystem.writeBytes(
+    directory + "/candidate-manifest.json",
+    rejectedCandidateManifestBytes({
+      conversationId: input.conversationId,
+      reasonCode: input.reasonCode,
+      reason: input.reason,
+      rawSha256,
+      observedAt: input.now(),
+      byteLength: input.bytes.byteLength,
+    }),
+  );
+  if (
+    state !== null &&
+    state.currentRawSha256 !== null &&
+    state.completenessState !== null
+  ) {
+    const indexSha =
+      await input.runtime.currentIndexSha256();
+    const rejectionId = identifier("rejection", [
+      input.request.runId,
+      input.conversationId,
+      rawSha256,
+    ]);
+    await persistIndexOnly(
+      input.runtime,
+      rejectionId,
+      indexSha,
+      async () => {
+        await input.runtime.worker.client.applyRejectedProductionCandidate(
+          {
+            rejectionId,
+            conversationId: input.conversationId,
+            runId: input.request.runId,
+            observedAt: input.now(),
+            classification: "rejected-raw",
+            rejectionReason:
+              input.reasonCode + ": " + input.reason,
+            completenessState: state.completenessState,
+            candidateRawSha256: rawSha256,
+            counts: Object.freeze({
+              messageCount: 0,
+              exchangeCount: 0,
+              assetCount: 0,
+            }),
+          },
+        );
+      },
+    );
+  }
+  return Object.freeze({
+    conversationId: conversationIdentity(
+      input.conversationId,
+    ).id,
+    terminalDisposition: "REJECTED" as const,
+    comparisonDisposition:
+      state === null
+        ? ("NOT_APPLICABLE" as const)
+        : ("REJECT_PRESERVE_ACCEPTED" as const),
+    transactionState: null,
+    outputState: "PRESERVED" as const,
+    indexState:
+      state !== null && state.currentRawSha256 !== null
+        ? ("UPDATED" as const)
+        : ("PRESERVED" as const),
+    verificationState: "FAIL" as const,
+    archiveAuthority: CANONICAL_ARCHIVE_AUTHORITY,
+    commitId: null,
+    evidenceIds: Object.freeze([input.reasonCode]),
+  });
+}
+
 export function createProductionCanonicalEngine(
   options: ProductionCanonicalEngineOptions,
 ): CanonicalArchiveObjectEnginePort {
@@ -3183,18 +3917,40 @@ export function createProductionCanonicalEngine(
           "Full Export, Incremental Sync, and Current Thread require an assessed live or prepared source",
         );
       }
+      const selectedConversationId =
+        String(
+          request.selection
+            .conversationId,
+        );
       const candidate =
         byConversation.get(
-          String(
-            request.selection
-              .conversationId,
-          ),
+          selectedConversationId,
         );
       if (candidate === undefined) {
-        throw new ProductionCanonicalEngineError(
-          "SOURCE_CONVERSATION_MISSING",
-          "selected canonical conversation is not present in the resolved live/prepared source",
-        );
+        const rejected =
+          rejectedLiveConversationBodies(
+            options.source.result,
+          ).find(
+            (item) =>
+              item.conversationId ===
+              selectedConversationId,
+          );
+        if (rejected === undefined) {
+          throw new ProductionCanonicalEngineError(
+            "SOURCE_CONVERSATION_MISSING",
+            "selected canonical conversation is not present in the resolved live/prepared source",
+          );
+        }
+        return preserveRejectedConversationBody({
+          runtime: options.runtime,
+          request,
+          conversationId:
+            selectedConversationId,
+          bytes: rejected.bytes,
+          reasonCode: rejected.reasonCode,
+          reason: rejected.reason,
+          now: options.now,
+        });
       }
 
       const current =
@@ -3218,16 +3974,40 @@ export function createProductionCanonicalEngine(
           },
         );
 
+      if (
+        candidate.originalRawBytes !==
+        undefined
+      ) {
+        try {
+          assertAcceptableRawConversationBytes(
+            candidate.originalRawBytes,
+            candidate.identity.id,
+          );
+        } catch (error) {
+          const rejection =
+            contentFreeRejection(error);
+          return preserveRejectedConversationBody({
+            runtime: options.runtime,
+            request,
+            conversationId:
+              candidate.identity.id,
+            bytes:
+              candidate.originalRawBytes,
+            reasonCode:
+              rejection.reasonCode,
+            reason: rejection.reason,
+            now: options.now,
+          });
+        }
+      }
+
       const presentation =
         basePresentation();
       let baseline =
         await buildRawNormalizedBaseline({
-          raw: {
-            authority:
-              "canonical-object",
-            value:
-              candidate.rawSource,
-          },
+          raw: rawBaselineSource(
+            candidate,
+          ),
           normalized:
             candidate.normalized,
           presentation,
@@ -3277,6 +4057,9 @@ export function createProductionCanonicalEngine(
               .completenessState,
         }),
       });
+      // The preliminary render carries no stored-file evidence yet, so it has
+      // no attachment links and no accepted stored path to check them against;
+      // the evidence-bearing render below is verified against its stored paths.
       let preliminaryVerification =
         await verifyCandidateDerivatives(
           baseline,
@@ -3534,12 +4317,9 @@ export function createProductionCanonicalEngine(
       ) {
         const enriched =
           await buildRawNormalizedBaseline({
-            raw: {
-              authority:
-                "canonical-object",
-              value:
-                candidate.rawSource,
-            },
+            raw: rawBaselineSource(
+              candidate,
+            ),
             normalized:
               candidate.normalized,
             presentation: Object.freeze({
@@ -3548,10 +4328,20 @@ export function createProductionCanonicalEngine(
                 attachments.evidence,
             }),
           });
+        // Only stored attachments (bytes hashed and planned under the
+        // conversation root) supply paths; a link must match them exactly.
+        const storedAssetPaths =
+          new Map<string, string>(
+            [...attachments.evidence].map(
+              ([key, stored]) =>
+                [key, stored.relpath] as const,
+            ),
+          );
         const enrichedVerification =
           await verifyCandidateDerivatives(
             enriched,
             sourceCompleteness,
+            storedAssetPaths,
           );
         if (
           allRequiredVerificationPassed(
@@ -3604,15 +4394,185 @@ export function createProductionCanonicalEngine(
           options.runtime,
           current,
         );
-      if (
+      const comparison =
+        compareCanonicalCandidates({
+          accepted,
+          acceptedSource:
+            acceptedSource(current),
+          candidate,
+          candidateSource:
+            sourceAssessment,
+          discovery: {
+            ...candidateDiscovery(
+              options.source,
+              String(
+                candidate.identity.id,
+              ),
+            ),
+            acceptedObservedAt:
+              current.sourceObservedAt,
+            candidateObservedAt:
+              candidate.observedAt,
+          },
+        });
+
+      // One fact, used everywhere: the stored Raw bytes are unchanged. The
+      // candidate canonical-JSON hash is a legacy alias for canonical-object
+      // Raw only; for byte-authoritative Raw the stored-bytes hash decides.
+      const storedRawUnchanged =
         current.currentRawSha256 ===
-          candidate.rawSha256
-      ) {
-        if (
-          identicalRawAttachmentGapAction(
-            attachments.newAssetIds,
-          ) === "skip-unchanged"
-        ) {
+          baselineArtifact(
+            baseline,
+            "raw",
+          ).sha256 ||
+        current.currentRawSha256 ===
+          candidate.rawSha256;
+      // Claimed only when the candidate canonical-JSON hash really equals the
+      // accepted Raw hash (canonical-object Raw); original-bytes Raw can be
+      // unchanged without any canonical hash match.
+      const canonicalRawHashMatch =
+        current.currentRawSha256 ===
+        candidate.rawSha256;
+      const route = sameRawRoute({
+        storedRawUnchanged,
+        newAssetIds:
+          attachments.newAssetIds,
+        comparisonDisposition:
+          comparison.disposition,
+      });
+
+      switch (route) {
+        case "preserve-accepted": {
+          const indexSha =
+            await options.runtime
+              .currentIndexSha256();
+          const rejectionId =
+            identifier(
+              "rejection",
+              [
+                request.runId,
+                candidate.identity.id,
+                candidate.rawSha256,
+              ],
+            );
+          await persistIndexOnly(
+            options.runtime,
+            rejectionId,
+            indexSha,
+            async () => {
+              await options.runtime.worker.client
+                .applyRejectedProductionCandidate(
+                  {
+                    rejectionId,
+                    conversationId:
+                      candidate.identity.id,
+                    runId:
+                      request.runId,
+                    observedAt:
+                      candidate.observedAt ??
+                      options.now(),
+                    classification:
+                      comparison.classification,
+                    rejectionReason:
+                      comparison.reasonCodes
+                        .join(","),
+                    completenessState:
+                      sourceAssessment
+                        .completenessState,
+                    candidateRawSha256:
+                      candidate.rawSha256,
+                    counts:
+                      structuralCounts(
+                        baseline,
+                        candidate,
+                      ),
+                  },
+                );
+            },
+          );
+          return Object.freeze({
+            conversationId:
+              candidate.identity.id,
+            terminalDisposition:
+              "REJECTED" as const,
+            comparisonDisposition:
+              comparison.disposition,
+            transactionState: null,
+            outputState:
+              "PRESERVED" as const,
+            indexState:
+              "UPDATED" as const,
+            verificationState:
+              "WARN" as const,
+            archiveAuthority:
+              CANONICAL_ARCHIVE_AUTHORITY,
+            commitId: null,
+            evidenceIds:
+              Object.freeze(
+                comparison.reasonCodes,
+              ),
+          });
+        }
+        case "complete-attachments-current-revision":
+          // BUG-R8-11: never accept a changed revision for an unchanged
+          // Raw (T007 ACCEPTED_HASH_UNCHANGED). Complete binaries in place.
+          return completeIdenticalRawAttachments({
+            request,
+            runtime:
+              options.runtime,
+            candidate,
+            location,
+            attachments,
+            current,
+            comparison,
+            now: options.now,
+          });
+        case "skip-unchanged": {
+          const suppressed =
+            comparison.disposition !==
+            "SKIP_IDENTICAL";
+          if (suppressed) {
+            recordOperationalActivity({
+              category: "verification",
+              eventType:
+                "RAW_UNCHANGED_PROCEED_SUPPRESSED",
+              severity: "info",
+              message:
+                "T018 allowed proceeding, but the stored Raw bytes are unchanged and nothing is missing; recorded as unchanged.",
+              data: Object.freeze({
+                runId:
+                  request.runId,
+                conversationId:
+                  String(
+                    candidate.identity.id,
+                  ),
+                comparisonDisposition:
+                  comparison.disposition,
+                comparisonClassification:
+                  comparison.classification,
+                reasonCodes:
+                  comparison.reasonCodes,
+              }),
+            });
+          }
+          const refreshed =
+            await refreshUnchangedOutputFormat({
+              request,
+              runtime: options.runtime,
+              candidate,
+              location,
+              baseline,
+              verification:
+                preliminaryVerification,
+              current,
+              classification: suppressed
+                ? "identical"
+                : comparison.classification,
+              now: options.now,
+            });
+          if (refreshed !== null) {
+            return refreshed;
+          }
           const indexSha =
             await options.runtime
               .currentIndexSha256();
@@ -3637,8 +4597,11 @@ export function createProductionCanonicalEngine(
                     checkedAt:
                       options.now(),
                     classification:
-                      "identical",
+                      suppressed
+                        ? "identical"
+                        : comparison.classification,
                     candidateRawSha256:
+                      current.currentRawSha256 ??
                       candidate.rawSha256,
                     ...candidateArchiveFlags(candidate),
                   },
@@ -3663,85 +4626,22 @@ export function createProductionCanonicalEngine(
               CANONICAL_ARCHIVE_AUTHORITY,
             commitId: null,
             evidenceIds:
-              Object.freeze([
-                "DETERMINISTIC_CANONICAL_RAW_HASH_MATCH",
-              ]),
+              Object.freeze(
+                suppressed
+                  ? [
+                      ...(canonicalRawHashMatch
+                        ? [
+                            "DETERMINISTIC_CANONICAL_RAW_HASH_MATCH",
+                          ]
+                        : []),
+                      "RAW_UNCHANGED_PROCEED_SUPPRESSED",
+                      ...comparison.reasonCodes,
+                    ]
+                  : comparison.reasonCodes,
+              ),
           });
         }
-        // Identical Raw with newAssetIds: incomplete prior attachment
-        // ingest. Fall through to comparison so missing binaries can
-        // commit as enrichment/repair (do not fail-closed as corrupt).
-      }
-
-
-      const comparison =
-        compareCanonicalCandidates({
-          accepted,
-          acceptedSource:
-            acceptedSource(current),
-          candidate,
-          candidateSource:
-            sourceAssessment,
-          discovery: {
-            ...candidateDiscovery(
-              options.source,
-              String(
-                candidate.identity.id,
-              ),
-            ),
-            acceptedObservedAt:
-              current.sourceObservedAt,
-            candidateObservedAt:
-              candidate.observedAt,
-          },
-        });
-
-      const rawUnchanged =
-        current.currentRawSha256 ===
-          candidate.rawSha256 ||
-        current.currentRawSha256 ===
-          baselineArtifact(
-            baseline,
-            "raw",
-          ).sha256;
-      if (
-        identicalRawAttachmentRoute({
-          rawUnchanged,
-          newAssetIds:
-            attachments.newAssetIds,
-          comparisonDisposition:
-            comparison.disposition,
-        }) ===
-        "complete-attachments-current-revision"
-      ) {
-        // BUG-R8-11: never accept a changed revision for an unchanged Raw
-        // (T007 ACCEPTED_HASH_UNCHANGED). Complete binaries in place.
-        return completeIdenticalRawAttachments({
-          request,
-          runtime:
-            options.runtime,
-          candidate,
-          location,
-          attachments,
-          current,
-          comparison,
-          now: options.now,
-        });
-      }
-
-      if (
-        comparison.disposition ===
-        "SKIP_IDENTICAL"
-      ) {
-        if (
-          identicalRawAttachmentGapAction(
-            attachments.newAssetIds,
-          ) ===
-          "complete-missing-attachments"
-        ) {
-          // Defense: comparison skipped but prepare found
-          // attachment ids absent from the index. Force
-          // enrichment commit of the prepared binaries.
+        case "commit-changed":
           return commitAcceptedCandidate({
             request,
             runtime:
@@ -3754,185 +4654,24 @@ export function createProductionCanonicalEngine(
               preliminaryVerification,
             attachments,
             current,
-            comparison:
-              Object.freeze({
-                schemaVersion:
-                  comparison.schemaVersion,
-                classification:
-                  "safe-enrichment" as const,
-                disposition:
-                  "PROCEED_INCREMENT" as const,
-                safeForReplacement:
-                  true as const,
-                createsAcceptedRevision:
-                  true as const,
-                ledgerKind:
-                  "increment" as const,
-                acceptedStatePreservedOnReject:
-                  true as const,
-                remoteDeletionAllowed:
-                  false as const,
-                reasonCodes:
-                  Object.freeze([
-                    "IDENTICAL_RAW_MISSING_ATTACHMENT_BINARIES",
-                    "DETERMINISTIC_ENRICHMENT_PRESENT",
-                  ]),
-                evidence:
-                  comparison.evidence,
-              }),
+            comparison,
             now: options.now,
           });
-        }
-        const indexSha =
-          await options.runtime
-            .currentIndexSha256();
-        await persistIndexOnly(
-          options.runtime,
-          identifier(
-            "unchanged",
-            [
-              request.runId,
-              candidate.identity.id,
-            ],
-          ),
-          indexSha,
-          async () => {
-            await options.runtime.worker.client
-              .applyUnchangedProductionCheck(
-                {
-                  conversationId:
-                    candidate.identity.id,
-                  runId:
-                    request.runId,
-                  checkedAt:
-                    options.now(),
-                  classification:
-                    comparison.classification,
-                  candidateRawSha256:
-                    candidate.rawSha256,
-                  ...candidateArchiveFlags(candidate),
-                },
-              );
-          },
-        );
-        return Object.freeze({
-          conversationId:
-            candidate.identity.id,
-          terminalDisposition:
-            "UNCHANGED" as const,
-          comparisonDisposition:
-            comparison.disposition,
-          transactionState: null,
-          outputState:
-            "PRESERVED" as const,
-          indexState:
-            "UPDATED" as const,
-          verificationState:
-            "PASS" as const,
-          archiveAuthority:
-            CANONICAL_ARCHIVE_AUTHORITY,
-          commitId: null,
-          evidenceIds:
-            Object.freeze(
-              comparison.reasonCodes,
-            ),
-        });
+        default:
+          return assertNeverRoute(route);
       }
-
-      if (
-        comparison.disposition ===
-          "REJECT_PRESERVE_ACCEPTED" ||
-        comparison.disposition ===
-          "HOLD_UNCERTAIN"
-      ) {
-        const indexSha =
-          await options.runtime
-            .currentIndexSha256();
-        const rejectionId =
-          identifier(
-            "rejection",
-            [
-              request.runId,
-              candidate.identity.id,
-              candidate.rawSha256,
-            ],
-          );
-        await persistIndexOnly(
-          options.runtime,
-          rejectionId,
-          indexSha,
-          async () => {
-            await options.runtime.worker.client
-              .applyRejectedProductionCandidate(
-                {
-                  rejectionId,
-                  conversationId:
-                    candidate.identity.id,
-                  runId:
-                    request.runId,
-                  observedAt:
-                    candidate.observedAt ??
-                    options.now(),
-                  classification:
-                    comparison.classification,
-                  rejectionReason:
-                    comparison.reasonCodes
-                      .join(","),
-                  completenessState:
-                    sourceAssessment
-                      .completenessState,
-                  candidateRawSha256:
-                    candidate.rawSha256,
-                  counts:
-                    structuralCounts(
-                      baseline,
-                      candidate,
-                    ),
-                },
-              );
-          },
-        );
-        return Object.freeze({
-          conversationId:
-            candidate.identity.id,
-          terminalDisposition:
-            "REJECTED" as const,
-          comparisonDisposition:
-            comparison.disposition,
-          transactionState: null,
-          outputState:
-            "PRESERVED" as const,
-          indexState:
-            "UPDATED" as const,
-          verificationState:
-            "WARN" as const,
-          archiveAuthority:
-            CANONICAL_ARCHIVE_AUTHORITY,
-          commitId: null,
-          evidenceIds:
-            Object.freeze(
-              comparison.reasonCodes,
-            ),
-        });
-      }
-
-      return commitAcceptedCandidate({
-        request,
-        runtime:
-          options.runtime,
-        candidate,
-        location,
-        baseline,
-        sourceAssessment,
-        verification:
-          preliminaryVerification,
-        attachments,
-        current,
-        comparison,
-        now: options.now,
-      });
     },
   });
+}
+
+function assertNeverRoute(
+  value: never,
+): never {
+  throw new ProductionCanonicalEngineError(
+    "ACCEPTED_STATE_CORRUPT",
+    "unhandled same-Raw route " +
+      String(value),
+  );
 }
 
 /**

@@ -10,7 +10,9 @@ import {
 } from "vitest";
 
 import {
+  derivedFailureWorkflowText,
   generateAndPersistOptionalDerivedOutputs,
+  OptionalDerivedVerificationError,
 } from "../../src/application/optional-derived-production.js";
 import type {
   ProductionArchiveRuntime,
@@ -242,3 +244,40 @@ describe(
     );
   },
 );
+
+describe("T041 rejection diagnosability", () => {
+  it("names at most five check ids and keeps the canonical status text", () => {
+    const error = new OptionalDerivedVerificationError(
+      "T041 rejected generated optional derived outputs before publication",
+      [
+        "reader:offline-safety",
+        "reader:identity",
+        "files:offline-reader",
+        "reader:authority",
+        "reader:cache-authority",
+        "share-copy:source-binding:secret-conversation",
+      ],
+    );
+    expect(error.failingCheckIds).toEqual([
+      "reader:offline-safety",
+      "reader:identity",
+      "files:offline-reader",
+      "reader:authority",
+      "reader:cache-authority",
+    ]);
+    expect(error.message).toBe(
+      "T041 rejected generated optional derived outputs before publication: reader:offline-safety, reader:identity, files:offline-reader, reader:authority, reader:cache-authority",
+    );
+    expect(error.message).not.toContain("secret-conversation");
+    expect(error.message).not.toContain("https://");
+    const status = derivedFailureWorkflowText(
+      true,
+      "Clean complete: committed 3.",
+      error,
+    );
+    expect(status.startsWith("Clean complete: committed 3.")).toBe(true);
+    expect(status).toContain("reader:offline-safety");
+    expect(status).toContain("derived output only; the archive is unchanged");
+    expect(status).not.toContain("https://example.com/reference");
+  });
+});

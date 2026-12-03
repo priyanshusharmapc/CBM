@@ -17,7 +17,7 @@ describe("T004 path rules in the self-describing Archive Contract", () => {
         "Projects/<Project Name>/Project Attachments/",
       projectSourcesRootTemplate:
         "Projects/<Project Name>/Project Sources/",
-      conversationAttachmentPrefix: "attachment_",
+      conversationAttachmentPrefix: "",
       projectAttachmentPrefix: "project_attachment_",
       revisionRootTemplate: "Revisions/Revision <NNNN>/",
       rejectedCandidatesRoot: "Revisions/Rejected Candidates/",
@@ -33,8 +33,10 @@ describe("T004 path rules in the self-describing Archive Contract", () => {
       "Conversation.md",
       "Conversation.docx",
       "Conversation - Full Fidelity.md",
-      "Conversation - Full Fidelity.docx",
     ]);
+    expect(
+      ARCHIVE_CONTRACT.pathPlanning.currentConversationFiles,
+    ).not.toContain("Conversation - Full Fidelity.docx");
     expect(
       ARCHIVE_CONTRACT.pathPlanning.titleSanitization,
     ).toMatchObject({

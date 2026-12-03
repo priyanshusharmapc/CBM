@@ -26,23 +26,9 @@ const inputs = [
       "Visual QA source with parentheses",
     ],
   },
-  {
-    profile: "full-fidelity",
-    path: path.join(
-      root,
-      "test-results/visual/t050/Conversation - Full Fidelity.docx",
-    ),
-    requiredMarkers: [
-      "T050 Recursive Visual QA Fixture",
-      "Prompt 24 timestamp",
-      "Adversarial final prompt",
-      "Supplementary Unicode survives",
-      "Visual QA source with parentheses",
-      "Deep Research visual stress",
-      "Long artifact title",
-    ],
-  },
 ];
+// Output Set v2 (spec 05 43.1): Conversation.docx is the only DOCX. The
+// Full Fidelity DOCX is retired, so it is neither produced nor cross-read.
 
 function sha256(bytes) {
   return createHash("sha256")
@@ -54,9 +40,22 @@ function runLibreOffice(args) {
   const libreOfficeCommand =
     process.env.CBM_LIBREOFFICE_PATH ??
     "libreoffice";
+  // CBM_LIBREOFFICE_PROFILE_DIR: a private LibreOffice user profile, so a
+  // qualification run never touches (or waits on) the user's own profile.
+  const profileDirectory = process.env.CBM_LIBREOFFICE_PROFILE_DIR;
+  const profileArgs =
+    profileDirectory === undefined || profileDirectory === ""
+      ? []
+      : [
+          "-env:UserInstallation=" +
+            new URL(
+              "file:///" +
+                path.resolve(profileDirectory).replaceAll("\\", "/"),
+            ).href,
+        ];
   const result = spawnSync(
     libreOfficeCommand,
-    args,
+    [...profileArgs, ...args],
     {
       cwd: root,
       encoding: "utf8",
@@ -243,5 +242,5 @@ await writeFile(
 );
 
 process.stdout.write(
-  "T049 LibreOffice cross-reader qualification passed for standard and full-fidelity DOCX.\n",
+  "T049 LibreOffice cross-reader qualification passed for Conversation.docx.\n",
 );

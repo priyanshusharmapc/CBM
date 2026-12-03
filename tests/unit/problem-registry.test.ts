@@ -15,7 +15,9 @@ import {
   readProblem,
   recordHttp5xxProblemOccurrence,
   recordMobileRecoveryHypothesis,
+  recordProblemOccurrence,
   recordProblemRecovery,
+  setProblemOperatorState,
 } from "../../src/index/problem-registry.js";
 import {
   startProductionArchiveRun,
@@ -599,6 +601,126 @@ describe("T020 durable HTTP-500 problem registry", () => {
           sourceType: "manual-recovery",
         }),
       ).toThrowError(ProblemRegistryError);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("T020 listing coexisting with T007 rejection ledger history", () => {
+  const t007Id = "rejection-t007-1";
+  const t007Detail = JSON.stringify({
+    schemaVersion: 1,
+    classification: "SUSPECT_REGRESSION",
+    reason: "synthetic rejection",
+    candidate: { rawSha256: "a".repeat(64) },
+  });
+
+  function insertRaw(
+    db: SqliteDatabasePort,
+    id: string,
+    category: string,
+    severity: string,
+    state: string,
+    detailJson: string,
+  ): void {
+    execute(
+      db,
+      "INSERT INTO problems(problem_id, run_id, conversation_id, category, severity, state, " +
+        "first_seen_at, last_seen_at, occurrence_count, retry_eligible, detail_json) " +
+        "VALUES(?1, NULL, NULL, ?2, ?3, ?4, '2026-10-04T00:00:00.000Z', '2026-10-04T00:00:00.000Z', 1, 0, ?5)",
+      [id, category, severity, state, detailJson],
+    );
+  }
+
+  function seed(db: SqliteDatabasePort): void {
+    insertRaw(db, t007Id, "REJECTED_CANDIDATE", "INFO", "RESOLVED", t007Detail);
+    for (const [category, severity] of [
+      ["protected-rejected-candidate", "WARNING"],
+      ["integrity-failure", "ERROR"],
+    ] as const) {
+      recordProblemOccurrence(db, {
+        category,
+        severity,
+        state: "BLOCKED",
+        retryEligible: false,
+        occurredAt: "2026-10-04T01:00:00.000Z",
+        attemptNumber: 1,
+        context: {
+          conversationId: "conversation-" + category,
+          conversationTitle: "Conversation " + category,
+          scope: null,
+          projectId: null,
+          projectName: null,
+          archiveRelpath: null,
+        },
+      });
+    }
+  }
+
+  it("lists only T020 rows, keeps blocked T020 rows visible, and leaves T007 history untouched", async () => {
+    const sqlite = await runtime();
+    const db = open(sqlite);
+    try {
+      seed(db);
+      const listed = listProblems(db);
+      expect(listed.map((p) => p.category).sort()).toEqual([
+        "integrity-failure",
+        "protected-rejected-candidate",
+      ]);
+      expect(listed.every((p) => p.state === "BLOCKED")).toBe(true);
+      expect(listProblems(db, "BLOCKED")).toHaveLength(2);
+      expect(listProblems(db, "RESOLVED" as never)).toEqual([]);
+
+      // Direct T020 reads do not surface or mutate the T007 row.
+      expect(() => readProblem(db, t007Id)).toThrowError(
+        expect.objectContaining({ code: "PROBLEM_NOT_FOUND" }),
+      );
+      expect(() =>
+        setProblemOperatorState(db, t007Id, "USER_REVIEWED"),
+      ).toThrowError(expect.objectContaining({ code: "PROBLEM_NOT_FOUND" }));
+
+      expect(
+        queryRows<Record<string, unknown>>(
+          db,
+          "SELECT category, severity, state, retry_eligible, detail_json FROM problems WHERE problem_id = ?1",
+          [t007Id],
+        ),
+      ).toEqual([
+        {
+          category: "REJECTED_CANDIDATE",
+          severity: "INFO",
+          state: "RESOLVED",
+          retry_eligible: 0,
+          detail_json: t007Detail,
+        },
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("still fails closed on malformed T020 rows and unknown categories while T007 rows exist", async () => {
+    const sqlite = await runtime();
+    const db = open(sqlite);
+    try {
+      seed(db);
+      expect(listProblems(db)).toHaveLength(2);
+
+      insertRaw(db, "bad-detail", "integrity-failure", "ERROR", "BLOCKED", "{}");
+      expect(() => listProblems(db)).toThrowError(
+        expect.objectContaining({ code: "CORRUPT_PROBLEM" }),
+      );
+      execute(db, "DELETE FROM problems WHERE problem_id = 'bad-detail'");
+      expect(listProblems(db)).toHaveLength(2);
+
+      insertRaw(db, "unknown-cat", "REJECTED_CANDIDATE_X", "INFO", "RESOLVED", t007Detail);
+      expect(() => listProblems(db)).toThrowError(
+        expect.objectContaining({ code: "CORRUPT_PROBLEM" }),
+      );
+      expect(() => readProblem(db, "unknown-cat")).toThrowError(
+        expect.objectContaining({ code: "CORRUPT_PROBLEM" }),
+      );
     } finally {
       db.close();
     }

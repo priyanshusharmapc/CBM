@@ -1,4 +1,7 @@
-export const ARCHIVE_CONTRACT_VERSION = "1.0.0" as const;
+import { OUTPUT_FORMAT_VERSION } from "../../domain/output-format-version.js";
+
+/** 1.2.0: The generated contract records Output Format Version 2. */
+export const ARCHIVE_CONTRACT_VERSION = "1.2.0" as const;
 export const ARCHIVE_SCHEMA_CATALOG_VERSION = "1.0.0" as const;
 export const SEMANTIC_SCHEMA_VERSION = "1.0.0" as const;
 export const SOURCE_REGISTER_VERSION = "1.0.0" as const;
@@ -402,6 +405,10 @@ export interface ArchiveContractMachineView {
     readonly projectAttachmentsRootTemplate: string;
     readonly projectSourcesRootTemplate: string;
     readonly currentConversationFiles: readonly string[];
+    /**
+     * Empty for newly stored conversation attachments (spec 05 section 43.8).
+     * Archives that already used `attachment_` keep those names.
+     */
     readonly conversationAttachmentPrefix: string;
     readonly projectAttachmentPrefix: string;
     readonly revisionRootTemplate: string;
@@ -534,7 +541,6 @@ export interface ArchiveContractMachineView {
       "standard-markdown",
       "standard-docx",
       "full-fidelity-markdown",
-      "full-fidelity-docx",
     ];
     readonly laterObjectFailureCanRollbackCommitted: false;
     readonly commitEvidenceRequired: true;
@@ -639,7 +645,8 @@ export interface ArchiveContractMachineView {
     readonly markdownSerializer: "project-owned";
     readonly markdownSerializerVersion: "t032-1";
     readonly standardDocxFilename: "Conversation.docx";
-    readonly fullFidelityDocxFilename: "Conversation - Full Fidelity.docx";
+    readonly retiredOutputFilenames: readonly ["Conversation - Full Fidelity.docx"];
+    readonly outputFormatVersion: typeof OUTPUT_FORMAT_VERSION;
     readonly docxMediaType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
     readonly docxGenerator: "dolanmiu/docx";
     readonly docxGeneratorVersion: "9.8.1";

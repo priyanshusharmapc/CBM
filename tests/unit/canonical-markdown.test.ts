@@ -81,22 +81,55 @@ describe("T032 canonical markdown serializer", () => {
     const fence = selectCodeFence(code);
     expect(fence.length).toBeGreaterThan(4);
     expect(fence.includes("`".repeat(fence.length))).toBe(true);
+    const fenceConversation = normalizeProviderExposedConversation({
+      conversationId: "conv-fence",
+      messages: [
+        {
+          messageId: "m1",
+          sourceRole: "assistant",
+          content: [{ type: "code", language: "js", code }],
+        },
+      ],
+    });
+    // Full Fidelity keeps the code block (an assistant `code` block is tool
+    // input) with a fence longer than any backtick run in it.
     const markdown = renderCanonicalMarkdown({
-      conversation: normalizeProviderExposedConversation({
-        conversationId: "conv-fence",
-        messages: [
-          {
-            messageId: "m1",
-            sourceRole: "assistant",
-            content: [{ type: "code", language: "js", code }],
-          },
-        ],
-      }),
-      profile: "standard",
+      conversation: fenceConversation,
+      profile: "full-fidelity",
       title: "Fence",
     });
     expect(markdown).toContain(`${fence}js\n${code}\n${fence}`);
     expect(markdown).not.toContain(code.replace("inner", "INNER"));
+    // Spec 05 section 43.5 N1: the reading copy leaves out code the assistant
+    // ran; the conversation has no visible content, so no reply is shown.
+    const reading = renderCanonicalMarkdown({
+      conversation: fenceConversation,
+      profile: "standard",
+      title: "Fence",
+    });
+    expect(reading).toBe("# Fence\n\n*0 turns*\n");
+  });
+
+  it("keeps a reply's fenced code in the reading copy when no user turn precedes it", () => {
+    // Assistant content before (or without) a user prompt must not be dropped
+    // (spec 05 section 43.2): it sits under the "**ChatGPT**" label.
+    const reading = renderCanonicalMarkdown({
+      conversation: normalizeProviderExposedConversation({
+        conversationId: "conv-reply-only",
+        messages: [
+          {
+            messageId: "m1",
+            sourceRole: "assistant",
+            content: [{ type: "text", text: "Intro line.\n\n```js\nconst kept = 1;\n```\n" }],
+          },
+        ],
+      }),
+      profile: "standard",
+      title: "Reply only",
+    });
+    expect(reading.startsWith("# Reply only\n\n*0 turns*\n\n**ChatGPT**\n\n")).toBe(true);
+    expect(reading).toContain("Intro line.");
+    expect(reading).toMatch(/^`{3,}js\nconst kept = 1;\n`{3,}$/mu);
   });
 
   it("is byte-deterministic and preserves table, math, link, and code semantics", () => {
@@ -109,19 +142,22 @@ describe("T032 canonical markdown serializer", () => {
     const second = renderCanonicalMarkdown(input);
     expect(first).toBe(second);
     expect(first.endsWith("\n")).toBe(true);
-    // REQ-OUT-027: the Standard reading copy.
-    expect(first.startsWith("*ChatGPT*\n\n# Markdown fixture\n\n2 messages\n\n## Conversation\n\n### You · #1\n")).toBe(true);
-    expect(first).toContain("### ChatGPT · #2");
-    const transcript = first.slice(first.indexOf("## Conversation"));
+    // REQ-OUT-027 / spec 05 section 43.6: the reading copy is the title, one
+    // italic header line, then "## You · N" turns and a "**ChatGPT**" reply.
+    expect(first.startsWith("# Markdown fixture\n\n*1 turn*\n\n## You · 1\n")).toBe(true);
+    expect(first).toContain("\n**ChatGPT**\n");
+    const transcript = first.slice(first.indexOf("## You · 1"));
     // R9-02: user text is literal; pipes, dollars and line breaks survive.
     expect(transcript).toContain(
-      "Price \\$5 and math \\$x^2\\$ plus \\$\\$E=mc^2\\$\\$\n\n\\| Col A \\| Col B \\|\\\n\\| ---: \\| :--- \\|\\\n\\| a\\\\\\|b \\| 1 \\|\n\n\\# not a heading\\\n1\\. not a list",
+      "Price \\$5 and math \\$x^2\\$ plus \\$\\$E=mc^2\\$\\$\n\n\\| Col A \\| Col B \\|  \n\\| ---: \\| :--- \\|  \n\\| a\\\\\\|b \\| 1 \\|\n\n\\# not a heading  \n1\\. not a list",
     );
     expect(transcript).not.toContain("\n# not a heading");
-    expect(first).toContain("print('hi')");
-    expect(first).toContain("````\nstill code");
-    expect(first).toContain("[Spec (part)](<https://example.com/a(b)>)");
-    expect(first).toContain("**Attachment** · `notes.txt` · `text/plain` · 4 bytes");
+    // N1: the assistant `code` block is tool input and the tool call is
+    // activity; both stay out of the reading copy (kept in Full Fidelity below).
+    expect(first).not.toContain("print('hi')");
+    expect(first).not.toContain("still code");
+    expect(first).toContain("1. [Spec (part)](<https://example.com/a(b)>)");
+    expect(first).toContain("*Attachment:* notes.txt · TXT · 4 bytes");
     expect(first).not.toContain("web.run");
     for (const absent of [
       "src-1",
@@ -148,7 +184,10 @@ describe("T032 canonical markdown serializer", () => {
     const full = renderCanonicalMarkdown({ ...input, profile: "full-fidelity" });
     expect(full).toContain("## Prompt Index");
     expect(full).toContain("### Message 1");
-    expect(full).toContain("Exchange 1 · Message ID:");
+    // Spec 05 section 43.9: one metadata line per message.
+    expect(full).toContain("- Turn 1 · **User** · unknown · ID `m-user`");
+    expect(full).toContain("print('hi')");
+    expect(full).toContain("````\nstill code");
     expect(full).toContain("Created: unknown");
     expect(full).toContain("Updated: unknown");
     expect(full).toContain("Active path: not designated.");
@@ -289,9 +328,9 @@ describe("T032 canonical markdown serializer", () => {
       title: "Table math",
     });
 
-    const transcript = markdown.slice(markdown.indexOf("## Conversation"));
+    const transcript = markdown.slice(markdown.indexOf("## You · 1"));
     expect(transcript).toContain(
-      "\\| A \\| B \\| C \\|\\\n\\| :--- \\| ---: \\| :---: \\|\\\n\\| a\\\\\\|b \\| long value \\| \\$\\\\alpha+\\\\beta\\$ \\|",
+      "\\| A \\| B \\| C \\|  \n\\| :--- \\| ---: \\| :---: \\|  \n\\| a\\\\\\|b \\| long value \\| \\$\\alpha+\\beta\\$ \\|",
     );
   });
 
@@ -334,12 +373,34 @@ describe("T032 canonical markdown serializer", () => {
       profile: "standard",
       title: null,
     });
-    expect(markdown).toContain("No destination");
-    // REQ-OUT-027: diagnostics and metadata lines are Full Fidelity detail.
+    // Spec 05 section 43.6: unresolved citations are dropped from the reading
+    // copy and kept in Full Fidelity. Nothing is fabricated in either.
+    expect(markdown).not.toContain("No destination");
     expect(markdown).not.toContain("missing-url");
     expect(markdown).not.toContain("](");
     expect(markdown).toContain("# conv-cite");
     expect(markdown).not.toContain("Title: unavailable");
+    const full = renderCanonicalMarkdown({
+      conversation: normalizeProviderExposedConversation({
+        conversationId: "conv-cite",
+        messages: [
+          {
+            messageId: "m1",
+            sourceRole: "assistant",
+            content: [
+              {
+                type: "citation-reference",
+                reference: { title: "No destination", diagnostic: "missing-url" },
+              },
+            ],
+          },
+        ],
+      }),
+      profile: "full-fidelity",
+      title: null,
+    });
+    expect(full).toContain("No destination");
+    expect(full).not.toContain("](");
   });
 
   it("adds optional presentation without removing canonical source content", () => {
@@ -371,13 +432,15 @@ describe("T032 canonical markdown serializer", () => {
       },
     );
     expect(withToc).toContain("## Contents");
-    expect(withToc).toContain(canonical.slice(canonical.indexOf("## Conversation")));
+    expect(withToc).toContain(canonical.slice(canonical.indexOf("## You · 1")));
     expect(withToc).toContain("\\$x^2\\$");
-    expect(withToc).toContain("print('hi')");
+    expect(withToc).toContain("- [You · 1](#you-1)");
 
+    // Reference-style citations are a Full Fidelity presentation; the reading
+    // copy always uses compact numbered Sources links (spec 05 section 43.6).
     const referenced = renderCanonicalMarkdown({
       conversation: conversation(),
-      profile: "standard",
+      profile: "full-fidelity",
       title: "Markdown fixture",
       citationPresentation: "reference",
     });
@@ -385,7 +448,13 @@ describe("T032 canonical markdown serializer", () => {
     expect(referenced).toContain(
       '[cite-001]: <https://example.com/a(b)> "Spec (part)"',
     );
-    expect(referenced).not.toContain("src-1");
+    const readingReferenced = renderCanonicalMarkdown({
+      conversation: conversation(),
+      profile: "standard",
+      title: "Markdown fixture",
+      citationPresentation: "reference",
+    });
+    expect(readingReferenced).toBe(canonical);
     expect(CANONICAL_MARKDOWN_VERSION).toBe("t032-1");
   });
 
@@ -424,30 +493,46 @@ describe("T032 canonical markdown serializer", () => {
           profile,
           title: "Canmore",
         });
+        const full = profile === "full-fidelity";
+        // The reading copy titles the document at H3 (turn H2 > reply H3) and
+        // demotes its headings below it; Full Fidelity nests one level deeper
+        // and keeps the technical structure (spec 05 sections 43.6, 43.9).
+        const docHeading = full ? "#### Fake Doc" : "### Fake Doc";
+        const codeHeading = full ? "#### Snippet" : "### Snippet";
         const docSection = markdown.slice(
-          markdown.indexOf("#### Fake Doc"),
-          markdown.indexOf("#### Snippet"),
+          markdown.indexOf(docHeading),
+          markdown.indexOf(codeHeading),
         );
+        expect(markdown, recipient + " " + profile).toContain(docHeading);
         expect(docSection, recipient + " " + profile).toContain(
-          "##### Canvas title",
+          full ? "##### Canvas title" : "#### Canvas title",
         );
         expect(docSection, recipient + " " + profile).toContain(
           "**bold**.",
         );
-        expect(docSection, recipient + " " + profile).toContain(
-          "Technical structure:",
-        );
-        expect(docSection, recipient + " " + profile).toContain(
-          "```json\n" + documentJson + "\n```",
-        );
-        const codeSection = markdown.slice(markdown.indexOf("#### Snippet"));
+        const codeSection = markdown.slice(markdown.indexOf(codeHeading));
         expect(codeSection, recipient + " " + profile).toContain(
           "```python\n# not a heading\nprint(1)\n```",
         );
         expect(codeSection, recipient + " " + profile).not.toContain(
           "##### not a heading",
         );
-        expect(codeSection, recipient + " " + profile).toContain(codeJson);
+        if (full) {
+          expect(docSection, recipient + " " + profile).toContain(
+            "Technical structure:",
+          );
+          expect(docSection, recipient + " " + profile).toContain(
+            "```json\n" + documentJson + "\n```",
+          );
+          expect(codeSection, recipient + " " + profile).toContain(codeJson);
+        } else {
+          // N4: the raw tool JSON is not shown in the reading copy.
+          expect(markdown, recipient + " " + profile).not.toContain(
+            "Technical structure:",
+          );
+          expect(markdown, recipient + " " + profile).not.toContain(documentJson);
+          expect(markdown, recipient + " " + profile).not.toContain(codeJson);
+        }
       }
     }
   });
@@ -455,25 +540,64 @@ describe("T032 canonical markdown serializer", () => {
   it("does not retitle ordinary JSON code that is not a canmore textdoc", () => {
     const documentJson =
       '{"name":"Fake Doc","type":"document","content":"# Canvas title\\n\\nCanvas body with **bold**."}';
+    const ordinary = normalizeProviderExposedConversation({
+      conversationId: "ordinary-json",
+      messages: [
+        {
+          messageId: "code",
+          sourceRole: "assistant",
+          sourceExtras: { recipient: "all" },
+          content: [
+            { type: "code", language: "json", code: documentJson },
+          ],
+        },
+      ],
+    });
     const markdown = renderCanonicalMarkdown({
-      conversation: normalizeProviderExposedConversation({
-        conversationId: "ordinary-json",
-        messages: [
-          {
-            messageId: "code",
-            sourceRole: "assistant",
-            sourceExtras: { recipient: "all" },
-            content: [
-              { type: "code", language: "json", code: documentJson },
-            ],
-          },
-        ],
-      }),
-      profile: "standard",
+      conversation: ordinary,
+      profile: "full-fidelity",
       title: "Ordinary",
     });
     expect(markdown).toContain("```json\n" + documentJson + "\n```");
     expect(markdown).not.toContain("#### Fake Doc");
     expect(markdown).not.toContain("##### Canvas title");
+    // N1: ordinary assistant code is tool input; the reading copy neither
+    // shows it nor invents a Canvas section from it.
+    const reading = renderCanonicalMarkdown({
+      conversation: ordinary,
+      profile: "standard",
+      title: "Ordinary",
+    });
+    expect(reading).toBe("# Ordinary\n\n*0 turns*\n");
+  });
+
+  it("shows a Canvas artifact's object-payload body under its title in the reading copy", () => {
+    const source = normalizeProviderExposedConversation({
+      conversationId: "canvas-object-payload",
+      messages: [
+        { messageId: "u", sourceRole: "user", content: [{ type: "text", text: "Write it" }] },
+        {
+          messageId: "a",
+          sourceRole: "assistant",
+          content: [
+            {
+              type: "artifact",
+              artifactKind: "canvas",
+              sourceType: "canvas",
+              sourceId: "canvas-1",
+              title: "Plan doc",
+              rawPayload: { name: "Plan doc", type: "document", content: "# Goals\n\ncanvas-body-token **bold**" },
+            },
+          ],
+        },
+      ],
+    });
+    const reading = renderCanonicalMarkdown({ conversation: source, profile: "standard", title: "Canvas" });
+    const at = reading.indexOf("### Plan doc");
+    expect(at).toBeGreaterThan(0);
+    expect(reading.indexOf("canvas-body-token")).toBeGreaterThan(at);
+    expect(reading).toContain("**bold**");
+    expect(reading).not.toContain('"content"');
+    expect(reading).not.toContain("*Document:*");
   });
 });

@@ -1,16 +1,118 @@
 # Changelog
 
-## Unreleased
+## 3.1.0 — qualification pending
 
-- Offer Standard Markdown and DOCX reading copies with short speaker labels,
-  tinted prompts, and readable attachment links. Full Fidelity retains the
-  complete Prompt Index and source provenance.
+### Supported environment
+
+Google Chrome desktop with Violentmonkey 2.49.0 and a writable local archive
+folder. Live backup uses the owner's signed-in ChatGPT page session. The
+current build still needs signed-in qualification.
+
+### Archive outputs
+
+The five core files for each accepted conversation are listed below.
+
+| File | What it contains |
+| --- | --- |
+| `Raw Conversation.json` | Accepted source evidence. Live conversation-detail responses retain their exact bytes. Imports that cannot isolate the original bytes use a labeled canonical object. |
+| `Normalized Conversation.json` | A self-contained machine-readable record with the full message tree, active path and attachment inventory. |
+| `Conversation.md` | The active-path reading copy with turn numbers, attachment links, inline images, LaTeX and numbered citations. |
+| `Conversation.docx` | The active-path reading copy with a title band, numbered turns, prompt bubbles, native OMML equations where conversion succeeds, and superscript citations with Sources lists. |
+| `Conversation - Full Fidelity.md` | A readable audit record with message and turn numbers, a Prompt Index, available source metadata and activity, and an alternate-branch appendix where applicable. |
+
+The reading copies keep visible conversation content and leave detailed source
+and activity records in the archive. Supported web citations appear by the
+cited text with a Sources list for each reply. DOCX falls back to the original
+LaTeX for formulas it cannot convert, with a verification warning.
+
+Stored attachments keep their original names where available, with filesystem
+sanitization and numbered suffixes for collisions. The archive also holds
+available Project Sources, Project metadata and instructions, a SQLite Archive
+Index, integrity and verification records, and sanitized logs and run reports.
+
+### Offline Reader and refresh
+
+Open `Derived/Offline Reader/index.html` from disk. The read-only Reader uses
+local files and needs no server or network. It lists and searches conversations,
+loads each transcript on demand, renders math locally, and offers a Full
+Fidelity view with alternate branches. Automatic generation is on by default
+after runs that change the archive, and reuses unchanged conversation files.
+You can turn it off in Settings or use **Regenerate Offline Reader** in the
+Archive tab. Turning it off leaves an existing Reader in place.
+
+Output Format Version 2 is recorded in the index and `_record.json`. Older or
+unversioned output sets refresh from accepted Raw when processed or through
+**Refresh outputs** in the Archive tab while the archive is idle and no run is
+waiting for Resume. Refresh needs no provider request and creates no new
+conversation revision. It removes the retired `Conversation - Full Fidelity.docx`
+when its conversation is regenerated. Opening an eligible older archive
+updates generated Archive System documentation to Archive Contract 1.2.0.
+The Normalized schema is 2.0.0 and the Archive Index schema is 3.
+
+### Tested scope and limits
+
+Integrated synthetic coverage includes the independent Raw/Normalized,
+Markdown, DOCX and Reader checks, legacy Archive Contract attachment and local
+Refresh, and LibreOffice exploration of layout and inline citations.
+
+At integration merge `9f96f79`, the 2,000-conversation synthetic Reader check
+returned GO. The maximum traced task was 972.587 ms against a 1,000 ms limit,
+observed JS heap was 371,334,760 bytes, visible rows took 2,780.7 ms, and search
+took 61.8 ms, with zero external requests or failures. G-OUT and G-READER-SCALE
+are dirty integration checkpoints. Both require reruns on the frozen 3.1.0
+candidate.
+
+- After reloading ChatGPT, reattach the archive with the native folder picker
+  before continuing. Persistent native folder reattachment remains Phase 2 work.
+- The available signed-in evidence did not prove a change involving attachments
+  with the same provider basename. No separate Project Attachments surface was
+  observed in that qualification. Backup coverage depends on what the signed-in
+  session exposes.
+- Google Docs was not tested. LibreOffice is the sole reader approved for final
+  G-VQA. The waiver applies to the Word reader check only. Spec 05 content
+  checks and exact-candidate identity still apply.
+- Existing archives retain their allocated folder and attachment names.
+- Redacted share copies are derived, heuristic, and incomplete.
+
+Final G-OUT, G-READER-SCALE, LibreOffice G-VQA, T048, T049, T054 and T055 remain
+open, along with two-checkout reproduction, package assembly and
+canonical-lineage proof. Fresh signed-in qualification and ADR-0043 owner
+acceptance must bind to the exact build. Publication requires separate owner
+approval.
+
+### Workflow and output fixes
+
+
+- Current Thread records the conversation you reviewed before contacting
+  ChatGPT, so Resume after a reload backs up that conversation and no other.
+  An interrupted Current Thread run from 3.0.0 with no recorded conversation
+  is closed safely on Resume instead of blocking the archive
+  ([ADR-0043](docs/adr/0043-current-thread-durable-target.md)).
+- Current Thread works in Project and custom-GPT chats
+  (`/g/<…>/c/<id>` pages). Its review shows the Project context.
+- Current Thread no longer changes the Select-tab selection used by the next
+  Full Export or Incremental Sync.
+- Output Set v2 ([ADR-0044](docs/adr/0044-output-set-v2.md)): five
+  outputs per conversation. `Conversation - Full Fidelity.docx` is retired.
+- `Conversation.md` is a clean reading copy: turns numbered "You · N", the
+  reply under "ChatGPT", one-line attachment cards, numbered sources, and
+  no IDs, tool activity or provider markup.
+- `Conversation.docx` has a new design: a green title band, a centred turn
+  marker that Word's Navigation Pane lists, your prompt in a soft green
+  bubble on the right, ChatGPT's reply as plain text on the left, and
+  native Word equations.
+- `Conversation - Full Fidelity.md` shows "Message N" with its turn, one
+  metadata line per message, and an "Other versions" appendix of edited
+  prompts and regenerated replies.
 - Keep the Archive Index and Resume controls in sync when forensic history
   has already finalized. Preserve durable items and keep paused runs resumable.
 - Show the current connection state after a successful archive reconnect.
 - Keep the Full Fidelity transcript flowing after the Prompt Index when
   space remains on the page.
 - Keep a compact image and its caption together in a Standard DOCX.
+- Preserve supported web citation positions in both reading copies. Markdown
+  uses numbered links, DOCX uses superscript numbers, and each reply has
+  its own Sources list. Refresh outputs can upgrade existing archives locally.
 - Package the userscript with escaped formatter sentinels so Chrome and
   Violentmonkey can install the complete bundle.
 
@@ -23,7 +125,7 @@
   1C55121A821AB72A70853B5ACA00FA6728E1A67E07CC7CCECF5B0637B77C61B4 with
   build id 2.3.15-rebuild.0+src.3c5705a33f45.
 - The OD-13 candidate changes the package and userscript metadata to version
-  3.0.0 with the approved user-facing description. Its current dist hash is
+  3.0.0 with the approved user-facing description. Its recorded dist hash was
   CB6C8CDBA9631FF72A9A5E6BAB07AA15D43B8EE74F6A21818CAD5F1DFE45EB71 and its
   build id is 3.0.0+src.3c5705a33f45.
 - The candidate has passed typecheck, build, unit/contract qualification,
@@ -231,7 +333,7 @@ All notable repository-level changes will be recorded here.
 
 This project is not yet released.
 
-## Unreleased
+## Historical implementation entries
 
 ### T040 independent DOCX package verifier
 - Inspect the OOXML package and relationships with the already pinned @zip.js/zip.js.

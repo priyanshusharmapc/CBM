@@ -26,8 +26,14 @@ describe("T006 transaction Archive Contract projection", () => {
       "standard-markdown",
       "standard-docx",
       "full-fidelity-markdown",
-      "full-fidelity-docx",
     ]);
+    // Output Set v2 (spec 05 s43.1): the retired sixth role is absent.
+    expect(
+      ARCHIVE_CONTRACT.safeWrite.requiredCurrentArtifactRoles,
+    ).not.toContain("full-fidelity-docx");
+    expect(
+      ARCHIVE_CONTRACT.outputBaseline.retiredOutputFilenames,
+    ).toEqual(["Conversation - Full Fidelity.docx"]);
     expect(
       ARCHIVE_CONTRACT.safeWrite.laterObjectFailureCanRollbackCommitted,
     ).toBe(false);

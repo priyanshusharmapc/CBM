@@ -218,7 +218,7 @@ describe("T013 independent external-harness interoperability", () => {
              AND verifier_state = 'VERIFIED'`,
           [roundTrip.conversationId],
         )[0]?.count,
-      ).toBe(5);
+      ).toBe(4); // Output Set v2: the four non-Raw current outputs (Raw is the revision's own row)
 
       expect(
         queryRows<{

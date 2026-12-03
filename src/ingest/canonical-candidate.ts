@@ -56,6 +56,11 @@ export interface CanonicalIngestionCandidate {
     readonly CanonicalIngestionAssetReference[];
   readonly diagnostics:
     readonly CanonicalIngestionDiagnostic[];
+  /**
+   * Exact provider bytes for this conversation when they were isolated
+   * losslessly. Absent for a canonical-object source. Not part of rawJson.
+   */
+  readonly originalRawBytes?: Uint8Array;
 }
 
 export interface CanonicalIngestionVerification {
