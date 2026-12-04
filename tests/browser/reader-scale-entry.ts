@@ -102,10 +102,17 @@ async function measure() {
   const tasks: PerformanceEntry[] = [];
   const observer = new PerformanceObserver((list) => tasks.push(...list.getEntries()));
   observer.observe({ type: "longtask" });
-  const memory = (performance as Performance & { memory: { usedJSHeapSize: number } }).memory;
-  let peakSampledJsHeapBytes = memory.usedJSHeapSize;
+  const readUsedJsHeapBytes = (): number => {
+    const currentMemory = (
+      performance as Performance & {
+        memory: { usedJSHeapSize: number };
+      }
+    ).memory;
+    return currentMemory.usedJSHeapSize;
+  };
+  let peakSampledJsHeapBytes = readUsedJsHeapBytes();
   const sampleHeap = () => {
-    peakSampledJsHeapBytes = Math.max(peakSampledJsHeapBytes, memory.usedJSHeapSize);
+    peakSampledJsHeapBytes = Math.max(peakSampledJsHeapBytes, readUsedJsHeapBytes());
   };
   const probe = window.setInterval(sampleHeap, 10);
   const writes = new Map<string, number>();
