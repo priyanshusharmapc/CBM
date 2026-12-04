@@ -16,20 +16,39 @@ schema 3 describe the integrated source.
 At integration merge `9f96f79`, the 2,000-conversation synthetic Reader check
 returned GO. The maximum traced task was 972.587 ms against a 1,000 ms limit,
 observed JS heap was 371,334,760 bytes, visible rows took 2,780.7 ms, and search
-took 61.8 ms, with zero external requests or failures. G-OUT and G-READER-SCALE
-are dirty integration checkpoints. Both require reruns on the frozen 3.1.0
-candidate.
+took 61.8 ms, with zero external requests or failures. That was an integration
+checkpoint, not evidence for the current candidate.
 
 The Archive Contract migration was exercised with a synthetic older archive.
 The replay attached directly after regenerating 24 Archive System artifacts.
 Refresh then regenerated the older derivatives without provider requests or
 a new revision, preserving accepted Raw and attachment bytes.
 
-Final G-OUT, G-READER-SCALE, LibreOffice G-VQA, T048, T049, T054 and T055 remain
-open, along with two-checkout reproduction, package assembly and
-canonical-lineage proof. Fresh signed-in qualification and ADR-0043 owner
-acceptance must bind to the exact build. Publication requires separate owner
-approval.
+Latest candidate: branch `candidate/cbm-3.1.0-project-current-thread-context`,
+head `2897bd9fe79191fe8dd53af242d4828ac777d0e9`, source/build
+`3.1.0+src.d6813fcf7fc2`, includes Project-context repair commit `ec9f5af`.
+For this exact commit, G-OUT is `FINAL_CANDIDATE_VERIFIED` (eight outputs,
+T038/T039/T040 pass, Reader viewed over `file://` with zero external
+requests or browser blocks, inputs unchanged, clean tree, disposable archive
+removed; receipt `test-results/g-out/final-candidate-receipt.json`). T049
+LibreOffice cross-reader passed on DOCX SHA-256
+`96ac0cc92b895535ccd6f3e19ac14e03f0a255ca73f9e07d0e4edf8b43812991`. On
+Node 24.22.0/npm 11.19.0: unit/contract 1484 passed/1 skipped, typecheck,
+lint, build, Suite A 13/13, T050 visual 3/3, readable-worker and scaffold
+pass. Still open: G-READER-SCALE, LibreOffice G-VQA, T048,
+T046/T047/PRODUCTION_ENTRYPOINT, fresh T054/T055, independent build,
+package/manifest, canonical lineage, owner acceptance, CP1/Phase 2 and the
+public-release decision. Signed-in Orca Default retest completed on
+2026-12-04 using the selected synthetic QA archive `Z:\CBM31Q2`. On fresh
+Project conversation `6b12c4fc-6988-83ec-857f-560e0ab5ad2e`, Current Thread
+was T030 clean-complete with one new accepted conversation and the expected
+Project id; one-conversation Incremental Sync then completed unchanged with
+zero Project Sources, zero rejections, and a valid index. Evidence is in
+`../coordinator/project-context-live-retest-20261204.md`. The older `Reply
+Project 2` conversation remains fail-closed as `HOLD_UNCERTAIN` because the
+rejected candidate body was not retained; do not treat the fresh-chat pass as
+proof that its legacy Raw difference is safe. Release readiness and publication
+are not approved.
 
 [ADR-0043](docs/adr/0043-current-thread-durable-target.md) remains Proposed.
 The release lifecycle remains `LIVE_BACKUP_RESTORATION_IN_PROGRESS` with
@@ -52,9 +71,11 @@ fix commit `ec9f5af61a2bd74c7dd46c029c89202874a12066` (parent
 - Local results (Node 24.22.0, npm 11.19.0): focused 25/25; full unit/contract
   1,484 passed, 1 skipped; typecheck, lint and build pass; Suite A 13/13; T050
   visual 3/3; readable-worker and scaffold checks pass.
-- Not yet done: this candidate has NOT passed its Orca live retest. Reload
-  cleared the native folder handle. The previously selected QA archive
-  `Z:\CBM31Q2` awaits reattachment in Orca Default.
+- Orca Default live retest passed for the fresh synthetic Project conversation:
+  Current Thread committed one new conversation cleanly, and a one-conversation
+  Incremental Sync on that same chat returned unchanged with zero Project
+  Sources and no rejected item. The older `Reply Project 2` record remains
+  fail-closed pending content-free evidence about its Raw difference.
 
 No historical gate result changes, and this checkpoint does not claim release
 readiness.

@@ -1087,6 +1087,75 @@ describe("T018 schema-2 accepted baseline vs schema-1 candidate (43.3)", () => {
     expect(comparison.evidence.addedMessageIds).toEqual(["m2"]);
   });
 
+  describe("legacy Current Thread row without Project context", () => {
+    const PROJECT = "g-p-0123456789abcdef0123456789abcdef";
+    const legacy = (messages = one) => ({
+      ...conversationRecord(messages),
+      gizmo_id: null,
+      memory_scope: "global_enabled",
+    });
+    const compare = async (
+      candidateRecord: Record<string, unknown>,
+    ) => {
+      const accepted = await acceptedFrom(legacy());
+      const candidate = ingress(candidateRecord);
+      return compareCanonicalCandidates({
+        accepted,
+        acceptedSource: acceptedComplete,
+        candidate,
+        candidateSource: completeSource(candidate),
+      });
+    };
+
+    it("accepts the Project id/name stamp as safe enrichment and keeps accepted evidence", async () => {
+      const comparison = await compare({
+        ...legacy(),
+        project_id: PROJECT,
+        project_name: "Synthetic Project",
+      });
+      expect(comparison).toMatchObject({
+        classification: "safe-enrichment",
+        disposition: "PROCEED_INCREMENT",
+        evidence: {
+          fullAcceptedNormalizedEvidencePreserved: true,
+          missingAcceptedMessageIds: [],
+          changedAcceptedMessageIds: [],
+        },
+      });
+    });
+
+    it("does not accept an unrelated provider scalar that changes from a value to another value alongside the stamp", async () => {
+      const comparison = await compare({
+        ...legacy(),
+        project_id: PROJECT,
+        memory_scope: "project_enabled",
+      });
+      expect(comparison.disposition).toBe("HOLD_UNCERTAIN");
+      expect(comparison.safeForReplacement).toBe(false);
+    });
+
+    it("rejects a true content change even when the stamp is present", async () => {
+      const comparison = await compare({
+        ...legacy([{ id: "m1", text: "edited" }]),
+        project_id: PROJECT,
+      });
+      expect(comparison.classification).toBe("divergent");
+      expect(comparison.disposition).toBe("REJECT_PRESERVE_ACCEPTED");
+    });
+
+    it("rejects a candidate that drops an accepted message even when the stamp is present", async () => {
+      const accepted = await acceptedFrom(legacy(two));
+      const candidate = ingress({ ...legacy(one), project_id: PROJECT });
+      const comparison = compareCanonicalCandidates({
+        accepted,
+        acceptedSource: acceptedComplete,
+        candidate,
+        candidateSource: completeSource(candidate),
+      });
+      expect(comparison.classification).toBe("stale-truncated");
+      expect(comparison.disposition).toBe("REJECT_PRESERVE_ACCEPTED");
+    });
+  });
   it("rejects an edited accepted message", async () => {
     const accepted = await acceptedFrom(conversationRecord(one));
     const candidate = ingress(
