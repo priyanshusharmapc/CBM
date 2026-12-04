@@ -22,7 +22,7 @@ describe("R8 Archive System constant documents (verified output)", () => {
     for (const e of SOURCE_REGISTER_ENTRIES.filter((x) => x.id.startsWith("kb:") && x.disposition === "bundled-adaptation")) {
       expect(Object.keys(METHODOLOGY_ADAPTATIONS)).toContain(e.bundledLocalPath);
     }
-    expect(h(SOURCE_REGISTER_ENTRIES)).toBe("112ae54b8e5fe33a5a6faa9b9430a9c80e9b6c1c1f8e2d0f9660f13e2487387b");
+    expect(h(SOURCE_REGISTER_ENTRIES)).toBe("7b9bd11dab9d6024d827fd1d12a1431546b1530fd33e2ff850487d4d1407044d");
   });
   it("external harness protocol: operations, paths and hashes", () => {
     expect(P.EXTERNAL_HARNESS_OPERATION_IDS).toEqual(["validate-archive", "render-deterministic", "plan-path", "resolve-collision", "update-index", "update-integrity", "write-semantic", "verify-output"]);
