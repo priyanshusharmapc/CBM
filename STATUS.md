@@ -27,7 +27,8 @@ a new revision, preserving accepted Raw and attachment bytes.
 Candidate branch: `candidate/cbm-3.1.0-project-current-thread-context`.
 Product source tree `f8f40bb43dc75e979c6b94fc10d195ecd5cdc192` builds as
 `3.1.0+src.d6813fcf7fc2`; product fix is `ec9f5af` and the most recent code /
-test checkpoint is `8478baa`. G-OUT is `FINAL_CANDIDATE_VERIFIED` for earlier
+test checkpoint is now `78cb990` (reader-scale heap sampling fix), following
+`8478baa`. G-OUT is `FINAL_CANDIDATE_VERIFIED` for earlier
 root commit `2897bd9fe79191fe8dd53af242d4828ac777d0e9` (eight outputs,
 T038/T039/T040 pass, Reader viewed over `file://` with zero external requests
 or browser blocks, inputs unchanged, clean tree, disposable archive removed).
@@ -54,14 +55,18 @@ rejected candidate body was not retained; do not treat the fresh-chat pass as
 proof that its legacy Raw difference is safe. Release readiness and publication
 are not approved.
 
-An owner-directed G-READER-SCALE measurement was also run in the existing Orca
-Default profile on the same source/build. The 2,000-conversation workload
-passed T041 8/8, produced 2,000 data files, observed one 55 ms LongTask, and
-returned a unique search result in 33.3 ms. The exported Reader loaded from
-`file://` with 2,000 rows and 20 visible; Full Fidelity opened. This is
-`ORCA_DEFAULT_MEASURED` evidence, not a formal CDP runner receipt. Two peak-heap
-samplers disagreed (9.65 MB versus 1.44 GB), so the exact-candidate
-G-READER-SCALE/T054 classification remains open. See
+An owner-directed G-READER-SCALE measurement was run in the existing Orca
+Default profile on exact candidate root `78cb990` (source tree `f8f40bb`). This
+run exposed that the harness cached a snapshot `performance.memory` object;
+commit `78cb990` now reads `usedJSHeapSize` fresh at every sample. On the fixed
+run, the 2,000-conversation workload passed T041 8/8 with 0 warnings/failures,
+produced 2,000 data files, and recorded one 79 ms LongTask. The corrected
+product sampler reported 1,438,867,400 bytes while an independent same-page
+sampler reported 1,438,884,061 bytes (16,661-byte difference). The existing
+same-source Orca Reader view showed 2,000 rows, search and Full Fidelity. This
+remains `ORCA_DEFAULT_MEASURED`, not a formal CDP runner receipt; exact final
+T054/T055 and release gate revalidation remain open. Evidence:
+`../coordinator/g-reader-scale-heap-fix-20261204/REPORT.md` and
 `../coordinator/g-reader-scale-orca-default-20261204/REPORT.md`.
 
 [ADR-0043](docs/adr/0043-current-thread-durable-target.md) remains Proposed.
