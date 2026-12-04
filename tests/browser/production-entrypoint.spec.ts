@@ -6994,7 +6994,7 @@ async function ctRestoreFiles(page: Page, snapshot: Awaited<ReturnType<typeof ct
   }, snapshot);
 }
 
-async function ctRoutes(page: Page, detailRequests: string[], gate: { hold: boolean }) {
+async function ctRoutes(page: Page, detailRequests: string[], gate: { hold: boolean }, projectHeaders?: Array<string | null>) {
   await page.route("https://chatgpt.com/**", async (route) => {
     const requestUrl = new URL(route.request().url());
     const pathValue = requestUrl.pathname;
@@ -7021,6 +7021,7 @@ async function ctRoutes(page: Page, detailRequests: string[], gate: { hold: bool
     if (detail !== null) {
       const id = detail[1]!;
       detailRequests.push(id);
+      projectHeaders?.push(route.request().headers()["chatgpt-project-id"] ?? null);
       if (gate.hold) {
         // A provider delay that outlasts the page.
         await new Promise<void>(() => undefined);
@@ -7160,15 +7161,16 @@ test("legacy Current Thread run without a durable target is closed safely instea
   }
 });
 
-for (const [label, pathValue, contextText] of [
-  ["Project", "/g/g-p-6789abcdef0123456789abcdef012345-fixture-project/c/ct-current", "Project context: ChatGPT Project (g-p-6789abcdef0123456789abcdef012345-fixture-project)"],
-  ["custom GPT", "/g/g-fixturegpt01-helper/c/ct-current", "Project context: custom GPT (g-fixturegpt01-helper)"],
+for (const [label, pathValue, contextText, expectedProjectId] of [
+  ["Project", "/g/g-p-6789abcdef0123456789abcdef012345-fixture-project/c/ct-current", "Project context: ChatGPT Project (g-p-6789abcdef0123456789abcdef012345-fixture-project)", "g-p-6789abcdef0123456789abcdef012345"],
+  ["custom GPT", "/g/g-fixturegpt01-helper/c/ct-current", "Project context: custom GPT (g-fixturegpt01-helper)", null],
 ] as const) {
   test("Current Thread works on a " + label + " chat route", async ({ page }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     const detailRequests: string[] = [];
-    await ctRoutes(page, detailRequests, { hold: false });
+    const projectHeaders: Array<string | null> = [];
+    await ctRoutes(page, detailRequests, { hold: false }, projectHeaders);
     const dialog = await ctBoot(page, "https://chatgpt.com" + pathValue);
     await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
     await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
@@ -7179,6 +7181,7 @@ for (const [label, pathValue, contextText] of [
     await confirmReview(page);
     await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("current-thread settled", { timeout: 60_000 });
     expect(detailRequests).toEqual(["ct-current"]);
+    expect(projectHeaders).toEqual([expectedProjectId]);
   });
 }
 

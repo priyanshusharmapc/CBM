@@ -102,6 +102,7 @@ import {
 import {
   buildProductionImportInventory,
   currentChatRoute,
+  currentThreadProjectContext,
 } from "../application/production-source.js";
 import {
   buildLiveInventoryFromPreparedSource,
@@ -5135,6 +5136,19 @@ export function installProductionEntrypoint(
           await prepareProductionLiveSource({
             client,
             inventory: null,
+            knownProjectContexts: new Map([
+              [
+                conversationId,
+                currentThreadProjectContext({
+                  conversationId,
+                  inventoryRecords:
+                    inventory.conversations,
+                  route: currentChatRoute(
+                    windowValue.location,
+                  ),
+                }),
+              ],
+            ]),
             conversationIds: [
               conversationId,
             ],

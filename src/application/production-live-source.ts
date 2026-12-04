@@ -595,12 +595,42 @@ function projectContextsByConversation(
   );
 }
 
+function mergeProjectContexts(
+  base: ReadonlyMap<string, readonly string[]>,
+  extra:
+    | ReadonlyMap<string, readonly string[]>
+    | undefined,
+): ReadonlyMap<string, readonly string[]> {
+  if (extra === undefined || extra.size === 0) {
+    return base;
+  }
+  const merged = new Map<string, Set<string>>();
+  for (const source of [base, extra]) {
+    for (const [id, contexts] of source) {
+      const set = merged.get(id) ?? new Set<string>();
+      for (const context of contexts) {
+        set.add(context);
+      }
+      merged.set(id, set);
+    }
+  }
+  return new Map(
+    Array.from(merged, ([id, set]) => [
+      id,
+      Object.freeze(Array.from(set).sort()),
+    ] as const),
+  );
+}
+
 export async function prepareProductionLiveSource(
   input: {
     readonly client:
       ChatGptLiveClient;
     readonly inventory:
       ChatGptLiveInventory | null;
+    /** Extra known Project contexts, merged with inventory-derived ones. */
+    readonly knownProjectContexts?:
+      ReadonlyMap<string, readonly string[]>;
     readonly conversationIds:
       readonly string[];
     readonly selectedAttachmentIds?:
@@ -625,14 +655,17 @@ export async function prepareProductionLiveSource(
             ),
         );
   const projectContexts =
-    input.inventory === null
-      ? new Map<
-          string,
-          readonly string[]
-        >()
-      : projectContextsByConversation(
-          input.inventory,
-        );
+    mergeProjectContexts(
+      input.inventory === null
+        ? new Map<
+            string,
+            readonly string[]
+          >()
+        : projectContextsByConversation(
+            input.inventory,
+          ),
+      input.knownProjectContexts,
+    );
   const uniqueIds =
     Array.from(
       new Set(

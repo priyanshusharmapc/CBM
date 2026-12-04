@@ -268,6 +268,61 @@ export function currentChatRoute(
   });
 }
 
+const PROJECT_ROUTE_SEGMENT =
+  /^(g-p-[0-9a-f]{32})(?:-.*)?$/i;
+
+/**
+ * Project context for a Current Thread target. A Project association already
+ * observed in the signed-in inventory is preferred. Only when the inventory
+ * has none, the Project id is read from the open page's `/g/g-p-<32 hex>`
+ * route, and only if that route is the target conversation itself. If the
+ * inventory and the route name different Projects, both are returned so the
+ * live acquisition path reports the context as ambiguous and fails closed.
+ * Returns an empty list when no Project context is known.
+ */
+export function currentThreadProjectContext(
+  input: {
+    readonly conversationId: string;
+    readonly inventoryRecords: ReadonlyArray<{
+      readonly identity: { readonly id: unknown };
+      readonly projectIds: readonly unknown[];
+    }>;
+    readonly route: CurrentChatRoute | null;
+  },
+): readonly string[] {
+  const known = new Set<string>();
+  for (const record of input.inventoryRecords) {
+    if (
+      String(record.identity.id) ===
+      input.conversationId
+    ) {
+      for (const projectId of record.projectIds) {
+        known.add(String(projectId));
+      }
+    }
+  }
+  const route = input.route;
+  const routeProject =
+    route !== null &&
+    route.context === "project" &&
+    route.conversationId === input.conversationId &&
+    route.gizmoSegment !== null
+      ? PROJECT_ROUTE_SEGMENT.exec(
+          route.gizmoSegment,
+        )?.[1] ?? null
+      : null;
+  if (known.size === 0) {
+    return routeProject === null
+      ? Object.freeze([])
+      : Object.freeze([routeProject]);
+  }
+  if (routeProject !== null) {
+    known.add(routeProject);
+  }
+  return Object.freeze(
+    Array.from(known).sort(),
+  );
+}
 export function currentChatConversationId(
   locationValue:
     Pick<Location, "pathname">,
