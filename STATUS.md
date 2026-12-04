@@ -24,21 +24,25 @@ The replay attached directly after regenerating 24 Archive System artifacts.
 Refresh then regenerated the older derivatives without provider requests or
 a new revision, preserving accepted Raw and attachment bytes.
 
-Latest candidate: branch `candidate/cbm-3.1.0-project-current-thread-context`,
-head `2897bd9fe79191fe8dd53af242d4828ac777d0e9`, source/build
-`3.1.0+src.d6813fcf7fc2`, includes Project-context repair commit `ec9f5af`.
-For this exact commit, G-OUT is `FINAL_CANDIDATE_VERIFIED` (eight outputs,
-T038/T039/T040 pass, Reader viewed over `file://` with zero external
-requests or browser blocks, inputs unchanged, clean tree, disposable archive
-removed; receipt `test-results/g-out/final-candidate-receipt.json`). T049
-LibreOffice cross-reader passed on DOCX SHA-256
+Candidate branch: `candidate/cbm-3.1.0-project-current-thread-context`.
+Product source tree `f8f40bb43dc75e979c6b94fc10d195ecd5cdc192` builds as
+`3.1.0+src.d6813fcf7fc2`; product fix is `ec9f5af` and the most recent code /
+test checkpoint is `8478baa`. G-OUT is `FINAL_CANDIDATE_VERIFIED` for earlier
+root commit `2897bd9fe79191fe8dd53af242d4828ac777d0e9` (eight outputs,
+T038/T039/T040 pass, Reader viewed over `file://` with zero external requests
+or browser blocks, inputs unchanged, clean tree, disposable archive removed).
+The checkpoint at `8478baa` has the same `HEAD:src` and all four asset hashes,
+but that receipt remains bound to `2897bd9`; a fresh G-OUT receipt is required
+for the frozen release candidate. T049 LibreOffice cross-reader passed on
+DOCX SHA-256
 `96ac0cc92b895535ccd6f3e19ac14e03f0a255ca73f9e07d0e4edf8b43812991`. On
-Node 24.22.0/npm 11.19.0: unit/contract 1484 passed/1 skipped, typecheck,
-lint, build, Suite A 13/13, T050 visual 3/3, readable-worker and scaffold
-pass. Still open: G-READER-SCALE, LibreOffice G-VQA, T048,
-T046/T047/PRODUCTION_ENTRYPOINT, fresh T054/T055, independent build,
-package/manifest, canonical lineage, owner acceptance, CP1/Phase 2 and the
-public-release decision. Signed-in Orca Default retest completed on
+Node 24.22.0/npm 11.19.0, unit/contract is 1,488 passed/1 skipped; typecheck,
+lint and build pass. The four asset hashes match the earlier G-OUT build
+receipt. Suite A 13/13, T050 visual 3/3, readable-worker and scaffold checks
+also pass on the source checkpoint. Still open: fresh G-OUT and
+G-READER-SCALE, LibreOffice G-VQA, T048, T046/T047/PRODUCTION_ENTRYPOINT,
+fresh T054/T055, independent build, package/manifest, canonical lineage, owner
+acceptance, CP1/Phase 2 and the public-release decision. Signed-in Orca Default retest completed on
 2026-12-04 using the selected synthetic QA archive `Z:\CBM31Q2`. On fresh
 Project conversation `6b12c4fc-6988-83ec-857f-560e0ab5ad2e`, Current Thread
 was T030 clean-complete with one new accepted conversation and the expected
@@ -68,8 +72,9 @@ fix commit `ec9f5af61a2bd74c7dd46c029c89202874a12066` (parent
 - Change: the candidate carries a single Project context from the exact
   reviewed route or the scanned inventory. Missing or ambiguous context fails
   closed. T018 and comparison policy are unchanged.
-- Local results (Node 24.22.0, npm 11.19.0): focused 25/25; full unit/contract
-  1,484 passed, 1 skipped; typecheck, lint and build pass; Suite A 13/13; T050
+- Local results: focused context/live-source tests 25/25; after the Project
+  context regression additions, full unit/contract 1,488 passed, 1 skipped;
+  typecheck, lint and build pass; Suite A 13/13; T050
   visual 3/3; readable-worker and scaffold checks pass.
 - Orca Default live retest passed for the fresh synthetic Project conversation:
   Current Thread committed one new conversation cleanly, and a one-conversation
