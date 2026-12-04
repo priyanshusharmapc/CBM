@@ -1,6 +1,6 @@
 # Project Status
 
-Last reconciled: 2026-12-02
+Last reconciled: 2026-12-04
 
 ## Phase 1 status
 
@@ -34,6 +34,30 @@ approval.
 [ADR-0043](docs/adr/0043-current-thread-durable-target.md) remains Proposed.
 The release lifecycle remains `LIVE_BACKUP_RESTORATION_IN_PROGRESS` with
 `PENDING_OWNER_QUALIFICATION`. Phase 2 stays active on the [roadmap](ROADMAP.md).
+
+### Checkpoint: Project Current Thread context (2026-12-04)
+
+Branch `candidate/cbm-3.1.0-project-current-thread-context`; Project-context
+fix commit `ec9f5af61a2bd74c7dd46c029c89202874a12066` (parent
+`1023533bef8e815f863a2d11332b86a77ed1241f`), build `3.1.0+src.d6813fcf7fc2`.
+
+- Finding: on build `3.1.0+src.685bdc566853`, a signed-in Orca Default Project
+  test showed Current Thread acquired `projectId` null, while Incremental Sync
+  used the Project id. T018 then failed closed with `HOLD_UNCERTAIN` /
+  `NO_DETERMINISTIC_SAFE_REPLACEMENT_PROOF`. Accepted archive data remained
+  intact.
+- Change: the candidate carries a single Project context from the exact
+  reviewed route or the scanned inventory. Missing or ambiguous context fails
+  closed. T018 and comparison policy are unchanged.
+- Local results (Node 24.22.0, npm 11.19.0): focused 25/25; full unit/contract
+  1,484 passed, 1 skipped; typecheck, lint and build pass; Suite A 13/13; T050
+  visual 3/3; readable-worker and scaffold checks pass.
+- Not yet done: this candidate has NOT passed its Orca live retest. Reload
+  cleared the native folder handle. The previously selected QA archive
+  `Z:\CBM31Q2` awaits reattachment in Orca Default.
+
+No historical gate result changes, and this checkpoint does not claim release
+readiness.
 
 ## Current stable requirement baseline
 
