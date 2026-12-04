@@ -54,6 +54,16 @@ rejected candidate body was not retained; do not treat the fresh-chat pass as
 proof that its legacy Raw difference is safe. Release readiness and publication
 are not approved.
 
+An owner-directed G-READER-SCALE measurement was also run in the existing Orca
+Default profile on the same source/build. The 2,000-conversation workload
+passed T041 8/8, produced 2,000 data files, observed one 55 ms LongTask, and
+returned a unique search result in 33.3 ms. The exported Reader loaded from
+`file://` with 2,000 rows and 20 visible; Full Fidelity opened. This is
+`ORCA_DEFAULT_MEASURED` evidence, not a formal CDP runner receipt. Two peak-heap
+samplers disagreed (9.65 MB versus 1.44 GB), so the exact-candidate
+G-READER-SCALE/T054 classification remains open. See
+`../coordinator/g-reader-scale-orca-default-20261204/REPORT.md`.
+
 [ADR-0043](docs/adr/0043-current-thread-durable-target.md) remains Proposed.
 The release lifecycle remains `LIVE_BACKUP_RESTORATION_IN_PROGRESS` with
 `PENDING_OWNER_QUALIFICATION`. Phase 2 stays active on the [roadmap](ROADMAP.md).
