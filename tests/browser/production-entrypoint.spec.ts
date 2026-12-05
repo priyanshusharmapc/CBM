@@ -7721,7 +7721,7 @@ test("U3 F1/F5/F6: one footer live region, grouped filters, single empty-state n
   await expect(footer.locator('[role="status"], [aria-live]')).toHaveCount(1);
   await expect(footer.locator("[data-cbm-run-selected-reason]")).toHaveAttribute("role", "status");
   // F6: one note, no empty bordered list container.
-  const note = "No conversations listed yet. Use Scan ChatGPT on Overview to list your signed-in conversations.";
+  const note = "No conversations listed yet. Use Scan ChatGPT on the Dashboard tab to list your signed-in conversations.";
   await expect(selection.getByText(note, { exact: true })).toHaveCount(1);
   await expect(selection.getByText("No conversations in this view.")).toHaveCount(0);
   await expect(selection.locator(".selection-list")).toHaveCount(0);

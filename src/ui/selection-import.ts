@@ -1935,7 +1935,7 @@ export function mountSelectionImportUi(input: {
     pageNote.className = "projection-note";
     pageNote.textContent =
       view.totalConversationCount === 0
-        ? "No conversations listed yet. Use Scan ChatGPT on Overview to list your signed-in conversations."
+        ? "No conversations listed yet. Use Scan ChatGPT on the Dashboard tab to list your signed-in conversations."
         : failureFiltered.length === 0
         ? "No conversations in this view."
         : `Showing ${String(pageStart + 1)}–${String(pageStart + pageRows.length)} of ${String(failureFiltered.length)}`;

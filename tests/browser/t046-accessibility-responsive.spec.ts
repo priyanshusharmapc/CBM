@@ -1516,8 +1516,53 @@ test("U3.5 shell semantics: labels, ARIA tab wiring, progress strip, layout hyst
         orientation: list.getAttribute("aria-orientation"),
         content,
         panelTop: active.getBoundingClientRect().top - m.top,
+        width: m.width,
       };
     });
+  // B1/B2: geometry at a given panel width, measured before any tab is activated.
+  const shellGeometry = () =>
+    page.evaluate(() => {
+      const root = document.getElementById("chatgpt-backup-manager-ui")?.shadowRoot;
+      const list = root?.querySelector<HTMLElement>('[role="tablist"]');
+      const summary = root?.querySelector<HTMLElement>(".guarantees > summary");
+      const close = root?.querySelector<HTMLElement>(".controls .close");
+      if (!list || !summary || !close) throw new Error("shell missing");
+      const l = list.getBoundingClientRect();
+      const tabs = Array.from(list.querySelectorAll<HTMLElement>('[role="tab"]')).map((tab) => {
+        const r = tab.getBoundingClientRect();
+        return {
+          id: tab.dataset.cbmTab ?? "",
+          inside: r.width > 0 && r.left >= l.left - 6 && r.right <= l.right + 6 && r.top >= l.top - 6 && r.bottom <= l.bottom + 6,
+        };
+      });
+      return {
+        tabs,
+        scrollWidth: list.scrollWidth,
+        clientWidth: list.clientWidth,
+        headerTopDelta: Math.abs(close.getBoundingClientRect().top - summary.getBoundingClientRect().top),
+      };
+    });
+  for (const [viewportWidth, panelWidth] of [
+    [944, 684],
+    [1024, 764],
+  ] as const) {
+    await page.setViewportSize({ width: viewportWidth, height: 768 });
+    await expect.poll(async () => Math.abs((await state()).width - panelWidth) <= 6).toBe(true);
+    const before = await state();
+    expect(before.layout, `strip layout at ${panelWidth}`).toBe("strip");
+    const geometry = await shellGeometry();
+    expect(geometry.tabs.map((tab) => tab.id)).toEqual(labelMap.map(([, id]) => id));
+    for (const tab of geometry.tabs) {
+      expect(tab.inside, `tab ${tab.id} inside tablist at ${panelWidth}`).toBe(true);
+    }
+    expect(geometry.scrollWidth, `tablist overflow at ${panelWidth}`).toBeLessThanOrEqual(geometry.clientWidth + 1);
+    if (panelWidth === 684) {
+      expect(geometry.headerTopDelta, "Close and Guarantees share the first header row").toBeLessThanOrEqual(6);
+    }
+  }
+  await page.setViewportSize({ width: 720, height: 768 });
+  await expect.poll(async () => (await state()).width <= 480).toBe(true);
+
   const initial = await state();
   expect(initial.content).toBeLessThan(936);
   expect(initial.layout).toBe("strip");
@@ -1555,6 +1600,44 @@ test("U3.5 shell semantics: labels, ARIA tab wiring, progress strip, layout hyst
   await page.setViewportSize({ width: 720, height: 768 });
   await expect.poll(async () => (await state()).layout).toBe("strip");
   expect((await state()).orientation).toBe("horizontal");
+
+  // B5: hysteresis band (936-960) keeps the layout it was entered with.
+  const viewportOffset = 720 - (await state()).content;
+  const enterBand = async (from: "rail" | "strip") => {
+    await page.setViewportSize({ width: from === "rail" ? 1440 : 720, height: 900 });
+    await expect.poll(async () => (await state()).layout).toBe(from);
+    await page.setViewportSize({ width: Math.round(948 + viewportOffset), height: 900 });
+    await expect.poll(async () => {
+      const { content } = await state();
+      return content >= 940 && content <= 956;
+    }).toBe(true);
+    const inBand = await state();
+    expect(inBand.layout, `entered from ${from} stays ${from} at ${Math.round(inBand.content)}`).toBe(from);
+    expect(inBand.orientation).toBe(from === "rail" ? "vertical" : "horizontal");
+  };
+  await enterBand("rail");
+  await enterBand("strip");
+  await page.setViewportSize({ width: 720, height: 768 });
+  await expect.poll(async () => (await state()).layout).toBe("strip");
+
+  // B5: height budget at manager panel width ~684 beside the 260 px sidebar.
+  await page.setViewportSize({ width: 944, height: 768 });
+  await expect.poll(async () => Math.abs((await state()).width - 684) <= 6).toBe(true);
+  expect((await state()).panelTop).toBeLessThanOrEqual(240 + 8);
+  await page.setViewportSize({ width: 720, height: 768 });
+  await expect.poll(async () => (await state()).layout).toBe("strip");
+
+  // B6: current progress step is visually distinct from the selected tab.
+  const distinct = await page.evaluate(() => {
+    const root = document.getElementById("chatgpt-backup-manager-ui")?.shadowRoot;
+    const step = root?.querySelector<HTMLElement>('.workflow-step[aria-current="step"]');
+    const tab = root?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    if (!step || !tab) return null;
+    const s = getComputedStyle(step);
+    return { stepBg: s.backgroundColor + "|" + s.backgroundImage, tabBg: getComputedStyle(tab).backgroundColor + "|" + getComputedStyle(tab).backgroundImage };
+  });
+  expect(distinct).not.toBeNull();
+  expect(distinct?.stepBg).not.toBe(distinct?.tabBg);
 
   // Launcher menu keeps its item set.
   await dialog.getByRole("button", { name: "Minimize" }).click();
