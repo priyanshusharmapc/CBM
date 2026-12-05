@@ -1081,6 +1081,71 @@ function syncPauseState(
   }
 }
 
+/**
+ * U5-C: names the active operation in the bar. A scan shows scan wording and
+ * a Stop scan control; a run keeps the existing Stop wording and Skip. The
+ * Stop action ID and handler are unchanged; only presentation differs.
+ */
+type ActiveOperationPresentation =
+  | { readonly kind: "scan" }
+  | { readonly kind: "run"; readonly label: string }
+  | null;
+
+const RUN_MODE_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  "full-export": "Full Export",
+  "incremental-sync": "Incremental Sync",
+  "current-thread": "Current Thread",
+  recovery: "Recovery",
+});
+
+function runOperationLabel(
+  mode: string,
+  resumed: boolean,
+): string {
+  return resumed ? "Resume" : (RUN_MODE_LABELS[mode] ?? mode);
+}
+
+function setActiveOperation(
+  manager: OperationalManagerController,
+  operation: ActiveOperationPresentation,
+): void {
+  const root = manager.host.shadowRoot;
+  if (operation === null) {
+    delete manager.host.dataset.cbmActiveOperation;
+  } else {
+    manager.host.dataset.cbmActiveOperation = operation.kind;
+  }
+  const heading =
+    root?.querySelector<HTMLElement>(
+      "[data-cbm-active-operation-heading]",
+    );
+  if (heading !== null && heading !== undefined) {
+    heading.textContent =
+      operation === null
+        ? "Operation in progress"
+        : operation.kind === "scan"
+          ? "Scan in progress"
+          : "Backup run in progress · " + operation.label;
+  }
+  for (const button of actionButtons(manager, "stop-run")) {
+    button.textContent =
+      operation?.kind === "scan" ? "Stop scan" : "Stop active run";
+  }
+  const scanning = operation?.kind === "scan";
+  if (scanning) {
+    // Skip has nothing to skip during a scan; it stays enabled for runs.
+    for (const button of actionButtons(manager, "skip-current")) {
+      button.disabled = true;
+      button.setAttribute("aria-disabled", "true");
+    }
+  }
+  const skipNote =
+    root?.querySelector<HTMLElement>("[data-cbm-skip-note]");
+  if (skipNote !== null && skipNote !== undefined) {
+    skipNote.hidden = !scanning;
+  }
+}
+
 function setWorkflowBusy(
   manager: OperationalManagerController,
   busy: boolean,
@@ -1145,6 +1210,9 @@ function setWorkflowBusy(
     }
   }
   syncPauseState(manager, paused);
+  if (!busy) {
+    setActiveOperation(manager, null);
+  }
   manager.host.dataset.cbmWorkflowBusy =
     String(busy);
 }
@@ -4387,6 +4455,7 @@ export function installProductionEntrypoint(
       true,
       requestScheduler.isAcquisitionPaused(),
     );
+    setActiveOperation(manager, { kind: "scan" });
     recordOperationalActivity({
       category: "ui",
       eventType:
@@ -6711,6 +6780,10 @@ export function installProductionEntrypoint(
       true,
       requestScheduler.isAcquisitionPaused(),
     );
+    setActiveOperation(manager, {
+      kind: "run",
+      label: runOperationLabel(mode, resumeContext !== null),
+    });
     recordOperationalActivity({
       category: "ui",
       eventType:
@@ -10553,6 +10626,23 @@ export function installProductionEntrypoint(
     button.addEventListener(
       "click",
       () => {
+        if (manager.host.dataset.cbmActiveOperation === "scan") {
+          void presentOperatorReview({
+            title: "Stop the inventory scan",
+            confirmLabel: "Stop scan",
+            allowConfirm: true,
+            lines: [
+              "The scan stops and no backup run starts.",
+              "You can scan again at any time.",
+              "Nothing restarts by itself.",
+            ],
+          }).then((accepted) => {
+            if (accepted) {
+              activeRunStop?.();
+            }
+          });
+          return;
+        }
         void presentOperatorReview({
           title: "Stop the active run",
           confirmLabel: "Stop run",

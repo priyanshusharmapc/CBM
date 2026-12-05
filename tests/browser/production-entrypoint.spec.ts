@@ -1917,7 +1917,14 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
       'button[data-cbm-action="stop-run"]',
     );
   await expect(stopButton).toBeEnabled();
+  // U5-C: a run keeps the existing Stop name and dialog, and names the run mode.
+  await expect(stopButton).toHaveText("Stop active run");
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
+  await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Backup run in progress · Full Export");
+  await expect(dialog.locator('button[data-cbm-action="skip-current"]')).toBeEnabled();
+  await expect(dialog.locator("[data-cbm-skip-note]")).toBeHidden();
   await stopButton.click();
+  await expect(page.locator("[data-cbm-preflight-title]")).toHaveText("Stop the active run");
   await confirmReview(page);
   await expect(
     dialog.locator(
@@ -7585,8 +7592,12 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
     for (const control of [pause, skip, stop]) {
       await expect(control).toHaveCount(1);
       await expect(control).toBeVisible();
-      await expect(control).toBeEnabled();
     }
+    // U5-C: Pause and Stop are enabled during a scan; Skip has nothing to skip
+    // in a scan, so it is disabled with visible explanatory text.
+    await expect(pause).toBeEnabled();
+    await expect(stop).toBeEnabled();
+    await expect(skip).toBeDisabled();
     // Semantic reachability: labels fit and the bar stays inside the dialog.
     const geometry = await page.evaluate((hostId) => {
       const root = document.getElementById(hostId)!.shadowRoot!;
@@ -7601,7 +7612,12 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
   }
   await expect(dialog.getByRole("button", { name: "Pause acquisition" })).toHaveCount(1);
   await expect(dialog.getByRole("button", { name: "Skip current item" })).toHaveCount(1);
-  await expect(dialog.getByRole("button", { name: "Stop active run" })).toHaveCount(1);
+  // U5-C: the scan names its own Stop and bar heading.
+  await expect(dialog.getByRole("button", { name: "Stop scan", exact: true })).toHaveCount(1);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "scan");
+  await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Scan in progress");
+  await expect(dialog.locator("[data-cbm-skip-note]")).toHaveText("Skip applies to backup runs.");
+  await expect(dialog.locator("[data-cbm-skip-note]")).toBeVisible();
 
   // Pause toggles once and toggles back.
   await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
@@ -7617,10 +7633,11 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
   await expect(pausedText).toBeHidden();
   await expect(status).toContainText("Acquisition scheduling resumed");
 
-  // Skip keeps its bounded behavior and starts no run.
+  // Skip keeps its bounded behavior and starts no run: during a scan it is
+  // disabled (U5-C), so a click cannot change the operation.
   const requestsBeforeSkip = boot.requests();
-  await skip.click();
-  await expect(status).toContainText("Skip is available only during an active backup run.");
+  await skip.click({ force: true }).catch(() => undefined);
+  await expect(skip).toBeDisabled();
   await expect(bar).toBeVisible();
   expect(boot.requests()).toBe(requestsBeforeSkip);
 
@@ -7628,6 +7645,11 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
   await stop.click();
   const confirm = page.locator("[data-cbm-preflight-confirm]");
   await expect(confirm).toBeVisible();
+  await expect(page.locator("[data-cbm-preflight-title]")).toHaveText("Stop the inventory scan");
+  await expect(confirm).toHaveText("Stop scan");
+  for (const line of ["The scan stops and no backup run starts.", "You can scan again at any time.", "Nothing restarts by itself."]) {
+    await expect(page.locator("[data-cbm-preflight-body]")).toContainText(line);
+  }
   await page.locator("[data-cbm-preflight-cancel]").click();
   await expect(confirm).toBeHidden();
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "true");
@@ -7638,6 +7660,9 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
   await expect(confirm).toBeVisible();
   await confirm.click();
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 30_000 });
+  await expect(page.locator("#chatgpt-backup-manager-ui")).not.toHaveAttribute("data-cbm-active-operation", /.+/);
+  await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Operation in progress");
+  await expect(stop).toHaveText("Stop active run");
   await expect(bar).toBeHidden();
   await expect(confirm).toBeHidden();
   // After the operation settles, the paused scheduler was replaced and Pause is not pressed.
