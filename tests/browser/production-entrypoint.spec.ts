@@ -2896,7 +2896,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     footer.locator(
       "[data-cbm-selection-footer-count]",
     ),
-  ).toHaveText("1 selected");
+  ).toHaveText("1 conversation selected");
   // U3: the Selection list re-renders on change; keyboard focus returns
   // to the same stable conversation control.
   await expect(
@@ -2919,7 +2919,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     footer.locator(
       "[data-cbm-selection-footer-count]",
     ),
-  ).toHaveText("0 selected");
+  ).toHaveText("0 conversations selected");
   await expect(
     selection.getByRole("button", {
       name: "Clear all",
@@ -7699,7 +7699,8 @@ test("U3 F1/F5/F6: one footer live region, grouped filters, single empty-state n
   const dialog = await u3OpenSelection(page, 0, true);
   const selection = dialog.locator('[data-cbm-section="selection-import"]');
   const count = dialog.locator("[data-cbm-selection-footer-count]");
-  await expect(count).toHaveText("0 selected");
+  await expect(count).toHaveText("0 conversations selected");
+  await expect(dialog.locator('[data-cbm-section="selection-import"]').getByRole("heading", { name: "Projects", exact: true })).toHaveCount(0);
   await expect(count).not.toHaveAttribute("role", /.+/);
   await expect(count).not.toHaveAttribute("aria-live", /.+/);
   const footer = dialog.locator("[data-cbm-selection-footer]");
@@ -7714,7 +7715,7 @@ test("U3 F1/F5/F6: one footer live region, grouped filters, single empty-state n
   // F5: grouped filters keep every control.
   for (const [legend, labels] of [
     ["Location", ["General", "Projects"]],
-    ["Status", ["active", "starred", "archived"]],
+    ["Status", ["Active", "Starred", "Archived"]],
     ["Search", []],
     ["Date range", []],
   ] as const) {
@@ -7825,12 +7826,12 @@ test("U3 F3/F7: focus returns to the same control, key, or sibling pager", async
   await expect(next()).toBeDisabled();
   await expect.poll(focusKey).toBe("pager:conversations:previous");
   // Focus outside the Selection section is never pulled in.
-  await dialog.getByRole("tab", { name: "Overview", exact: true }).focus();
+  const overviewTab = dialog.getByRole("tab", { name: "Overview", exact: true });
+  await overviewTab.focus();
+  await expect(overviewTab).toBeFocused();
   await selection.evaluate((node) => (node.querySelector('[data-cbm-focus-key="toolbar:select-all"]') as HTMLElement).click());
-  await expect.poll(() => page.evaluate((hostId) => {
-    const root = document.getElementById(hostId)!.shadowRoot!;
-    return root.activeElement?.closest('[data-cbm-section="selection-import"]') !== null && root.activeElement !== null;
-  }, CT_HOST)).toBe(false);
+  await expect(dialog.locator("[data-cbm-selection-footer-count]")).toHaveText("205 conversations selected");
+  await expect(overviewTab).toBeFocused();
   // Project Source / attachment rows: the mocked fixture has none (the scan
   // returns conversations only), so no source or attachment checkbox exists
   // to focus. The same item-ID and key code path is covered above.

@@ -27,6 +27,7 @@ import {
   prepareOfficialExportFileForUi,
   preparePastedConversationsJsonForUi,
   defaultSelectionUiState,
+  formatSelectionFooterCount,
   projectSelectionUi,
   reconcileConversationSelectionForInventory,
   reconcileSelectionRefresh,
@@ -683,5 +684,12 @@ describe("R8 selection-import project ordering", () => {
     ]);
     const projection = projectSelectionUi({ inventory, state: defaultSelectionUiState() });
     expect(projection.projects.map((p) => [p.label, p.projectId])).toEqual([["Alpha", "p-b"], ["Alpha", "p-c"], ["Zeta", "p-a"]]);
+  });
+
+  it("formats the footer count with singular and plural conversation and Project Source wording", () => {
+    expect(formatSelectionFooterCount(0, 0)).toBe("0 conversations selected");
+    expect(formatSelectionFooterCount(1, 0)).toBe("1 conversation selected");
+    expect(formatSelectionFooterCount(2, 1)).toBe("2 conversations selected · 1 Project Source selected");
+    expect(formatSelectionFooterCount(1, 3)).toBe("1 conversation selected · 3 Project Sources selected");
   });
 });

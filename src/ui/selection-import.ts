@@ -574,6 +574,16 @@ export function reconcileSelectionRefresh(input: {
   });
 }
 
+export function formatSelectionFooterCount(
+  conversations: number,
+  projectSources: number,
+): string {
+  const base = `${String(conversations)} ${conversations === 1 ? "conversation" : "conversations"} selected`;
+  return projectSources > 0
+    ? `${base} · ${String(projectSources)} Project ${projectSources === 1 ? "Source" : "Sources"} selected`
+    : base;
+}
+
 export function projectSelectionUi(input: {
   readonly inventory: ReconciledArchiveInventory;
   readonly metadata?:
@@ -1301,7 +1311,7 @@ export function mountSelectionImportUi(input: {
       : null;
   applyLayoutWidth(fallbackContentWidth());
   layoutObserver?.observe(selectedSection);
-  const updateFooterCount = (count: number): void => {
+  const updateFooterCount = (count: number, sourceCount = 0): void => {
     const root = selectedSection.getRootNode() as
       | Document
       | ShadowRoot;
@@ -1309,7 +1319,7 @@ export function mountSelectionImportUi(input: {
       "[data-cbm-selection-footer-count]",
     );
     if (footer !== null && footer !== undefined) {
-      footer.textContent = `${String(count)} selected`;
+      footer.textContent = formatSelectionFooterCount(count, sourceCount);
     }
   };
   type FocusTarget = {
@@ -1552,7 +1562,7 @@ export function mountSelectionImportUi(input: {
     );
     const focusTarget = captureFocus();
     selectedSection.replaceChildren();
-    updateFooterCount(view.selectedConversationIds.length);
+    updateFooterCount(view.selectedConversationIds.length, view.selectedProjectSourceIds.length);
 
     const heading =
       documentValue.createElement("h2");
@@ -1724,7 +1734,7 @@ export function mountSelectionImportUi(input: {
       statusGroup.append(
         inputLabel(
           documentValue,
-          `${status} (${String(scopeCounts[status])})`,
+          `${status === "active" ? "Active" : status === "starred" ? "Starred" : "Archived"} (${String(scopeCounts[status])})`,
           box,
         ),
       );
@@ -1782,10 +1792,14 @@ export function mountSelectionImportUi(input: {
     filtersDetails = filtersBox;
     selectedSection.append(filtersBox);
 
-    const projectHeading =
-      documentValue.createElement("h3");
-    projectHeading.textContent = "Projects";
-    selectedSection.append(projectHeading);
+    const hasInventory =
+      view.totalConversationCount > 0 || view.projects.length > 0;
+    if (hasInventory) {
+      const projectHeading =
+        documentValue.createElement("h3");
+      projectHeading.textContent = "Projects";
+      selectedSection.append(projectHeading);
+    }
     const projectList =
       documentValue.createElement("div");
     projectList.className = "selection-grid";
@@ -1813,7 +1827,13 @@ export function mountSelectionImportUi(input: {
         ),
       );
     }
-    if (view.projects.length > 0) selectedSection.append(projectList);
+    if (view.projects.length > 0) {
+      selectedSection.append(projectList);
+    } else if (hasInventory) {
+      const none = documentValue.createElement("p");
+      none.textContent = "No Projects in the scanned inventory.";
+      selectedSection.append(none);
+    }
 
     if (view.groups.length > 0) {
       const groupHeading =
