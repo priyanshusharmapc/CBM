@@ -802,6 +802,10 @@ function managerMarkup(): string {
     '.launcher svg { width: 18px; height: 18px; flex: 0 0 auto; }',
     '.launcher-label { border: 0; clip: rect(0 0 0 0); clip-path: inset(50%); height: 1px; margin: -1px; overflow: hidden; padding: 0; position: absolute; white-space: nowrap; width: 1px; }',
     '.launcher-cluster { align-items: flex-start; display: flex; flex-direction: column; gap: 5px; overflow: auto; pointer-events: none; position: fixed; z-index: 2; }',
+    '.action-groups { display: flex; flex: 1 1 320px; flex-wrap: wrap; gap: 10px 16px; min-width: 0; }',
+    '.action-group { flex: 1 1 200px; min-width: 0; }',
+    '.action-group > h3 { font-size: 12px; font-weight: 750; letter-spacing: .02em; margin: 0 0 4px; }',
+    '.action-group > .projection-note { font-size: 12px; line-height: 1.4; margin: 4px 0 0; }',
     '.launcher-menu { display: flex; flex-direction: column; gap: 4px; min-width: 180px; pointer-events: auto; }',
     '.launcher-menu[hidden] { display: none; }',
     '.launcher-cluster--fallback { max-width: 220px; }',
@@ -1281,6 +1285,10 @@ function managerMarkup(): string {
     '.header .guarantees, .header .controls { flex: 0 0 auto; }',
     '.workflow-step[data-stage-state="active"] { background: transparent; border-color: var(--cbm-accent); border-width: 0 0 3px 0; box-shadow: none; }',
     '.workflow-step[data-stage-state="active"] > .step-marker { color: var(--cbm-accent); }',
+    '.action-groups { display: flex; flex: 1 1 320px; flex-wrap: wrap; gap: 10px 16px; min-width: 0; }',
+    '.action-group { flex: 1 1 200px; min-width: 0; }',
+    '.action-group > h3 { font-size: 12px; font-weight: 750; letter-spacing: .02em; margin: 0 0 4px; }',
+    '.action-group > .projection-note { font-size: 12px; line-height: 1.4; margin: 4px 0 0; }',
     '.launcher-menu { background: Canvas; border: 1px solid color-mix(in srgb,CanvasText 22%,transparent); border-radius: 12px; box-shadow: 0 4px 14px color-mix(in srgb,CanvasText 22%,transparent); color: CanvasText; margin: 2px 8px 8px 2px; padding: 6px; }',
     '</style>',
     '<div class="launcher-cluster">',
@@ -1389,7 +1397,11 @@ function managerMarkup(): string {
     '<section class="card" data-cbm-section="review" aria-label="Backup review" aria-live="polite"><p>No completed run is available for review.</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" id="cbm-panel-archive" aria-labelledby="cbm-tab-archive" data-cbm-tab-panel="archive" hidden>',
-    '<div class="section-heading"><div><h2>Archive</h2><p>Canonical index, revisions, reader, semantics, reports, and verification.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="generate-derived" aria-disabled="true" disabled>Generate & verify derived outputs</button><button class="control" type="button" data-cbm-action="regenerate-reader" aria-disabled="true" disabled>Regenerate Offline Reader</button><button class="control" type="button" data-cbm-action="refresh-outputs" aria-disabled="true" disabled>Refresh outputs</button><button class="control" type="button" data-cbm-action="verify-archive">Verify archive integrity</button></div></div>',
+    '<div class="section-heading"><div><h2>Archive & Verify</h2><p>Canonical index, revisions, reader, semantics, reports, and verification.</p></div><div class="action-groups">' +
+    '<section class="action-group" role="group" aria-labelledby="cbm-ag-verify" data-cbm-action-group="verify"><h3 id="cbm-ag-verify">Verify</h3><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="verify-archive">Verify archive integrity</button></div></section>' +
+    '<section class="action-group" role="group" aria-labelledby="cbm-ag-outputs" data-cbm-action-group="outputs"><h3 id="cbm-ag-outputs">Outputs</h3><div class="hero-actions"><button class="control" type="button" data-cbm-action="refresh-outputs" aria-disabled="true" disabled>Refresh outputs</button></div><p class="projection-note">Rebuild reading copies locally from each accepted Raw. No ChatGPT request, no new revision.</p></section>' +
+    '<section class="action-group" role="group" aria-labelledby="cbm-ag-derived" data-cbm-action-group="derived"><h3 id="cbm-ag-derived">Optional derived copies</h3><div class="hero-actions"><button class="control" type="button" data-cbm-action="generate-derived" aria-disabled="true" disabled>Generate & verify derived outputs</button><button class="control" type="button" data-cbm-action="regenerate-reader" aria-disabled="true" disabled>Regenerate Offline Reader</button></div><p class="projection-note">Offline Reader and Redacted Share Copy are derived and never change archived content. Share Copy redaction is pattern-based and can miss private details; review it before sharing.</p></section>' +
+    '</div></div>',
     '<section class="card" data-cbm-section="archive-verification" aria-label="Archive integrity verification" aria-live="polite"><h2>Archive integrity verification</h2><div data-cbm-archive-verification-body><p class="projection-note">Not run in this session. Verify archive integrity re-hashes canonical files against the Archive Index without contacting ChatGPT.</p></div></section>',
     '<section class="card" data-cbm-section="archive-visibility" aria-label="Archive visibility"><h2>Archive visibility</h2><p>No canonical Archive Index projection is attached.</p></section>',
     '</section>',

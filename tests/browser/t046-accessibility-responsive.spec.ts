@@ -1639,6 +1639,24 @@ test("U3.5 shell semantics: labels, ARIA tab wiring, progress strip, layout hyst
   expect(distinct).not.toBeNull();
   expect(distinct?.stepBg).not.toBe(distinct?.tabBg);
 
+  // U4-1: Archive & Verify groups hold exactly their action IDs; one primary in the header.
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+  await expect(dialog.getByRole("heading", { name: "Archive & Verify", level: 2 })).toBeVisible();
+  const archiveHeader = dialog.locator('[data-cbm-tab-panel="archive"] > .section-heading');
+  const groupActions = async (name: string) =>
+    archiveHeader.getByRole("group", { name, exact: true }).locator("[data-cbm-action]").evaluateAll((els) =>
+      els.map((el) => (el as HTMLElement).dataset.cbmAction),
+    );
+  expect(await groupActions("Verify")).toEqual(["verify-archive"]);
+  expect(await groupActions("Outputs")).toEqual(["refresh-outputs"]);
+  expect(await groupActions("Optional derived copies")).toEqual(["generate-derived", "regenerate-reader"]);
+  await expect(archiveHeader.locator(".control.primary")).toHaveCount(1);
+  await expect(archiveHeader.locator(".control.primary")).toHaveAttribute("data-cbm-action", "verify-archive");
+  for (const id of ["verify-archive", "refresh-outputs", "generate-derived", "regenerate-reader"]) {
+    await expect(dialog.locator(`[data-cbm-action="${id}"]`)).toHaveCount(1);
+  }
+  await expect(archiveHeader).toContainText("Rebuild reading copies locally from each accepted Raw.");
+  await expect(archiveHeader).toContainText("can miss private details");
   // Launcher menu keeps its item set.
   await dialog.getByRole("button", { name: "Minimize" }).click();
   await page.getByRole("button", { name: /^Open ChatGPT Backup Manager$/ }).click();
