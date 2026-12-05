@@ -3193,6 +3193,13 @@ test("built userscript executes all four canonical local/manual workflow modes w
     );
   await expect(generateDerived)
     .toBeEnabled();
+  // U2/S4d: derived-output generation must never raise the active-operation state.
+  await page.evaluate(() => {
+    const host = document.getElementById("chatgpt-backup-manager-ui")!;
+    const seen: string[] = [];
+    (window as unknown as { __cbmU2BusySeen: string[] }).__cbmU2BusySeen = seen;
+    new MutationObserver(() => seen.push(host.dataset.cbmWorkflowBusy ?? "")).observe(host, { attributes: true, attributeFilter: ["data-cbm-workflow-busy"] });
+  });
   await generateDerived.click();
   await expect(status)
     .toContainText(
@@ -3207,6 +3214,11 @@ test("built userscript executes all four canonical local/manual workflow modes w
     "data-cbm-derived-outputs",
     "verified",
   );
+  expect(await page.evaluate(() => (window as unknown as { __cbmU2BusySeen: string[] }).__cbmU2BusySeen)).not.toContain("true");
+  await expect(dialog.locator("[data-cbm-active-operation-bar]")).toBeHidden();
+  for (const action of ["pause-acquisition", "skip-current", "stop-run"]) {
+    await expect(dialog.locator('button[data-cbm-action="' + action + '"]')).toBeDisabled();
+  }
   await expect(
     page.locator(
       "#chatgpt-backup-manager-ui",
@@ -7401,4 +7413,150 @@ test("U1: a confirmation slot missing after initialization does not rebuild a da
   });
   expect(after.index).toEqual(damaged);
   expect(after.evidence).toEqual([]);
+});
+
+// ---- U2: shared active-operation bar ----
+const U2_ACTIONS = ["pause-acquisition", "skip-current", "stop-run"] as const;
+
+async function u2Boot(page: Page): Promise<{ requests: () => number }> {
+  let inventoryRequests = 0;
+  await page.route("https://chatgpt.com/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    if (url.pathname === "/api/auth/session") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accessToken: "mock-u2-session" }) });
+      return;
+    }
+    if (url.pathname === "/backend-api/conversations") {
+      inventoryRequests += 1;
+      await route.fulfill({ status: 429, contentType: "application/json", headers: { "retry-after": "45" }, body: JSON.stringify({ detail: "rate limited" }) });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("https://chatgpt.com/");
+  await installMockArchiveFileSystem(page);
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  return { requests: () => inventoryRequests };
+}
+
+test("U2: the active-operation bar is hidden and its controls unavailable when idle, one instance each", async ({ page }) => {
+  test.setTimeout(120_000);
+  await u2Boot(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  const bar = dialog.locator("[data-cbm-active-operation-bar]");
+  await expect(bar).toBeHidden();
+  for (const action of U2_ACTIONS) {
+    const control = dialog.locator('button[data-cbm-action="' + action + '"]');
+    await expect(control).toHaveCount(1);
+    await expect(control).toBeHidden();
+    await expect(control).toBeDisabled();
+  }
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  for (const action of U2_ACTIONS) {
+    await expect(dialog.locator('[data-cbm-tab-panel="run"] button[data-cbm-action="' + action + '"]')).toHaveCount(0);
+  }
+  await expect(dialog.locator('button[data-cbm-action="resume-run"]')).toHaveCount(1);
+});
+
+test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and Stop keep their behavior", async ({ page }) => {
+  test.setTimeout(120_000);
+  const boot = await u2Boot(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  const bar = dialog.locator("[data-cbm-active-operation-bar]");
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  const pause = dialog.locator('button[data-cbm-action="pause-acquisition"]');
+  const skip = dialog.locator('button[data-cbm-action="skip-current"]');
+  const stop = dialog.locator('button[data-cbm-action="stop-run"]');
+  await dialog.getByRole("button", { name: "Scan ChatGPT" }).click();
+  await expect(status).toContainText("rate-limiting requests (HTTP 429)", { timeout: 30_000 });
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "true");
+
+  for (const tab of ["Overview", "Selection", "Archive"]) {
+    await dialog.getByRole("tab", { name: tab, exact: true }).click();
+    await expect(bar).toBeVisible();
+    for (const control of [pause, skip, stop]) {
+      await expect(control).toHaveCount(1);
+      await expect(control).toBeVisible();
+      await expect(control).toBeEnabled();
+    }
+    // Semantic reachability: labels fit and the bar stays inside the dialog.
+    const geometry = await page.evaluate((hostId) => {
+      const root = document.getElementById(hostId)!.shadowRoot!;
+      const outer = root.querySelector<HTMLElement>('[role="dialog"], .dialog, .panel, main')?.getBoundingClientRect();
+      const bounds = (root.querySelector("[data-cbm-active-operation-bar]") as HTMLElement).getBoundingClientRect();
+      const clipped = Array.from(root.querySelectorAll<HTMLElement>("[data-cbm-active-operation-bar] button")).some((b) => b.scrollWidth > b.clientWidth + 1);
+      return { clipped, width: bounds.width, left: bounds.left, right: bounds.right, outerRight: outer?.right ?? window.innerWidth, viewport: window.innerWidth };
+    }, "chatgpt-backup-manager-ui");
+    expect(geometry.clipped).toBe(false);
+    expect(geometry.left).toBeGreaterThanOrEqual(-1);
+    expect(geometry.right).toBeLessThanOrEqual(geometry.viewport + 1);
+  }
+  await expect(dialog.getByRole("button", { name: "Pause acquisition" })).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Skip current item" })).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Stop active run" })).toHaveCount(1);
+
+  // Pause toggles once and toggles back.
+  await dialog.getByRole("tab", { name: "Overview", exact: true }).click();
+  await pause.click();
+  await expect(pause).toHaveText("Resume acquisition");
+  await expect(status).toContainText("New acquisition scheduling is paused");
+  await pause.click();
+  await expect(pause).toHaveText("Pause acquisition");
+  await expect(status).toContainText("Acquisition scheduling resumed");
+
+  // Skip keeps its bounded behavior and starts no run.
+  const requestsBeforeSkip = boot.requests();
+  await skip.click();
+  await expect(status).toContainText("Skip is available only during an active backup run.");
+  await expect(bar).toBeVisible();
+  expect(boot.requests()).toBe(requestsBeforeSkip);
+
+  // Stop: Cancel keeps the operation, Confirm ends it once.
+  await stop.click();
+  const confirm = page.locator("[data-cbm-preflight-confirm]");
+  await expect(confirm).toBeVisible();
+  await page.locator("[data-cbm-preflight-cancel]").click();
+  await expect(confirm).toBeHidden();
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "true");
+  await expect(bar).toBeVisible();
+  await pause.click();
+  await expect(pause).toHaveText("Resume acquisition");
+  await stop.click();
+  await expect(confirm).toBeVisible();
+  await confirm.click();
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 30_000 });
+  await expect(bar).toBeHidden();
+  await expect(confirm).toBeHidden();
+  // After the operation settles, Pause returns to its initial label.
+  await expect(pause).toHaveText("Pause acquisition");
+  await expect(dialog.getByRole("button", { name: "Scan ChatGPT" })).toBeEnabled({ timeout: 30_000 });
+});
+
+test("U2: the bar fits representative widths without clipping while an operation is active", async ({ page }) => {
+  test.setTimeout(120_000);
+  await u2Boot(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  await dialog.getByRole("button", { name: "Scan ChatGPT" }).click();
+  await expect(status).toContainText("rate-limiting requests (HTTP 429)", { timeout: 30_000 });
+  for (const width of [1280, 768, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const action of U2_ACTIONS) {
+      const control = dialog.locator('button[data-cbm-action="' + action + '"]');
+      await expect(control).toBeVisible();
+      await control.scrollIntoViewIfNeeded();
+      const box = await control.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x).toBeGreaterThanOrEqual(-1);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
+    }
+  }
+  await dialog.locator('button[data-cbm-action="stop-run"]').click();
+  await page.locator("[data-cbm-preflight-confirm]").click();
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 30_000 });
 });

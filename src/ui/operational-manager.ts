@@ -1080,6 +1080,10 @@ function managerMarkup(): string {
     '  .card, .card[data-cbm-section="selection-import"], .card[data-cbm-section="live-log"], .card:first-child { grid-column: 1; }',
     '}',
     '@media (max-width: 520px) { .statusbar { align-items: stretch; } .status-pill { width: 100%; justify-content: space-between; } .header { padding: 9px 10px; } .controls .control:not(.close) { font-size: 0; width: 34px; padding: 0; } .workflow-shell { padding: 8px 10px; } .workflow-shell-top span { display: none; } .content { padding: 10px; } .hero { padding: 11px; } }',
+    '.active-operation-bar { display: none; }',
+    ':host([data-cbm-workflow-busy="true"]) .body { grid-template-rows: auto auto minmax(0,1fr); }',
+    ':host([data-cbm-workflow-busy="true"]) .active-operation-bar { align-items: center; background: color-mix(in srgb,Canvas 90%,var(--cbm-accent) 10%); border-bottom: 1px solid var(--cbm-border); display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 8px 16px; }',
+    '.active-operation-bar > strong { font-size: 12.5px; }',
     ':host([data-cbm-density="compact"]) .content { padding: 11px 13px 18px; }',
     ':host([data-cbm-density="compact"]) .tab-panel { gap: 8px; }',
     ':host([data-cbm-density="compact"]) .workflow-card, :host([data-cbm-density="compact"]) .card { padding: 10px; }',
@@ -1263,6 +1267,7 @@ function managerMarkup(): string {
     '</div>',
     '<p class="projection-note workflow-status-slot" role="status" aria-live="polite" aria-atomic="true" data-cbm-workflow-status>Canonical workflow engine is not attached.</p>',
     '</section>',
+    '<section class="active-operation-bar" role="region" aria-label="Active operation" data-cbm-active-operation-bar><strong>Operation in progress</strong><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-acquisition" aria-disabled="true" disabled>Pause acquisition</button><button class="control" type="button" data-cbm-action="skip-current" aria-disabled="true" disabled>Skip current item</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div></section>',
     '<div class="workspace">',
     '<nav class="tabs" role="tablist" aria-label="Backup Manager sections">',
     '<button class="tab" type="button" role="tab" data-cbm-tab="overview" aria-selected="true">Overview</button>',
@@ -1298,7 +1303,7 @@ function managerMarkup(): string {
     '<section class="card" data-cbm-section="selection-import" aria-label="Selection and import"><h2>Selection</h2><p>No canonical inventory projection is attached.</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="run" hidden>',
-    '<div class="section-heading"><div><h2>Live operation</h2><p>Acquisition, processing, retries, verification, and commit state.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="resume-run" aria-disabled="true" disabled>Resume interrupted run</button><button class="control" type="button" data-cbm-action="pause-acquisition" aria-disabled="true" disabled>Pause acquisition</button><button class="control" type="button" data-cbm-action="skip-current" aria-disabled="true" disabled>Skip current item</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div></div>',
+    '<div class="section-heading"><div><h2>Live operation</h2><p>Acquisition, processing, retries, verification, and commit state.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="resume-run" aria-disabled="true" disabled>Resume interrupted run</button></div></div>',
     '<label class="resume-run-picker"><span>Interrupted lineage</span><select data-cbm-resume-run-select aria-label="Interrupted run" disabled hidden></select></label>',
     '<p class="projection-note" data-cbm-resume-state>No resumable interrupted run is currently detected.</p>',
     '<section class="card" data-cbm-section="operational-state" aria-label="Operational state" aria-live="polite" aria-atomic="false"><h2>Operational state</h2><p>No canonical runtime projection is attached.</p></section>',
@@ -1708,6 +1713,21 @@ export function installOperationalManager(
     kind: "fixed-fallback",
     selector: null,
     target: null,
+  });
+  // U2: the scheduler is rebuilt when an operation settles, so the single
+  // Pause control returns to its initial label when the busy state clears.
+  const busyLabelObserver = new MutationObserver(() => {
+    if (host.dataset.cbmWorkflowBusy === "false") {
+      for (const pause of shadow.querySelectorAll<HTMLButtonElement>(
+        'button[data-cbm-action="pause-acquisition"]',
+      )) {
+        pause.textContent = "Pause acquisition";
+      }
+    }
+  });
+  busyLabelObserver.observe(host, {
+    attributeFilter: ["data-cbm-workflow-busy"],
+    attributes: true,
   });
   let destroyed = false;
   let open = false;
@@ -2712,6 +2732,7 @@ export function installOperationalManager(
         return;
       }
       destroyed = true;
+      busyLabelObserver.disconnect();
       observer.disconnect();
       sidebarResizeObserver?.disconnect();
       launcher.removeEventListener("keydown", onLauncherKeyDown);
