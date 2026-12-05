@@ -172,6 +172,8 @@ test("fixed-root archive runs Full Export, repeated Sync, Current Thread and gen
   const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager", exact: true });
   await expect(host).toHaveAttribute("data-cbm-archive-attached", "true", { timeout: 30_000 });
   expect(privilegedArchiveRequests).toBeGreaterThan(0);
+  const buildId = await host.getAttribute("data-cbm-build-id");
+  await expect(dialog.locator("[data-cbm-build-marker]")).toHaveText(`Build ${buildId}`);
   await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Local QA archive connected");
   await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).click();
   await expect(dialog.locator('[data-cbm-section="selection-import"]')).toContainText("1/1 conversations visible", { timeout: 30_000 });

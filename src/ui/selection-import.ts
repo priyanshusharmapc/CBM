@@ -1831,6 +1831,7 @@ export function mountSelectionImportUi(input: {
       selectedSection.append(projectList);
     } else if (hasInventory) {
       const none = documentValue.createElement("p");
+      none.className = "projection-note";
       none.textContent = "No Projects in the scanned inventory.";
       selectedSection.append(none);
     }

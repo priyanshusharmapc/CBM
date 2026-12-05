@@ -7852,6 +7852,17 @@ test("U3 F3/F7: focus returns to the same control, key, or sibling pager", async
   await expect(selection.locator("input[data-source-id], input[data-attachment-id]")).toHaveCount(0);
 });
 
+test("U3 B.2: populated inventory without Projects keeps the Projects heading and a styled empty note", async ({ page }) => {
+  test.setTimeout(120_000);
+  const dialog = await u3OpenSelection(page, 205, true);
+  const selection = dialog.locator('[data-cbm-section="selection-import"]');
+  await expect(selection.getByRole("heading", { name: "Projects", exact: true })).toHaveCount(1);
+  const note = selection.getByText("No Projects in the scanned inventory.", { exact: true });
+  await expect(note).toHaveCount(1);
+  await expect(note).toHaveClass(/projection-note/);
+  await expect(selection.locator('[data-cbm-focus-key="filter:location:projects"]')).toHaveCount(1);
+  await expect(selection.getByRole("checkbox", { name: "Projects (0)" })).toHaveCount(1);
+});
 test("U3 F7: the sticky Run selected footer stays inside the dialog after scrolling Selection to the bottom", async ({ page }) => {
   test.setTimeout(120_000);
   const dialog = await u3OpenSelection(page, 205, true);

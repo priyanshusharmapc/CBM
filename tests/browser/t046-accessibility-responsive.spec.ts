@@ -1442,3 +1442,135 @@ test("post-convergence invalid date range is contained without corrupting select
   ).toHaveValue("2026-10-01");
   expect(pageErrors).toEqual([]);
 });
+
+
+test("U3.5 shell semantics: labels, ARIA tab wiring, progress strip, layout hysteresis and geometry", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 720, height: 768 });
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
+  await page.setContent(hostHtml());
+  await page.addScriptTag({ content: await readFile(harnessPath, "utf8") });
+  await waitForHarness(page);
+  await openForegroundManager(page);
+
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  await expect(dialog).toBeVisible();
+
+  // Eight visible labels map to unchanged data-cbm-tab IDs.
+  const labelMap: ReadonlyArray<readonly [string, string]> = [
+    ["Dashboard", "overview"],
+    ["Scan & Select", "selection"],
+    ["Run", "run"],
+    ["Results", "review"],
+    ["Archive & Verify", "archive"],
+    ["Problems", "problems"],
+    ["Settings", "settings"],
+    ["Logs", "activity"],
+  ];
+  for (const [label, id] of labelMap) {
+    const tab = dialog.getByRole("tab", { name: label, exact: true });
+    await expect(tab).toHaveAttribute("data-cbm-tab", id);
+    await expect(tab).toHaveAttribute("id", `cbm-tab-${id}`);
+    await expect(tab).toHaveAttribute("aria-controls", `cbm-panel-${id}`);
+    const panel = dialog.locator(`[data-cbm-tab-panel="${id}"]`);
+    await expect(panel).toHaveAttribute("id", `cbm-panel-${id}`);
+    await expect(panel).toHaveAttribute("aria-labelledby", `cbm-tab-${id}`);
+  }
+  await expect(dialog.getByRole("tab")).toHaveCount(8);
+
+  // Progress strip: ordered list, one list item per stage button.
+  const steps = dialog.getByRole("list", { name: "Backup workflow progress" });
+  await expect(steps).toHaveCount(1);
+  expect(await steps.evaluate((el) => el.tagName)).toBe("OL");
+  await expect(steps.locator(":scope > li > button[data-cbm-stage]")).toHaveCount(5);
+  await expect(steps.getByRole("button", { name: /^1 Destination\s*, current step$/ })).toHaveAttribute("aria-current", "step");
+  await expect(steps.getByRole("button", { name: /^2 Scan\s*, next$/ })).toHaveCount(1);
+  for (const name of ["3 Select", "4 Run", "5 Review"]) {
+    await expect(steps.getByRole("button", { name: new RegExp(`^${name}\\s*, next$`) })).toHaveCount(1);
+  }
+
+  // Full screen label and unchanged aria-pressed.
+  const focus = dialog.getByRole("button", { name: "Full screen", exact: true });
+  await expect(focus).toHaveAttribute("aria-pressed", "false");
+  await focus.click();
+  const exit = dialog.getByRole("button", { name: "Exit full screen", exact: true });
+  await expect(exit).toHaveAttribute("aria-pressed", "true");
+  await exit.click();
+  await expect(dialog.getByRole("button", { name: "Full screen", exact: true })).toHaveAttribute("aria-pressed", "false");
+
+  // Layout attribute, orientation and height budget follow the measured width.
+  const state = () =>
+    page.evaluate(() => {
+      const root = document.getElementById("chatgpt-backup-manager-ui")?.shadowRoot;
+      const manager = root?.querySelector<HTMLElement>(".manager");
+      const list = root?.querySelector<HTMLElement>('[role="tablist"]');
+      const active = root?.querySelector<HTMLElement>('[data-cbm-tab-panel]:not([hidden])');
+      if (!manager || !list || !active) throw new Error("shell missing");
+      const m = manager.getBoundingClientRect();
+      const cs = getComputedStyle(manager);
+      const content =
+        m.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
+      return {
+        layout: manager.dataset.cbmPanelLayout,
+        orientation: list.getAttribute("aria-orientation"),
+        content,
+        panelTop: active.getBoundingClientRect().top - m.top,
+      };
+    });
+  const initial = await state();
+  expect(initial.content).toBeLessThan(936);
+  expect(initial.layout).toBe("strip");
+  expect(initial.orientation).toBe("horizontal");
+  expect(initial.panelTop).toBeLessThanOrEqual(240 + 8);
+
+  // Every tab stays inside the strip after activation.
+  for (const [label, id] of labelMap) {
+    await dialog.getByRole("tab", { name: label, exact: true }).click();
+    const inside = await page.evaluate((tabId) => {
+      const root = document.getElementById("chatgpt-backup-manager-ui")?.shadowRoot;
+      const list = root?.querySelector<HTMLElement>('[role="tablist"]')?.getBoundingClientRect();
+      const tab = root?.querySelector<HTMLElement>(`[data-cbm-tab="${tabId}"]`)?.getBoundingClientRect();
+      if (!list || !tab) return false;
+      return tab.left >= list.left - 6 && tab.right <= list.right + 6 && tab.top >= list.top - 6 && tab.bottom <= list.bottom + 6;
+    }, id);
+    expect(inside, `tab ${id} inside strip`).toBe(true);
+  }
+
+  // Wide panel switches to rail with vertical orientation; hysteresis band holds the state.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => (await state()).layout).toBe("rail");
+  expect((await state()).orientation).toBe("vertical");
+  for (const [, id] of labelMap) {
+    await dialog.locator(`[data-cbm-tab="${id}"]`).click();
+    const inside = await page.evaluate((tabId) => {
+      const root = document.getElementById("chatgpt-backup-manager-ui")?.shadowRoot;
+      const list = root?.querySelector<HTMLElement>('[role="tablist"]')?.getBoundingClientRect();
+      const tab = root?.querySelector<HTMLElement>(`[data-cbm-tab="${tabId}"]`)?.getBoundingClientRect();
+      if (!list || !tab) return false;
+      return tab.left >= list.left - 6 && tab.right <= list.right + 6 && tab.top >= list.top - 6 && tab.bottom <= list.bottom + 6;
+    }, id);
+    expect(inside, `tab ${id} inside rail`).toBe(true);
+  }
+  await page.setViewportSize({ width: 720, height: 768 });
+  await expect.poll(async () => (await state()).layout).toBe("strip");
+  expect((await state()).orientation).toBe("horizontal");
+
+  // Launcher menu keeps its item set.
+  await dialog.getByRole("button", { name: "Minimize" }).click();
+  await page.getByRole("button", { name: /^Open ChatGPT Backup Manager$/ }).click();
+  const menu = page.getByRole("menu", { name: "Backup actions" });
+  await expect(menu).toBeVisible();
+  const background = await menu.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(background).not.toBe("rgba(0, 0, 0, 0)");
+  expect(await menu.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe("none");
+  expect(await menu.getByRole("menuitem").allTextContents()).toEqual([
+    "Open Backup Manager",
+    "Full Export",
+    "Incremental Sync",
+    "Current Thread",
+    "Archive",
+    "Verify Archive",
+    "Problems",
+  ]);
+});
