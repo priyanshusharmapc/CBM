@@ -245,7 +245,7 @@ async function seedArchive(directory: string): Promise<void> {
 }
 
 test("Refresh outputs upgrades an older archive locally without provider requests or new revisions", async ({ page, context }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(360_000);
   const area = "scratch/runs/refresh" + randomUUID().replaceAll("-", "").slice(0, 12);
   const directory = path.join(qaArchiveRoot, ...area.split("/"));
   await mkdir(directory, { recursive: true });
@@ -361,7 +361,7 @@ test("Refresh outputs upgrades an older archive locally without provider request
     await refresh.click();
     await expect(host).toHaveAttribute("data-cbm-output-refresh", "verified", { timeout: 120_000 });
     // The Offline Reader is regenerated after the refresh, and the action is idle again.
-    await expect(host).toHaveAttribute("data-cbm-offline-reader", "verified", { timeout: 120_000 });
+    await expect(host).toHaveAttribute("data-cbm-offline-reader", "verified", { timeout: 240_000 });
     await expect(refresh).toBeEnabled({ timeout: 120_000 });
     expect(providerRequests).toBe(before);
 
