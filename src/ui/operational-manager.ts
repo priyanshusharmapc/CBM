@@ -1308,6 +1308,8 @@ function managerMarkup(): string {
     '.operational-activity-list > li[data-severity="debug"] .log-level { color: color-mix(in srgb,CanvasText 78%,Canvas); }',
     '.workflow-status-slot { max-height: 3.9em; overflow-y: auto; }',
     '.status-announcer { border: 0; clip: rect(0 0 0 0); clip-path: inset(50%); height: 1px; margin: -1px; overflow: hidden; padding: 0; position: absolute; white-space: nowrap; width: 1px; }',
+    '.pause-state { font-size: 12px; font-weight: 650; }',
+    '.pause-state[hidden] { display: none; }',
     '.launcher-menu { background: Canvas; border: 1px solid color-mix(in srgb,CanvasText 22%,transparent); border-radius: 12px; box-shadow: 0 4px 14px color-mix(in srgb,CanvasText 22%,transparent); color: CanvasText; margin: 2px 8px 8px 2px; padding: 6px; }',
     '</style>',
     '<div class="launcher-cluster">',
@@ -1368,7 +1370,7 @@ function managerMarkup(): string {
     '<p class="projection-note workflow-status-slot" aria-live="off" data-cbm-workflow-status>Canonical workflow engine is not attached.</p>',
     '<p class="status-announcer" role="status" aria-live="polite" aria-atomic="true" data-cbm-status-announcer></p>',
     '</section>',
-    '<section class="active-operation-bar" role="region" aria-label="Active operation" data-cbm-active-operation-bar><strong>Operation in progress</strong><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-acquisition" aria-disabled="true" disabled>Pause acquisition</button><button class="control" type="button" data-cbm-action="skip-current" aria-disabled="true" disabled>Skip current item</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div></section>',
+    '<section class="active-operation-bar" role="region" aria-label="Active operation" data-cbm-active-operation-bar><strong>Operation in progress</strong><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-acquisition" aria-pressed="false" aria-disabled="true" disabled>Pause acquisition</button><button class="control" type="button" data-cbm-action="skip-current" aria-disabled="true" disabled>Skip current item</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div><span class="pause-state" data-cbm-pause-state hidden>Acquisition paused. Local processing of in-flight work continues.</span></section>',
     '<div class="workspace">',
     '<nav class="tabs" role="tablist" aria-orientation="horizontal" aria-label="Backup Manager sections">',
     '<span class="tab-group" aria-hidden="true">Back up</span>',
@@ -1881,21 +1883,7 @@ export function installOperationalManager(
     selector: null,
     target: null,
   });
-  // U2: the scheduler is rebuilt when an operation settles, so the single
-  // Pause control returns to its initial label when the busy state clears.
-  const busyLabelObserver = new MutationObserver(() => {
-    if (host.dataset.cbmWorkflowBusy === "false") {
-      for (const pause of shadow.querySelectorAll<HTMLButtonElement>(
-        'button[data-cbm-action="pause-acquisition"]',
-      )) {
-        pause.textContent = "Pause acquisition";
-      }
-    }
-  });
-  busyLabelObserver.observe(host, {
-    attributeFilter: ["data-cbm-workflow-busy"],
-    attributes: true,
-  });
+
   // U5-A1: the visible workflow status slot is a ticker (aria-live off). The
   // single hidden polite announcer is driven by a structured policy.
   const statusSlot = shadow.querySelector<HTMLElement>(
@@ -3080,7 +3068,6 @@ export function installOperationalManager(
         return;
       }
       destroyed = true;
-      busyLabelObserver.disconnect();
       statusSlotObserver.disconnect();
       statusBusyObserver.disconnect();
       runtimePhaseObserver.disconnect();

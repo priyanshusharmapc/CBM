@@ -7605,11 +7605,16 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
 
   // Pause toggles once and toggles back.
   await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  const pausedText = dialog.locator("[data-cbm-pause-state]");
   await pause.click();
-  await expect(pause).toHaveText("Resume acquisition");
+  await expect(pause).toHaveAttribute("aria-pressed", "true");
+  await expect(pause).toHaveAccessibleName("Pause acquisition");
+  await expect(pausedText).toBeVisible();
+  await expect(pausedText).toHaveText("Acquisition paused. Local processing of in-flight work continues.");
   await expect(status).toContainText("New acquisition scheduling is paused");
   await pause.click();
-  await expect(pause).toHaveText("Pause acquisition");
+  await expect(pause).toHaveAttribute("aria-pressed", "false");
+  await expect(pausedText).toBeHidden();
   await expect(status).toContainText("Acquisition scheduling resumed");
 
   // Skip keeps its bounded behavior and starts no run.
@@ -7628,15 +7633,15 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "true");
   await expect(bar).toBeVisible();
   await pause.click();
-  await expect(pause).toHaveText("Resume acquisition");
+  await expect(pause).toHaveAttribute("aria-pressed", "true");
   await stop.click();
   await expect(confirm).toBeVisible();
   await confirm.click();
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 30_000 });
   await expect(bar).toBeHidden();
   await expect(confirm).toBeHidden();
-  // After the operation settles, Pause returns to its initial label.
-  await expect(pause).toHaveText("Pause acquisition");
+  // After the operation settles, the paused scheduler was replaced and Pause is not pressed.
+  await expect(pause).toHaveAttribute("aria-pressed", "false");
   await expect(dialog.getByRole("button", { name: "Scan ChatGPT" })).toBeEnabled({ timeout: 30_000 });
 });
 
@@ -7896,4 +7901,85 @@ test("U3 F7: the sticky Run selected footer stays inside the dialog after scroll
       && footerBox.x >= dialogBox.x - U3_TOLERANCE_PX
       && footerBox.x + footerBox.width <= dialogBox.x + dialogBox.width + U3_TOLERANCE_PX;
   }).toBe(true);
+});
+
+test("U5-B: a Pause left on when a scan settles is reset, visible and never restarts work", async ({ page }) => {
+  test.setTimeout(180_000);
+  const requests: string[] = [];
+  const release = { hold: true, resolve: null as (() => void) | null };
+  const heldGate = new Promise<void>((resolve) => { release.resolve = resolve; });
+  await page.route("https://chatgpt.com/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    if (url.pathname === "/api/auth/session") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accessToken: "mock-u5b-session" }) });
+      return;
+    }
+    if (url.pathname === "/backend-api/conversations") {
+      requests.push(url.pathname + url.search);
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ total: 0, items: [] }) });
+      return;
+    }
+    if (url.pathname === "/backend-api/gizmos/snorlax/sidebar") {
+      requests.push(url.pathname);
+      // The Projects listing is the final inventory request; hold it so Pause
+      // can be clicked while the scan is in flight with nothing left queued.
+      if (release.hold) await heldGate;
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [], cursor: null }) });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("https://chatgpt.com/");
+  await installMockArchiveFileSystem(page);
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  const host = page.locator("#chatgpt-backup-manager-ui");
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  const pause = dialog.locator('button[data-cbm-action="pause-acquisition"]');
+  const pausedText = dialog.locator("[data-cbm-pause-state]");
+
+  await dialog.getByRole("button", { name: "Scan ChatGPT" }).click();
+  await expect.poll(() => requests.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => requests.includes("/backend-api/gizmos/snorlax/sidebar"), { timeout: 30_000 }).toBe(true);
+  await pause.click();
+  await expect(pause).toHaveAttribute("aria-pressed", "true");
+  await expect(pause).toHaveAccessibleName("Pause acquisition");
+  await expect(pausedText).toBeVisible();
+  await expect(pausedText).toHaveText("Acquisition paused. Local processing of in-flight work continues.");
+
+  release.hold = false;
+  release.resolve?.();
+  await expect(host).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 30_000 });
+  await expect(status).toContainText("Signed-in scan found");
+  await expect(pause).toHaveAttribute("aria-pressed", "false");
+  await expect(pausedText).toBeHidden();
+
+  // No automatic restart: the count stays put across tab switches and no new scan was requested.
+  const settledCount = requests.length;
+  const scanRequestedEvents = async () => {
+    await dialog.getByRole("tab", { name: "Logs", exact: true }).click();
+    const text = (await dialog.locator('[data-cbm-tab-panel="activity"]').textContent()) ?? "";
+    return text.split("scan.user-requested").length - 1;
+  };
+  const requestedBefore = await scanRequestedEvents();
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  expect(requests.length).toBe(settledCount);
+  expect(await scanRequestedEvents()).toBe(requestedBefore);
+  await expect(host).toHaveAttribute("data-cbm-workflow-busy", "false");
+
+  // A new scan is not invisibly paused: requests resume within 10 s.
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.getByRole("button", { name: "Scan ChatGPT" }).click();
+  await expect.poll(() => requests.length, { timeout: 10_000 }).toBeGreaterThan(settledCount);
+  await expect(host).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 30_000 });
+  await expect(pause).toHaveAttribute("aria-pressed", "false");
+  // A1/A2 contract is intact: one hidden polite announcer, visible ticker is not live.
+  await expect(dialog.locator("[data-cbm-status-announcer][aria-live=\"polite\"]")).toHaveCount(1);
+  await expect(status).toHaveAttribute("aria-live", "off");
 });

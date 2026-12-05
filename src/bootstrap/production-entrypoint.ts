@@ -1055,9 +1055,36 @@ function describeInitialWorkflowAvailability(
     "Choose or reconnect the canonical local archive before starting a backup. Signed-in ChatGPT remains the primary source; prepared import is an explicit fallback.";
 }
 
+/**
+ * U5-B: the Pause control keeps one constant accessible name and exposes its
+ * state with aria-pressed; the bar also shows visible paused-state text.
+ */
+function syncPauseState(
+  manager: OperationalManagerController,
+  paused: boolean,
+): void {
+  for (const button of actionButtons(
+    manager,
+    "pause-acquisition",
+  )) {
+    button.setAttribute(
+      "aria-pressed",
+      String(paused),
+    );
+  }
+  const stateText =
+    manager.host.shadowRoot?.querySelector<HTMLElement>(
+      "[data-cbm-pause-state]",
+    );
+  if (stateText !== null && stateText !== undefined) {
+    stateText.hidden = !paused;
+  }
+}
+
 function setWorkflowBusy(
   manager: OperationalManagerController,
   busy: boolean,
+  paused = false,
 ): void {
   // A false transition must not enable run actions. The caller's
   // refreshWorkflowActionability decides which of them are allowed.
@@ -1117,6 +1144,7 @@ function setWorkflowBusy(
       );
     }
   }
+  syncPauseState(manager, paused);
   manager.host.dataset.cbmWorkflowBusy =
     String(busy);
 }
@@ -2371,6 +2399,22 @@ export function installProductionEntrypoint(
         timingPolicy:
           requestTimingPolicyFromSettings(
             next,
+          ),
+        providerCoordination,
+      });
+  }
+
+  // U5-B: after an operation that was stopped or left paused, the idle
+  // scheduler is replaced so Pause never persists invisibly. Disposal cancels
+  // queued jobs; the provider cooldown lives in providerCoordination.
+  function replaceIdleRequestScheduler(): void {
+    requestScheduler.dispose();
+    requestScheduler =
+      new CentralRequestScheduler({
+        timingPolicy:
+          requestTimingPolicyFromSettings(
+            runtimeSettings ??
+              settingsPanel.runtimeSettings(),
           ),
         providerCoordination,
       });
@@ -4338,7 +4382,11 @@ export function installProductionEntrypoint(
       manager.host.dataset.cbmScanStop =
         "requested";
     };
-    setWorkflowBusy(manager, true);
+    setWorkflowBusy(
+      manager,
+      true,
+      requestScheduler.isAcquisitionPaused(),
+    );
     recordOperationalActivity({
       category: "ui",
       eventType:
@@ -4629,14 +4677,18 @@ export function installProductionEntrypoint(
       delete manager.host.dataset.cbmScanRateLimited;
       endActiveOperation();
       activeRunStop = null;
-      if (scanAbortController.signal.aborted) {
-        requestScheduler =
-          new CentralRequestScheduler({
-            providerCoordination,
-          });
+      if (
+        scanAbortController.signal.aborted ||
+        requestScheduler.isAcquisitionPaused()
+      ) {
+        replaceIdleRequestScheduler();
       }
       if (!destroyed) {
-        setWorkflowBusy(manager, false);
+        setWorkflowBusy(
+          manager,
+          false,
+          requestScheduler.isAcquisitionPaused(),
+        );
         refreshWorkflowActionability();
       }
     }
@@ -6657,6 +6709,7 @@ export function installProductionEntrypoint(
     setWorkflowBusy(
       manager,
       true,
+      requestScheduler.isAcquisitionPaused(),
     );
     recordOperationalActivity({
       category: "ui",
@@ -10258,17 +10311,11 @@ export function installProductionEntrypoint(
       localProcessing = null;
       activeRunStop = null;
       if (
-        stopRequested &&
+        (stopRequested ||
+          requestScheduler.isAcquisitionPaused()) &&
         !destroyed
       ) {
-        requestScheduler =
-          new CentralRequestScheduler({
-            timingPolicy:
-              requestTimingPolicyFromSettings(
-                activeSettings,
-              ),
-            providerCoordination,
-          });
+        replaceIdleRequestScheduler();
       }
       await runLease.release().catch(() => undefined);
       activeOwnedRunId = null;
@@ -10283,6 +10330,7 @@ export function installProductionEntrypoint(
         setWorkflowBusy(
           manager,
           false,
+          requestScheduler.isAcquisitionPaused(),
         );
         refreshWorkflowActionability();
       }
@@ -10530,15 +10578,17 @@ export function installProductionEntrypoint(
     button.addEventListener("click", () => {
       if (requestScheduler.isAcquisitionPaused()) {
         requestScheduler.resumeAcquisition();
-        button.textContent = "Pause acquisition";
         workflowStatus(manager).textContent =
           "Acquisition scheduling resumed. Local processing was not stopped.";
       } else {
         requestScheduler.pauseAcquisition();
-        button.textContent = "Resume acquisition";
         workflowStatus(manager).textContent =
           "New acquisition scheduling is paused. Local processing of work already in flight continues.";
       }
+      syncPauseState(
+        manager,
+        requestScheduler.isAcquisitionPaused(),
+      );
     });
   }
 
