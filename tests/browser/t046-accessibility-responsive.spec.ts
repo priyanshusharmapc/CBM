@@ -1700,7 +1700,7 @@ test("U3.5 shell semantics: labels, ARIA tab wiring, progress strip, layout hyst
   expect(order[0]).toBeLessThan(order[1] as number);
   expect(order[1]).toBeLessThan(order[2] as number);
   await about.locator("summary").click();
-  await expect(about).toContainText("Logs shows at least the seven most recent indexed runs");
+  await expect(about).toContainText("Logs show at least the seven most recent indexed runs");
   await expect(about).not.toContainText("Activity exposes");
   await about.locator("summary").click();
   const fixedTexts = await settingsPanel.locator(".setting-value.setting-fixed").allTextContents();

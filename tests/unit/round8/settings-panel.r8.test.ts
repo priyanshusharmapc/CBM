@@ -109,4 +109,5 @@ describe("r8 settings panel", () => {
     const fixed = section.all((e) => e.className === "setting-value setting-fixed").map((e) => e.textContent);
     expect(fixed.length).toBeGreaterThan(0);
     expect(fixed.every((text) => text === "Required" || text.startsWith("Fixed: "))).toBe(true);
-  });});
+  });
+});

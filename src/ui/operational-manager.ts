@@ -1436,7 +1436,7 @@ function managerMarkup(): string {
     '<section class="setting"><strong>Source policy</strong><span>Signed-in ChatGPT remains primary. Official export import is intentionally isolated under Advanced source / recovery.</span></section>',
     '<section class="setting"><strong>Canonical integrity</strong><span>Comparison, staged promotion, SHA-256 integrity, SQLite indexing, collision resolution, revisions, and independent verification remain engine-owned invariants.</span></section>',
     '<section class="setting"><strong>Qualified interface</strong><span>Shadow DOM isolation, sidebar preservation, keyboard focus, responsive reflow, contrast, and reduced-motion support remain part of the browser gate.</span></section>',
-    '<section class="setting"><strong>Forensic retention</strong><span>Run logs are retained without automatic pruning. Logs shows at least the seven most recent indexed runs, and problem-bearing evidence remains local until the owner removes it.</span></section>',
+    '<section class="setting"><strong>Forensic retention</strong><span>Run logs are retained without automatic pruning. Logs show at least the seven most recent indexed runs, and problem-bearing evidence remains local until the owner removes it.</span></section>',
     '</div></div></details>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" id="cbm-panel-activity" aria-labelledby="cbm-tab-activity" data-cbm-tab-panel="activity" hidden>',
