@@ -9,6 +9,7 @@ import {
   recordOperationalActivity,
   subscribeOperationalActivity,
 } from "../logging/operational-activity.js";
+import { createStatusAnnouncementPolicy } from "./status-announcer.js";
 
 /** Round 7b: Settings live-log filter options (logging.liveFilters). */
 export const LIVE_LOG_FILTER_VOCABULARY: readonly string[] = Object.freeze([
@@ -1305,6 +1306,8 @@ function managerMarkup(): string {
     '.operational-activity-list .log-level { font-weight: 750; }',
     '.operational-activity-list > li[data-severity="debug"] { font-weight: 400; }',
     '.operational-activity-list > li[data-severity="debug"] .log-level { color: color-mix(in srgb,CanvasText 78%,Canvas); }',
+    '.workflow-status-slot { max-height: 3.9em; overflow-y: auto; }',
+    '.status-announcer { border: 0; clip: rect(0 0 0 0); clip-path: inset(50%); height: 1px; margin: -1px; overflow: hidden; padding: 0; position: absolute; white-space: nowrap; width: 1px; }',
     '.launcher-menu { background: Canvas; border: 1px solid color-mix(in srgb,CanvasText 22%,transparent); border-radius: 12px; box-shadow: 0 4px 14px color-mix(in srgb,CanvasText 22%,transparent); color: CanvasText; margin: 2px 8px 8px 2px; padding: 6px; }',
     '</style>',
     '<div class="launcher-cluster">',
@@ -1362,7 +1365,8 @@ function managerMarkup(): string {
     '<li><button class="workflow-step" type="button" data-cbm-stage="review"><span class="step-marker" aria-hidden="true"></span><span class="step-name">5 Review</span><small class="step-state">, next</small></button></li>',
     '</ol>',
     '<div class="workflow-shell-top"><strong>Backup workflow</strong><span data-cbm-stage-description>Choose or reconnect the canonical local archive.</span></div>',
-    '<p class="projection-note workflow-status-slot" role="status" aria-live="polite" aria-atomic="true" data-cbm-workflow-status>Canonical workflow engine is not attached.</p>',
+    '<p class="projection-note workflow-status-slot" aria-live="off" data-cbm-workflow-status>Canonical workflow engine is not attached.</p>',
+    '<p class="status-announcer" role="status" aria-live="polite" aria-atomic="true" data-cbm-status-announcer></p>',
     '</section>',
     '<section class="active-operation-bar" role="region" aria-label="Active operation" data-cbm-active-operation-bar><strong>Operation in progress</strong><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-acquisition" aria-disabled="true" disabled>Pause acquisition</button><button class="control" type="button" data-cbm-action="skip-current" aria-disabled="true" disabled>Skip current item</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div></section>',
     '<div class="workspace">',
@@ -1889,6 +1893,81 @@ export function installOperationalManager(
     }
   });
   busyLabelObserver.observe(host, {
+    attributeFilter: ["data-cbm-workflow-busy"],
+    attributes: true,
+  });
+  // U5-A1: the visible workflow status slot is a ticker (aria-live off). The
+  // single hidden polite announcer is driven by a structured policy.
+  const statusSlot = shadow.querySelector<HTMLElement>(
+    "[data-cbm-workflow-status]",
+  );
+  const statusAnnouncer = shadow.querySelector<HTMLElement>(
+    "[data-cbm-status-announcer]",
+  );
+  let announcerResetTimer: ReturnType<typeof setTimeout> | null = null;
+  const announcePolicy = createStatusAnnouncementPolicy({
+    now: () => Date.now(),
+    setTimer: (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimer: (handle) =>
+      globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+    announce: (text) => {
+      if (statusAnnouncer === null) {
+        return;
+      }
+      if (announcerResetTimer !== null) {
+        globalThis.clearTimeout(announcerResetTimer);
+        announcerResetTimer = null;
+      }
+      if (statusAnnouncer.textContent === text) {
+        // Clear first so identical text is announced again.
+        statusAnnouncer.textContent = "";
+        announcerResetTimer = globalThis.setTimeout(() => {
+          announcerResetTimer = null;
+          statusAnnouncer.textContent = text;
+        }, 100);
+        return;
+      }
+      statusAnnouncer.textContent = text;
+    },
+  });
+  const statusSlotObserver = new MutationObserver(() => {
+    if (statusSlot === null) {
+      return;
+    }
+    const text = (statusSlot.textContent ?? "").trim();
+    if (text === "") {
+      return;
+    }
+    if (statusSlot.dataset.cbmStatusKind === "progress") {
+      const count = Number(statusSlot.dataset.cbmStatusCount ?? "0");
+      announcePolicy.write({
+        kind: "progress",
+        text,
+        phase: statusSlot.dataset.cbmStatusPhase ?? "",
+        count: Number.isFinite(count) ? count : 0,
+        rateLimited:
+          statusSlot.dataset.cbmStatusRateLimited === "true",
+      });
+      return;
+    }
+    announcePolicy.write({ kind: "event", text });
+  });
+  if (statusSlot !== null) {
+    statusSlotObserver.observe(statusSlot, {
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+  }
+  let lastObservedBusy = host.dataset.cbmWorkflowBusy;
+  const statusBusyObserver = new MutationObserver(() => {
+    if (host.dataset.cbmWorkflowBusy === lastObservedBusy) {
+      return;
+    }
+    lastObservedBusy = host.dataset.cbmWorkflowBusy;
+    announcePolicy.reset();
+  });
+  statusBusyObserver.observe(host, {
     attributeFilter: ["data-cbm-workflow-busy"],
     attributes: true,
   });
@@ -2965,6 +3044,13 @@ export function installOperationalManager(
       }
       destroyed = true;
       busyLabelObserver.disconnect();
+      statusSlotObserver.disconnect();
+      statusBusyObserver.disconnect();
+      announcePolicy.dispose();
+      if (announcerResetTimer !== null) {
+        globalThis.clearTimeout(announcerResetTimer);
+        announcerResetTimer = null;
+      }
       buildMarkerObserver.disconnect();
       panelWidthObserver?.disconnect();
       observer.disconnect();

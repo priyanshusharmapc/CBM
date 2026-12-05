@@ -1802,3 +1802,109 @@ test("U3.5 shell semantics: labels, ARIA tab wiring, progress strip, layout hyst
     "Problems",
   ]);
 });
+
+test("U5-A1: one visible ticker slot, one hidden polite announcer, structured announcement policy", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setContent(hostHtml());
+  await page.addScriptTag({ content: await readFile(harnessPath, "utf8") });
+  await waitForHarness(page);
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  const slot = dialog.locator("[data-cbm-workflow-status]");
+  const announcer = dialog.locator("[data-cbm-status-announcer]");
+  await expect(slot).toHaveCount(1);
+  await expect(announcer).toHaveCount(1);
+  await expect(slot).toHaveAttribute("aria-live", "off");
+  await expect(slot).not.toHaveAttribute("role", /.+/);
+  await expect(announcer).toHaveAttribute("role", "status");
+  await expect(announcer).toHaveAttribute("aria-live", "polite");
+  await expect(announcer).toHaveAttribute("aria-atomic", "true");
+  // Hidden visually but still in the accessibility tree.
+  const hidden = await announcer.evaluate((node) => {
+    const style = getComputedStyle(node);
+    const box = node.getBoundingClientRect();
+    return {
+      display: style.display,
+      visibility: style.visibility,
+      ariaHidden: node.closest("[aria-hidden='true']") !== null,
+      width: box.width,
+      height: box.height,
+    };
+  });
+  expect(hidden.display).not.toBe("none");
+  expect(hidden.visibility).toBe("visible");
+  expect(hidden.ariaHidden).toBe(false);
+  expect(hidden.width).toBeLessThanOrEqual(2);
+  expect(hidden.height).toBeLessThanOrEqual(2);
+  const ticker = await slot.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { overflowY: style.overflowY, maxHeight: parseFloat(style.maxHeight), lineHeight: parseFloat(style.lineHeight) };
+  });
+  expect(ticker.overflowY).toBe("auto");
+  expect(ticker.maxHeight).toBeLessThanOrEqual(ticker.lineHeight * 3 + 2);
+
+  const result = await page.evaluate(async () => {
+    const root = document.getElementById("chatgpt-backup-manager-ui")!.shadowRoot!;
+    const host = document.getElementById("chatgpt-backup-manager-ui")!;
+    const slotEl = root.querySelector<HTMLElement>("[data-cbm-workflow-status]")!;
+    const announcerEl = root.querySelector<HTMLElement>("[data-cbm-status-announcer]")!;
+    const log: string[] = [];
+    new MutationObserver(() => {
+      const text = announcerEl.textContent ?? "";
+      if (text !== "") log.push(text);
+    }).observe(announcerEl, { characterData: true, childList: true, subtree: true });
+    const settle = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    const progress = async (phase: string, count: number, rate: boolean, elapsed: number) => {
+      slotEl.dataset.cbmStatusKind = "progress";
+      slotEl.dataset.cbmStatusPhase = phase;
+      slotEl.dataset.cbmStatusCount = String(count);
+      slotEl.dataset.cbmStatusRateLimited = String(rate);
+      slotEl.textContent = `${phase} · discovered ${count} · ${elapsed} s elapsed`;
+      await settle();
+    };
+    const event = async (text: string) => {
+      delete slotEl.dataset.cbmStatusKind;
+      slotEl.textContent = text;
+      await settle();
+    };
+    const marks: number[] = [];
+    // 1) Same-phase progress with a rising count and elapsed time: one announcement.
+    for (let index = 0; index < 10; index += 1) await progress("Listing conversations", index, false, index);
+    marks.push(log.length);
+    // 2) Rate limiting start and end announce once each; countdown-only changes are silent.
+    await progress("Listing conversations", 9, true, 11);
+    await progress("Listing conversations", 9, true, 12);
+    await progress("Listing conversations", 9, true, 13);
+    marks.push(log.length);
+    await progress("Listing conversations", 9, false, 14);
+    marks.push(log.length);
+    // 3) Phase change announces immediately.
+    await progress("Listing Projects", 9, false, 15);
+    marks.push(log.length);
+    // 4) Event text announces immediately; identical text right after is silent.
+    await event("Signed-in scan found 12 conversations.");
+    marks.push(log.length);
+    await event("Signed-in scan found 12 conversations.");
+    marks.push(log.length);
+    // 5) busy -> idle resets state; the same progress announces again.
+    host.dataset.cbmWorkflowBusy = "true";
+    await settle();
+    host.dataset.cbmWorkflowBusy = "false";
+    await settle();
+    await progress("Listing Projects", 9, false, 16);
+    marks.push(log.length);
+    const visible = slotEl.textContent;
+    return { marks, visible, log };
+  });
+  expect(result.marks).toEqual([1, 2, 3, 4, 5, 5, 6]);
+  expect(result.visible).toBe("Listing Projects · discovered 9 · 16 s elapsed");
+  expect(result.log[0]).toBe("Listing conversations, 0 found");
+  await expect(slot).toHaveText("Listing Projects · discovered 9 · 16 s elapsed");
+  await expect(announcer).toHaveCount(1);
+  await expect(slot).toHaveCount(1);
+});

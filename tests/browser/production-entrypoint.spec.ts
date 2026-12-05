@@ -6637,6 +6637,9 @@ test("round 7: Full Export source resolution under HTTP 429 shows the rate-limit
   const status = dialog.locator("[data-cbm-workflow-status]");
   await expect(status).toContainText("rate-limiting requests (HTTP 429)", { timeout: 30_000 });
   await expect(status).toContainText(/retrying in \d+ s/);
+  // U5-A1: the 1 Hz inventory ticker is a progress write with a structured phase and rate-limit flag.
+  await expect(status).toHaveAttribute("data-cbm-status-kind", "progress");
+  await expect(status).toHaveAttribute("data-cbm-status-rate-limited", "true");
   const elapsed = async () => Number(/(\d+) s elapsed/u.exec((await status.textContent()) ?? "")?.[1] ?? -1);
   const first = await elapsed();
   await expect.poll(elapsed, { timeout: 10_000 }).toBeGreaterThan(first);
@@ -7385,8 +7388,12 @@ test("U1: the single workflow status lives in the persistent shell and stays vis
   await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
   const status = dialog.locator("[data-cbm-workflow-status]");
   await expect(status).toHaveCount(1);
-  await expect(status).toHaveAttribute("role", "status");
-  await expect(status).toHaveAttribute("aria-live", "polite");
+  // U5-A1: the visible slot is a ticker; the single hidden announcer is the polite channel.
+  await expect(status).not.toHaveAttribute("role", /.+/);
+  await expect(status).toHaveAttribute("aria-live", "off");
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveCount(1);
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveAttribute("role", "status");
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveAttribute("aria-live", "polite");
   expect(await status.evaluate((node) => node.closest("[data-cbm-tab-panel]"))).toBeNull();
   await dialog.locator('button[data-cbm-mode="current-thread"]').first().click();
   await confirmReview(page);

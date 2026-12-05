@@ -367,7 +367,40 @@ export function connectedArchiveWorkflowStatus(input: {
     : "Canonical local archive attached and qualified.";
 }
 
+/**
+ * U5-A: every `workflowStatus(manager).textContent = ...` write is an event by
+ * default. Only `setProgressStatus` marks a write as progress, so the helper
+ * clears any progress attributes before returning the slot.
+ */
 function workflowStatus(
+  manager: OperationalManagerController,
+): HTMLElement {
+  const status = workflowStatusSlot(manager);
+  delete status.dataset.cbmStatusKind;
+  delete status.dataset.cbmStatusPhase;
+  delete status.dataset.cbmStatusCount;
+  delete status.dataset.cbmStatusRateLimited;
+  return status;
+}
+
+function setProgressStatus(
+  manager: OperationalManagerController,
+  input: {
+    readonly text: string;
+    readonly phase: string;
+    readonly discovered: number;
+    readonly rateLimited: boolean;
+  },
+): void {
+  const status = workflowStatusSlot(manager);
+  status.dataset.cbmStatusKind = "progress";
+  status.dataset.cbmStatusPhase = input.phase;
+  status.dataset.cbmStatusCount = String(input.discovered);
+  status.dataset.cbmStatusRateLimited = String(input.rateLimited);
+  status.textContent = input.text;
+}
+
+function workflowStatusSlot(
   manager: OperationalManagerController,
 ): HTMLElement {
   const shadow = manager.host.shadowRoot;
@@ -4371,7 +4404,12 @@ export function installProductionEntrypoint(
           } else {
             delete manager.host.dataset.cbmScanRateLimited;
           }
-          workflowStatus(manager).textContent = status.text;
+          setProgressStatus(manager, {
+            text: status.text,
+            phase: status.phase,
+            discovered: status.discovered,
+            rateLimited: status.rateLimited,
+          });
         },
         onStall: (error) => {
           scanStallError = error;
@@ -4404,10 +4442,15 @@ export function installProductionEntrypoint(
                   "[data-cbm-scan-state]",
                   phase,
                 );
-                workflowStatus(manager).textContent =
-                  phase +
-                  " · discovered " +
-                  String(discovered);
+                setProgressStatus(manager, {
+                  text:
+                    phase +
+                    " · discovered " +
+                    String(discovered),
+                  phase,
+                  discovered,
+                  rateLimited: false,
+                });
               },
             ),
           inventoryTransportRetryOptions(
@@ -5235,7 +5278,12 @@ export function installProductionEntrypoint(
         setInterval: (fn, ms) => windowValue.setInterval(fn, ms),
         clearInterval: (h) => windowValue.clearInterval(h as number),
         onStatus: (status) => {
-          workflowStatus(manager).textContent = status.text;
+          setProgressStatus(manager, {
+            text: status.text,
+            phase: status.phase,
+            discovered: status.discovered,
+            rateLimited: status.rateLimited,
+          });
           prepareTick?.(status);
         },
         onStall: (error) => {
@@ -5265,10 +5313,15 @@ export function installProductionEntrypoint(
                     "[data-cbm-scan-state]",
                     phase,
                   );
-                  workflowStatus(manager).textContent =
-                    phase +
-                    " · discovered " +
-                    String(discovered);
+                  setProgressStatus(manager, {
+                    text:
+                      phase +
+                      " · discovered " +
+                      String(discovered),
+                    phase,
+                    discovered,
+                    rateLimited: false,
+                  });
                 },
               ),
             inventoryTransportRetryOptions(
