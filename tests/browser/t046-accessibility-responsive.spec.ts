@@ -599,12 +599,12 @@ for (const viewport of VIEWPORTS) {
         page.locator(
           '#chatgpt-backup-manager-ui [data-cbm-section="operational-state"]',
         ),
-      ).toHaveAttribute("aria-live", "polite");
+      ).toHaveAttribute("aria-live", "off");
       await expect(
         page.locator(
           '#chatgpt-backup-manager-ui [data-cbm-section="live-log"]',
         ),
-      ).toHaveAttribute("aria-live", "polite");
+      ).toHaveAttribute("aria-live", "off");
 
       const statusText = await page
         .locator(
@@ -1907,4 +1907,96 @@ test("U5-A1: one visible ticker slot, one hidden polite announcer, structured an
   await expect(slot).toHaveText("Listing Projects · discovered 9 · 16 s elapsed");
   await expect(announcer).toHaveCount(1);
   await expect(slot).toHaveCount(1);
+});
+
+test("U5-A2: major run phases announce once; per-object updates and log events stay silent", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setContent(hostHtml());
+  await page.addScriptTag({ content: await readFile(harnessPath, "utf8") });
+  await waitForHarness(page);
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  for (const selector of [
+    '[data-cbm-section="operational-state"]',
+    '[data-cbm-section="live-log"]',
+    '[data-cbm-section="session-activity"]',
+  ]) {
+    await expect(dialog.locator(selector)).toHaveAttribute("aria-live", "off");
+  }
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveCount(1);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toHaveCount(1);
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+
+  const result = await page.evaluate(async () => {
+    const host = document.getElementById("chatgpt-backup-manager-ui")!;
+    const root = host.shadowRoot!;
+    const announcerEl = root.querySelector<HTMLElement>("[data-cbm-status-announcer]")!;
+    const slotEl = root.querySelector<HTMLElement>("[data-cbm-workflow-status]")!;
+    const log: string[] = [];
+    let observers = 0;
+    new MutationObserver(() => {
+      const text = announcerEl.textContent ?? "";
+      if (text !== "") log.push(text);
+    }).observe(announcerEl, { characterData: true, childList: true, subtree: true });
+    observers += 1;
+    const settle = async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    const w = window as unknown as {
+      __cbmRenderRunPhase: (phase: string, completed: number) => void;
+      __cbmRecordActivity: (count: number) => void;
+    };
+    const liveRegions = Array.from(root.querySelectorAll<HTMLElement>(".live-log")).map((node) => node.getAttribute("aria-live"));
+    const run = async (label: string) => {
+      const before = log.length;
+      w.__cbmRenderRunPhase("starting", 0);
+      await settle();
+      w.__cbmRenderRunPhase("running", 0);
+      await settle();
+      for (let completed = 1; completed <= 10; completed += 1) {
+        w.__cbmRenderRunPhase("running", completed);
+        await settle();
+      }
+      const phaseAnnouncements = log.slice(before);
+      host.dataset.cbmWorkflowBusy = "true";
+      await settle();
+      slotEl.textContent = "incremental-sync settled: committed 10 (" + label + ")";
+      await settle();
+      w.__cbmRenderRunPhase("complete", 10);
+      await settle();
+      const afterTerminal = log.slice(before);
+      host.dataset.cbmWorkflowBusy = "false";
+      await settle();
+      return { phaseAnnouncements, afterTerminal };
+    };
+    const first = await run("one");
+    const second = await run("two");
+    const beforeLogs = log.length;
+    w.__cbmRecordActivity(20);
+    await settle();
+    return { first, second, logAnnouncements: log.length - beforeLogs, liveRegions, observers };
+  });
+  expect(result.first.phaseAnnouncements).toEqual(["Preparing backup", "Backup in progress"]);
+  expect(result.first.afterTerminal).toEqual([
+    "Preparing backup",
+    "Backup in progress",
+    "incremental-sync settled: committed 10 (one)",
+  ]);
+  expect(result.second.phaseAnnouncements).toEqual(["Preparing backup", "Backup in progress"]);
+  expect(result.second.afterTerminal).toEqual([
+    "Preparing backup",
+    "Backup in progress",
+    "incremental-sync settled: committed 10 (two)",
+  ]);
+  expect(result.logAnnouncements).toBe(0);
+  expect(result.liveRegions).toEqual(["off"]);
+  await dialog.getByRole("tab", { name: "Logs", exact: true }).click();
+  await expect(dialog.locator('[data-cbm-section="session-activity"]')).toHaveAttribute("aria-live", "off");
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveCount(1);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toHaveCount(1);
+  await expect(dialog.locator('[data-cbm-status-announcer][aria-live="polite"]')).toHaveCount(1);
+  await expect(dialog.locator('[data-cbm-workflow-status][aria-live="polite"], [data-cbm-workflow-status][role="status"]')).toHaveCount(0);
 });

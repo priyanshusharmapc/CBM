@@ -27,6 +27,8 @@ T052 adds concurrent-writer regression coverage: serialized contenders, stale-ba
 
 T046 adds rendered Chromium qualification at 1920x1080, 1600x900, 1440x900, 1366x768, 1280x720, and 1024x768, with retained screenshots, keyboard/focus assertions, sidebar preservation, overflow containment, reduced-motion checks, live-region semantics, and contrast checks.
 
+U5-A (ADR-0045) adds structured screen-reader announcement tests: a fake-clock unit suite for the announcement policy (`tests/unit/status-announcer.test.ts`) and two rendered T046 tests. They assert one visible workflow status slot, exactly one hidden polite announcer, `aria-live="off"` on the operational-state, live-log, nested live-log and session-activity regions, one announcement per major run phase, no per-object or per-log-event announcements, and a repeated announcement on the next run after idle.
+
 T053 adds governance tests for immutable research records, provenance/license completeness, conflicting rewrite rejection, GPL/AGPL reuse authorization, and explicit stable-requirement promotion gates. T052 hardening additionally pins the canonical shared lease path, 120-second duration, 30-second renewal cadence, durable owner/run/nonce identity, stale-takeover provenance, and pre-promotion accepted-base CAS.
 
 T047 makes the historical MASTER defect set permanent through a 17-entry machine-enforced registry, adds deterministic API and filesystem fault harnesses, seeded property/fuzz tests, mutation killers, crash/recovery matrices, five repeated deterministic cycles, direct-injection SPA/rebuild qualification, and 100/1k/5k/10k scale evidence.

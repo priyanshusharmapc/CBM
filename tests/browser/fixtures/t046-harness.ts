@@ -11,6 +11,9 @@ import {
   type ArchiveInventoryObservation,
 } from "../../../src/domain/archive-inventory.js";
 import {
+  recordOperationalActivity,
+} from "../../../src/logging/operational-activity.js";
+import {
   installOperationalManager,
 } from "../../../src/ui/operational-manager.js";
 import {
@@ -36,6 +39,11 @@ declare global {
     __cbmQualificationReady?: boolean;
     __cbmRenderActiveRun?: () => void;
     __cbmRenderOperationalState?: () => void;
+    __cbmRenderRunPhase?: (
+      phase: "starting" | "running" | "complete" | "failed",
+      completed: number,
+    ) => void;
+    __cbmRecordActivity?: (count: number) => void;
   }
 }
 
@@ -123,6 +131,28 @@ async function mount(): Promise<void> {
         },
       },
     );
+  };
+
+  // U5-A2 synthetic drivers: major run phases and activity events.
+  window.__cbmRenderRunPhase = (phase, completed) => {
+    renderWorkflowRunState(manager, {
+      runId: "run-t046-a2",
+      mode: "incremental-sync",
+      phase,
+      detail: "Synthetic phase for announcement qualification.",
+      selected: 10,
+      completed,
+    });
+  };
+  window.__cbmRecordActivity = (count) => {
+    for (let index = 0; index < count; index += 1) {
+      recordOperationalActivity({
+        category: "processing",
+        eventType: "qualification.a2." + String(index),
+        severity: "info",
+        message: "Synthetic activity event.",
+      });
+    }
   };
 
   const project = projectIdentity("project-t046");

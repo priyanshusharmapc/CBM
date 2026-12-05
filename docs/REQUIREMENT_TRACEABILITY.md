@@ -1098,6 +1098,8 @@ Implementation/qualification paths:
 
 Validation evidence: PR #98, corrected head `fec483935e15ce3424fd0bd976e6283ab60068b5`, CI `37213936403`. The run passed 64 unit/contract test files / 380 tests and 6/6 Chromium rendered qualifications at every required viewport. Screenshots and Playwright reports were retained as CI artifacts. Production merge `20a8cef090c644a2c741a4de24f8ba3f2fe625ae`. No personal ChatGPT account was used. Stable requirements changed: 0.
 
+U5-A follow-up (UI branch, ADR-0045): the workflow status slot is now a visual ticker (`aria-live="off"`) and a single hidden polite announcer carries structured announcements. The operational-state, live-log, nested live-log and session-activity regions are visual-only. T046 gains the U5-A1 and U5-A2 rendered tests, and `tests/unit/status-announcer.test.ts` covers the policy with a fake clock. Stable requirements changed: 0.
+
 
 ### T053 closure
 

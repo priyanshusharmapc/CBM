@@ -1445,7 +1445,7 @@ export function renderOperationalProjection(
 
   const log = documentValue.createElement("ol");
   log.className = "live-log";
-  log.setAttribute("aria-live", "polite");
+  log.setAttribute("aria-live", "off");
   log.setAttribute("aria-relevant", "additions text");
 
   if (projection.liveLog.length === 0) {

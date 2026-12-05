@@ -1410,7 +1410,7 @@ function managerMarkup(): string {
     '<div class="section-heading"><div><h2>Live operation</h2><p>Acquisition, processing, retries, verification, and commit state.</p></div><div class="hero-actions"><button class="control primary" type="button" data-cbm-action="resume-run" aria-disabled="true" disabled>Resume interrupted run</button></div></div>',
     '<label class="resume-run-picker"><span>Interrupted lineage</span><select data-cbm-resume-run-select aria-label="Interrupted run" disabled hidden></select></label>',
     '<p class="projection-note" data-cbm-resume-state>No resumable interrupted run is currently detected.</p>',
-    '<section class="card" data-cbm-section="operational-state" aria-label="Operational state" aria-live="polite" aria-atomic="false"><h2>Operational state</h2><p>No canonical runtime projection is attached.</p></section>',
+    '<section class="card" data-cbm-section="operational-state" aria-label="Operational state" aria-live="off" aria-atomic="false"><h2>Operational state</h2><p>No canonical runtime projection is attached.</p></section>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" id="cbm-panel-review" aria-labelledby="cbm-tab-review" data-cbm-tab-panel="review" hidden>',
     '<div class="section-heading"><div><h2>Review</h2><p>Terminal accounting and explicit next actions.</p></div></div>',
@@ -1446,8 +1446,8 @@ function managerMarkup(): string {
     '<section class="tab-panel" role="tabpanel" id="cbm-panel-activity" aria-labelledby="cbm-tab-activity" data-cbm-tab-panel="activity" hidden>',
     '<div class="section-heading"><div><h2>Logs</h2><p>Detailed activity is stored in the selected archive\'s activity log. The run journal keeps canonical run events and high-severity failures.</p></div><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-log">Pause log</button><button class="control" type="button" data-cbm-action="copy-activity-log">Copy log</button><button class="control" type="button" data-cbm-action="export-activity-log">Export NDJSON</button></div></div>',
     '<div class="selection-toolbar log-filters"><label class="log-filter"><span>Search</span><input data-cbm-log-search placeholder="Search log"></label><label class="log-filter"><span>Conversation ID</span><input data-cbm-log-conversation placeholder="Conversation id"></label><label class="log-filter"><span>Project</span><input data-cbm-log-project placeholder="Project"></label><label class="log-filter"><span>Lane or category</span><input data-cbm-log-lane placeholder="Lane or category"></label></div>',
-    '<section class="card" data-cbm-section="session-activity" aria-label="Current operational activity" aria-live="polite" aria-atomic="false"><h2>Current operational activity</h2><p>No operational events have been observed yet.</p></section>',
-    '<section class="card" data-cbm-section="live-log" aria-label="Run forensic log" aria-live="polite" aria-atomic="false"><h2>Run forensic log</h2><p>No durable run stream is currently projected.</p></section>',
+    '<section class="card" data-cbm-section="session-activity" aria-label="Current operational activity" aria-live="off" aria-atomic="false"><h2>Current operational activity</h2><p>No operational events have been observed yet.</p></section>',
+    '<section class="card" data-cbm-section="live-log" aria-label="Run forensic log" aria-live="off" aria-atomic="false"><h2>Run forensic log</h2><p>No durable run stream is currently projected.</p></section>',
     '<section class="card" data-cbm-section="recent-runs" aria-label="Recent forensic runs"><h2>Recent run logs</h2><p>Attach an archive to inspect at least the seven most recent indexed run logs.</p></section>',
     '</section>',
     '</section>',
@@ -1959,6 +1959,40 @@ export function installOperationalManager(
       subtree: true,
     });
   }
+  // U5-A2: one structured observer over the existing runtime-status attribute
+  // announces each major run phase once. Terminal phases are announced by the
+  // workflow-status event write that accompanies every terminal render.
+  const runtimeSection = shadow.querySelector<HTMLElement>(
+    '[data-cbm-section="operational-state"]',
+  );
+  const announcedRunPhases = new Set<string>();
+  const runtimePhaseObserver = new MutationObserver(() => {
+    const phase = runtimeSection?.dataset.cbmRuntimeStatus;
+    if (phase === "starting" || phase === "running") {
+      if (!announcedRunPhases.has(phase)) {
+        announcedRunPhases.add(phase);
+        announcePolicy.announceMajor(
+          phase === "starting" ? "Preparing backup" : "Backup in progress",
+        );
+      }
+      return;
+    }
+    if (
+      phase === "complete" ||
+      phase === "partial" ||
+      phase === "cancelled" ||
+      phase === "failed" ||
+      phase === "no-active-run"
+    ) {
+      announcedRunPhases.clear();
+    }
+  });
+  if (runtimeSection !== null) {
+    runtimePhaseObserver.observe(runtimeSection, {
+      attributeFilter: ["data-cbm-runtime-status"],
+      attributes: true,
+    });
+  }
   let lastObservedBusy = host.dataset.cbmWorkflowBusy;
   const statusBusyObserver = new MutationObserver(() => {
     if (host.dataset.cbmWorkflowBusy === lastObservedBusy) {
@@ -1966,6 +2000,9 @@ export function installOperationalManager(
     }
     lastObservedBusy = host.dataset.cbmWorkflowBusy;
     announcePolicy.reset();
+    if (lastObservedBusy === "false") {
+      announcedRunPhases.clear();
+    }
   });
   statusBusyObserver.observe(host, {
     attributeFilter: ["data-cbm-workflow-busy"],
@@ -3046,6 +3083,7 @@ export function installOperationalManager(
       busyLabelObserver.disconnect();
       statusSlotObserver.disconnect();
       statusBusyObserver.disconnect();
+      runtimePhaseObserver.disconnect();
       announcePolicy.dispose();
       if (announcerResetTimer !== null) {
         globalThis.clearTimeout(announcerResetTimer);
