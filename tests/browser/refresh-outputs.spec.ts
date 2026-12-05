@@ -321,6 +321,43 @@ test("Refresh outputs upgrades an older archive locally without provider request
     await expect(refresh).toHaveText("Refresh outputs");
     await expect(refresh).toBeEnabled();
     const before = providerRequests;
+    // R3: observe the busy attribute, the active-operation bar and its
+    // Pause/Skip/Stop controls from before the click until the refresh evidence
+    // is verified. Refresh outputs is local-only and must never look like an
+    // active backup operation.
+    await page.evaluate(() => {
+      const hostElement = document.getElementById("chatgpt-backup-manager-ui")!;
+      const root = hostElement.shadowRoot!;
+      const log = { busyValues: [] as (string | null)[], samples: 0, violations: [] as string[] };
+      const sample = (): void => {
+        log.samples += 1;
+        const busy = hostElement.dataset.cbmWorkflowBusy ?? null;
+        log.busyValues.push(busy);
+        if (busy === "true") log.violations.push("busy=true");
+        const bar = root.querySelector<HTMLElement>("[data-cbm-active-operation-bar]");
+        if (bar === null || getComputedStyle(bar).display !== "none") log.violations.push("bar visible");
+        for (const action of ["pause-acquisition", "skip-current", "stop-run"]) {
+          const control = root.querySelector<HTMLButtonElement>(`button[data-cbm-action="${action}"]`);
+          if (control === null || !control.disabled) log.violations.push(action + " enabled");
+        }
+      };
+      sample();
+      // Narrow observers only: the busy attribute on the host, and the bar and
+      // its three controls themselves (a subtree observer slows local work).
+      new MutationObserver(sample).observe(hostElement, {
+        attributes: true,
+        attributeFilter: ["data-cbm-workflow-busy"],
+      });
+      for (const node of root.querySelectorAll<HTMLElement>(
+        "[data-cbm-active-operation-bar], [data-cbm-active-operation-bar] button[data-cbm-action]",
+      )) {
+        new MutationObserver(sample).observe(node, {
+          attributes: true,
+          attributeFilter: ["disabled", "hidden", "aria-disabled", "class", "style"],
+        });
+      }
+      (window as unknown as { __cbmR3: { sample: () => void; log: typeof log } }).__cbmR3 = { sample, log };
+    });
     await refresh.click();
     await expect(host).toHaveAttribute("data-cbm-output-refresh", "verified", { timeout: 120_000 });
     // The Offline Reader is regenerated after the refresh, and the action is idle again.
@@ -376,6 +413,18 @@ test("Refresh outputs upgrades an older archive locally without provider request
     expect(forOperation("outputs.refresh-completed")).toHaveLength(1);
     expect(forOperation("outputs.refresh-failed")).toHaveLength(0);
     expect(providerRequests).toBe(before);
+    // R3: after the refresh settled, take one more sample and assert nothing
+    // ever looked like an active operation while the refresh ran.
+    const r3 = await page.evaluate(() => {
+      const state = (window as unknown as { __cbmR3: { sample: () => void; log: { busyValues: (string | null)[]; samples: number; violations: string[] } } }).__cbmR3;
+      state.sample();
+      return state.log;
+    });
+    expect(r3.samples).toBeGreaterThanOrEqual(2);
+    expect(r3.busyValues).not.toContain("true");
+    expect(r3.violations).toEqual([]);
+    await expect(host).not.toHaveAttribute("data-cbm-workflow-busy", "true");
+    await expect(dialog.locator("[data-cbm-active-operation-bar]")).toBeHidden();
 
     const oldMarkdown = await readFile(path.join(directory, ...OLD_ROOT.split("/"), "Conversation.md"), "utf8");
     const currentMarkdown = await readFile(path.join(directory, ...CURRENT_ROOT.split("/"), "Conversation.md"), "utf8");
