@@ -646,7 +646,7 @@ export function renderNoActiveOperationalState(
     documentValue.createElement("p");
   stateMessage.className = "projection-note";
   stateMessage.textContent =
-    "No active run. Canonical T021 runtime state, T030 completion state, and T028 forensic evidence will be projected here only after a supported workflow starts.";
+    "No active run. Acquisition, processing, retry and commit state appear here when a scan or backup run starts.";
   replaceChildren(stateSection, [
     stateHeading,
     stateMessage,

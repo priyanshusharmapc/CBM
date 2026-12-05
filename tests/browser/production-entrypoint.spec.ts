@@ -2020,7 +2020,7 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
   await expect(review).toHaveAttribute("data-cbm-review-state", "cancelled");
   await expect(review).toContainText("Backup cancelled");
   await expect(review).toContainText("Cancelled / not attempted");
-  await expect(review).not.toContainText("No completed run is available for review");
+  await expect(review).not.toContainText("No completed run yet. Results appear here after a backup run.");
 });
 
 test("archive attachment is single-flight and explicit reattach switches destinations cleanly", async ({
@@ -6455,12 +6455,12 @@ test("round 4 AUD-005: a header-damaged (NOTADB) Archive Index routes to the Reb
   await expect(shown).toContainText("newest-");
 
   // Round 4 (SF-4): content-free troubleshooting bundle export.
-  await dialog.getByRole("tab", { name: "Settings" }).click();
+  await dialog.getByRole("tab", { name: "Problems" }).click();
   const downloadPromise = page.waitForEvent("download");
   await dialog.getByRole("button", { name: "Export troubleshooting bundle" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/^troubleshooting-bundle-.*\.json$/);
-  // Round 5: feedback is visible next to the button on the Settings tab.
+  // Round 5: feedback is visible next to the button in Problems > Diagnostics.
   await expect(dialog.locator("[data-cbm-troubleshooting-status]")).toContainText("Troubleshooting bundle written to _logs/troubleshooting/");
   await expect(dialog.locator("[data-cbm-troubleshooting-status]")).toContainText("browser download");
   await expect(dialog.locator("[data-cbm-troubleshooting-status]")).toBeVisible();

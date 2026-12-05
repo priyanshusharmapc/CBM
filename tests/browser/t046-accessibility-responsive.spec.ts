@@ -1657,6 +1657,34 @@ test("U3.5 shell semantics: labels, ARIA tab wiring, progress strip, layout hyst
   }
   await expect(archiveHeader).toContainText("Rebuild reading copies locally from each accepted Raw.");
   await expect(archiveHeader).toContainText("can miss private details");
+  // U4-2: Diagnostics lives in Problems outside the re-rendered problems card; empty states.
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  const problemsPanel = dialog.locator('[data-cbm-tab-panel="problems"]');
+  const diagnostics = problemsPanel.locator('[data-cbm-section="diagnostics"]');
+  await expect(diagnostics.locator('[data-cbm-action="export-troubleshooting"]')).toHaveCount(1);
+  await expect(diagnostics.locator("[data-cbm-troubleshooting-status]")).toHaveCount(1);
+  await expect(dialog.locator('[data-cbm-action="export-troubleshooting"]')).toHaveCount(1);
+  await expect(dialog.locator("[data-cbm-troubleshooting-status]")).toHaveCount(1);
+  await expect(problemsPanel.locator('[data-cbm-section="problems"] [data-cbm-action="export-troubleshooting"]')).toHaveCount(0);
+  await expect(diagnostics).toContainText("A sanitized support file.");
+  await expect(problemsPanel.locator('[data-cbm-section="problems"]')).toContainText(
+    "No unresolved problems. Problems from earlier runs stay listed here until they are resolved.",
+  );
+  const recovery = problemsPanel.locator('[data-cbm-action="run-recovery"]');
+  await expect(recovery).toBeDisabled();
+  await expect(recovery).toHaveAccessibleDescription("Recovery is available when the archive reports a recoverable state.");
+  await dialog.getByRole("tab", { name: "Results", exact: true }).click();
+  await expect(dialog.locator('[data-cbm-section="review"]')).toContainText(
+    "No completed run yet. Results appear here after a backup run. Earlier run logs are under Logs",
+  );
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  await expect(dialog.locator('[data-cbm-tab-panel="run"] .resume-run-picker')).toBeHidden();
+  await expect(dialog.locator('[data-cbm-tab-panel="run"] [data-cbm-action="resume-run"]')).toBeDisabled();
+  const runPrimary = await dialog.locator('[data-cbm-action="resume-run"]').evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { bg: s.backgroundImage + s.backgroundColor, weight: s.fontWeight };
+  });
+  expect(runPrimary.bg).not.toContain("gradient");
   // Launcher menu keeps its item set.
   await dialog.getByRole("button", { name: "Minimize" }).click();
   await page.getByRole("button", { name: /^Open ChatGPT Backup Manager$/ }).click();
