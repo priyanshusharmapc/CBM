@@ -22,6 +22,54 @@ import type {
 export const SETTINGS_PANEL_UI_VERSION =
   "ps-polish-1" as const;
 
+/**
+ * Human-readable hint for a millisecond setting, e.g. 180000 -> "= 3 min".
+ * Presentation only: the input value and unit are never changed.
+ */
+export function formatMillisecondHint(
+  milliseconds: number,
+): string {
+  if (
+    !Number.isFinite(milliseconds) ||
+    milliseconds < 0
+  ) {
+    return "";
+  }
+  if (milliseconds < 1000) {
+    return "= " + String(Math.round(milliseconds)) + " ms";
+  }
+  const rounded =
+    Math.round(milliseconds / 100) * 100;
+  const trim = (value: number): string =>
+    String(Number(value.toFixed(1)));
+  const seconds = rounded / 1000;
+  if (seconds < 60) {
+    return "= " + trim(seconds) + " s";
+  }
+  const totalMinutes = Math.floor(seconds / 60);
+  if (totalMinutes < 60) {
+    const rest = seconds - totalMinutes * 60;
+    return rest === 0
+      ? "= " + String(totalMinutes) + " min"
+      : "= " + String(totalMinutes) + " min " + trim(rest) + " s";
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  return minutes === 0
+    ? "= " + String(hours) + " h"
+    : "= " + String(hours) + " h " + String(minutes) + " min";
+}
+
+function fixedValueText(value: unknown): string {
+  if (value === true) {
+    return "Required";
+  }
+  return (
+    "Fixed: " +
+    (Array.isArray(value) ? value.join(", ") : String(value))
+  );
+}
+
 const GROUP_LABELS: Readonly<
   Record<SettingsGroup, string>
 > = Object.freeze({
@@ -306,6 +354,8 @@ function createControl(
   actions.className =
     "setting-control-actions";
 
+  let millisecondHint:
+    HTMLElement | null = null;
   let input:
     HTMLInputElement |
     HTMLSelectElement |
@@ -402,13 +452,11 @@ function createControl(
     const output =
       documentValue.createElement("output");
     output.className =
-      "setting-value";
+      "setting-value setting-fixed";
     output.textContent =
-      Array.isArray(
+      fixedValueText(
         descriptor.currentValue,
-      )
-        ? descriptor.currentValue.join(", ")
-        : String(descriptor.currentValue);
+      );
     input = output;
   } else if (
     descriptor.control === "checkbox"
@@ -458,6 +506,34 @@ function createControl(
       "aria-label",
       descriptor.label,
     );
+    if (descriptor.id.endsWith("Ms")) {
+      const hint =
+        documentValue.createElement("span");
+      hint.className = "setting-hint";
+      const hintId =
+        "cbm-hint-" + descriptor.id;
+      hint.setAttribute("id", hintId);
+      hint.textContent =
+        formatMillisecondHint(
+          numberValue(
+            descriptor.currentValue,
+          ),
+        );
+      number.setAttribute(
+        "aria-describedby",
+        hintId,
+      );
+      number.addEventListener(
+        "input",
+        () => {
+          hint.textContent =
+            formatMillisecondHint(
+              Number(number.value),
+            );
+        },
+      );
+      millisecondHint = hint;
+    }
     input = number;
   } else if (
     descriptor.control === "select"
@@ -549,6 +625,9 @@ function createControl(
     unitLabel.textContent = unit;
     actions.append(unitLabel);
   }
+  if (millisecondHint !== null) {
+    actions.append(millisecondHint);
+  }
   if (
     descriptor.mutable &&
     !valuesEqual(
@@ -620,6 +699,49 @@ export function mountSettingsPanel(
     queriedSection;
   const documentValue =
     input.manager.host.ownerDocument;
+
+  let resumeWarning: HTMLElement | null =
+    null;
+  // The host attribute written by the entrypoint is the only source of
+  // truth; this just reflects it.
+  function syncResumeWarning(): void {
+    if (resumeWarning === null) {
+      return;
+    }
+    const count = Number(
+      input.manager.host.dataset
+        .cbmResumableRunCount ?? "0",
+    );
+    resumeWarning.hidden =
+      !(count > 0);
+  }
+  let resumeObserver:
+    MutationObserver | null = null;
+  try {
+    const Observer =
+      (input.windowValue as Window & {
+        readonly MutationObserver?:
+          typeof MutationObserver;
+      }).MutationObserver ??
+      (typeof MutationObserver === "function"
+        ? MutationObserver
+        : undefined);
+    if (Observer !== undefined) {
+      resumeObserver =
+        new Observer(syncResumeWarning);
+      resumeObserver.observe(
+        input.manager.host,
+        {
+          attributeFilter: [
+            "data-cbm-resumable-run-count",
+          ],
+          attributes: true,
+        },
+      );
+    }
+  } catch {
+    resumeObserver = null;
+  }
 
   function commitRuntime(): void {
     runtime =
@@ -693,9 +815,18 @@ export function mountSettingsPanel(
         })();
       },
     );
+    const warning =
+      documentValue.createElement("span");
+    warning.className =
+      "settings-resume-warning";
+    warning.textContent =
+      "An interrupted run exists. Resetting execution settings can block Resume until the original settings are restored.";
+    resumeWarning = warning;
+    syncResumeWarning();
     header.append(
       headerCopy,
       resetAll,
+      warning,
     );
 
     const groups =
@@ -870,6 +1001,7 @@ export function mountSettingsPanel(
       runtime,
     destroy() {
       destroyed = true;
+    resumeObserver?.disconnect();
     },
   });
 }

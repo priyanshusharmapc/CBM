@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { mountSettingsPanel } from "../../../src/ui/settings-panel.js";
+import { formatMillisecondHint, mountSettingsPanel } from "../../../src/ui/settings-panel.js";
 
 class El {
   children: El[] = []; className = ""; textContent = ""; value = ""; checked = false; type = ""; disabled = false;
@@ -95,4 +95,18 @@ describe("r8 settings panel", () => {
     ctl.destroy(); await ctl.ready;
     expect(section.children).toEqual([]);
   });
-});
+  it("formats millisecond hints, shows fixed invariants as text and links hints to inputs", async () => {
+    expect([0, 250, 1000, 1500, 59_999, 60_000, 90_000, 180_000, 3_600_000, 3_900_000].map(formatMillisecondHint)).toEqual([
+      "= 0 ms", "= 250 ms", "= 1 s", "= 1.5 s", "= 1 min", "= 1 min", "= 1 min 30 s", "= 3 min", "= 1 h", "= 1 h 5 min"]);
+    expect([formatMillisecondHint(-1), formatMillisecondHint(Number.NaN)]).toEqual(["", ""]);
+    const { ctl, section } = setup();
+    await ctl.ready;
+    const ms = section.all((e) => e.dataset.settingId !== undefined && e.dataset.settingId.endsWith("Ms"))[0]!;
+    const input = ms.all((e) => e.tagName === "input")[0]!;
+    const hint = ms.all((e) => e.className === "setting-hint")[0]!;
+    expect(input.attrs["aria-describedby"]).toBe(hint.attrs["id"]);
+    expect(hint.textContent).toMatch(/^= /);
+    const fixed = section.all((e) => e.className === "setting-value setting-fixed").map((e) => e.textContent);
+    expect(fixed.length).toBeGreaterThan(0);
+    expect(fixed.every((text) => text === "Required" || text.startsWith("Fixed: "))).toBe(true);
+  });});

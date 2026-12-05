@@ -876,6 +876,7 @@ test("T046 product surfaces render active Run and persistent Settings states", a
   await expect(
     page.getByLabel("Density"),
   ).toBeVisible();
+  await page.getByText("About these guarantees", { exact: true }).click();
   await expect(
     page.getByText(
       "Forensic retention",
@@ -1685,6 +1686,48 @@ test("U3.5 shell semantics: labels, ARIA tab wiring, progress strip, layout hyst
     return { bg: s.backgroundImage + s.backgroundColor, weight: s.fontWeight };
   });
   expect(runPrimary.bg).not.toContain("gradient");
+  // U4-3: Settings order, collapsed guarantees, fixed values, hints, resume warning.
+  await dialog.getByRole("tab", { name: "Settings", exact: true }).click();
+  const settingsPanel = dialog.locator('[data-cbm-tab-panel="settings"]');
+  const about = settingsPanel.locator("details[data-cbm-about-guarantees]");
+  await expect(about).not.toHaveAttribute("open", "");
+  await expect(about.locator("summary")).toHaveText("About these guarantees");
+  const order = await settingsPanel.evaluate((panel) => {
+    const top = (sel: string) => panel.querySelector(sel)?.getBoundingClientRect().top ?? -1;
+    return [top('[data-cbm-action="attach-archive"]'), top('[data-cbm-section="settings-controls"]'), top("details[data-cbm-about-guarantees]")];
+  });
+  expect(order[0]).toBeGreaterThan(0);
+  expect(order[0]).toBeLessThan(order[1] as number);
+  expect(order[1]).toBeLessThan(order[2] as number);
+  await about.locator("summary").click();
+  await expect(about).toContainText("Logs shows at least the seven most recent indexed runs");
+  await expect(about).not.toContainText("Activity exposes");
+  await about.locator("summary").click();
+  const fixedTexts = await settingsPanel.locator(".setting-value.setting-fixed").allTextContents();
+  expect(fixedTexts.length).toBeGreaterThan(0);
+  for (const text of fixedTexts) expect(text === "Required" || text.startsWith("Fixed: "), text).toBe(true);
+  const msInput = settingsPanel.locator('[data-setting-id$="Ms"] input[type="number"]').first();
+  const hintId = await msInput.getAttribute("aria-describedby");
+  expect(hintId).not.toBeNull();
+  await expect(settingsPanel.locator(`[id="${hintId}"]`)).toHaveText(/^= /);
+  const stacked = await settingsPanel.locator(".setting-control:has(.setting-multi-select)").first().evaluate((row) => {
+    const copy = row.querySelector(".setting-control-copy")!.getBoundingClientRect();
+    const group = row.querySelector(".setting-multi-select")!.getBoundingClientRect();
+    return { copyBottom: copy.bottom, groupTop: group.top, copyWidth: copy.width, rowWidth: row.getBoundingClientRect().width };
+  });
+  expect(stacked.groupTop).toBeGreaterThanOrEqual(stacked.copyBottom - 6);
+  expect(stacked.copyWidth).toBeGreaterThanOrEqual(stacked.rowWidth * 0.8);
+  const resumeWarning = settingsPanel.locator(".settings-resume-warning");
+  await expect(resumeWarning).toBeHidden();
+  await page.evaluate(() => {
+    document.getElementById("chatgpt-backup-manager-ui")?.setAttribute("data-cbm-resumable-run-count", "1");
+  });
+  await expect(resumeWarning).toBeVisible();
+  await expect(resumeWarning).toContainText("An interrupted run exists. Resetting execution settings can block Resume");
+  await page.evaluate(() => {
+    document.getElementById("chatgpt-backup-manager-ui")?.setAttribute("data-cbm-resumable-run-count", "0");
+  });
+  await expect(resumeWarning).toBeHidden();
   // Launcher menu keeps its item set.
   await dialog.getByRole("button", { name: "Minimize" }).click();
   await page.getByRole("button", { name: /^Open ChatGPT Backup Manager$/ }).click();
