@@ -511,7 +511,7 @@ it.skipIf(!workspace || !samples)("qualifies eight approved synthetic records th
     const host = page.locator("#chatgpt-backup-manager-ui");
     await expect.poll(() => host.getAttribute("data-cbm-archive-attached"), { timeout: 30_000 }).toBe("true");
     result.phase = "refresh";
-    await dialog.getByRole("tab", { name: "Archive" }).click();
+    await dialog.getByRole("tab", { name: "Archive & Verify" }).click();
     const refresh = dialog.getByRole("button", { name: "Refresh outputs", exact: true });
     const startRequests = requestLedger.length;
     result.phase = "refresh-click";

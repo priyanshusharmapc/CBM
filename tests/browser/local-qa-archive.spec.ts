@@ -179,11 +179,11 @@ test("fixed-root archive runs Full Export, repeated Sync, Current Thread and gen
   const projectSources = dialog.locator('input[data-source-id]');
   await expect(projectSources).toHaveCount(1);
   await projectSources.first().check();
-  await dialog.getByRole("tab", { name: "Overview", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
   const status = dialog.locator("[data-cbm-workflow-status]");
   for (const label of ["Full Export", "Incremental Sync", "Incremental Sync", "Current Thread"] as const) {
     const started = Date.now();
-    await dialog.getByRole("tab", { name: "Overview", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
     const workflow = dialog.getByRole("button", { name: label });
     try {
       await expect(workflow).toBeEnabled({ timeout: 15_000 });
@@ -236,7 +236,7 @@ test("fixed-root archive runs Full Export, repeated Sync, Current Thread and gen
     expect(text).not.toContain("qa-user-message");
     expect(text).not.toContain("Prompt Index");
   }
-  await dialog.getByRole("tab", { name: "Archive", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
   await dialog.locator('[data-cbm-action="generate-derived"]').click();
   await expect(status).toContainText("Optional derived outputs generated and independently verified", { timeout: 60_000 });
   await expect(host).toHaveAttribute("data-cbm-derived-outputs", "verified");

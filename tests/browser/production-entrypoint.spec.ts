@@ -46,7 +46,7 @@ async function openForegroundManager(
   page: Page,
 ): Promise<void> {
   const launcher = page.getByRole("button", {
-    name: "Open ChatGPT Backup Manager",
+    name: /^(Open|Minimize) ChatGPT Backup Manager$/,
   });
   if (
     (await launcher.getAttribute("aria-expanded")) !==
@@ -1703,7 +1703,7 @@ test("fresh Full Export persists its resumable run lineage before provider detai
   await expect.poll(() => secondTab.evaluate(async () =>
     (await navigator.locks.query()).held?.length ?? 0)).toBeGreaterThan(0);
   await page.bringToFront();
-  await dialog.getByRole("tab", { name: "Overview" }).click();
+  await dialog.getByRole("tab", { name: "Dashboard" }).click();
   await dialog.getByRole("button", { name: "Full Export" }).click();
   await confirmReview(page);
   await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(
@@ -2617,9 +2617,12 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "button",
       {
         name:
-          "Open ChatGPT Backup Manager",
+          /^(Open|Minimize) ChatGPT Backup Manager$/,
       },
     );
+  await expect(launcher).toHaveAccessibleName(
+    "Open ChatGPT Backup Manager",
+  );
   await launcher.click();
   await page
     .getByRole("menuitem", {
@@ -2643,6 +2646,9 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "aria-expanded",
       "true",
     );
+  await expect(launcher).toHaveAccessibleName(
+    "Minimize ChatGPT Backup Manager",
+  );
   await launcher.click();
   await expect(dialog)
     .toBeHidden();
@@ -2651,6 +2657,9 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "aria-expanded",
       "false",
     );
+  await expect(launcher).toHaveAccessibleName(
+    "Open ChatGPT Backup Manager",
+  );
   await launcher.click();
   await page
     .getByRole("menuitem", {
@@ -2665,6 +2674,10 @@ test("built userscript executes all four canonical local/manual workflow modes w
       ".statusbar .status-pill",
     ),
   ).toHaveCount(3);
+  // U3.5: the guarantee pills live in a collapsed "Guarantees" disclosure.
+  const guarantees = dialog.locator("details[data-cbm-guarantees]");
+  await expect(guarantees).not.toHaveAttribute("open", /.*/);
+  await guarantees.locator("summary").click();
   await expect(
     dialog.getByText(
       "Signed-in ChatGPT primary",
@@ -2677,6 +2690,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
       { exact: true },
     ),
   ).toBeVisible();
+  await guarantees.locator("summary").click();
   const shellLayout =
     await dialog.evaluate(
       (element) => ({
@@ -2975,7 +2989,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
 
   await dialog
     .getByRole("tab", {
-      name: "Selection",
+      name: "Scan & Select",
     })
     .click();
   await selection
@@ -3050,7 +3064,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
 
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await dialog
@@ -3106,7 +3120,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
 
   await dialog
     .getByRole("tab", {
-      name: "Selection",
+      name: "Scan & Select",
     })
     .click();
   const preparedConversation =
@@ -3128,7 +3142,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     .toBeDisabled();
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
 
@@ -3266,7 +3280,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
 
   await dialog
     .getByRole("tab", {
-      name: "Archive",
+      name: "Archive & Verify",
     })
     .click();
   const generateDerived =
@@ -3475,7 +3489,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
 
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await dialog
@@ -3523,7 +3537,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
 
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await dialog
@@ -3543,7 +3557,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     );
   await dialog
     .getByRole("tab", {
-      name: "Selection",
+      name: "Scan & Select",
     })
     .click();
   await expect(selection)
@@ -3557,7 +3571,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
 
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await expect(recoveryButton)
@@ -3606,7 +3620,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     .click();
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await expect(recoveryButton)
@@ -3656,7 +3670,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     .click();
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await expect(recoveryButton)
@@ -3699,7 +3713,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     .click();
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await expect(recoveryButton)
@@ -4057,7 +4071,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
   });
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await dialog
@@ -4140,7 +4154,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
   liveSourceAvailable = false;
   await dialog
     .getByRole("tab", {
-      name: "Selection",
+      name: "Scan & Select",
     })
     .click();
 
@@ -4215,7 +4229,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
   });
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await dialog
@@ -4301,7 +4315,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
 
   await dialog
     .getByRole("tab", {
-      name: "Selection",
+      name: "Scan & Select",
     })
     .click();
   await importInput.setInputFiles({
@@ -4336,7 +4350,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
 
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await dialog
@@ -5345,7 +5359,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
     .check();
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await dialog
@@ -5706,7 +5720,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
 
   await dialog
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await dialog
@@ -6435,7 +6449,7 @@ test("round 4 AUD-005: a header-damaged (NOTADB) Archive Index routes to the Reb
   await attachButton.click();
   await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
   // Round 4: Activity explains how many retained events the list shows and why.
-  await dialog.getByRole("tab", { name: "Activity" }).click();
+  await dialog.getByRole("tab", { name: "Logs" }).click();
   const shown = dialog.locator("[data-cbm-activity-shown]");
   await expect(shown).toContainText("Showing ");
   await expect(shown).toContainText("newest-");
@@ -6465,7 +6479,7 @@ test("round 4 AUD-005: a header-damaged (NOTADB) Archive Index routes to the Reb
   if (bundle.archiveUuid !== null) {
     expect(bundle.text).not.toContain(bundle.archiveUuid);
   }
-  await dialog.getByRole("tab", { name: "Overview" }).click();
+  await dialog.getByRole("tab", { name: "Dashboard" }).click();
 
   const damaged = await page.evaluate(() => {
     const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
@@ -6587,7 +6601,7 @@ test("round 5 R9: a throttled Scan surfaces HTTP 429 / Retry-After instead of wa
     await confirmReview(page);
   }
   await expect(status).not.toContainText("rate-limiting requests", { timeout: 30_000 });
-  await dialog.getByRole("tab", { name: "Overview" }).click();
+  await dialog.getByRole("tab", { name: "Dashboard" }).click();
   await expect(dialog.getByRole("button", { name: "Scan ChatGPT" })).toBeEnabled({ timeout: 30_000 });
 });
 
@@ -6683,7 +6697,7 @@ async function wf4Open(page: Page) {
 }
 
 async function wf4ImportAndSelectAll(page: Page, dialog: ReturnType<Page["getByRole"]>) {
-  await dialog.getByRole("tab", { name: "Selection" }).click();
+  await dialog.getByRole("tab", { name: "Scan & Select" }).click();
   const selection = dialog.locator('[data-cbm-section="selection-import"]');
   await selection.getByText("Advanced source / recovery import", { exact: true }).click();
   await selection.getByLabel("Choose official ChatGPT export ZIP or conversations JSON").setInputFiles({
@@ -6877,7 +6891,7 @@ test("a second Incremental Sync still creates a run when its visible review is c
   await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
   await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).click();
   await expect(dialog.locator('[data-cbm-section="selection-import"]')).toContainText("1/1 conversations visible", { timeout: 30_000 });
-  await dialog.getByRole("tab", { name: "Selection", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Scan & Select", exact: true }).click();
   await dialog.locator('input[data-conversation-id="entrypoint-conv"]').check();
 
   const confirm = page.locator("[data-cbm-preflight-confirm]");
@@ -7177,7 +7191,7 @@ async function ctInterruptCurrentThread(page: Page, preselectOther: boolean) {
   if (preselectOther) {
     await ctScanAndSelect(page, "ct-other");
   }
-  await dialog.getByRole("tab", { name: "Overview" }).click().catch(() => undefined);
+  await dialog.getByRole("tab", { name: "Dashboard" }).click().catch(() => undefined);
   await dialog.locator('button[data-cbm-mode="current-thread"]').first().click();
   await expect.poll(() => ctManagerText(page)).toContain("Conversation id: ct-current");
   await confirmReview(page);
@@ -7194,7 +7208,7 @@ async function ctInterruptCurrentThread(page: Page, preselectOther: boolean) {
   await ctRestoreFiles(page, snapshot);
   const reopen = async () => {
     const reopened = await ctInject(page);
-    await reopened.getByRole("tab", { name: "Overview" }).click();
+    await reopened.getByRole("tab", { name: "Dashboard" }).click();
     await reopened.locator('button[data-cbm-action="attach-archive"]').first().click();
     await reopened.getByRole("tab", { name: "Run" }).click();
     await expect(reopened.locator("[data-cbm-resume-state]")).toContainText(runId, { timeout: 30_000 });
@@ -7249,7 +7263,7 @@ test("legacy Current Thread run without a durable target is closed safely instea
   const problem = after.problems.find((candidate) => candidate.run_id === interrupted.runId);
   expect(problem?.detail_json).toContain("CURRENT_THREAD_TARGET_UNRECOVERABLE");
   // The archive has a way forward: ordinary modes are available again.
-  await dialog.getByRole("tab", { name: "Overview" }).click().catch(() => undefined);
+  await dialog.getByRole("tab", { name: "Dashboard" }).click().catch(() => undefined);
   for (const mode of ["full-export", "incremental-sync", "current-thread"]) {
     await expect(dialog.locator('button[data-cbm-mode="' + mode + '"]').first()).toBeEnabled({ timeout: 15_000 });
   }
@@ -7290,7 +7304,7 @@ test("Current Thread leaves the Select-tab inventory and selection for the next 
   await ctScanAndSelect(page, "ct-other");
   const selectionBefore = await ctSelectionState(page);
   expect(selectionBefore).toEqual(["ct-current:false", "ct-other:true"]);
-  await dialog.getByRole("tab", { name: "Overview" }).click().catch(() => undefined);
+  await dialog.getByRole("tab", { name: "Dashboard" }).click().catch(() => undefined);
   await dialog.locator('button[data-cbm-mode="current-thread"]').first().click();
   await expect.poll(() => ctManagerText(page)).toContain("Your Select-tab selection is not changed by this run.");
   await confirmReview(page);
@@ -7298,7 +7312,7 @@ test("Current Thread leaves the Select-tab inventory and selection for the next 
   expect(detailRequests).toEqual(["ct-current"]);
   expect(await ctSelectionState(page)).toEqual(selectionBefore);
 
-  await dialog.getByRole("tab", { name: "Overview" }).click().catch(() => undefined);
+  await dialog.getByRole("tab", { name: "Dashboard" }).click().catch(() => undefined);
   await dialog.locator('button[data-cbm-mode="full-export"]').first().click();
   await expect.poll(() => ctManagerText(page)).toContain("1 selected conversation(s) will enter this run.");
   const before = detailRequests.length;
@@ -7378,7 +7392,7 @@ test("U1: the single workflow status lives in the persistent shell and stays vis
   await confirmReview(page);
   await expect(status).toContainText("current-thread settled", { timeout: 60_000 });
   expect(detailRequests).toEqual(["ct-current"]);
-  for (const tab of ["Run", "Settings", "Activity", "Archive"]) {
+  for (const tab of ["Run", "Settings", "Logs", "Archive & Verify"]) {
     await dialog.getByRole("tab", { name: tab, exact: true }).click();
     await expect(status).toBeVisible();
     await expect(status).toContainText("current-thread settled");
@@ -7393,7 +7407,7 @@ test("U1: Cancel on the confirmation starts nothing for every action mode", asyn
   await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
   await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
   for (const mode of ["current-thread", "full-export", "incremental-sync"]) {
-    await dialog.getByRole("tab", { name: "Overview", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
     await dialog.locator('button.mode-card[data-cbm-mode="' + mode + '"]').click();
     await expect(page.locator("[data-cbm-preflight-confirm]")).toBeVisible({ timeout: 30_000 });
     await page.locator("[data-cbm-preflight-cancel]").click();
@@ -7437,7 +7451,7 @@ test("U1: a confirmation slot missing after initialization fails closed for Run 
     root.querySelector("[data-cbm-preflight]")!.append(body);
   }, CT_HOST);
   await openForegroundManager(page);
-  await dialog.getByRole("tab", { name: "Overview", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
   await dialog.locator('button.mode-card[data-cbm-mode="current-thread"]').click();
   await confirmReview(page);
   await expect.poll(() => detailRequests.length, { timeout: 30_000 }).toBeGreaterThan(0);
@@ -7558,7 +7572,7 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
   await expect(status).toContainText("rate-limiting requests (HTTP 429)", { timeout: 30_000 });
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "true");
 
-  for (const tab of ["Overview", "Selection", "Archive"]) {
+  for (const tab of ["Dashboard", "Scan & Select", "Archive & Verify"]) {
     await dialog.getByRole("tab", { name: tab, exact: true }).click();
     await expect(bar).toBeVisible();
     for (const control of [pause, skip, stop]) {
@@ -7583,7 +7597,7 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
   await expect(dialog.getByRole("button", { name: "Stop active run" })).toHaveCount(1);
 
   // Pause toggles once and toggles back.
-  await dialog.getByRole("tab", { name: "Overview", exact: true }).click();
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
   await pause.click();
   await expect(pause).toHaveText("Resume acquisition");
   await expect(status).toContainText("New acquisition scheduling is paused");
@@ -7685,11 +7699,11 @@ async function u3OpenSelection(page: Page, total: number, scan: boolean) {
   const dialog = await ctBoot(page, "https://chatgpt.com/");
   if (scan) {
     await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).click();
-    await dialog.getByRole("tab", { name: "Selection", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Scan & Select", exact: true }).click();
     await expect(dialog.locator('[data-cbm-section="selection-import"]')).toContainText(
       String(total) + "/" + String(total) + " conversations visible", { timeout: 60_000 });
   } else {
-    await dialog.getByRole("tab", { name: "Selection", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Scan & Select", exact: true }).click();
   }
   return dialog;
 }
@@ -7826,7 +7840,7 @@ test("U3 F3/F7: focus returns to the same control, key, or sibling pager", async
   await expect(next()).toBeDisabled();
   await expect.poll(focusKey).toBe("pager:conversations:previous");
   // Focus outside the Selection section is never pulled in.
-  const overviewTab = dialog.getByRole("tab", { name: "Overview", exact: true });
+  const overviewTab = dialog.getByRole("tab", { name: "Dashboard", exact: true });
   await overviewTab.focus();
   await expect(overviewTab).toBeFocused();
   await selection.evaluate((node) => (node.querySelector('[data-cbm-focus-key="toolbar:select-all"]') as HTMLElement).click());

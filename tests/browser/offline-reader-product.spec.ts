@@ -72,7 +72,7 @@ async function importAndRun(
   page: Page,
   dialog: ReturnType<Page["getByRole"]>,
 ): Promise<void> {
-  await dialog.getByRole("tab", { name: "Selection" }).click();
+  await dialog.getByRole("tab", { name: "Scan & Select" }).click();
   const selection = dialog.locator('[data-cbm-section="selection-import"]');
   await selection
     .getByText("Advanced source / recovery import", { exact: true })
@@ -228,7 +228,7 @@ test("a run that changes the archive builds the Offline Reader by default, and t
     ).__cbmMockFiles.delete(path);
   }, dataFiles[0] ?? "");
   expect(await archiveFiles(page)).not.toContain(dataFiles[0]);
-  await dialog.getByRole("tab", { name: "Archive" }).click();
+  await dialog.getByRole("tab", { name: "Archive & Verify" }).click();
   const regenerate = dialog.locator(
     'button[data-cbm-action="regenerate-reader"]',
   );
@@ -269,7 +269,7 @@ test("with automatic generation off, Generate All verifies both outputs and Rege
     ),
   ).toBe(false);
 
-  await dialog.getByRole("tab", { name: "Archive" }).click();
+  await dialog.getByRole("tab", { name: "Archive & Verify" }).click();
   const host = page.locator(HOST);
   const status = dialog.locator("[data-cbm-workflow-status]");
   const canonicalBefore = await canonicalDigest(page);

@@ -12,7 +12,7 @@ async function openForegroundManager(
   page: Page,
 ): Promise<void> {
   const launcher = page.getByRole("button", {
-    name: "Open ChatGPT Backup Manager",
+    name: /^(Open|Minimize) ChatGPT Backup Manager$/,
   });
   if (
     (await launcher.getAttribute("aria-expanded")) !==
@@ -435,17 +435,17 @@ for (const viewport of VIEWPORTS) {
 
       await expect(
         page.getByRole("button", {
-          name: /01 Destination/,
+          name: /1 Destination/,
         }),
       ).toBeVisible();
       await expect(
         page.getByRole("button", {
-          name: /05 Review/,
+          name: /5 Review/,
         }),
       ).toBeVisible();
       await expect(
         page.getByRole("tab", {
-          name: "Overview",
+          name: "Dashboard",
         }),
       ).toHaveAttribute(
         "aria-selected",
@@ -453,12 +453,12 @@ for (const viewport of VIEWPORTS) {
       );
       await page
         .getByRole("tab", {
-          name: "Selection",
+          name: "Scan & Select",
         })
         .click();
       await expect(
         page.getByRole("tab", {
-          name: "Selection",
+          name: "Scan & Select",
         }),
       ).toHaveAttribute(
         "aria-selected",
@@ -487,7 +487,7 @@ for (const viewport of VIEWPORTS) {
       ).toBeVisible();
       await page
         .getByRole("tab", {
-          name: "Overview",
+          name: "Dashboard",
         })
         .click();
 
@@ -941,7 +941,7 @@ test("T046 product surfaces render active Run and persistent Settings states", a
   });
   const activityTab =
     page.getByRole("tab", {
-      name: "Activity",
+      name: "Logs",
     });
   await activityTab.click();
   await expect(
@@ -1198,7 +1198,7 @@ test("T046 product surfaces render active Run and persistent Settings states", a
     .toBe(0);
   await page
     .getByRole("tab", {
-      name: "Overview",
+      name: "Dashboard",
     })
     .click();
   await activityTab.click();
@@ -1297,7 +1297,7 @@ test("post-convergence import UI contains invalid-input failures inside the mana
   await expect(dialog).toBeVisible();
   await page
     .getByRole("tab", {
-      name: "Selection",
+      name: "Scan & Select",
     })
     .click();
   await page
@@ -1373,7 +1373,7 @@ test("post-convergence selection search preserves keyboard focus across rerender
   await openForegroundManager(page);
   await page
     .getByRole("tab", {
-      name: "Selection",
+      name: "Scan & Select",
     })
     .click();
 
@@ -1417,7 +1417,7 @@ test("post-convergence invalid date range is contained without corrupting select
   await openForegroundManager(page);
   await page
     .getByRole("tab", {
-      name: "Selection",
+      name: "Scan & Select",
     })
     .click();
 

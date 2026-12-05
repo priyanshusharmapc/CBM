@@ -316,7 +316,7 @@ test("Refresh outputs upgrades an older archive locally without provider request
     const host = page.locator("#chatgpt-backup-manager-ui");
     await expect(host).toHaveAttribute("data-cbm-archive-attached", "true", { timeout: 30_000 });
     const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
-    await dialog.getByRole("tab", { name: "Archive" }).click();
+    await dialog.getByRole("tab", { name: "Archive & Verify" }).click();
     const refresh = dialog.locator('button[data-cbm-action="refresh-outputs"]');
     await expect(refresh).toHaveText("Refresh outputs");
     await expect(refresh).toBeEnabled();

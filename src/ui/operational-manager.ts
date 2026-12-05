@@ -1082,7 +1082,7 @@ function managerMarkup(): string {
     '.setting-reset { min-height: 30px; padding: 4px 7px; }',
     '.settings-status { font-size: 10px !important; margin-top: 9px !important; opacity: .72; }',
     '.focus[aria-pressed="true"] { border-color: color-mix(in srgb,#39d0aa 48%,transparent); background: color-mix(in srgb,#10a37f 14%,Canvas); }',
-    '@media (max-width: 1180px) { .workspace { grid-template-columns: 1fr; grid-template-rows: auto minmax(0,1fr); } .tabs { border-bottom: 1px solid var(--cbm-border); border-right: 0; flex-direction: row; overflow-x: auto; padding: 7px 9px; } .tab { flex: 0 0 auto; min-height: 32px; white-space: nowrap; } .tab[data-cbm-tab="problems"] { margin-top: 0; } .overview-grid,.settings-grid,.settings-groups { grid-template-columns: 1fr; } }',
+    '@media (max-width: 1180px) { .overview-grid,.settings-grid,.settings-groups { grid-template-columns: 1fr; } }',
     '@media (max-width: 820px) {',
     '  .content { padding: 12px; }',
     '  .workflow-steps { gap: 4px; }',
@@ -1226,6 +1226,51 @@ function managerMarkup(): string {
     '.run-lane-top strong, .run-lane-top span { font-size: 11.5px; line-height: 1.35; }',
     '.run-lane small { font-size: 10.5px; line-height: 1.45; }',
     '@media (max-width: 520px) { .controls .control:not(.close) { font-size: 0; } }',
+    '/* U3.5 shell compaction: header, guarantees, progress strip, rail/strip navigation, launcher menu */',
+    '.header { flex-wrap: nowrap; gap: 8px; min-height: 0; padding: 6px 12px; position: relative; }',
+    '.brand { align-items: center; display: flex; flex: 1 1 auto; gap: 8px; min-width: 0; }',
+    '.brand-mark { border-radius: 8px; height: 26px; width: 26px; box-shadow: none; }',
+    '.brand-mark svg { height: 15px; width: 15px; }',
+    '.title { align-items: baseline; display: flex; flex-wrap: wrap; gap: 2px 8px; }',
+    '.title strong { font-size: 14px; line-height: 1.25; }',
+    '.title .brand-eyebrow { display: none; }',
+    '.title #cbm-manager-description { border: 0; clip: rect(0 0 0 0); clip-path: inset(50%); height: 1px; margin: -1px; overflow: hidden; padding: 0; position: absolute; white-space: nowrap; width: 1px; }',
+    '.build-marker { border: 1px solid color-mix(in srgb,CanvasText 18%,transparent); border-radius: 999px; display: inline-block; font-size: 10.5px; line-height: 1.3; margin: 0; opacity: .78; padding: 1px 7px; }',
+    '.build-marker[hidden] { display: none; }',
+    '.controls { flex: 0 0 auto; gap: 6px; }',
+    '.controls .control { min-height: 28px; padding: 3px 10px; }',
+    '.guarantees { flex: 0 0 auto; }',
+    '.guarantees > summary { border: 1px solid color-mix(in srgb,CanvasText 18%,transparent); border-radius: 8px; cursor: pointer; font-size: 12px; font-weight: 650; line-height: 1.3; list-style: none; padding: 3px 10px; white-space: nowrap; }',
+    '.guarantees > summary::-webkit-details-marker { display: none; }',
+    '.guarantees > summary:focus-visible { outline: 2px solid var(--cbm-accent); outline-offset: 2px; }',
+    '.guarantees[open] > summary { background: color-mix(in srgb,var(--cbm-accent) 12%,Canvas); }',
+    '.guarantees > .statusbar { background: Canvas; border: 1px solid var(--cbm-border); border-radius: 10px; box-shadow: 0 8px 24px color-mix(in srgb,CanvasText 18%,transparent); display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-height: 0; padding: 10px 12px; position: absolute; right: 12px; top: calc(100% + 4px); width: min(360px,calc(100% - 24px)); z-index: 5; }',
+    '.guarantees-version { font-size: 11px; opacity: .7; }',
+    '.workflow-shell { padding: 4px 12px 3px; }',
+    '.workflow-steps { gap: 4px; min-height: 36px; }',
+    '.workflow-step { align-items: center; border-radius: 8px; display: flex; gap: 6px; min-height: 36px; min-width: 0; overflow: hidden; padding: 3px 8px; }',
+    '.workflow-step::before { display: none; }',
+    '.workflow-step:hover { transform: none; }',
+    '.workflow-step > .step-num { font-size: 12px; font-weight: 800; letter-spacing: 0; text-transform: none; }',
+    '.workflow-step > .step-name { flex: 1 1 auto; font-size: 12px; font-weight: 700; letter-spacing: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-transform: none; white-space: nowrap; }',
+    '.workflow-step > .step-state { display: inline-block !important; flex: 0 0 auto; font-size: 12px; line-height: 1.2; font-weight: 600; letter-spacing: 0; opacity: .8; text-transform: none; }',
+    '.workflow-step > .step-state::before { content: "\\25CB\\00a0"; }',
+    '.workflow-step[data-stage-state="active"] > .step-state::before { content: "\\25CF\\00a0"; }',
+    '.workflow-step[data-stage-state="complete"] > .step-state::before { content: "\\2713\\00a0"; }',
+    '.workflow-step[data-stage-state="active"] { box-shadow: none; border-style: solid; border-width: 1px 1px 3px 1px; }',
+    '.workflow-step[data-stage-state="pending"] { border-style: dashed; }',
+    '.workflow-shell-top { gap: 8px; justify-content: flex-start; margin: 3px 0 0; }',
+    '.workflow-shell-top strong { display: none; }',
+    '.workflow-shell-top span { font-size: 11.5px; line-height: 1.3; text-align: left; }',
+    '.workflow-status-slot { font-size: 12px; line-height: 1.3; margin: 2px 0 0 !important; }',
+    '.tab-group { display: none; }',
+    '.tab[data-cbm-tab="problems"] { margin-top: 0; }',
+    '.manager[data-cbm-nav="rail"] .tab-group { color: color-mix(in srgb,CanvasText 62%,transparent); display: block; font-size: 10.5px; font-weight: 800; letter-spacing: .08em; margin: 8px 4px 2px; text-transform: uppercase; }',
+    '.manager[data-cbm-nav="rail"] .tab-group:first-child { margin-top: 0; }',
+    '.manager[data-cbm-nav="strip"] .workspace { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }',
+    '.manager[data-cbm-nav="strip"] .tabs { -webkit-mask-image: linear-gradient(90deg,transparent 0,#000 16px,#000 calc(100% - 16px),transparent 100%); border-bottom: 1px solid var(--cbm-border); border-right: 0; flex-direction: row; gap: 4px; mask-image: linear-gradient(90deg,transparent 0,#000 16px,#000 calc(100% - 16px),transparent 100%); overflow-x: auto; overflow-y: hidden; padding: 4px 18px; scrollbar-width: none; }',
+    '.manager[data-cbm-nav="strip"] .tab { flex: 0 0 auto; min-height: 30px; white-space: nowrap; }',
+    '.launcher-menu { background: Canvas; border: 1px solid color-mix(in srgb,CanvasText 22%,transparent); border-radius: 12px; box-shadow: 0 4px 14px color-mix(in srgb,CanvasText 22%,transparent); color: CanvasText; margin: 2px 8px 8px 2px; padding: 6px; }',
     '</style>',
     '<div class="launcher-cluster">',
     '<div class="launcher-menu" role="menu" hidden aria-label="Backup actions">',
@@ -1246,50 +1291,57 @@ function managerMarkup(): string {
     '<span class="launcher-label">Backup</span>',
     '</button>',
     '</div>',
-    '<section class="manager" role="dialog" aria-modal="false" aria-labelledby="cbm-manager-title" aria-describedby="cbm-manager-description" hidden>',
+    '<section class="manager" data-cbm-nav="strip" role="dialog" aria-modal="false" aria-labelledby="cbm-manager-title" aria-describedby="cbm-manager-description" hidden>',
     '<header class="header">',
     '<div class="brand">',
     '<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3Zm1.2 4.2v7.6h2.2v-2.3h2.2c2.2 0 3.7-1 3.7-2.8 0-1.7-1.4-2.5-3.4-2.5H7.2Zm2.2 1.7h2.2c.9 0 1.5.3 1.5 1 0 .7-.6 1-1.6 1H9.4v-2Z"/></svg></span>',
     '<div class="title">',
     '<span class="brand-eyebrow">Local-first · verified archive</span>',
     '<strong id="cbm-manager-title">ChatGPT Backup Manager</strong>',
+    '<span class="build-marker" data-cbm-build-marker hidden></span>',
     '<span id="cbm-manager-description">Signed-in live backup · canonical archive · verified outcomes</span>',
     '</div>',
     '</div>',
+    '<details class="guarantees" data-cbm-guarantees>',
+    '<summary>Guarantees</summary>',
+    '<div class="statusbar" aria-label="Backup manager guarantees">',
+    '<span class="status-pill" data-kind="source"><strong>Source</strong><span>Signed-in ChatGPT primary</span></span>',
+    '<span class="status-pill" data-kind="archive"><strong>Archive</strong><span>Local canonical authority</span></span>',
+    '<span class="status-pill" data-kind="safety"><strong>Safety</strong><span>Manual run · paced · no bypass</span></span>',
+    '<span class="guarantees-version">Entrypoint version <span data-cbm-entrypoint-version></span></span>',
+    '</div>',
+    '</details>',
     '<div class="controls">',
     '<button class="control minimize" type="button" title="Minimize to the launcher">Minimize</button>',
     '<button class="control focus" type="button" aria-pressed="false" title="Expand over the full viewport">Expand</button>',
     '<button class="control close" type="button">Close</button>',
     '</div>',
     '</header>',
-    '<div class="statusbar" aria-label="Backup manager guarantees">',
-    '<span class="status-pill" data-kind="source"><strong>Source</strong><span>Signed-in ChatGPT primary</span></span>',
-    '<span class="status-pill" data-kind="archive"><strong>Archive</strong><span>Local canonical authority</span></span>',
-    '<span class="status-pill" data-kind="safety"><strong>Safety</strong><span>Manual run · paced · no bypass</span></span>',
-    '</div>',
     '<main class="body">',
     '<section class="workflow-shell" aria-label="Backup workflow">',
-    '<div class="workflow-shell-top"><strong>Backup workflow</strong><span data-cbm-stage-description>Choose or reconnect the canonical local archive.</span></div>',
     '<div class="workflow-steps" role="list" aria-label="Destination Scan Select Run Review">',
-    '<button class="workflow-step" type="button" data-cbm-stage="destination"><span>01 Destination</span><small>Canonical local archive</small></button>',
-    '<button class="workflow-step" type="button" data-cbm-stage="scan"><span>02 Scan</span><small>Signed-in ChatGPT</small></button>',
-    '<button class="workflow-step" type="button" data-cbm-stage="select"><span>03 Select</span><small>Scope and objects</small></button>',
-    '<button class="workflow-step" type="button" data-cbm-stage="run"><span>04 Run</span><small>Live operation</small></button>',
-    '<button class="workflow-step" type="button" data-cbm-stage="review"><span>05 Review</span><small>Outcome and health</small></button>',
+    '<button class="workflow-step" type="button" data-cbm-stage="destination"><span class="step-num">1</span> <span class="step-name">Destination</span> <small class="step-state">Next</small></button>',
+    '<button class="workflow-step" type="button" data-cbm-stage="scan"><span class="step-num">2</span> <span class="step-name">Scan</span> <small class="step-state">Next</small></button>',
+    '<button class="workflow-step" type="button" data-cbm-stage="select"><span class="step-num">3</span> <span class="step-name">Select</span> <small class="step-state">Next</small></button>',
+    '<button class="workflow-step" type="button" data-cbm-stage="run"><span class="step-num">4</span> <span class="step-name">Run</span> <small class="step-state">Next</small></button>',
+    '<button class="workflow-step" type="button" data-cbm-stage="review"><span class="step-num">5</span> <span class="step-name">Review</span> <small class="step-state">Next</small></button>',
     '</div>',
+    '<div class="workflow-shell-top"><strong>Backup workflow</strong><span data-cbm-stage-description>Choose or reconnect the canonical local archive.</span></div>',
     '<p class="projection-note workflow-status-slot" role="status" aria-live="polite" aria-atomic="true" data-cbm-workflow-status>Canonical workflow engine is not attached.</p>',
     '</section>',
     '<section class="active-operation-bar" role="region" aria-label="Active operation" data-cbm-active-operation-bar><strong>Operation in progress</strong><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-acquisition" aria-disabled="true" disabled>Pause acquisition</button><button class="control" type="button" data-cbm-action="skip-current" aria-disabled="true" disabled>Skip current item</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div></section>',
     '<div class="workspace">',
     '<nav class="tabs" role="tablist" aria-label="Backup Manager sections">',
-    '<button class="tab" type="button" role="tab" data-cbm-tab="overview" aria-selected="true">Overview</button>',
-    '<button class="tab" type="button" role="tab" data-cbm-tab="selection" aria-selected="false">Selection</button>',
+    '<span class="tab-group" aria-hidden="true">Back up</span>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="overview" aria-selected="true">Dashboard</button>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="selection" aria-selected="false">Scan &amp; Select</button>',
     '<button class="tab" type="button" role="tab" data-cbm-tab="run" aria-selected="false">Run</button>',
-    '<button class="tab" type="button" role="tab" data-cbm-tab="review" aria-selected="false">Review</button>',
-    '<button class="tab" type="button" role="tab" data-cbm-tab="archive" aria-selected="false">Archive</button>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="review" aria-selected="false">Results</button>',
+    '<span class="tab-group" aria-hidden="true">Archive</span>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="archive" aria-selected="false">Archive &amp; Verify</button>',
     '<button class="tab" type="button" role="tab" data-cbm-tab="problems" aria-selected="false">Problems</button>',
     '<button class="tab" type="button" role="tab" data-cbm-tab="settings" aria-selected="false">Settings</button>',
-    '<button class="tab" type="button" role="tab" data-cbm-tab="activity" aria-selected="false">Activity</button>',
+    '<button class="tab" type="button" role="tab" data-cbm-tab="activity" aria-selected="false">Logs</button>',
     '</nav>',
     '<section class="content">',
     '<section class="tab-panel" role="tabpanel" data-cbm-tab-panel="overview">',
@@ -1742,6 +1794,29 @@ export function installOperationalManager(
     attributeFilter: ["data-cbm-workflow-busy"],
     attributes: true,
   });
+  const buildMarker = shadow.querySelector<HTMLElement>(
+    "[data-cbm-build-marker]",
+  );
+  const versionMarker = shadow.querySelector<HTMLElement>(
+    "[data-cbm-entrypoint-version]",
+  );
+  if (versionMarker !== null) {
+    versionMarker.textContent = OPERATIONAL_MANAGER_UI_VERSION;
+  }
+  const syncBuildMarker = (): void => {
+    if (buildMarker === null) {
+      return;
+    }
+    const buildId = host.dataset.cbmBuildId ?? "";
+    buildMarker.textContent = buildId;
+    buildMarker.hidden = buildId === "";
+  };
+  syncBuildMarker();
+  const buildMarkerObserver = new MutationObserver(syncBuildMarker);
+  buildMarkerObserver.observe(host, {
+    attributeFilter: ["data-cbm-build-id"],
+    attributes: true,
+  });
   let destroyed = false;
   let open = false;
   let menuOpen = false;
@@ -1758,6 +1833,11 @@ export function installOperationalManager(
     if (destroyed) {
       return;
     }
+    queueMicrotask(() => {
+      if (!destroyed && !panel.hidden) {
+        measureNavigation(panel.clientWidth);
+      }
+    });
     if (focusMode) {
       panel.style.left = "0px";
       panel.style.top = "0px";
@@ -1942,7 +2022,9 @@ export function installOperationalManager(
     );
     launcher.setAttribute(
       "aria-label",
-      "Open ChatGPT Backup Manager",
+      open
+        ? "Minimize ChatGPT Backup Manager"
+        : "Open ChatGPT Backup Manager",
     );
     // UI-3: no native title tooltip; it rendered over the account name/plan
     // text and the footer Upgrade button. The accessible name is unchanged.
@@ -1980,6 +2062,28 @@ export function installOperationalManager(
     host.dataset.cbmActiveTab = currentTab;
   }
 
+  function measureNavigation(width: number): void {
+    if (destroyed || !(width > 0)) {
+      return;
+    }
+    const next = width >= 960 ? "rail" : "strip";
+    if (panel.dataset.cbmNav !== next) {
+      panel.dataset.cbmNav = next;
+    }
+  }
+
+  function scrollActiveTabIntoView(): void {
+    if (panel.dataset.cbmNav !== "strip") {
+      return;
+    }
+    const selected = tabButtons.find(
+      (button) => button.dataset.cbmTab === currentTab,
+    );
+    if (selected !== undefined && typeof selected.scrollIntoView === "function") {
+      selected.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }
+
   function updateWorkflowStage(): void {
     const activeIndex = WORKFLOW_STAGES.indexOf(currentStage);
     for (const button of stageButtons) {
@@ -1988,6 +2092,11 @@ export function installOperationalManager(
       const index = WORKFLOW_STAGES.indexOf(stage);
       button.dataset.stageState =
         index < activeIndex ? "complete" : index === activeIndex ? "active" : "pending";
+      const stateText = button.querySelector<HTMLElement>(".step-state");
+      if (stateText !== null) {
+        stateText.textContent =
+          index < activeIndex ? "Done" : index === activeIndex ? "Current" : "Next";
+      }
       if (index === activeIndex) {
         button.setAttribute("aria-current", "step");
       } else {
@@ -2011,6 +2120,7 @@ export function installOperationalManager(
       currentTab;
     currentTab = tab;
     updateTabs();
+    scrollActiveTabIntoView();
     if (priorTab !== tab) {
       recordOperationalActivity({
         category: "ui",
@@ -2703,6 +2813,15 @@ export function installOperationalManager(
           }
         })
       : null;
+  // U3.5: rail/strip is chosen from the measured manager panel width.
+  const panelWidthObserver =
+    typeof ResizeObserverCtor === "function"
+      ? new ResizeObserverCtor((entries) => {
+          const entry = entries[entries.length - 1];
+          measureNavigation(entry?.contentRect.width ?? panel.clientWidth);
+        })
+      : null;
+  panelWidthObserver?.observe(panel);
   let observedSidebar: Element | null = null;
   const observeCurrentSidebar = (): void => {
     if (sidebarResizeObserver === null || destroyed) {
@@ -2746,6 +2865,8 @@ export function installOperationalManager(
       }
       destroyed = true;
       busyLabelObserver.disconnect();
+      buildMarkerObserver.disconnect();
+      panelWidthObserver?.disconnect();
       observer.disconnect();
       sidebarResizeObserver?.disconnect();
       launcher.removeEventListener("keydown", onLauncherKeyDown);
