@@ -12,7 +12,7 @@ The manager had several `aria-live="polite"` regions that are rebuilt many times
 
 ## Decision
 
-1. There is exactly one polite channel: the static, visually hidden `[data-cbm-status-announcer]` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`). It stays in the accessibility tree (clip-based hiding, not `display:none` or `aria-hidden`).
+1. Ongoing workflow and major-run phase updates use one polite channel: the static, visually hidden `[data-cbm-status-announcer]` (`role="status"`, `aria-live="polite"`, `aria-atomic="true"`). It stays in the accessibility tree (clip-based hiding, not `display:none` or `aria-hidden`). Low-frequency status regions in other tabs remain unchanged; this decision covers only the high-frequency workflow/status regions listed below.
 2. The visible `[data-cbm-workflow-status]` slot stays the single visible status source. It is `aria-live="off"`, about three lines high and scrollable. Its text is always the latest full status.
 3. Writes carry a kind. Every `workflowStatus(manager).textContent = ...` write is an event, because the helper clears the progress attributes. Only `setProgressStatus` (scan and run-resolution inventory watchers and the two inventory page callbacks) writes `data-cbm-status-kind="progress"` with phase, count and rate-limited attributes.
 4. `src/ui/status-announcer.ts` holds the policy over an injected clock:
