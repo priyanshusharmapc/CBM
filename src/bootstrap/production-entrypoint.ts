@@ -5767,7 +5767,17 @@ export function installProductionEntrypoint(
       cancel === null ||
       cancel === undefined
     ) {
-      return Promise.resolve(input.allowConfirm);
+      // Fail closed: a damaged confirmation dialog can never accept an
+      // operation. The diagnostic is content-free (no title, lines, ids).
+      const statusSlot =
+        shadow?.querySelector<HTMLElement>(
+          "[data-cbm-workflow-status]",
+        );
+      if (statusSlot !== null && statusSlot !== undefined) {
+        statusSlot.textContent =
+          "Confirmation dialog is unavailable. The operation was not started.";
+      }
+      return Promise.resolve(false);
     }
     title.textContent = input.title;
     body.replaceChildren();

@@ -7212,3 +7212,173 @@ test("Current Thread leaves the Select-tab inventory and selection for the next 
   await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("full-export settled", { timeout: 60_000 });
   expect(detailRequests.slice(before)).toEqual(["ct-other"]);
 });
+
+
+// UI/UX U0 + U1 (REQ-UI): contract wiring, persistent workflow status, and
+// fail-closed confirmation. Behavior-only; no pixel checks.
+const U0_ACTION_IDS = [
+  "attach-archive", "copy-activity-log", "export-activity-log", "export-troubleshooting",
+  "generate-derived", "pause-acquisition", "pause-log", "refresh-archive", "refresh-outputs",
+  "regenerate-reader", "resume-run", "run-recovery", "run-selected-sync", "scan-live",
+  "skip-current", "stop-run", "verify-archive",
+] as const;
+const U0_TABS = ["overview", "selection", "run", "review", "archive", "problems", "settings", "activity"] as const;
+const U0_MODES = ["full-export", "incremental-sync", "current-thread", "recovery"] as const;
+
+function shadowClick(page: Page, selector: string): Promise<boolean> {
+  return page.evaluate(([hostId, sel]) => {
+    const node = document.getElementById(hostId as string)?.shadowRoot?.querySelector<HTMLElement>(sel as string);
+    node?.click();
+    return node !== null && node !== undefined;
+  }, [CT_HOST, selector] as const);
+}
+
+test("U0 contract: invariant tabs, action IDs, mode cards, one status slot and one confirmation template", async ({ page }) => {
+  test.setTimeout(120_000);
+  await ctRoutes(page, [], { hold: false });
+  await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  const contract = await page.evaluate(([hostId, tabs, actions]) => {
+    const root = document.getElementById(hostId as string)!.shadowRoot!;
+    const count = (sel: string) => root.querySelectorAll(sel).length;
+    return {
+      missingTabs: (tabs as readonly string[]).filter((id) => count('[data-cbm-tab="' + id + '"]') !== 1),
+      missingActions: (actions as readonly string[]).filter((id) => count('[data-cbm-action="' + id + '"]') < 1),
+      modeCards: Array.from(root.querySelectorAll<HTMLElement>(".mode-card[data-cbm-mode]"), (n) => n.dataset.cbmMode),
+      statusSlots: count("[data-cbm-workflow-status]"),
+      template: ["", "-title", "-body", "-confirm", "-cancel"].map((s) => count("[data-cbm-preflight" + s + "]")),
+    };
+  }, [CT_HOST, U0_TABS, U0_ACTION_IDS] as const);
+  expect(contract.missingTabs).toEqual([]);
+  expect(contract.missingActions).toEqual([]);
+  expect(contract.modeCards).toEqual([...U0_MODES]);
+  expect(contract.statusSlots).toBe(1);
+  expect(contract.template).toEqual([1, 1, 1, 1, 1]);
+});
+
+test("U1: the single workflow status lives in the persistent shell and stays visible on every tab", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const detailRequests: string[] = [];
+  await ctRoutes(page, detailRequests, { hold: false });
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  await expect(status).toHaveCount(1);
+  await expect(status).toHaveAttribute("role", "status");
+  await expect(status).toHaveAttribute("aria-live", "polite");
+  expect(await status.evaluate((node) => node.closest("[data-cbm-tab-panel]"))).toBeNull();
+  await dialog.locator('button[data-cbm-mode="current-thread"]').first().click();
+  await confirmReview(page);
+  await expect(status).toContainText("current-thread settled", { timeout: 60_000 });
+  expect(detailRequests).toEqual(["ct-current"]);
+  for (const tab of ["Run", "Settings", "Activity", "Archive"]) {
+    await dialog.getByRole("tab", { name: tab, exact: true }).click();
+    await expect(status).toBeVisible();
+    await expect(status).toContainText("current-thread settled");
+  }
+});
+
+test("U1: Cancel on the confirmation starts nothing for every action mode", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  await ctRoutes(page, detailRequests, { hold: false });
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  for (const mode of ["current-thread", "full-export", "incremental-sync"]) {
+    await dialog.getByRole("tab", { name: "Overview", exact: true }).click();
+    await dialog.locator('button.mode-card[data-cbm-mode="' + mode + '"]').click();
+    await expect(page.locator("[data-cbm-preflight-confirm]")).toBeVisible({ timeout: 30_000 });
+    await page.locator("[data-cbm-preflight-cancel]").click();
+    await expect(page.locator("[data-cbm-preflight-confirm]")).toBeHidden();
+  }
+  expect(detailRequests).toEqual([]);
+});
+
+test("U1: a confirmation slot missing after initialization fails closed for Run and Stop", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  const gate = { hold: true };
+  await ctRoutes(page, detailRequests, gate);
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  const status = dialog.locator("[data-cbm-workflow-status]");
+
+  // Run: remove a required slot, then try the mode card and launcher paths.
+  await page.evaluate((hostId) => {
+    document.getElementById(hostId)!.shadowRoot!.querySelector("[data-cbm-preflight-body]")!.remove();
+  }, CT_HOST);
+  await dialog.locator('button.mode-card[data-cbm-mode="current-thread"]').click();
+  await expect(status).toContainText(/not started/);
+  await shadowClick(page, 'button.launcher-quick[data-cbm-mode="current-thread"]');
+  await page.waitForTimeout(500);
+  expect(detailRequests).toEqual([]);
+  expect((await inspectMockArchiveIndex(page)).runs).toHaveLength(0);
+
+  // Stop: restore the slot, start a held run, remove another slot, then Stop.
+  await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const body = root.ownerDocument.createElement("div");
+    body.setAttribute("data-cbm-preflight-body", "");
+    root.querySelector("[data-cbm-preflight]")!.append(body);
+  }, CT_HOST);
+  await openForegroundManager(page);
+  await dialog.getByRole("tab", { name: "Overview", exact: true }).click();
+  await dialog.locator('button.mode-card[data-cbm-mode="current-thread"]').click();
+  await confirmReview(page);
+  await expect.poll(() => detailRequests.length, { timeout: 30_000 }).toBeGreaterThan(0);
+  await page.evaluate((hostId) => {
+    document.getElementById(hostId)!.shadowRoot!.querySelector("[data-cbm-preflight-cancel]")!.remove();
+  }, CT_HOST);
+  expect(await shadowClick(page, 'button[data-cbm-action="stop-run"]')).toBe(true);
+  await expect(status).toContainText(/not started/);
+  await page.waitForTimeout(500);
+  const runs = (await inspectMockArchiveIndex(page)).runs;
+  expect(runs).toHaveLength(1);
+  expect(runs[0]!.status).not.toBe("CANCELLED");
+});
+
+test("U1: a confirmation slot missing after initialization does not rebuild a damaged Archive Index", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.route("https://chatgpt.com/**", async (route) => {
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: "{}" });
+  });
+  await page.goto("https://chatgpt.com/");
+  await installMockArchiveFileSystem(page);
+  await page.evaluate(() => {
+    (window as unknown as { __cbmMockPickerQueue: string[] }).__cbmMockPickerQueue.push("archive-d", "archive-d", "archive-d");
+  });
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await openForegroundManager(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  const attachButton = dialog.locator('button[data-cbm-action="attach-archive"]').first();
+  await attachButton.click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  const damaged = await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const copy = files.get("archive-d/Index/Archive Index.sqlite")!.slice();
+    for (let index = 0; index < 64; index += 1) copy[index] = 0x5a;
+    files.set("archive-d/Index/Archive Index.sqlite", copy);
+    return Array.from(copy);
+  });
+  await page.evaluate((hostId) => {
+    document.getElementById(hostId)!.shadowRoot!.querySelector("[data-cbm-preflight-confirm]")!.remove();
+  }, CT_HOST);
+  await attachButton.click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("The operation was not started", { timeout: 30_000 });
+  const after = await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    return {
+      index: Array.from(files.get("archive-d/Index/Archive Index.sqlite") ?? []),
+      evidence: [...files.keys()].filter((key) => key.startsWith("archive-d/Index/Recovery Evidence/")),
+    };
+  });
+  expect(after.index).toEqual(damaged);
+  expect(after.evidence).toEqual([]);
+});
