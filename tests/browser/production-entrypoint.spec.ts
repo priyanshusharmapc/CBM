@@ -2872,24 +2872,106 @@ test("built userscript executes all four canonical local/manual workflow modes w
     selection.locator(
       'input[data-conversation-id="entrypoint-conv"]',
     );
+  const footer = dialog.locator(
+    "[data-cbm-selection-footer]",
+  );
+  await expect(footer).toHaveCount(1);
+  await expect(
+    dialog.locator(
+      'button[data-cbm-action="run-selected-sync"]',
+    ),
+  ).toHaveCount(1);
+  await expect(
+    footer.locator(
+      'button[data-cbm-action="run-selected-sync"]',
+    ),
+  ).toBeVisible();
   await liveConversation.check();
   await expect(
     selection,
   ).toContainText(
     "1 selected",
   );
+  await expect(
+    footer.locator(
+      "[data-cbm-selection-footer-count]",
+    ),
+  ).toHaveText("1 selected");
+  // U3: the Selection list re-renders on change; keyboard focus returns
+  // to the same stable conversation control.
+  await expect(
+    selection.locator(
+      'input[data-conversation-id="entrypoint-conv"]',
+    ),
+  ).toBeFocused();
   await expect(runSelected)
     .toBeDisabled();
-  await selection
-    .getByRole(
-      "button",
-      {
-        name: "Clear all",
-      },
-    )
-    .click();
+  // U3: toolbar invocation keeps focus on the invoking toolbar control.
+  const clearAllButton = selection.getByRole(
+    "button",
+    {
+      name: "Clear all",
+    },
+  );
+  await clearAllButton.focus();
+  await clearAllButton.press("Enter");
+  await expect(
+    footer.locator(
+      "[data-cbm-selection-footer-count]",
+    ),
+  ).toHaveText("0 selected");
+  await expect(
+    selection.getByRole("button", {
+      name: "Clear all",
+    }),
+  ).toBeFocused();
   await expect(runSelected)
     .toBeDisabled();
+  // U3: footer and filter access at representative panel widths.
+  for (const size of [
+    { width: 1024, height: 768 },
+    { width: 1600, height: 900 },
+  ]) {
+    await page.setViewportSize(size);
+    const filtersToggle = selection.locator(
+      ".selection-filters > summary",
+    );
+    if (await filtersToggle.isVisible()) {
+      await filtersToggle.click();
+    }
+    await expect(
+      selection.getByRole("searchbox", {
+        name: "Search conversations",
+      }),
+    ).toBeVisible();
+    await expect(
+      selection.getByLabel("From date"),
+    ).toBeVisible();
+    const runBox = await runSelected.boundingBox();
+    const footerBox = await footer.boundingBox();
+    const dialogBox = await dialog.boundingBox();
+    expect(runBox).not.toBeNull();
+    expect(footerBox).not.toBeNull();
+    expect(dialogBox).not.toBeNull();
+    expect(runBox!.y).toBeGreaterThanOrEqual(
+      footerBox!.y - 1,
+    );
+    expect(
+      runBox!.y + runBox!.height,
+    ).toBeLessThanOrEqual(
+      footerBox!.y + footerBox!.height + 1,
+    );
+    expect(
+      footerBox!.x + footerBox!.width,
+    ).toBeLessThanOrEqual(
+      dialogBox!.x + dialogBox!.width + 1,
+    );
+    expect(
+      footerBox!.y + footerBox!.height,
+    ).toBeLessThanOrEqual(
+      dialogBox!.y + dialogBox!.height + 1,
+    );
+  }
 
   await dialog
     .getByRole("tab", {

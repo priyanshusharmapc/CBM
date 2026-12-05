@@ -1253,6 +1253,89 @@ export function mountSelectionImportUi(input: {
   let focusAfterRender:
     "search" | null = null;
   let advancedImportOpen = false;
+  let filtersOpenNarrow = false;
+  const SELECTION_WIDE_MIN_PX = 620;
+  const isWide = (): boolean =>
+    selectedSection.getBoundingClientRect().width >=
+    SELECTION_WIDE_MIN_PX;
+  let filtersDetails: HTMLDetailsElement | null = null;
+  const syncFiltersLayout = (): void => {
+    if (filtersDetails === null) return;
+    filtersDetails.open = isWide() || filtersOpenNarrow;
+  };
+  selectedSection.classList.add("selection-container");
+  const ResizeObserverCtor = (
+    documentValue.defaultView as
+      | (Window & { ResizeObserver?: typeof ResizeObserver })
+      | null
+  )?.ResizeObserver;
+  const layoutObserver =
+    typeof ResizeObserverCtor === "function"
+      ? new ResizeObserverCtor(syncFiltersLayout)
+      : null;
+  layoutObserver?.observe(selectedSection);
+  const updateFooterCount = (count: number): void => {
+    const root = selectedSection.getRootNode() as
+      | Document
+      | ShadowRoot;
+    const footer = root.querySelector?.(
+      "[data-cbm-selection-footer-count]",
+    );
+    if (footer !== null && footer !== undefined) {
+      footer.textContent = `${String(count)} selected`;
+    }
+  };
+  type FocusTarget =
+    | { readonly kind: "item"; readonly attr: string; readonly id: string }
+    | { readonly kind: "toolbar"; readonly label: string };
+  function captureFocus(): FocusTarget | null {
+    const root = selectedSection.getRootNode() as
+      | Document
+      | ShadowRoot;
+    const active = root.activeElement;
+    if (
+      active === null ||
+      active === undefined ||
+      !selectedSection.contains(active)
+    ) {
+      return null;
+    }
+    const el = active as HTMLElement;
+    for (const [attr, key] of [
+      ["data-conversation-id", "conversationId"],
+      ["data-project-id", "projectId"],
+      ["data-source-id", "sourceId"],
+      ["data-attachment-id", "attachmentId"],
+    ] as const) {
+      const id = el.dataset[key];
+      if (id !== undefined) return { kind: "item", attr, id };
+    }
+    if (el.closest(".selection-toolbar") !== null) {
+      return { kind: "toolbar", label: el.textContent ?? "" };
+    }
+    return null;
+  }
+  function restoreFocus(target: FocusTarget | null): void {
+    if (target === null) return;
+    const toolbarButtons = Array.from(
+      selectedSection.querySelectorAll<HTMLElement>(
+        ".selection-toolbar button",
+      ),
+    );
+    if (target.kind === "item") {
+      const match = Array.from(
+        selectedSection.querySelectorAll<HTMLElement>(
+          `[${target.attr}]`,
+        ),
+      ).find((e) => e.getAttribute(target.attr) === target.id);
+      (match ?? toolbarButtons[0])?.focus();
+      return;
+    }
+    (
+      toolbarButtons.find((b) => b.textContent === target.label) ??
+      toolbarButtons[0]
+    )?.focus();
+  }
   let destroyed = false;
   let conversationPage = 0;
   let sourcePage = 0;
@@ -1398,7 +1481,9 @@ export function mountSelectionImportUi(input: {
     input.onProjectionChange?.(
       view,
     );
+    const focusTarget = captureFocus();
     selectedSection.replaceChildren();
+    updateFooterCount(view.selectedConversationIds.length);
 
     const heading =
       documentValue.createElement("h2");
@@ -1492,6 +1577,7 @@ export function mountSelectionImportUi(input: {
     );
     selectedSection.append(toolbar);
 
+    const filtersAnchor = selectedSection.childNodes.length;
     const filters =
       documentValue.createElement("fieldset");
     filters.className = "selection-grid";
@@ -1590,7 +1676,18 @@ export function mountSelectionImportUi(input: {
       filters.append(date);
     }
 
-    selectedSection.append(filters);
+    const filtersBox =
+      documentValue.createElement("details");
+    filtersBox.className = "selection-filters";
+    const filtersSummary =
+      documentValue.createElement("summary");
+    filtersSummary.textContent = "Filters";
+    filtersBox.append(filtersSummary, filters);
+    filtersBox.addEventListener("toggle", () => {
+      if (!isWide()) filtersOpenNarrow = filtersBox.open;
+    });
+    filtersDetails = filtersBox;
+    selectedSection.append(filtersBox);
 
     const projectHeading =
       documentValue.createElement("h3");
@@ -2169,6 +2266,23 @@ export function mountSelectionImportUi(input: {
     );
     selectedSection.append(advancedImport);
 
+    const layout = documentValue.createElement("div");
+    layout.className = "selection-layout";
+    const mainColumn = documentValue.createElement("div");
+    mainColumn.className = "selection-main";
+    mainColumn.style.display = "grid";
+    mainColumn.style.gap = "10px";
+    const trailing = Array.from(selectedSection.childNodes).slice(
+      filtersAnchor + 1,
+    );
+    mainColumn.append(...trailing);
+    layout.append(filtersBox, mainColumn);
+    selectedSection.append(layout);
+    syncFiltersLayout();
+    if (focusAfterRender !== "search") {
+      restoreFocus(focusTarget);
+    }
+
     if (focusAfterRender === "search") {
       focusAfterRender = null;
       search.focus();
@@ -2236,6 +2350,7 @@ export function mountSelectionImportUi(input: {
         destroyed = true;
         importRequestSequence += 1;
         delete selectedSection.dataset.cbmSelectionStatus;
+        layoutObserver?.disconnect();
         void preparedImport?.close();
         preparedImport = null;
         selectedSection.replaceChildren();
