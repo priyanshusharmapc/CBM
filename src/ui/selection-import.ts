@@ -1254,16 +1254,37 @@ export function mountSelectionImportUi(input: {
     "search" | null = null;
   let advancedImportOpen = false;
   let filtersOpenNarrow = false;
-  const SELECTION_WIDE_MIN_PX = 620;
-  const isWide = (): boolean =>
-    selectedSection.getBoundingClientRect().width >=
-    SELECTION_WIDE_MIN_PX;
+  const SELECTION_WIDE_MIN_PX = 640;
+  const SELECTION_NARROW_MAX_PX = 616;
+  let selectionLayout: "wide" | "narrow" = "narrow";
+  let measuredWidth: number | null = null;
+  const isWide = (): boolean => selectionLayout === "wide";
   let filtersDetails: HTMLDetailsElement | null = null;
   const syncFiltersLayout = (): void => {
     if (filtersDetails === null) return;
     filtersDetails.open = isWide() || filtersOpenNarrow;
   };
-  selectedSection.classList.add("selection-container");
+  const fallbackContentWidth = (): number => {
+    const view = documentValue.defaultView;
+    const style = view?.getComputedStyle(selectedSection);
+    const horizontal =
+      (Number.parseFloat(style?.paddingLeft ?? "0") || 0) +
+      (Number.parseFloat(style?.paddingRight ?? "0") || 0);
+    return Math.max(0, selectedSection.clientWidth - horizontal);
+  };
+  const applyLayoutWidth = (width: number): void => {
+    measuredWidth = width;
+    if (width >= SELECTION_WIDE_MIN_PX) {
+      selectionLayout = "wide";
+    } else if (width < SELECTION_NARROW_MAX_PX) {
+      selectionLayout = "narrow";
+    }
+    selectedSection.dataset.cbmSelectionLayout = selectionLayout;
+    selectedSection.dataset.cbmSelectionWidth = String(
+      Math.round(width),
+    );
+    syncFiltersLayout();
+  };
   const ResizeObserverCtor = (
     documentValue.defaultView as
       | (Window & { ResizeObserver?: typeof ResizeObserver })
@@ -1271,8 +1292,14 @@ export function mountSelectionImportUi(input: {
   )?.ResizeObserver;
   const layoutObserver =
     typeof ResizeObserverCtor === "function"
-      ? new ResizeObserverCtor(syncFiltersLayout)
+      ? new ResizeObserverCtor((entries) => {
+          const entry = entries[entries.length - 1];
+          applyLayoutWidth(
+            entry?.contentRect.width ?? fallbackContentWidth(),
+          );
+        })
       : null;
+  applyLayoutWidth(fallbackContentWidth());
   layoutObserver?.observe(selectedSection);
   const updateFooterCount = (count: number): void => {
     const root = selectedSection.getRootNode() as
@@ -1285,9 +1312,18 @@ export function mountSelectionImportUi(input: {
       footer.textContent = `${String(count)} selected`;
     }
   };
-  type FocusTarget =
-    | { readonly kind: "item"; readonly attr: string; readonly id: string }
-    | { readonly kind: "toolbar"; readonly label: string };
+  type FocusTarget = {
+    readonly itemAttr: string | null;
+    readonly itemId: string | null;
+    readonly key: string | null;
+  };
+  const ITEM_ATTRS = [
+    ["data-conversation-id", "conversationId"],
+    ["data-project-id", "projectId"],
+    ["data-source-id", "sourceId"],
+    ["data-attachment-id", "attachmentId"],
+    ["data-group-id", "groupId"],
+  ] as const;
   function captureFocus(): FocusTarget | null {
     const root = selectedSection.getRootNode() as
       | Document
@@ -1301,42 +1337,75 @@ export function mountSelectionImportUi(input: {
       return null;
     }
     const el = active as HTMLElement;
-    for (const [attr, key] of [
-      ["data-conversation-id", "conversationId"],
-      ["data-project-id", "projectId"],
-      ["data-source-id", "sourceId"],
-      ["data-attachment-id", "attachmentId"],
-    ] as const) {
+    let itemAttr: string | null = null;
+    let itemId: string | null = null;
+    for (const [attr, key] of ITEM_ATTRS) {
       const id = el.dataset[key];
-      if (id !== undefined) return { kind: "item", attr, id };
+      if (id !== undefined) {
+        itemAttr = attr;
+        itemId = id;
+        break;
+      }
     }
-    if (el.closest(".selection-toolbar") !== null) {
-      return { kind: "toolbar", label: el.textContent ?? "" };
-    }
-    return null;
+    const key = el.getAttribute("data-cbm-focus-key");
+    if (itemId === null && key === null) return null;
+    return { itemAttr, itemId, key };
   }
   function restoreFocus(target: FocusTarget | null): void {
     if (target === null) return;
-    const toolbarButtons = Array.from(
-      selectedSection.querySelectorAll<HTMLElement>(
-        ".selection-toolbar button",
-      ),
-    );
-    if (target.kind === "item") {
-      const match = Array.from(
-        selectedSection.querySelectorAll<HTMLElement>(
-          `[${target.attr}]`,
-        ),
-      ).find((e) => e.getAttribute(target.attr) === target.id);
-      (match ?? toolbarButtons[0])?.focus();
-      return;
+    const all = (selector: string): HTMLElement[] =>
+      Array.from(
+        selectedSection.querySelectorAll<HTMLElement>(selector),
+      );
+    const usable = (el: HTMLElement | undefined): el is HTMLElement =>
+      el !== undefined &&
+      !(el as HTMLButtonElement | HTMLInputElement).disabled;
+    const byKey = (key: string): HTMLElement | undefined =>
+      all("[data-cbm-focus-key]").find(
+        (e) => e.getAttribute("data-cbm-focus-key") === key,
+      );
+    // 1. same item ID
+    if (target.itemAttr !== null && target.itemId !== null) {
+      const attr = target.itemAttr;
+      const match = all(`[${attr}]`).find(
+        (e) => e.getAttribute(attr) === target.itemId,
+      );
+      if (usable(match)) {
+        match.focus();
+        return;
+      }
     }
-    (
-      toolbarButtons.find((b) => b.textContent === target.label) ??
-      toolbarButtons[0]
-    )?.focus();
+    if (target.key !== null) {
+      // 2. same focus key
+      const sameKey = byKey(target.key);
+      if (usable(sameKey)) {
+        sameKey.focus();
+        return;
+      }
+      // 3. sibling pager control
+      const pagerMatch = /^pager:([^:]+):(previous|next)$/.exec(
+        target.key,
+      );
+      if (pagerMatch !== null) {
+        const sibling = byKey(
+          `pager:${pagerMatch[1] ?? ""}:${pagerMatch[2] === "next" ? "previous" : "next"}`,
+        );
+        if (usable(sibling)) {
+          sibling.focus();
+          return;
+        }
+      }
+    }
+    // 4. first toolbar button
+    all(".selection-toolbar button").find((b) => usable(b))?.focus();
   }
-  let destroyed = false;
+  const withKey = <T extends HTMLElement>(
+    element: T,
+    key: string,
+  ): T => {
+    element.setAttribute("data-cbm-focus-key", key);
+    return element;
+  };  let destroyed = false;
   let conversationPage = 0;
   let sourcePage = 0;
   let attachmentPage = 0;
@@ -1520,6 +1589,7 @@ export function mountSelectionImportUi(input: {
     selectVisible.type = "button";
     selectVisible.className = "control";
     selectVisible.textContent = "Select visible";
+    withKey(selectVisible, "toolbar:select-visible");
     selectVisible.addEventListener("click", () => {
       replaceState({
         selectedConversationIds: stableStrings([
@@ -1534,6 +1604,7 @@ export function mountSelectionImportUi(input: {
     clearVisible.type = "button";
     clearVisible.className = "control";
     clearVisible.textContent = "Clear visible";
+    withKey(clearVisible, "toolbar:clear-visible");
     clearVisible.addEventListener("click", () => {
       const visibleIds = new Set(
         pageConversationIds(view.conversations),
@@ -1553,6 +1624,7 @@ export function mountSelectionImportUi(input: {
     selectAll.type = "button";
     selectAll.className = "control";
     selectAll.textContent = "Select all";
+    withKey(selectAll, "toolbar:select-all");
     selectAll.addEventListener("click", () => {
       replaceState(
         selectAllInventorySelection(inventory),
@@ -1564,6 +1636,7 @@ export function mountSelectionImportUi(input: {
     clearAll.type = "button";
     clearAll.className = "control";
     clearAll.textContent = "Clear all";
+    withKey(clearAll, "toolbar:clear-all");
     clearAll.addEventListener("click", () => {
       replaceState(clearAllInventorySelection());
     });
@@ -1585,7 +1658,21 @@ export function mountSelectionImportUi(input: {
       documentValue.createElement("legend");
     legend.textContent = "Scope and filters";
     filters.append(legend);
+    const filterGroup = (
+      title: string,
+    ): HTMLFieldSetElement => {
+      const group =
+        documentValue.createElement("fieldset");
+      group.className = "selection-filter-group";
+      const groupLegend =
+        documentValue.createElement("legend");
+      groupLegend.textContent = title;
+      group.append(groupLegend);
+      filters.append(group);
+      return group;
+    };
 
+    const locationGroup = filterGroup("Location");
     for (const scope of [
       "general",
       "projects",
@@ -1595,6 +1682,7 @@ export function mountSelectionImportUi(input: {
       box.type = "checkbox";
       box.checked =
         state.locationScopes.includes(scope);
+      withKey(box, `filter:location:${scope}`);
       box.addEventListener("change", () => {
         replaceState({
           locationScopes: toggle(
@@ -1604,7 +1692,7 @@ export function mountSelectionImportUi(input: {
           ) as readonly SelectionLocationScope[],
         });
       });
-      filters.append(
+      locationGroup.append(
         inputLabel(
           documentValue,
           `${scope === "general" ? "General" : "Projects"} (${String(scopeCounts[scope])})`,
@@ -1613,6 +1701,7 @@ export function mountSelectionImportUi(input: {
       );
     }
 
+    const statusGroup = filterGroup("Status");
     for (const status of [
       "active",
       "starred",
@@ -1622,6 +1711,7 @@ export function mountSelectionImportUi(input: {
         documentValue.createElement("input");
       box.type = "checkbox";
       box.checked = state.statuses.includes(status);
+      withKey(box, `filter:status:${status}`);
       box.addEventListener("change", () => {
         replaceState({
           statuses: toggle(
@@ -1631,7 +1721,7 @@ export function mountSelectionImportUi(input: {
           ) as readonly SelectionStatusFilter[],
         });
       });
-      filters.append(
+      statusGroup.append(
         inputLabel(
           documentValue,
           `${status} (${String(scopeCounts[status])})`,
@@ -1640,6 +1730,7 @@ export function mountSelectionImportUi(input: {
       );
     }
 
+    const searchGroup = filterGroup("Search");
     const search =
       documentValue.createElement("input");
     search.type = "search";
@@ -1650,12 +1741,14 @@ export function mountSelectionImportUi(input: {
       "aria-label",
       "Search conversations",
     );
+    withKey(search, "filter:search");
     search.addEventListener("input", () => {
       focusAfterRender = "search";
       replaceState({ search: search.value });
     });
-    filters.append(search);
+    searchGroup.append(search);
 
+    const dateGroup = filterGroup("Date range");
     for (const [kind, labelText] of [
       ["dateFrom", "From date"],
       ["dateTo", "To date"],
@@ -1665,6 +1758,7 @@ export function mountSelectionImportUi(input: {
       date.type = "date";
       date.value = state[kind] ?? "";
       date.setAttribute("aria-label", labelText);
+      withKey(date, `filter:${kind}`);
       date.addEventListener("change", () => {
         replaceState({
           [kind]:
@@ -1673,9 +1767,8 @@ export function mountSelectionImportUi(input: {
               : date.value,
         });
       });
-      filters.append(date);
+      dateGroup.append(date);
     }
-
     const filtersBox =
       documentValue.createElement("details");
     filtersBox.className = "selection-filters";
@@ -1720,7 +1813,7 @@ export function mountSelectionImportUi(input: {
         ),
       );
     }
-    selectedSection.append(projectList);
+    if (view.projects.length > 0) selectedSection.append(projectList);
 
     if (view.groups.length > 0) {
       const groupHeading =
@@ -1738,6 +1831,7 @@ export function mountSelectionImportUi(input: {
           state.selectedGroupIds.includes(
             group.groupId,
           );
+        box.dataset.groupId = group.groupId;
         box.addEventListener("change", () => {
           replaceState({
             selectedGroupIds: toggle(
@@ -1770,6 +1864,7 @@ export function mountSelectionImportUi(input: {
     failureToggle.textContent = failureOnly
       ? "Showing problem and previous-run failures"
       : "Show problem and previous-run failures";
+    withKey(failureToggle, "toolbar:failure-toggle");
     failureToggle.addEventListener("click", () => {
       failureOnly = !failureOnly;
       conversationPage = 0;
@@ -1781,6 +1876,7 @@ export function mountSelectionImportUi(input: {
     selectFailures.className = "control";
     selectFailures.textContent =
       "Select those failures";
+    withKey(selectFailures, "toolbar:select-failures");
     selectFailures.disabled = failureIds.size === 0;
     selectFailures.addEventListener("click", () => {
       replaceState({
@@ -1817,7 +1913,9 @@ export function mountSelectionImportUi(input: {
       documentValue.createElement("p");
     pageNote.className = "projection-note";
     pageNote.textContent =
-      failureFiltered.length === 0
+      view.totalConversationCount === 0
+        ? "No conversations listed yet. Use Scan ChatGPT on Overview to list your signed-in conversations."
+        : failureFiltered.length === 0
         ? "No conversations in this view."
         : `Showing ${String(pageStart + 1)}–${String(pageStart + pageRows.length)} of ${String(failureFiltered.length)}`;
     selectedSection.append(pageNote);
@@ -1859,7 +1957,7 @@ export function mountSelectionImportUi(input: {
         inputLabel(documentValue, details, box),
       );
     }
-    selectedSection.append(conversationList);
+    if (pageRows.length > 0) selectedSection.append(conversationList);
     if (pageCount > 1) {
       const pager =
         documentValue.createElement("div");
@@ -1880,6 +1978,8 @@ export function mountSelectionImportUi(input: {
       next.className = "control";
       next.textContent = "Next conversations";
       next.disabled = conversationPage >= pageCount - 1;
+      withKey(previous, "pager:conversations:previous");
+      withKey(next, "pager:conversations:next");
       next.addEventListener("click", () => {
         conversationPage += 1;
         render();
@@ -1911,6 +2011,7 @@ export function mountSelectionImportUi(input: {
         documentValue.createElement("input");
       box.type = "checkbox";
       box.checked = checked;
+      withKey(box, `visibility:${key}`);
       box.addEventListener("change", () => {
         replaceState({ [key]: box.checked });
       });
@@ -1934,6 +2035,7 @@ export function mountSelectionImportUi(input: {
       clearSources.type = "button";
       clearSources.className = "control";
       clearSources.textContent = "Clear sources";
+      withKey(clearSources, "sources:clear");
       clearSources.addEventListener("click", () => {
         replaceState({
           selectedProjectSourceIds: Object.freeze([]),
@@ -1985,7 +2087,7 @@ export function mountSelectionImportUi(input: {
           ),
         );
       }
-      selectedSection.append(sourceList);
+      if (sourceRows.length > 0) selectedSection.append(sourceList);
       if (sourcePageCount > 1) {
         const pager =
           documentValue.createElement("div");
@@ -2006,6 +2108,8 @@ export function mountSelectionImportUi(input: {
         next.className = "control";
         next.textContent = "Next sources";
         next.disabled = sourcePage >= sourcePageCount - 1;
+        withKey(previous, "pager:sources:previous");
+        withKey(next, "pager:sources:next");
         next.addEventListener("click", () => {
           sourcePage += 1;
           render();
@@ -2072,7 +2176,7 @@ export function mountSelectionImportUi(input: {
           ),
         );
       }
-      selectedSection.append(attachmentList);
+      if (attachmentRows.length > 0) selectedSection.append(attachmentList);
       if (attachmentPageCount > 1) {
         const pager =
           documentValue.createElement("div");
@@ -2094,6 +2198,8 @@ export function mountSelectionImportUi(input: {
         next.textContent = "Next attachments";
         next.disabled =
           attachmentPage >= attachmentPageCount - 1;
+        withKey(previous, "pager:attachments:previous");
+        withKey(next, "pager:attachments:next");
         next.addEventListener("click", () => {
           attachmentPage += 1;
           render();

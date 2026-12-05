@@ -7642,3 +7642,225 @@ test("U2: the bar fits representative widths without clipping while an operation
   await page.locator("[data-cbm-preflight-confirm]").click();
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 30_000 });
 });
+
+// UI/UX U3 follow-up (Opus Addendum A, F1-F7). Behavior and semantic bounds only.
+const U3_TOLERANCE_PX = 6;
+
+async function u3Routes(page: Page, total: number) {
+  await page.route("https://chatgpt.com/**", async (route) => {
+    const requestUrl = new URL(route.request().url());
+    const pathValue = requestUrl.pathname;
+    if (pathValue === "/api/auth/session") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ accessToken: "mock-u3-session" }) });
+      return;
+    }
+    if (pathValue === "/backend-api/conversations") {
+      const extra = requestUrl.searchParams.get("is_archived") === "true" || requestUrl.searchParams.get("is_starred") === "true";
+      const offset = Number(requestUrl.searchParams.get("offset") ?? "0");
+      const limit = Number(requestUrl.searchParams.get("limit") ?? "100");
+      const all = extra ? [] : Array.from({ length: total }, (_, index) => ({
+        id: "u3-conv-" + String(index).padStart(4, "0"),
+        title: "U3 fixture " + String(index).padStart(4, "0"),
+        create_time: 1_700_005_000 + index,
+        update_time: 1_700_005_010 + index,
+      }));
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ total: all.length, items: all.slice(offset, offset + limit) }) });
+      return;
+    }
+    if (pathValue === "/backend-api/gizmos/snorlax/sidebar") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [], cursor: null }) });
+      return;
+    }
+    if (route.request().resourceType() === "document") {
+      await route.fulfill({ status: 200, contentType: "text/html", body: hostHtml() });
+      return;
+    }
+    await route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ error: "unexpected", path: pathValue }) });
+  });
+}
+
+async function u3OpenSelection(page: Page, total: number, scan: boolean) {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await u3Routes(page, total);
+  const dialog = await ctBoot(page, "https://chatgpt.com/");
+  if (scan) {
+    await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Selection", exact: true }).click();
+    await expect(dialog.locator('[data-cbm-section="selection-import"]')).toContainText(
+      String(total) + "/" + String(total) + " conversations visible", { timeout: 60_000 });
+  } else {
+    await dialog.getByRole("tab", { name: "Selection", exact: true }).click();
+  }
+  return dialog;
+}
+
+test("U3 F1/F5/F6: one footer live region, grouped filters, single empty-state note", async ({ page }) => {
+  test.setTimeout(120_000);
+  const dialog = await u3OpenSelection(page, 0, true);
+  const selection = dialog.locator('[data-cbm-section="selection-import"]');
+  const count = dialog.locator("[data-cbm-selection-footer-count]");
+  await expect(count).toHaveText("0 selected");
+  await expect(count).not.toHaveAttribute("role", /.+/);
+  await expect(count).not.toHaveAttribute("aria-live", /.+/);
+  const footer = dialog.locator("[data-cbm-selection-footer]");
+  await expect(footer.locator('[role="status"], [aria-live]')).toHaveCount(1);
+  await expect(footer.locator("[data-cbm-run-selected-reason]")).toHaveAttribute("role", "status");
+  // F6: one note, no empty bordered list container.
+  const note = "No conversations listed yet. Use Scan ChatGPT on Overview to list your signed-in conversations.";
+  await expect(selection.getByText(note, { exact: true })).toHaveCount(1);
+  await expect(selection.getByText("No conversations in this view.")).toHaveCount(0);
+  await expect(selection.locator(".selection-list")).toHaveCount(0);
+  await expect(selection.locator("button[data-cbm-action]")).toHaveCount(0);
+  // F5: grouped filters keep every control.
+  for (const [legend, labels] of [
+    ["Location", ["General", "Projects"]],
+    ["Status", ["active", "starred", "archived"]],
+    ["Search", []],
+    ["Date range", []],
+  ] as const) {
+    const group = selection.getByRole("group", { name: legend, exact: true });
+    await expect(group).toHaveCount(1);
+    for (const label of labels) {
+      await expect(group.getByRole("checkbox", { name: new RegExp("^" + label) })).toHaveCount(1);
+    }
+  }
+  await expect(selection.getByRole("group", { name: "Search", exact: true }).getByRole("searchbox", { name: "Search conversations" })).toHaveCount(1);
+  const dates = selection.getByRole("group", { name: "Date range", exact: true });
+  await expect(dates.getByLabel("From date")).toHaveCount(1);
+  await expect(dates.getByLabel("To date")).toHaveCount(1);
+});
+
+test("U3 F2/F4: layout state follows the measured content width with hysteresis", async ({ page }) => {
+  test.setTimeout(120_000);
+  const dialog = await u3OpenSelection(page, 3, true);
+  const selection = dialog.locator('[data-cbm-section="selection-import"]');
+  const setContentWidth = (px: number) => selection.evaluate((node, width) => {
+    const el = node as HTMLElement;
+    el.style.boxSizing = "content-box";
+    el.style.width = String(width) + "px";
+  }, px);
+  const state = () => selection.evaluate((node) => {
+    const el = node as HTMLElement;
+    const style = getComputedStyle(el);
+    const content = el.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth);
+    const tracks = (selector: string) => {
+      const target = el.querySelector<HTMLElement>(selector);
+      return target === null ? 0 : getComputedStyle(target).gridTemplateColumns.split(" ").filter((t) => t.length > 0).length;
+    };
+    const summary = el.querySelector<HTMLElement>(".selection-filters > summary");
+    return {
+      layout: el.dataset.cbmSelectionLayout ?? "",
+      width: Number(el.dataset.cbmSelectionWidth),
+      content,
+      layoutTracks: tracks(".selection-layout"),
+      filterTracks: tracks(".selection-filters > .selection-grid"),
+      summaryVisible: summary !== null && getComputedStyle(summary).display !== "none",
+    };
+  });
+  const settle = async (px: number, layout: "wide" | "narrow") => {
+    await setContentWidth(px);
+    await expect.poll(async () => (await state()).layout).toBe(layout);
+    const measured = await state();
+    // The attribute is the single measurement; it agrees with the real content box.
+    expect(Math.abs(measured.width - measured.content)).toBeLessThanOrEqual(U3_TOLERANCE_PX);
+    return measured;
+  };
+  // At least 80 px from each threshold (640 / 616).
+  const wide = await settle(760, "wide");
+  expect(wide.layoutTracks).toBe(2);
+  expect(wide.filterTracks).toBe(1);
+  expect(wide.summaryVisible).toBe(false);
+  const narrow = await settle(520, "narrow");
+  expect(narrow.layoutTracks).toBe(1);
+  expect(narrow.summaryVisible).toBe(true);
+  const details = selection.locator(".selection-filters");
+  if (!(await details.evaluate((node) => (node as HTMLDetailsElement).open))) {
+    await selection.locator(".selection-filters > summary").click();
+  }
+  await expect.poll(async () => (await state()).filterTracks).toBeGreaterThan(1);
+  // Hysteresis: a width between 616 and 640 keeps the previous state.
+  await settle(628, "narrow");
+  await settle(760, "wide");
+  await settle(628, "wide");
+  await settle(520, "narrow");
+});
+
+test("U3 F3/F7: focus returns to the same control, key, or sibling pager", async ({ page }) => {
+  test.setTimeout(180_000);
+  const dialog = await u3OpenSelection(page, 205, true);
+  const selection = dialog.locator('[data-cbm-section="selection-import"]');
+  const focusKey = () => page.evaluate((hostId) => {
+    const active = document.getElementById(hostId)!.shadowRoot!.activeElement;
+    return active?.getAttribute("data-cbm-focus-key") ?? null;
+  }, CT_HOST);
+  // Failure toggle (its label changes on every render).
+  const failureToggle = selection.locator('[data-cbm-focus-key="toolbar:failure-toggle"]');
+  await failureToggle.focus();
+  await failureToggle.press("Enter");
+  await expect(selection.locator('[data-cbm-focus-key="toolbar:failure-toggle"]')).toContainText("Showing problem and previous-run failures");
+  await expect.poll(focusKey).toBe("toolbar:failure-toggle");
+  await selection.locator('[data-cbm-focus-key="toolbar:failure-toggle"]').press("Enter");
+  await expect.poll(focusKey).toBe("toolbar:failure-toggle");
+  // Status filter checkbox (no item ID).
+  const starred = selection.locator('[data-cbm-focus-key="filter:status:starred"]');
+  await starred.focus();
+  const before = await starred.isChecked();
+  await starred.press("Space");
+  await expect(selection.locator('[data-cbm-focus-key="filter:status:starred"]')).toBeChecked({ checked: !before });
+  await expect.poll(focusKey).toBe("filter:status:starred");
+  // Restore the filter so the full 205-row list is visible for the pager case.
+  await selection.locator('[data-cbm-focus-key="filter:status:starred"]').press("Space");
+  await expect(selection.locator('[data-cbm-focus-key="filter:status:starred"]')).toBeChecked({ checked: before });
+  await expect.poll(focusKey).toBe("filter:status:starred");
+  await expect(selection).toContainText("Showing 1–100 of 205");
+  // Pager: Next to the last page, where Next is disabled, returns focus to Previous.
+  const next = () => selection.locator('[data-cbm-focus-key="pager:conversations:next"]');
+  await next().focus();
+  await next().press("Enter");
+  await expect(selection).toContainText("Showing 101–200 of 205");
+  await expect.poll(focusKey).toBe("pager:conversations:next");
+  await next().press("Enter");
+  await expect(selection).toContainText("Showing 201–205 of 205");
+  await expect(next()).toBeDisabled();
+  await expect.poll(focusKey).toBe("pager:conversations:previous");
+  // Focus outside the Selection section is never pulled in.
+  await dialog.getByRole("tab", { name: "Overview", exact: true }).focus();
+  await selection.evaluate((node) => (node.querySelector('[data-cbm-focus-key="toolbar:select-all"]') as HTMLElement).click());
+  await expect.poll(() => page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    return root.activeElement?.closest('[data-cbm-section="selection-import"]') !== null && root.activeElement !== null;
+  }, CT_HOST)).toBe(false);
+  // Project Source / attachment rows: the mocked fixture has none (the scan
+  // returns conversations only), so no source or attachment checkbox exists
+  // to focus. The same item-ID and key code path is covered above.
+  await expect(selection.locator("input[data-source-id], input[data-attachment-id]")).toHaveCount(0);
+});
+
+test("U3 F7: the sticky Run selected footer stays inside the dialog after scrolling Selection to the bottom", async ({ page }) => {
+  test.setTimeout(120_000);
+  const dialog = await u3OpenSelection(page, 205, true);
+  const selection = dialog.locator('[data-cbm-section="selection-import"]');
+  await selection.evaluate((node) => {
+    let current: HTMLElement | null = node as HTMLElement;
+    while (current !== null) {
+      const overflow = getComputedStyle(current).overflowY;
+      if ((overflow === "auto" || overflow === "scroll") && current.scrollHeight > current.clientHeight) {
+        current.scrollTop = current.scrollHeight;
+      }
+      current = current.parentElement ?? ((current.getRootNode() as ShadowRoot).host as HTMLElement | undefined) ?? null;
+    }
+  });
+  const footer = dialog.locator("[data-cbm-selection-footer]");
+  const run = dialog.locator('button[data-cbm-action="run-selected-sync"]');
+  await expect(run).toBeVisible();
+  await expect.poll(async () => {
+    const footerBox = await footer.boundingBox();
+    const dialogBox = await dialog.boundingBox();
+    if (footerBox === null || dialogBox === null) return false;
+    return footerBox.y >= dialogBox.y - U3_TOLERANCE_PX
+      && footerBox.y + footerBox.height <= dialogBox.y + dialogBox.height + U3_TOLERANCE_PX
+      && footerBox.x >= dialogBox.x - U3_TOLERANCE_PX
+      && footerBox.x + footerBox.width <= dialogBox.x + dialogBox.width + U3_TOLERANCE_PX;
+  }).toBe(true);
+});
