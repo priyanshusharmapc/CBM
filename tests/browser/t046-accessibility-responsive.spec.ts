@@ -1728,6 +1728,62 @@ test("U3.5 shell semantics: labels, ARIA tab wiring, progress strip, layout hyst
     document.getElementById("chatgpt-backup-manager-ui")?.setAttribute("data-cbm-resumable-run-count", "0");
   });
   await expect(resumeWarning).toBeHidden();
+  // U4-4: Logs heading, labelled filters, Log details disclosure, row columns, DEBUG contrast.
+  await dialog.getByRole("tab", { name: "Logs", exact: true }).click();
+  const logsPanel = dialog.locator('[data-cbm-tab-panel="activity"]');
+  await expect(logsPanel.getByRole("heading", { name: "Logs", level: 2, exact: true })).toBeVisible();
+  const logsHeader = logsPanel.locator(":scope > .section-heading");
+  await expect(logsHeader).not.toContainText("T028");
+  await expect(logsHeader).toContainText("Detailed activity is stored in the selected archive's activity log.");
+  for (const [label, attr] of [
+    ["Search", "data-cbm-log-search"],
+    ["Conversation ID", "data-cbm-log-conversation"],
+    ["Project", "data-cbm-log-project"],
+    ["Lane or category", "data-cbm-log-lane"],
+  ] as const) {
+    const filter = logsPanel.getByLabel(label, { exact: true });
+    await expect(filter).toHaveCount(1);
+    await expect(filter).toHaveAttribute(attr, "");
+  }
+  const details = logsPanel.locator('[data-cbm-section="session-activity"] details');
+  await expect(details).toHaveCount(1);
+  await expect(details).not.toHaveAttribute("open", "");
+  await expect(details.locator("summary")).toHaveText("Log details");
+  await expect(logsPanel.locator('[data-cbm-section="session-activity"] > div > p.projection-note').first()).toContainText(
+    /retained event\(s\) · persistence failures \d+ · local activity sink (attached|not attached)/,
+  );
+  const firstRow = logsPanel.locator(".operational-activity-list > li").first();
+  await expect(firstRow.locator(":scope > span")).toHaveCount(4);
+  await expect(firstRow.locator(".log-level")).toHaveText(/^(DEBUG|INFO|WARN|ERROR)$/);
+  const debugContrast = await logsPanel.evaluate((panel) => {
+    const list = panel.querySelector(".operational-activity-list");
+    if (!list) return null;
+    const li = document.createElement("li");
+    li.dataset.severity = "debug";
+    li.innerHTML = '<span class="log-time">t</span><span class="log-level">DEBUG</span><span class="log-category">c</span><span class="log-event">e</span>';
+    list.append(li);
+    const level = li.querySelector(".log-level") as HTMLElement;
+    const rgb = (css: string) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext("2d")!;
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = css;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return [r!, g!, b!].map((v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+    };
+    const lum = (v: number[]) => 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!;
+    const fg = lum(rgb(getComputedStyle(level).color));
+    const bg = lum(rgb("white"));
+    li.remove();
+    return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+  });
+  expect(debugContrast).not.toBeNull();
+  expect(debugContrast as number).toBeGreaterThanOrEqual(4.5);
   // Launcher menu keeps its item set.
   await dialog.getByRole("button", { name: "Minimize" }).click();
   await page.getByRole("button", { name: /^Open ChatGPT Backup Manager$/ }).click();

@@ -802,22 +802,6 @@ function managerMarkup(): string {
     '.launcher svg { width: 18px; height: 18px; flex: 0 0 auto; }',
     '.launcher-label { border: 0; clip: rect(0 0 0 0); clip-path: inset(50%); height: 1px; margin: -1px; overflow: hidden; padding: 0; position: absolute; white-space: nowrap; width: 1px; }',
     '.launcher-cluster { align-items: flex-start; display: flex; flex-direction: column; gap: 5px; overflow: auto; pointer-events: none; position: fixed; z-index: 2; }',
-    '.action-groups { display: flex; flex: 1 1 320px; flex-wrap: wrap; gap: 10px 16px; min-width: 0; }',
-    '.action-group { flex: 1 1 200px; min-width: 0; }',
-    '.action-group > h3 { font-size: 12px; font-weight: 750; letter-spacing: .02em; margin: 0 0 4px; }',
-    '.action-group > .projection-note { font-size: 12px; line-height: 1.4; margin: 4px 0 0; }',
-    '.resume-run-picker:has(select[hidden]) { display: none; }',
-    '.control.primary[disabled], .control.primary[aria-disabled="true"] { background: transparent; border-color: color-mix(in srgb,CanvasText 28%,transparent); box-shadow: none; color: inherit; font-weight: 600; }',
-    '.recovery-action { flex: 0 1 260px; min-width: 0; }',
-    '.recovery-action > .projection-note { font-size: 12px; line-height: 1.4; margin: 4px 0 0; }',
-    '.settings-grid > .setting:only-child { grid-column: 1 / -1; }',
-    '.setting-control:has(.setting-multi-select) { grid-template-columns: minmax(0,1fr); }',
-    '.setting-control:has(.setting-multi-select) > .setting-control-actions { justify-content: flex-start; }',
-    '.setting-multi-select { justify-content: flex-start; max-width: none; width: 100%; }',
-    '.setting-value.setting-fixed { background: transparent; border: 0; font-weight: 650; padding: 0; }',
-    '.setting-hint { font-size: 11.5px; opacity: .72; white-space: nowrap; }',
-    '.settings-resume-warning { color: color-mix(in srgb,CanvasText 86%,#b45309); flex: 1 1 100%; font-size: 12px; line-height: 1.4; margin-top: 4px; }',
-    '.settings-resume-warning[hidden] { display: none; }',
     '.launcher-menu { display: flex; flex-direction: column; gap: 4px; min-width: 180px; pointer-events: auto; }',
     '.launcher-menu[hidden] { display: none; }',
     '.launcher-cluster--fallback { max-width: 220px; }',
@@ -1313,6 +1297,14 @@ function managerMarkup(): string {
     '.setting-hint { font-size: 11.5px; opacity: .72; white-space: nowrap; }',
     '.settings-resume-warning { color: color-mix(in srgb,CanvasText 86%,#b45309); flex: 1 1 100%; font-size: 12px; line-height: 1.4; margin-top: 4px; }',
     '.settings-resume-warning[hidden] { display: none; }',
+    '.log-filters { align-items: end; display: grid; gap: 6px 10px; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); }',
+    '.log-filter { display: grid; font-size: 12px; font-weight: 700; gap: 2px; min-width: 0; }',
+    '.log-filter > input { font: inherit; font-weight: 400; min-width: 0; width: 100%; }',
+    '.operational-activity-list > li { align-items: baseline; display: grid; gap: 2px 10px; grid-template-columns: 24ch 6ch 12ch minmax(0,1fr); overflow-wrap: anywhere; }',
+    '.manager[data-cbm-panel-layout="strip"] .operational-activity-list > li { display: flex; flex-wrap: wrap; }',
+    '.operational-activity-list .log-level { font-weight: 750; }',
+    '.operational-activity-list > li[data-severity="debug"] { font-weight: 400; }',
+    '.operational-activity-list > li[data-severity="debug"] .log-level { color: color-mix(in srgb,CanvasText 78%,Canvas); }',
     '.launcher-menu { background: Canvas; border: 1px solid color-mix(in srgb,CanvasText 22%,transparent); border-radius: 12px; box-shadow: 0 4px 14px color-mix(in srgb,CanvasText 22%,transparent); color: CanvasText; margin: 2px 8px 8px 2px; padding: 6px; }',
     '</style>',
     '<div class="launcher-cluster">',
@@ -1448,8 +1440,8 @@ function managerMarkup(): string {
     '</div></div></details>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" id="cbm-panel-activity" aria-labelledby="cbm-tab-activity" data-cbm-tab-panel="activity" hidden>',
-    '<div class="section-heading"><div><h2>Activity & diagnostics</h2><p>Detailed operational activity is kept in the selected local archive activity store. T028 remains the integrity-oriented run journal for canonical run events plus high-severity operational failures.</p></div><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-log">Pause log</button><button class="control" type="button" data-cbm-action="copy-activity-log">Copy log</button><button class="control" type="button" data-cbm-action="export-activity-log">Export NDJSON</button></div></div>',
-    '<div class="selection-toolbar"><input data-cbm-log-search aria-label="Search log" placeholder="Search log"><input data-cbm-log-conversation aria-label="Conversation filter" placeholder="Conversation id"><input data-cbm-log-project aria-label="Project filter" placeholder="Project"><input data-cbm-log-lane aria-label="Lane filter" placeholder="Lane or category"></div>',
+    '<div class="section-heading"><div><h2>Logs</h2><p>Detailed activity is stored in the selected archive\'s activity log. The run journal keeps canonical run events and high-severity failures.</p></div><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-log">Pause log</button><button class="control" type="button" data-cbm-action="copy-activity-log">Copy log</button><button class="control" type="button" data-cbm-action="export-activity-log">Export NDJSON</button></div></div>',
+    '<div class="selection-toolbar log-filters"><label class="log-filter"><span>Search</span><input data-cbm-log-search placeholder="Search log"></label><label class="log-filter"><span>Conversation ID</span><input data-cbm-log-conversation placeholder="Conversation id"></label><label class="log-filter"><span>Project</span><input data-cbm-log-project placeholder="Project"></label><label class="log-filter"><span>Lane or category</span><input data-cbm-log-lane placeholder="Lane or category"></label></div>',
     '<section class="card" data-cbm-section="session-activity" aria-label="Current operational activity" aria-live="polite" aria-atomic="false"><h2>Current operational activity</h2><p>No operational events have been observed yet.</p></section>',
     '<section class="card" data-cbm-section="live-log" aria-label="Run forensic log" aria-live="polite" aria-atomic="false"><h2>Run forensic log</h2><p>No durable run stream is currently projected.</p></section>',
     '<section class="card" data-cbm-section="recent-runs" aria-label="Recent forensic runs"><h2>Recent run logs</h2><p>Attach an archive to inspect at least the seven most recent indexed run logs.</p></section>',
@@ -1591,14 +1583,43 @@ export function installOperationalManager(
     const stats =
       operationalActivityStats();
     const summary =
+      doc.createElement("div");
+    const summaryLine =
       doc.createElement("p");
-    summary.className =
+    summaryLine.className =
       "projection-note";
+    const detailsDisclosure =
+      doc.createElement("details");
+    detailsDisclosure.className =
+      "disclosure";
+    const detailsSummary =
+      doc.createElement("summary");
+    detailsSummary.textContent =
+      "Log details";
+    const detailsBody =
+      doc.createElement("div");
+    detailsBody.className =
+      "disclosure-body";
+    const detailsText =
+      doc.createElement("p");
+    detailsText.className =
+      "projection-note";
+    detailsBody.append(detailsText);
+    detailsDisclosure.append(
+      detailsSummary,
+      detailsBody,
+    );
+    summary.append(
+      summaryLine,
+      detailsDisclosure,
+    );
     const localPath =
       host.dataset
         .cbmActivityLogPath ??
       "not attached";
-    summary.textContent =
+    summaryLine.textContent =
+      `${String(stats.eventCount)} retained event(s) · persistence failures ${String(stats.persistenceFailures + stats.archivePersistenceFailures)} · local activity sink ${stats.archiveSinkAttached ? "attached" : "not attached"}`;
+    detailsText.textContent =
       `${String(stats.eventCount)} retained event(s) · view newest ${String(OPERATIONAL_ACTIVITY_RETENTION_CONTRACT.uiEventLimit)} · Copy/Export newest ${String(OPERATIONAL_ACTIVITY_RETENTION_CONTRACT.exportEventLimit)} retained · memory cap ${String(OPERATIONAL_ACTIVITY_RETENTION_CONTRACT.memoryEventLimit)} · archive policy ${OPERATIONAL_ACTIVITY_RETENTION_CONTRACT.archivePolicy} · run-log durable through ${String(stats.durableThroughActivitySequence)} · local archive activity durable through ${String(stats.archiveDurableThroughActivitySequence)} · persistence failures ${String(stats.persistenceFailures + stats.archivePersistenceFailures)} · forensic logger ${stats.forensicLoggerAttached ? "attached" : "not attached"} · local activity sink ${stats.archiveSinkAttached ? "attached" : "not attached"} · local path ${localPath}.`;
     const configuredFilters =
       (() => {
@@ -1806,8 +1827,34 @@ export function installOperationalManager(
         event.message,
         verbose,
       );
-      item.textContent =
-        `[${event.occurredAt}] ${event.severity.toUpperCase()} · ${event.category} · ${event.eventType}${detail}`;
+      item.dataset.severity =
+        event.severity;
+      const time =
+        doc.createElement("span");
+      time.className = "log-time";
+      time.textContent =
+        event.occurredAt;
+      const level =
+        doc.createElement("span");
+      level.className = "log-level";
+      level.textContent =
+        event.severity.toUpperCase();
+      const category =
+        doc.createElement("span");
+      category.className = "log-category";
+      category.textContent =
+        event.category;
+      const eventName =
+        doc.createElement("span");
+      eventName.className = "log-event";
+      eventName.textContent =
+        `${event.eventType}${detail}`;
+      item.append(
+        time,
+        level,
+        category,
+        eventName,
+      );
       list.append(item);
     }
     section.replaceChildren(
