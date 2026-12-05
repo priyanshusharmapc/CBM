@@ -5725,12 +5725,15 @@ export function installProductionEntrypoint(
     }
   }
 
+  let operatorReviewUnavailable = false;
+
   function presentOperatorReview(input: {
     readonly title: string;
     readonly lines: readonly string[];
     readonly confirmLabel: string;
     readonly allowConfirm: boolean;
   }): Promise<boolean> {
+    operatorReviewUnavailable = false;
     if (operatorReviewOpen) {
       return Promise.resolve(false);
     }
@@ -5769,6 +5772,7 @@ export function installProductionEntrypoint(
     ) {
       // Fail closed: a damaged confirmation dialog can never accept an
       // operation. The diagnostic is content-free (no title, lines, ids).
+      operatorReviewUnavailable = true;
       const statusSlot =
         shadow?.querySelector<HTMLElement>(
           "[data-cbm-workflow-status]",
@@ -6521,8 +6525,12 @@ export function installProductionEntrypoint(
         ],
       });
       if (!accepted) {
-        workflowStatus(manager).textContent =
-          "The run was not started.";
+        // A missing/invalid dialog keeps its specific diagnostic; an
+        // ordinary Cancel keeps the generic status.
+        if (!operatorReviewUnavailable) {
+          workflowStatus(manager).textContent =
+            "The run was not started.";
+        }
         return;
       }
       if (mode === "current-thread") {

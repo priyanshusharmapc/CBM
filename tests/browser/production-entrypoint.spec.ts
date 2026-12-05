@@ -7224,6 +7224,13 @@ const U0_ACTION_IDS = [
 ] as const;
 const U0_TABS = ["overview", "selection", "run", "review", "archive", "problems", "settings", "activity"] as const;
 const U0_MODES = ["full-export", "incremental-sync", "current-thread", "recovery"] as const;
+// Stable launcher/menu/stage contract IDs (attribute -> values).
+const U0_SHELL_IDS = {
+  "data-cbm-menu": ["open-manager", "problems"],
+  "data-cbm-quick": ["archive", "current-thread"],
+  "data-cbm-stage": ["destination", "scan", "select", "run", "review"],
+} as const;
+const CONFIRMATION_UNAVAILABLE = "Confirmation dialog is unavailable. The operation was not started.";
 
 function shadowClick(page: Page, selector: string): Promise<boolean> {
   return page.evaluate(([hostId, sel]) => {
@@ -7237,20 +7244,25 @@ test("U0 contract: invariant tabs, action IDs, mode cards, one status slot and o
   test.setTimeout(120_000);
   await ctRoutes(page, [], { hold: false });
   await ctBoot(page, "https://chatgpt.com/c/ct-current");
-  const contract = await page.evaluate(([hostId, tabs, actions]) => {
+  const contract = await page.evaluate(([hostId, tabs, actions, shellIds]) => {
     const root = document.getElementById(hostId as string)!.shadowRoot!;
     const count = (sel: string) => root.querySelectorAll(sel).length;
     return {
       missingTabs: (tabs as readonly string[]).filter((id) => count('[data-cbm-tab="' + id + '"]') !== 1),
       missingActions: (actions as readonly string[]).filter((id) => count('[data-cbm-action="' + id + '"]') < 1),
-      modeCards: Array.from(root.querySelectorAll<HTMLElement>(".mode-card[data-cbm-mode]"), (n) => n.dataset.cbmMode),
+      modeCards: Array.from(root.querySelectorAll<HTMLElement>(".mode-card[data-cbm-mode]"), (n) => String(n.dataset.cbmMode)),
+      missingShellIds: Object.entries(shellIds as Record<string, readonly string[]>).flatMap(([attr, ids]) =>
+        ids.filter((id) => count("[" + attr + '="' + id + '"]') < 1).map((id) => attr + "=" + id)),
       statusSlots: count("[data-cbm-workflow-status]"),
       template: ["", "-title", "-body", "-confirm", "-cancel"].map((s) => count("[data-cbm-preflight" + s + "]")),
     };
-  }, [CT_HOST, U0_TABS, U0_ACTION_IDS] as const);
+  }, [CT_HOST, U0_TABS, U0_ACTION_IDS, U0_SHELL_IDS] as const);
   expect(contract.missingTabs).toEqual([]);
   expect(contract.missingActions).toEqual([]);
-  expect(contract.modeCards).toEqual([...U0_MODES]);
+  expect(contract.missingShellIds).toEqual([]);
+  // Membership and uniqueness, not DOM order.
+  expect([...contract.modeCards].sort()).toEqual([...U0_MODES].sort());
+  expect(new Set(contract.modeCards).size).toBe(contract.modeCards.length);
   expect(contract.statusSlots).toBe(1);
   expect(contract.template).toEqual([1, 1, 1, 1, 1]);
 });
@@ -7292,6 +7304,7 @@ test("U1: Cancel on the confirmation starts nothing for every action mode", asyn
     await expect(page.locator("[data-cbm-preflight-confirm]")).toBeVisible({ timeout: 30_000 });
     await page.locator("[data-cbm-preflight-cancel]").click();
     await expect(page.locator("[data-cbm-preflight-confirm]")).toBeHidden();
+    await expect(dialog.locator("[data-cbm-workflow-status]")).toHaveText("The run was not started.");
   }
   expect(detailRequests).toEqual([]);
 });
@@ -7311,9 +7324,14 @@ test("U1: a confirmation slot missing after initialization fails closed for Run 
     document.getElementById(hostId)!.shadowRoot!.querySelector("[data-cbm-preflight-body]")!.remove();
   }, CT_HOST);
   await dialog.locator('button.mode-card[data-cbm-mode="current-thread"]').click();
-  await expect(status).toContainText(/not started/);
-  await shadowClick(page, 'button.launcher-quick[data-cbm-mode="current-thread"]');
-  await page.waitForTimeout(500);
+  // The specific diagnostic must survive; the generic Cancel text must not replace it.
+  await expect(status).toHaveText(CONFIRMATION_UNAVAILABLE);
+  // Reset the status, then settle the launcher path on its own observable result.
+  await page.evaluate((hostId) => {
+    document.getElementById(hostId)!.shadowRoot!.querySelector("[data-cbm-workflow-status]")!.textContent = "launcher attempt pending";
+  }, CT_HOST);
+  expect(await shadowClick(page, 'button.launcher-quick[data-cbm-mode="current-thread"]')).toBe(true);
+  await expect(status).toHaveText(CONFIRMATION_UNAVAILABLE);
   expect(detailRequests).toEqual([]);
   expect((await inspectMockArchiveIndex(page)).runs).toHaveLength(0);
 
@@ -7332,9 +7350,11 @@ test("U1: a confirmation slot missing after initialization fails closed for Run 
   await page.evaluate((hostId) => {
     document.getElementById(hostId)!.shadowRoot!.querySelector("[data-cbm-preflight-cancel]")!.remove();
   }, CT_HOST);
+  await page.evaluate((hostId) => {
+    document.getElementById(hostId)!.shadowRoot!.querySelector("[data-cbm-workflow-status]")!.textContent = "stop attempt pending";
+  }, CT_HOST);
   expect(await shadowClick(page, 'button[data-cbm-action="stop-run"]')).toBe(true);
-  await expect(status).toContainText(/not started/);
-  await page.waitForTimeout(500);
+  await expect(status).toHaveText(CONFIRMATION_UNAVAILABLE);
   const runs = (await inspectMockArchiveIndex(page)).runs;
   expect(runs).toHaveLength(1);
   expect(runs[0]!.status).not.toBe("CANCELLED");
@@ -7371,7 +7391,7 @@ test("U1: a confirmation slot missing after initialization does not rebuild a da
     document.getElementById(hostId)!.shadowRoot!.querySelector("[data-cbm-preflight-confirm]")!.remove();
   }, CT_HOST);
   await attachButton.click();
-  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("The operation was not started", { timeout: 30_000 });
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toHaveText(CONFIRMATION_UNAVAILABLE, { timeout: 30_000 });
   const after = await page.evaluate(() => {
     const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
     return {
