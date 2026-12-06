@@ -7185,6 +7185,8 @@ export function installProductionEntrypoint(
         mode,
       );
     let runStarted = false;
+    // B1: the source mode once it is resolved, so terminal renders can name it.
+    let knownSourceMode: "live" | "prepared-fallback" | "recovery" | undefined;
     let continuationRun:
       ResumableRunSnapshot | null =
       resumeContext?.run ?? null;
@@ -7666,6 +7668,7 @@ export function installProductionEntrypoint(
       const selected =
         resolvedSource
           .selectedConversationIds;
+      knownSourceMode = resolvedSource.sourceMode;
       manager.host.dataset
         .cbmRunSource =
         resolvedSource.sourceMode;
@@ -10234,6 +10237,7 @@ export function installProductionEntrypoint(
                 ? "cancelled"
                 : "failed",
             detail: cancelDetail,
+            ...(knownSourceMode === undefined ? {} : { sourceMode: knownSourceMode }),
             ...(cancelCounters ?? {}),
           },
         );
@@ -10388,6 +10392,7 @@ export function installProductionEntrypoint(
               ),
             detail:
               terminalTruthDetail,
+            ...(knownSourceMode === undefined ? {} : { sourceMode: knownSourceMode }),
           },
         );
         workflowStatus(
@@ -10692,6 +10697,7 @@ export function installProductionEntrypoint(
           phase: "failed",
           detail:
             visibleFailureDetail,
+          ...(knownSourceMode === undefined ? {} : { sourceMode: knownSourceMode }),
         },
       );
       workflowStatus(manager).textContent =

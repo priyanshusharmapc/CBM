@@ -8339,6 +8339,13 @@ test("U6-1/U6-3/U6-5: live run phase text, truthful Pause display, and cancelled
   await expect(review.getByRole("button", { name: "Open activity" })).toHaveCount(0);
   await review.getByRole("button", { name: "Logs", exact: true }).click();
   await expect(dialog.locator('[data-cbm-tab="activity"]')).toHaveAttribute("aria-selected", "true");
+  // B1: after Stop the Run tab reports an ended run, not live placeholders or a pulsing lane.
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  const endedState = dialog.locator('[data-cbm-section="operational-state"]');
+  await expect(endedState).toHaveAttribute("data-cbm-runtime-status", "cancelled");
+  await expect(endedState).not.toContainText(/Resolving|not settled yet|not available yet|No request accounting yet|Not attached/);
+  await expect(endedState.locator('[data-indeterminate="true"]')).toHaveCount(0);
+  await expect(endedState).toContainText("Run ended");
 });
 
 test("U6-4: only the main Selection toolbar is sticky, so the failure bar cannot cover it", async ({ page }) => {

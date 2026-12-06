@@ -796,6 +796,15 @@ export function renderWorkflowRunState(
   logSection.dataset.cbmRuntimeStatus =
     input.phase;
 
+  // B1: after the run has ended, missing live telemetry is shown as ended, not as a pending placeholder.
+  const isTerminalPhase =
+    input.phase === "complete" ||
+    input.phase === "partial" ||
+    input.phase === "cancelled" ||
+    input.phase === "failed";
+  const runEnded = "Run ended";
+  const notAttached = isTerminalPhase ? "Ended" : "Not attached";
+
   const heading =
     documentValue.createElement("h2");
   heading.textContent =
@@ -1074,7 +1083,9 @@ export function renderWorkflowRunState(
         : input.sourceMode ===
             "recovery"
           ? "Local recovery"
-          : "Resolving";
+          : isTerminalPhase
+            ? "Not recorded"
+            : "Resolving";
   const provider =
     input.provider;
   const pacingLiveValue =
@@ -1087,7 +1098,7 @@ export function renderWorkflowRunState(
           );
   const pacingLiveNote =
     provider === undefined
-      ? "Scheduler timing not available yet"
+      ? (isTerminalPhase ? runEnded : "Scheduler timing not available yet")
       : provider.adaptiveSlowdownLevel > 0
         ? `adaptive slowdown level ${String(provider.adaptiveSlowdownLevel)}`
         : "normal bounded pacing";
@@ -1105,7 +1116,9 @@ export function renderWorkflowRunState(
           ? "Explicit imported source after live acquisition was unavailable"
           : input.sourceMode === "recovery"
             ? "Canonical local archive state"
-            : "Source acquisition has not settled yet",
+            : isTerminalPhase
+              ? runEnded
+              : "Source acquisition has not settled yet",
     ],
     [
       "Provider lane",
@@ -1113,7 +1126,7 @@ export function renderWorkflowRunState(
         ? "—"
         : `${String(provider.running)} running · ${String(provider.queued)} queued`,
       provider === undefined
-        ? "Remote request scheduler state is not available yet"
+        ? (isTerminalPhase ? runEnded : "Remote request scheduler state is not available yet")
         : `single-request lane · ${String(provider.totalAdmissions)} admission(s)`,
     ],
     [
@@ -1122,7 +1135,7 @@ export function renderWorkflowRunState(
         ? "—"
         : `${String(provider.succeeded)} ok · ${String(provider.failed)} failed`,
       provider === undefined
-        ? "No request accounting yet"
+        ? (isTerminalPhase ? runEnded : "No request accounting yet")
         : `${String(provider.cancelled)} cancelled`,
     ],
     [
@@ -1200,7 +1213,7 @@ export function renderWorkflowRunState(
       label: "Canonical completion",
       value:
         input.selected === undefined
-          ? "Preparing"
+          ? (isTerminalPhase ? "Not recorded" : "Preparing")
           : `${String(completed)} / ${String(input.selected)} objects`,
       percent:
         input.selected !== undefined &&
@@ -1214,7 +1227,7 @@ export function renderWorkflowRunState(
       label: "Processing buffer",
       value:
         processing === undefined
-          ? "Not attached"
+          ? notAttached
           : `${String(processing.bufferedItems)} / ${String(processing.configuredBufferItems)} items`,
       percent:
         processing === undefined
@@ -1229,14 +1242,14 @@ export function renderWorkflowRunState(
             ),
       detail:
         processing === undefined
-          ? "Local worker telemetry is not available yet"
+          ? (isTerminalPhase ? runEnded : "Local worker telemetry is not available yet")
           : `${String(processing.queued)} queued · ${String(processing.running)} running`,
     },
     {
       label: "Buffer memory",
       value:
         processing === undefined
-          ? "Not attached"
+          ? notAttached
           : `${(processing.bufferedBytes / (1024 * 1024)).toFixed(1)} / ${(processing.configuredBufferBytes / (1024 * 1024)).toFixed(0)} MiB`,
       percent:
         processing === undefined
@@ -1256,7 +1269,7 @@ export function renderWorkflowRunState(
       label: "Worker utilization",
       value:
         processing === undefined
-          ? "Not attached"
+          ? notAttached
           : `${String(processing.running)} / ${String(processing.configuredConcurrency)} workers`,
       percent:
         processing === undefined
@@ -1271,7 +1284,7 @@ export function renderWorkflowRunState(
             ),
       detail:
         processing === undefined
-          ? "Worker telemetry is not available yet"
+          ? (isTerminalPhase ? runEnded : "Worker telemetry is not available yet")
           : `${String(processing.succeeded)} succeeded · ${String(processing.failed)} failed · ${String(processing.cancelled)} cancelled`,
     },
   ];
@@ -1314,9 +1327,14 @@ export function renderWorkflowRunState(
     laneFill.className =
       "run-lane-fill";
     if (lane.percent === null) {
-      laneFill.dataset.indeterminate =
-        "true";
-      laneFill.style.width = "30%";
+      if (isTerminalPhase) {
+        // Nothing is running: no pulsing indeterminate fill.
+        laneFill.style.width = "0%";
+      } else {
+        laneFill.dataset.indeterminate =
+          "true";
+        laneFill.style.width = "30%";
+      }
     } else {
       bar.setAttribute(
         "aria-valuenow",
