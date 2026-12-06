@@ -1308,7 +1308,7 @@ function managerMarkup(): string {
     '.settings-resume-warning { color: color-mix(in srgb,CanvasText 86%,#b45309); flex: 1 1 100%; font-size: 12px; line-height: 1.4; margin-top: 4px; }',
     '.settings-resume-warning[hidden] { display: none; }',
     '.selection-toolbar { backdrop-filter: none; background: color-mix(in srgb,Canvas 94%,CanvasText 6%); top: calc(-1 * var(--cbm-content-pad-top, 17px)); }',
-    '.selection-toolbar.selection-toolbar-inline { position: static; }',
+    '.selection-toolbar.selection-toolbar-inline { position: static; z-index: auto; }',
     '.mode-slot { display: grid; gap: 4px; align-content: stretch; grid-template-rows: 1fr auto; min-width: 0; }',
     '.mode-slot > .mode-card { min-height: 98px; }',
     '.run-focus { flex-wrap: wrap; container-type: inline-size; }',

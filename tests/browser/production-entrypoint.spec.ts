@@ -8691,3 +8691,47 @@ test("lease refusal: a refused attempt does not clear another active scan's bar 
   scanGate.release?.();
   await expect(dialog.locator("[data-cbm-scan-state]").first()).toHaveText("2 found", { timeout: 60_000 });
 });
+
+// ---- Selection toolbar must stay reachable when the inline failure bar scrolls under it ----
+for (const [width, total] of [[1024, 0], [1024, 3], [1024, 60], [944, 0], [944, 3], [944, 60]] as const) {
+  test("Selection toolbar controls stay visible and hit-testable with the failure bar at " + String(width) + " with " + String(total) + " conversations", async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width, height: 768 });
+    const dialog = await u3OpenSelection(page, total, true);
+    await page.setViewportSize({ width, height: 768 });
+    await expect(dialog.getByRole("button", { name: "Select all", exact: true })).toBeVisible();
+    const sweep = () => page.evaluate((hostId) => {
+      const root = document.getElementById(hostId)!.shadowRoot!;
+      const content = root.querySelector<HTMLElement>(".content")!;
+      const section = root.querySelector<HTMLElement>('[data-cbm-section="selection-import"]')!;
+      const failures: string[] = [];
+      const scrollable = content.scrollHeight > content.clientHeight + 4;
+      const max = Math.max(0, content.scrollHeight - content.clientHeight);
+      const positions = scrollable ? [0, Math.round(max / 2), max] : [0];
+      const names = ["Select visible", "Clear visible", "Select all", "Clear all"];
+      for (const position of positions) {
+        content.scrollTop = position;
+        const box = content.getBoundingClientRect();
+        for (const name of names) {
+          const button = Array.from(section.querySelectorAll<HTMLButtonElement>(".selection-toolbar:not(.selection-toolbar-inline) > button")).find((b) => b.textContent?.trim() === name);
+          if (button === undefined) { failures.push(name + " missing"); continue; }
+          const r = button.getBoundingClientRect();
+          if (r.top < box.top - 1 || r.bottom > box.bottom + 1) { failures.push(name + " outside the content at scroll " + String(position)); continue; }
+          const hit = root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          if (hit === null || !(hit === button || button.contains(hit))) {
+            failures.push(name + " covered by " + String((hit as HTMLElement | null)?.className ?? "nothing") + " at scroll " + String(position));
+          }
+        }
+      }
+      content.scrollTop = 0;
+      return { failures, scrollable, inlineBars: section.querySelectorAll(".selection-toolbar-inline").length };
+    }, CT_HOST);
+    const off = await sweep();
+    expect(off.inlineBars).toBeGreaterThan(0);
+    expect(off.failures).toEqual([]);
+    await dialog.getByRole("button", { name: "Show problem and previous-run failures", exact: true }).click();
+    await expect(dialog.getByRole("button", { name: /Showing problem and previous-run failures/ })).toBeVisible();
+    const on = await sweep();
+    expect(on.failures).toEqual([]);
+  });
+}
