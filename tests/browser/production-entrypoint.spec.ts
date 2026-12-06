@@ -8861,3 +8861,51 @@ test("B7: Settings and Logs copy carries no stale internal task IDs or old tab n
     for (const fragment of expected) expect(text, fragment).toContain(fragment);
   }
 });
+
+test("N2: a completed run's clean Problems card does not say No action required while recovery is required", async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await ctRoutes(page, [], { hold: false });
+  const dialog = await ctBoot(page, "https://chatgpt.com/");
+  await page.evaluate(() => {
+    (window as unknown as { __cbmMockPickerQueue: string[] }).__cbmMockPickerQueue.push("archive-d", "archive-d", "archive-d");
+  });
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.locator('button.mode-card[data-cbm-mode="full-export"]').click();
+  await expect(page.locator("[data-cbm-preflight]")).toBeVisible({ timeout: 30_000 });
+  await confirmReview(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(/full-export settled: committed 2/, { timeout: 240_000 });
+  const host = page.locator("#chatgpt-backup-manager-ui");
+  await expect(host).toHaveAttribute("data-cbm-workflow-busy", "false");
+  await expect(host).toHaveAttribute("data-cbm-workflow-actionable", "true");
+  await expect(host).not.toHaveAttribute("data-cbm-offline-reader", "generating");
+  const cleanTitle = dialog.locator("[data-cbm-problems-clean-title]");
+  const cleanDetail = dialog.locator("[data-cbm-problems-clean-detail]");
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  await expect(cleanTitle).toHaveText("No action required");
+  await expect(cleanDetail).toHaveText("The durable problem registry has no unresolved records for the selected conversations.");
+  // The archive becomes recovery-required after the run.
+  await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const target = files.get("archive-d/Index/Archive Index.sqlite");
+    if (target === undefined) throw new Error("expected canonical Archive Index before residue injection");
+    files.set("archive-d/Index/Archive Index.sqlite.next", target.slice());
+  });
+  await dialog.getByRole("tab", { name: "Settings", exact: true }).click();
+  await dialog.getByRole("button", { name: "Refresh health" }).click();
+  await expect(host).toHaveAttribute("data-cbm-recovery-prompt", "required");
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeEnabled();
+  await expect(cleanTitle).toHaveText("No backup problems");
+  await expect(cleanDetail).toContainText("Local recovery is required; use Recovery above.");
+  await expect(dialog.locator('[data-cbm-tab-panel="problems"]')).not.toContainText("No action required");
+  await expect(dialog.locator("#cbm-recovery-reason")).toContainText("Recovery required:");
+  // Recovery clears it and the clean card returns.
+  await dialog.locator('button[data-cbm-action="run-recovery"]').click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Recovery completed the interrupted canonical Archive Index replacement", { timeout: 60_000 });
+  await expect(host).not.toHaveAttribute("data-cbm-recovery-prompt", /.+/);
+  await expect(cleanTitle).toHaveText("No action required");
+  await expect(cleanDetail).toHaveText("The durable problem registry has no unresolved records for the selected conversations.");
+});

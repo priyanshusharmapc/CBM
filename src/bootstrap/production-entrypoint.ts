@@ -839,6 +839,52 @@ export function presentDashboardGuidance(
   }
 }
 
+const PROBLEMS_CLEAN_TITLE = "No action required";
+const PROBLEMS_CLEAN_DETAIL =
+  "The durable problem registry has no unresolved records for the selected conversations.";
+const PROBLEMS_EMPTY_DEFAULT =
+  "No unresolved problems. Problems from earlier runs stay listed here until they are resolved.";
+
+/**
+ * N2/P1: while local recovery is required, the zero-problem copy must say so, both in the
+ * template paragraph and in the clean card a completed run renders. Presentation only;
+ * "no unresolved backup problems" keeps its meaning.
+ */
+function presentProblemsRecoveryContext(
+  manager: OperationalManagerController,
+  recoveryRequired: boolean,
+): void {
+  const shadow = manager.host.shadowRoot;
+  if (shadow === null) {
+    return;
+  }
+  const empty = shadow.querySelector<HTMLElement>(
+    "[data-cbm-problems-empty]",
+  );
+  if (empty !== null) {
+    empty.textContent = recoveryRequired
+      ? "No unresolved backup problems. Local recovery is required; use Recovery above."
+      : PROBLEMS_EMPTY_DEFAULT;
+  }
+  const title = shadow.querySelector<HTMLElement>(
+    "[data-cbm-problems-clean-title]",
+  );
+  if (title !== null) {
+    title.textContent = recoveryRequired
+      ? "No backup problems"
+      : PROBLEMS_CLEAN_TITLE;
+  }
+  const detail = shadow.querySelector<HTMLElement>(
+    "[data-cbm-problems-clean-detail]",
+  );
+  if (detail !== null) {
+    detail.textContent = recoveryRequired
+      ? PROBLEMS_CLEAN_DETAIL +
+        " Local recovery is required; use Recovery above."
+      : PROBLEMS_CLEAN_DETAIL;
+  }
+}
+
 function renderRunReview(
   manager: OperationalManagerController,
   input: {
@@ -964,11 +1010,13 @@ function renderRunReview(
   if (input.durableProblems.length === 0) {
     const clean = doc.createElement("div");
     clean.className = "problem problem-clean";
+    clean.dataset.cbmProblemsClean = "true";
     const cleanTitle = doc.createElement("strong");
-    cleanTitle.textContent = "No action required";
+    cleanTitle.dataset.cbmProblemsCleanTitle = "true";
+    cleanTitle.textContent = PROBLEMS_CLEAN_TITLE;
     const cleanDetail = doc.createElement("p");
-    cleanDetail.textContent =
-      "The durable problem registry has no unresolved records for the selected conversations.";
+    cleanDetail.dataset.cbmProblemsCleanDetail = "true";
+    cleanDetail.textContent = PROBLEMS_CLEAN_DETAIL;
     clean.append(cleanTitle, cleanDetail);
     problems.replaceChildren(
       problemHeading,
@@ -2900,16 +2948,8 @@ export function installProductionEntrypoint(
             ". Recovery becomes available when the current operation finishes."
           : "Recovery is available when the archive reports a recoverable state.";
     }
-    // P1: say which kind of problems the empty state counts while recovery is required.
-    const problemsEmpty =
-      manager.host.shadowRoot?.querySelector<HTMLElement>(
-        "[data-cbm-problems-empty]",
-      );
-    if (problemsEmpty !== null && problemsEmpty !== undefined) {
-      problemsEmpty.textContent = recoveryActionable
-        ? "No unresolved backup problems. Local recovery is required; use Recovery above."
-        : "No unresolved problems. Problems from earlier runs stay listed here until they are resolved.";
-    }
+    // N2/P1: say which kind of problems the zero-problem copy counts while recovery is required.
+    presentProblemsRecoveryContext(manager, recoveryActionable);
     for (const button of actionButtons(
       manager,
       "run-recovery",
@@ -3842,6 +3882,7 @@ export function installProductionEntrypoint(
                 ),
               actions: problemReviewActions(),
             });
+            presentProblemsRecoveryContext(manager, recoveryActionable);
             reviewedRunId =
               latestTerminalRun.runId;
             recordOperationalActivity({
@@ -10041,6 +10082,7 @@ export function installProductionEntrypoint(
           ),
         actions: problemReviewActions(),
       });
+      presentProblemsRecoveryContext(manager, recoveryActionable);
       reviewedRunId = id;
       manager.setWorkflowStage("review");
       manager.activateTab("review");
