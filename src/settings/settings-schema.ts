@@ -297,7 +297,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] =
       group: "acquisition",
       label: "Request concurrency",
       description:
-        "Provider-facing concurrency is fixed by T023 to one.",
+        "Provider-facing requests run one at a time; this value is fixed.",
       control: "read-only",
       mutable: false,
       defaultValue: PROVIDER_REQUEST_CONCURRENCY,
@@ -585,7 +585,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] =
       group: "logging",
       label: "Privacy-safe diagnostics",
       description:
-        "Default diagnostics remain content-free until T029 adds explicitly governed alternatives.",
+        "Diagnostics exports are content-free; this setting is fixed.",
       control: "read-only",
       mutable: false,
       defaultValue: "content-free",
@@ -634,7 +634,7 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] =
       group: "ui",
       label: "Reduced motion",
       description:
-        "Motion preference used by the later foreground manager.",
+        "Motion preference for this manager.",
       control: "select",
       mutable: true,
       defaultValue: "system",

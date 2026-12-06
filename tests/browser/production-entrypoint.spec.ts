@@ -8819,3 +8819,22 @@ test("B2/B3/B6: recovery-required labels are truthful and the reason is shown wh
   await expect(indexTile).not.toContainText("Healthy");
   await expect(indexTile).toContainText("Recovery required");
 });
+
+test("B7: Settings and Logs copy carries no stale internal task IDs or old tab names", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await u3Routes(page, 0);
+  const dialog = await ctBoot(page, "https://chatgpt.com/");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  const stale = /T0\d\d|later foreground manager|Live Activity/;
+  for (const [id, expected] of [
+    ["settings", ["Provider-facing requests run one at a time; this value is fixed.", "Diagnostics exports are content-free; this setting is fixed.", "Motion preference for this manager.", "Log filters and verbosity affect only the operator view"]],
+    ["activity", ["no run log to show"]],
+  ] as const) {
+    await dialog.locator('[data-cbm-tab="' + id + '"]').click();
+    const text = (await dialog.locator('[data-cbm-tab-panel="' + id + '"]').evaluate((panel) => panel.textContent ?? "")).replace(/\s+/g, " ");
+    expect(text, id).not.toMatch(stale);
+    for (const fragment of expected) expect(text, fragment).toContain(fragment);
+  }
+});

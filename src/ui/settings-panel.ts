@@ -93,7 +93,7 @@ const GROUP_NOTES: Readonly<
   archive:
     "Control optional archive-level verification while fixed path and integrity policies remain visible.",
   logging:
-    "Live Activity filters and verbosity affect only the operator projection; the forensic baseline remains mandatory.",
+    "Log filters and verbosity affect only the operator view; the forensic baseline remains mandatory.",
   ui:
     "Display preferences affect this manager without changing archive semantics.",
 });

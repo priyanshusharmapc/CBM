@@ -659,7 +659,7 @@ export function renderNoActiveOperationalState(
     documentValue.createElement("p");
   logMessage.className = "projection-note";
   logMessage.textContent =
-    "No active run, so there is no T028 forensic event stream to project.";
+    "No backup run is active, so there is no run log to show.";
   replaceChildren(logSection, [
     logHeading,
     logMessage,
@@ -1454,7 +1454,7 @@ export function renderWorkflowRunState(
   logMessage.className =
     "projection-note";
   logMessage.textContent =
-    "Forensic evidence is shown here only when a durable T028 stream is attached. Activity remains the dedicated diagnostics surface.";
+    "Forensic evidence is shown here only when a durable run log is attached. The Logs tab remains the dedicated diagnostics surface.";
   replaceChildren(
     logSection,
     [logHeading, logMessage],
@@ -1518,7 +1518,7 @@ export function renderOperationalProjection(
   const provenance = documentValue.createElement("p");
   provenance.className = "projection-note";
   provenance.textContent =
-    `Projection of T028 events for run ${projection.runId}; T030 remains completion authority.`;
+    `Projection of run log events for run ${projection.runId}; the completion result stays authoritative.`;
 
   const log = documentValue.createElement("ol");
   log.className = "live-log";
