@@ -646,7 +646,7 @@ export function renderNoActiveOperationalState(
     documentValue.createElement("p");
   stateMessage.className = "projection-note";
   stateMessage.textContent =
-    "No active run. Acquisition, processing, retry and commit state appear here when a scan or backup run starts.";
+    "No backup run is active. Run details appear here when a backup starts. Scan progress is shown in the status line and the bar above.";
   replaceChildren(stateSection, [
     stateHeading,
     stateMessage,

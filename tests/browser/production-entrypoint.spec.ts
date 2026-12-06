@@ -8402,6 +8402,11 @@ test("U6-2 busy states: held scan gives scan wording and no backup wording, with
   await expectBusyReasons(page, dialog, "A scan is in progress. Use Stop scan in the bar above.", "Scanning ChatGPT");
   const text = await dialog.locator("[data-cbm-tab-panel=\"overview\"] .hero, .mode-reason").allTextContents();
   expect(text.join(" ")).not.toMatch(/backup run|Pause/);
+  // B5: the Run tab does not promise scan details that it will never show.
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  const idleRun = dialog.locator('[data-cbm-section="operational-state"]');
+  await expect(idleRun).toContainText("No backup run is active. Run details appear here when a backup starts.");
+  await expect(idleRun).not.toContainText(/appear here when a scan/);
   // U6c: the Selection footer reason speaks about the scan, not a backup run.
   await dialog.getByRole("tab", { name: "Scan & Select", exact: true }).click();
   const footerReason = dialog.locator("[data-cbm-run-selected-reason]");
