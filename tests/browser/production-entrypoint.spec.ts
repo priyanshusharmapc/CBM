@@ -8773,3 +8773,49 @@ test("B4: a settled live scan with 0 results is reported as finished, not as not
   await expect(hero).toHaveText("The scan found no conversations. Check Settings \u2014 Scan scopes, then scan again.");
   await expect(dialog.locator('[data-cbm-tab-panel="overview"] .hero-actions > .primary')).toHaveAttribute("data-cbm-action", "scan-live");
 });
+
+test("B2/B3/B6: recovery-required labels are truthful and the reason is shown where Recovery lives", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await ctRoutes(page, [], { hold: false });
+  const dialog = await ctBoot(page, "https://chatgpt.com/");
+  await page.evaluate(() => {
+    (window as unknown as { __cbmMockPickerQueue: string[] }).__cbmMockPickerQueue.push("archive-d", "archive-d", "archive-d");
+  });
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  // Healthy archive: the new labels, no recovery reason yet.
+  const rows = () => dialog.locator('[data-cbm-dashboard-body] p').allTextContents();
+  const healthy = await rows();
+  expect(healthy.some((row) => /^Interface version: /.test(row))).toBe(true);
+  expect(healthy.some((row) => /^App version/.test(row))).toBe(false);
+  expect(healthy).toContain("Local recovery state: ready");
+  expect(healthy.some((row) => /^Directory permission/.test(row))).toBe(false);
+  await expect(dialog.locator("#cbm-recovery-reason")).toHaveText("Recovery is available when the archive reports a recoverable state.");
+  await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const target = files.get("archive-d/Index/Archive Index.sqlite");
+    if (target === undefined) throw new Error("expected canonical Archive Index before residue injection");
+    files.set("archive-d/Index/Archive Index.sqlite.next", target.slice());
+  });
+  await dialog.getByRole("tab", { name: "Settings", exact: true }).click();
+  await dialog.getByRole("button", { name: "Refresh health" }).click();
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await expect(dialog.locator('button.mode-card[data-cbm-mode="recovery"]')).toBeEnabled();
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-recovery-prompt", "required");
+  const required = await rows();
+  expect(required.some((row) => /^Directory permission/.test(row))).toBe(false);
+  expect(required.some((row) => /^Local recovery state: required/.test(row) && /Archive Index replacement recovery is required/.test(row))).toBe(true);
+  expect(required.some((row) => /^App version/.test(row))).toBe(false);
+  // The Problems page shows the actual reason beside the Recovery button.
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  const reason = dialog.locator("#cbm-recovery-reason");
+  await expect(reason).toContainText("Archive Index replacement recovery is required");
+  await expect(reason).toContainText("makes no ChatGPT requests");
+  await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeEnabled();
+  // The Archive & Verify Index tile must not read Healthy while recovery is required.
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+  const indexTile = dialog.locator('[data-cbm-kpi="index"]');
+  await expect(indexTile).not.toContainText("Healthy");
+  await expect(indexTile).toContainText("Recovery required");
+});

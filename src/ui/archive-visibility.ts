@@ -760,6 +760,9 @@ export function renderArchiveVisibility(
     const card =
       documentValue.createElement("div");
     card.className = "kpi";
+    if (label === "Index") {
+      card.dataset.cbmKpi = "index";
+    }
     const strong =
       documentValue.createElement("strong");
     strong.textContent = value;

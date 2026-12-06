@@ -2883,6 +2883,18 @@ export function installProductionEntrypoint(
     const recoveryReady =
       workflowEnabled &&
       recoveryActionable;
+    // B6: Problems shows the actual recovery reason next to the Recovery button.
+    const recoveryReasonSlot =
+      manager.host.shadowRoot?.querySelector<HTMLElement>(
+        "#cbm-recovery-reason",
+      );
+    if (recoveryReasonSlot !== null && recoveryReasonSlot !== undefined) {
+      recoveryReasonSlot.textContent = recoveryReady
+        ? "Recovery required: " +
+          localRecoveryHealth.reason +
+          ". Recovery uses local archive files only and makes no ChatGPT requests."
+        : "Recovery is available when the archive reports a recoverable state.";
+    }
     for (const button of actionButtons(
       manager,
       "run-recovery",
@@ -3128,7 +3140,7 @@ export function installProductionEntrypoint(
     if (runtime === null) {
       renderNoArchiveSelected(manager);
       renderDashboard([
-        "App version: " + PRODUCTION_ENTRYPOINT_VERSION,
+        "Interface version: " + PRODUCTION_ENTRYPOINT_VERSION,
         "Archive contract: " + ARCHIVE_CONTRACT_VERSION,
         "No archive is attached.",
         "Compliance mode: " +
@@ -3342,6 +3354,20 @@ export function installProductionEntrypoint(
         if (!localRecoveryHealth.ready) {
           const note =
             visibility.querySelector<HTMLElement>(".projection-note");
+          const indexKpi =
+            visibility.querySelector<HTMLElement>(
+              '[data-cbm-kpi="index"]',
+            );
+          if (indexKpi !== null) {
+            // B6: the Index tile must not read Healthy while recovery is required; keep the valid-index fact in the tooltip.
+            const tileValue = indexKpi.querySelector("strong");
+            if (tileValue !== null) {
+              tileValue.textContent = "Recovery required";
+            }
+            indexKpi.title = validation.valid
+              ? "Index file valid; recovery required"
+              : "Index file needs attention; recovery required";
+          }
           if (note !== null) {
             note.textContent =
               "Archive recovery required · " +
@@ -3489,13 +3515,13 @@ export function installProductionEntrypoint(
           ),
       ).length;
     renderDashboard([
-      "App version: " + PRODUCTION_ENTRYPOINT_VERSION,
+      "Interface version: " + PRODUCTION_ENTRYPOINT_VERSION,
       "Archive contract: " + ARCHIVE_CONTRACT_VERSION,
       "Destination: " + activeArchiveRuntime.archiveUuid,
-      "Directory permission: " +
+      "Local recovery state: " +
         (localRecoveryHealth.ready
           ? "ready"
-          : localRecoveryHealth.reason),
+          : "required \u00b7 " + localRecoveryHealth.reason),
       "Archive identity: " +
         activeArchiveRuntime.archiveUuid,
       "Last successful backup: " +
