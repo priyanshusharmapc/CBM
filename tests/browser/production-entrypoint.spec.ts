@@ -8098,3 +8098,60 @@ test("U5-D: the confirmation dialog traps focus, Escape starts nothing and focus
   expect(await u5dRunRequestedCount(page)).toBe(runsBefore);
   expect(detailRequests).toEqual([]);
 });
+
+test("U5-E: the backup confirmation groups its facts and keeps Start backup and Cancel visible at 1024x768", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await ctRoutes(page, detailRequests, { hold: false });
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.locator('button.mode-card[data-cbm-mode="full-export"]').click();
+  const preflight = page.locator("[data-cbm-preflight]");
+  await expect(preflight).toBeVisible({ timeout: 30_000 });
+  const body = page.locator("[data-cbm-preflight-body]");
+  await expect(body.locator(".preflight-group > h3")).toHaveText(["Scope", "Destination", "Comparison", "Settings used", "Outputs"]);
+  await expect(body.locator(".preflight-group dl")).not.toHaveCount(0);
+  for (const fact of [
+    "No individual conversations are selected. Confirming exports every conversation in the current inventory.",
+    "Selected conversations: ",
+    "Project Sources selected: 0",
+    "Known attachments in this scope: ",
+    "Scan scopes: ",
+    "Source: signed-in ChatGPT.",
+    "Destination: ",
+    "Permission: ",
+    "New to this archive: ",
+    "Already archived, comparison still required: ",
+    "Remote missing: ",
+    "Awaiting canonical comparison: ",
+    "Scheduler spacing ms: ",
+    "Timeouts inventory/conversation/file: ",
+    "Retries: immediate ",
+    "Verify after run: on",
+    "Outputs: raw JSON, normalized JSON, Markdown, and DOCX remain mandatory.",
+  ]) {
+    await expect(body).toContainText(fact);
+  }
+  await expect(body).toContainText(/Timeouts inventory\/conversation\/file: \S.* \/ \S.* \/ \S.* \(\d+\/\d+\/\d+ ms\)/);
+  const compared = body.getByText("What is compared?", { exact: true });
+  await expect(compared).toBeVisible();
+  await compared.click();
+  await expect(body).toContainText("Unchanged, updated candidate, repair needed, remote older, protected, external modification, and verification needed are subdivisions of that comparison");
+  const confirm = page.locator("[data-cbm-preflight-confirm]");
+  const cancel = page.locator("[data-cbm-preflight-cancel]");
+  await expect(confirm).toHaveText("Start backup");
+  for (const control of [confirm, cancel]) {
+    await expect(control).toBeVisible();
+    await expect(control).toBeInViewport({ ratio: 1 });
+    const box = await control.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.y + box!.height).toBeLessThanOrEqual(768 + 1);
+  }
+  await cancel.click();
+  await expect(preflight).toBeHidden();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toHaveText("The run was not started.");
+  expect(detailRequests).toEqual([]);
+});

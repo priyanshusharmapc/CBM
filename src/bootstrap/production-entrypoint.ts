@@ -237,6 +237,7 @@ import {
   type SelectionUiProjection,
 } from "../ui/selection-import.js";
 import {
+  formatMillisecondHint,
   mountSettingsPanel,
   type SettingsPanelController,
 } from "../ui/settings-panel.js";
@@ -1079,6 +1080,85 @@ function syncPauseState(
   if (stateText !== null && stateText !== undefined) {
     stateText.hidden = !paused;
   }
+}
+
+/** U5-E: one titled group of confirmation facts. */
+interface ReviewGroup {
+  readonly title: string;
+  readonly rows: readonly ReviewRow[];
+}
+
+/**
+ * A row is a sentence, or a "Label: value" fact rendered as a dt/dd pair.
+ * The rendered text content keeps the original "Label: value" wording.
+ */
+type ReviewRow =
+  | string
+  | {
+      readonly text: string;
+      readonly details?: {
+        readonly summary: string;
+        readonly text: string;
+      };
+    };
+
+function renderReviewGroups(
+  documentValue: Document,
+  body: HTMLElement,
+  groups: readonly ReviewGroup[],
+): void {
+  for (const group of groups) {
+    const section = documentValue.createElement("section");
+    section.className = "preflight-group";
+    const heading = documentValue.createElement("h3");
+    heading.textContent = group.title;
+    section.append(heading);
+    let list: HTMLDListElement | null = null;
+    for (const row of group.rows) {
+      const text = typeof row === "string" ? row : row.text;
+      const separator = text.indexOf(": ");
+      if (separator <= 0 || separator > 60) {
+        list = null;
+        const sentence = documentValue.createElement("p");
+        sentence.textContent = text;
+        section.append(sentence);
+      } else {
+        if (list === null) {
+          list = documentValue.createElement("dl");
+          section.append(list);
+        }
+        const term = documentValue.createElement("dt");
+        term.textContent = text.slice(0, separator + 2);
+        const value = documentValue.createElement("dd");
+        value.textContent = text.slice(separator + 2);
+        list.append(term, value);
+      }
+      if (typeof row !== "string" && row.details !== undefined) {
+        const details = documentValue.createElement("details");
+        const summary = documentValue.createElement("summary");
+        summary.textContent = row.details.summary;
+        const detailText = documentValue.createElement("p");
+        detailText.textContent = row.details.text;
+        details.append(summary, detailText);
+        section.append(details);
+        list = null;
+      }
+    }
+    body.append(section);
+  }
+}
+
+function formatTimeoutTriplet(values: readonly (number | undefined)[]): string {
+  if (values.some((value) => value === undefined)) {
+    return values.map((value) => String(value ?? "default")).join("/") + " ms";
+  }
+  const numbers = values as readonly number[];
+  return (
+    numbers.map((value) => formatMillisecondHint(value).replace(/^= /u, "")).join(" / ") +
+    " (" +
+    numbers.map(String).join("/") +
+    " ms)"
+  );
 }
 
 /**
@@ -5906,6 +5986,12 @@ export function installProductionEntrypoint(
     readonly lines: readonly string[];
     readonly confirmLabel: string;
     readonly allowConfirm: boolean;
+    /**
+     * U5-E: optional presentation grouping. When present, the dialog renders
+     * titled description lists instead of flat paragraphs. The decision and
+     * the facts are the same; `lines` stays the flat list of the same facts.
+     */
+    readonly groups?: readonly ReviewGroup[];
   }): Promise<boolean> {
     operatorReviewUnavailable = false;
     if (operatorReviewOpen) {
@@ -5959,11 +6045,19 @@ export function installProductionEntrypoint(
     }
     title.textContent = input.title;
     body.replaceChildren();
-    for (const line of input.lines) {
-      const row =
-        manager.host.ownerDocument.createElement("p");
-      row.textContent = line;
-      body.append(row);
+    if (input.groups !== undefined) {
+      renderReviewGroups(
+        manager.host.ownerDocument,
+        body,
+        input.groups,
+      );
+    } else {
+      for (const line of input.lines) {
+        const row =
+          manager.host.ownerDocument.createElement("p");
+        row.textContent = line;
+        body.append(row);
+      }
     }
     confirm.textContent = input.confirmLabel;
     confirm.hidden = !input.allowConfirm;
@@ -6557,19 +6651,7 @@ export function installProductionEntrypoint(
       const inheritAttachments =
         settings?.processing.attachmentsInheritParent !==
         false;
-      const accepted = await presentOperatorReview({
-        title:
-          mode === "current-thread"
-            ? "Review Current Thread"
-            : mode === "full-export"
-              ? "Review Full Export"
-              : "Review Incremental Sync",
-        confirmLabel: "Start backup",
-        allowConfirm:
-          mode !== "current-thread" ||
-          currentId !== null,
-        lines: [
-          scopeText,
+      const reviewLines: readonly string[] = [          scopeText,
           "Destination: " + archiveLabel,
           "Permission: " +
             (localRecoveryHealth.ready
@@ -6696,7 +6778,91 @@ export function installProductionEntrypoint(
           "Verification after run: " +
             String(settings?.archive.verifyAfterRun ?? true),
           "Outputs: raw JSON, normalized JSON, Markdown, and DOCX remain mandatory.",
-        ],
+      ];
+      // U5-E: the same facts, grouped for reading. Rows are looked up by
+      // their exact wording so the flat list and the groups cannot diverge.
+      const reviewLine = (prefix: string): string =>
+        reviewLines.find((line) => line.startsWith(prefix)) ?? "";
+      const awaitingLine = reviewLine("Awaiting canonical comparison: ");
+      const awaitingSplit = awaitingLine.indexOf(". ");
+      const timeoutValues = [
+        settings?.acquisition.inventoryTimeoutMs,
+        settings?.acquisition.conversationTimeoutMs,
+        settings?.acquisition.fileTimeoutMs,
+      ];
+      const reviewGroups: readonly ReviewGroup[] = [
+        {
+          title: "Scope",
+          rows: [
+            scopeText,
+            ...(mode === "current-thread"
+              ? [
+                  reviewLine("Conversation id: "),
+                  reviewLine("Title: "),
+                  reviewLine("Project context: "),
+                  "Your Select-tab selection is not changed by this run.",
+                ]
+              : [
+                  reviewLine("Selected conversations: "),
+                  reviewLine("Project Sources selected: "),
+                ]),
+            reviewLine("Known attachments in this scope: "),
+            reviewLine("Scan scopes: "),
+            reviewLine(preparedSource === null ? "Source: " : "Source order: "),
+          ],
+        },
+        {
+          title: "Destination",
+          rows: [
+            reviewLine("Destination: "),
+            reviewLine("Permission: "),
+          ],
+        },
+        {
+          title: "Comparison",
+          rows: [
+            reviewLine("New to this archive: "),
+            reviewLine("Already archived, comparison still required: "),
+            reviewLine("Remote missing: "),
+            awaitingSplit < 0
+              ? awaitingLine
+              : {
+                  text: awaitingLine.slice(0, awaitingSplit + 1),
+                  details: {
+                    summary: "What is compared?",
+                    text: awaitingLine.slice(awaitingSplit + 2),
+                  },
+                },
+          ],
+        },
+        {
+          title: "Settings used",
+          rows: [
+            reviewLine("Scheduler spacing ms: "),
+            "Timeouts inventory/conversation/file: " +
+              formatTimeoutTriplet(timeoutValues),
+            reviewLine("Retries: "),
+            "Verify after run: " +
+              ((settings?.archive.verifyAfterRun ?? true) ? "on" : "off"),
+          ],
+        },
+        {
+          title: "Outputs",
+          rows: [reviewLine("Outputs: ")],
+        },
+      ];      const accepted = await presentOperatorReview({
+        title:
+          mode === "current-thread"
+            ? "Review Current Thread"
+            : mode === "full-export"
+              ? "Review Full Export"
+              : "Review Incremental Sync",
+        confirmLabel: "Start backup",
+        allowConfirm:
+          mode !== "current-thread" ||
+          currentId !== null,
+        lines: reviewLines,
+        groups: reviewGroups,
       });
       if (!accepted) {
         // A missing/invalid dialog keeps its specific diagnostic; an
