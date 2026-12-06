@@ -2525,7 +2525,56 @@ export function installProductionEntrypoint(
   let settingsPanel:
     SettingsPanelController;
 
+  /**
+   * Single-active-operation ownership (ADR-0046). A claim is taken atomically after the
+   * destroyed/running re-check and owns the settlement promise. Only the claim that took
+   * the slot can release it, so a refused, stopped or finished attempt never clears
+   * another operation's slot.
+   */
+  interface ActiveOperationClaim {
+    readonly id: number;
+  }
+  let activeOperationClaim: ActiveOperationClaim | null = null;
+  let activeOperationClaimSequence = 0;
+
+  function claimActiveOperation(): ActiveOperationClaim | null {
+    if (destroyed || running) {
+      return null;
+    }
+    const claim: ActiveOperationClaim = Object.freeze({
+      id: ++activeOperationClaimSequence,
+    });
+    activeOperationClaim = claim;
+    running = true;
+    activeOperationSettlement =
+      new Promise<void>((resolve) => {
+        resolveActiveOperationSettlement =
+          resolve;
+      });
+    return claim;
+  }
+
+  /** Returns true only when claim still owned the slot and released it. */
+  function releaseActiveOperation(claim: ActiveOperationClaim): boolean {
+    if (activeOperationClaim !== claim) {
+      return false;
+    }
+    activeOperationClaim = null;
+    running = false;
+    const resolve =
+      resolveActiveOperationSettlement;
+    resolveActiveOperationSettlement =
+      null;
+    activeOperationSettlement = null;
+    resolve?.();
+    return true;
+  }
+
+  // Scan, derived outputs and Refresh outputs check the running flag themselves before calling.
   function beginActiveOperation(): void {
+    activeOperationClaim = Object.freeze({
+      id: ++activeOperationClaimSequence,
+    });
     running = true;
     activeOperationSettlement =
       new Promise<void>((resolve) => {
@@ -2535,6 +2584,10 @@ export function installProductionEntrypoint(
   }
 
   function endActiveOperation(): void {
+    if (activeOperationClaim !== null) {
+      releaseActiveOperation(activeOperationClaim);
+      return;
+    }
     running = false;
     const resolve =
       resolveActiveOperationSettlement;
@@ -7199,6 +7252,14 @@ export function installProductionEntrypoint(
           reviewedCurrentThreadId,
         ]);
     }
+    // Claim the single active operation after confirmation and route checks and before any
+    // shared run state changes or the archive-lease wait, so a Scan cannot interleave.
+    const operationClaim = claimActiveOperation();
+    if (operationClaim === null) {
+      workflowStatus(manager).textContent =
+        "Another operation is already running, so the backup was not started.";
+      return;
+    }
     const skipOrder =
       mode === "current-thread"
         ? requestedConversationIds
@@ -7254,6 +7315,9 @@ export function installProductionEntrypoint(
       kind: "run",
       label: runOperationLabel(mode, resumeContext !== null),
     });
+    refreshWorkflowActionability();
+    workflowStatus(manager).textContent =
+      "Waiting for the archive run lease before the backup starts. No ChatGPT request has been made yet.";
     recordOperationalActivity({
       category: "ui",
       eventType:
@@ -7336,32 +7400,11 @@ export function installProductionEntrypoint(
     const ownRunStop = activeRunStop;
     const ownLaneTimer = laneTimer;
     const ownUserSkip = activeUserSkip;
-
-    let runCountersSnapshot: {
-      readonly selected: number;
-      readonly completed: number;
-      readonly committed: number;
-      readonly unchanged: number;
-      readonly rejected: number;
-      readonly unavailable: number;
-      readonly failed: number;
-      readonly skipped: number;
-    } | null = null;
-    const runLease =
-      runtime === null
-        ? null
-        : await acquireRunLeaseOrExplain(
-            runtime,
-            mode,
-          );
-    if (runLease === null) {
+    // Undo only what this attempt set before the lease wait, then release exactly once.
+    const unwindPendingRun = (): void => {
       if (activeRunStop === ownRunStop) {
         activeRunStop = null;
         if (!destroyed) {
-          // Lease refused: undo the busy presentation this attempt set before
-          // the lock wait. A Stop or Pause during the wait leaves the shared
-          // scheduler disposed or paused, so replace it exactly as a settled
-          // run does.
           if (ownLaneTimer !== null && laneTimer === ownLaneTimer) {
             window.clearInterval(laneTimer);
             laneTimer = null;
@@ -7382,8 +7425,50 @@ export function installProductionEntrypoint(
           );
         }
       }
+      releaseActiveOperation(operationClaim);
+    };
+
+    let runCountersSnapshot: {
+      readonly selected: number;
+      readonly completed: number;
+      readonly committed: number;
+      readonly unchanged: number;
+      readonly rejected: number;
+      readonly unavailable: number;
+      readonly failed: number;
+      readonly skipped: number;
+    } | null = null;
+    const runLease =
+      runtime === null
+        ? null
+        : await acquireRunLeaseOrExplain(
+            runtime,
+            mode,
+          );
+    if (runLease === null) {
+      unwindPendingRun();
       manager.activateTab("overview");
       refreshWorkflowActionability();
+      return;
+    }
+    if (stopRequested || destroyed) {
+      // Stopped (or destroyed) while the lease was pending: nothing may start.
+      await runLease.release().catch(() => undefined);
+      unwindPendingRun();
+      if (!destroyed) {
+        recordOperationalActivity({
+          category: "run",
+          eventType: "run.stopped-before-start",
+          severity: "warn",
+          message:
+            "The run was stopped before the archive lease was used; nothing was started.",
+          data: Object.freeze({ runId: id, mode }),
+        });
+        workflowStatus(manager).textContent =
+          "Stopped before the backup started. Nothing was changed.";
+        manager.activateTab("overview");
+        refreshWorkflowActionability();
+      }
       return;
     }
     const runPrepareStartedAtMs =
@@ -7429,7 +7514,6 @@ export function installProductionEntrypoint(
     try {
       releaseRunPreparedSource =
         runPreparedSource?.retain() ?? null;
-      beginActiveOperation();
       refreshWorkflowActionability();
       localProcessing =
         createBundledLocalProcessingPool(
@@ -10903,7 +10987,7 @@ export function installProductionEntrypoint(
       }
       await runLease.release().catch(() => undefined);
       activeOwnedRunId = null;
-      endActiveOperation();
+      releaseActiveOperation(operationClaim);
       activeUserSkip = null;
       acquisitionClient = null;
       if (laneTimer !== null) {
