@@ -701,7 +701,7 @@ export function applyAcquisitionPauseDisplay(
   );
   if (lane !== null) {
     lane.textContent = paused
-      ? "paused - local processing continues"
+      ? "paused — local processing continues"
       : "scheduling";
   }
 }
@@ -937,7 +937,7 @@ export function renderWorkflowRunState(
       documentValue.createElement("dl");
     lanes.className = "run-lanes";
     lanes.style.cssText =
-      "display:grid;grid-template-columns:max-content 1fr;gap:2px 8px;margin:8px 0 0;width:100%;";
+      "display:grid;gap:2px 8px;margin:8px 0 0;width:100%;";
     for (const [label, value] of input.lanes) {
       const term =
         documentValue.createElement("dt");
@@ -949,6 +949,8 @@ export function renderWorkflowRunState(
         detail.dataset.cbmLane = "http-status";
       } else if (label === "Retry countdown") {
         detail.dataset.cbmLane = "retry-countdown";
+      } else if (label === "Run id") {
+        detail.dataset.cbmLane = "run-id";
       } else if (label === "Acquisition pause") {
         detail.dataset.cbmLane = "acquisition-pause";
       }

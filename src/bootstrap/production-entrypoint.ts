@@ -674,13 +674,15 @@ function createReviewActions(
  * exposes through aria-describedby. Presentation only: no action ID, handler or
  * enable/disable gate is changed here.
  */
-function presentDashboardGuidance(
+export type DashboardOperationKind = "scan" | "run" | "local-outputs" | null;
+
+export function presentDashboardGuidance(
   manager: OperationalManagerController,
   state: {
     readonly destroyed: boolean;
     readonly archiveReady: boolean;
     readonly attaching: boolean;
-    readonly running: boolean;
+    readonly operation: DashboardOperationKind;
     readonly resumablePending: boolean;
     readonly recoveryPending: boolean;
     readonly scannedCount: number | null;
@@ -693,15 +695,23 @@ function presentDashboardGuidance(
   }
   const plural = (count: number): string =>
     String(count) + (count === 1 ? " conversation" : " conversations");
+  const scanBusy = "A scan is in progress. Use Stop scan in the bar above.";
+  const runBusy =
+    "A backup run is in progress. Use Pause or Stop in the bar above.";
+  const outputsBusy =
+    "Local outputs are updating. Backup modes unlock when they finish.";
 
   let backupReason: string | null = null;
-  if (!state.archiveReady) {
+  if (state.operation === "scan") {
+    backupReason = scanBusy;
+  } else if (state.operation === "run") {
+    backupReason = runBusy;
+  } else if (state.operation === "local-outputs") {
+    backupReason = outputsBusy;
+  } else if (!state.archiveReady) {
     backupReason = state.attaching
       ? "The archive is being attached. Backup modes unlock when it is ready."
       : "Attach a local archive before starting a backup.";
-  } else if (state.running) {
-    backupReason =
-      "A backup run is in progress. Use Pause or Stop in the bar above.";
   } else if (state.resumablePending) {
     backupReason =
       "An interrupted run is waiting. Resume it on the Run tab before starting another backup.";
@@ -710,11 +720,14 @@ function presentDashboardGuidance(
       "Recovery is required first. Use Recovery or open Problems.";
   }
   let recoveryReason: string | null = null;
-  if (!state.archiveReady) {
+  if (state.operation === "scan") {
+    recoveryReason = scanBusy;
+  } else if (state.operation === "run") {
+    recoveryReason = runBusy;
+  } else if (state.operation === "local-outputs") {
+    recoveryReason = outputsBusy;
+  } else if (!state.archiveReady) {
     recoveryReason = "Recovery needs an attached archive.";
-  } else if (state.running) {
-    recoveryReason =
-      "A backup run is in progress. Use Pause or Stop in the bar above.";
   } else if (!state.recoveryPending) {
     recoveryReason =
       "Recovery is available only when an interrupted or problem state is reported.";
@@ -737,16 +750,27 @@ function presentDashboardGuidance(
   let title = "Back up ChatGPT with a local canonical archive";
   let text: string;
   let primary: "attach-archive" | "scan-live" | null;
-  if (!state.archiveReady) {
-    primary = "attach-archive";
-    text = state.attaching
-      ? "Attaching the archive. Scan and backup modes unlock when it is ready."
-      : "Next: choose the local archive folder. Scan and backup modes unlock after it is attached.";
-  } else if (state.running) {
+  if (state.operation === "scan") {
+    primary = null;
+    title = "Scanning ChatGPT";
+    text = scanBusy;
+  } else if (state.operation === "local-outputs") {
+    primary = null;
+    title = "Updating local outputs";
+    text = outputsBusy;
+  } else if (state.operation === "run") {
     primary = null;
     title = "A backup is in progress";
     text =
       "Use Pause or Stop in the bar above. Progress is on the Run tab.";
+  } else if (!state.archiveReady) {
+    primary = "attach-archive";
+    text = state.attaching
+      ? "Attaching the archive. Backup modes unlock when it is ready."
+      : state.scannedCount !== null
+        ? plural(state.scannedCount) +
+          " found. Choose the local archive folder to back them up."
+        : "Next: choose the local archive folder. Backup modes unlock after it is attached. You can scan ChatGPT now to preview conversations.";
   } else if (state.resumablePending) {
     primary = null;
     title = "An interrupted run is waiting";
@@ -2760,7 +2784,13 @@ export function installProductionEntrypoint(
       destroyed,
       archiveReady,
       attaching: archiveAttachmentPromise !== null,
-      running,
+      operation: !running
+        ? null
+        : manager.host.dataset.cbmActiveOperation === "scan"
+          ? "scan"
+          : manager.host.dataset.cbmActiveOperation === "run"
+            ? "run"
+            : "local-outputs",
       resumablePending: resumableRun !== null,
       recoveryPending: recoveryActionable,
       scannedCount: liveInventoryConversationIds?.size ?? null,
@@ -4684,6 +4714,7 @@ export function installProductionEntrypoint(
       requestScheduler.isAcquisitionPaused(),
     );
     setActiveOperation(manager, { kind: "scan" });
+    refreshWorkflowActionability();
     recordOperationalActivity({
       category: "ui",
       eventType:
@@ -7256,6 +7287,7 @@ export function installProductionEntrypoint(
       releaseRunPreparedSource =
         runPreparedSource?.retain() ?? null;
       beginActiveOperation();
+      refreshWorkflowActionability();
       localProcessing =
         createBundledLocalProcessingPool(
           windowValue,
