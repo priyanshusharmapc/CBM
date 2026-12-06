@@ -655,6 +655,8 @@ export interface RunSelectedAvailabilityInput {
   readonly resumablePending: boolean;
   readonly recoveryPending: boolean;
   readonly selectedCount: number;
+  /** Active operation kind; only changes the wording of the running reason. */
+  readonly operation?: "scan" | "run" | "local-outputs" | null;
 }
 
 /**
@@ -668,6 +670,12 @@ export function runSelectedBlockedReason(
     return "The backup manager is shutting down.";
   }
   if (input.running) {
+    if (input.operation === "scan") {
+      return "A scan is in progress. Wait for it to finish or stop it.";
+    }
+    if (input.operation === "local-outputs") {
+      return "Local outputs are updating. Wait for them to finish.";
+    }
     return "A backup run is in progress. Wait for it to finish or stop it.";
   }
   if (input.attaching) {
@@ -1015,7 +1023,7 @@ function managerMarkup(): string {
     '.selection-toolbar { align-items: center; backdrop-filter: blur(12px); background: color-mix(in srgb,Canvas 88%,transparent); border: 1px solid var(--cbm-border); border-radius: 10px; display: flex; flex-wrap: wrap; gap: 7px; position: sticky; top: -4px; z-index: 4; padding: 8px; }',
     '.selection-kpis, .run-kpis, .review-kpis { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(118px,1fr)); }',
     '.run-focus { align-items: center; background: linear-gradient(145deg,color-mix(in srgb,var(--cbm-accent) 15%,Canvas),color-mix(in srgb,CanvasText 5%,Canvas)); border: 1px solid color-mix(in srgb,var(--cbm-accent-2) 35%,transparent); border-radius: 13px; display: flex; gap: 14px; justify-content: space-between; padding: 13px 14px; }',
-    '.run-focus > div { min-width: 0; }',
+    '.run-focus > div { flex: 1 1 0; min-width: 0; }',
     '.run-focus-eyebrow { display: block; font-size: 12px; font-weight: 850; letter-spacing: .07em; opacity: .74; text-transform: uppercase; }',
     '.run-focus strong:not(.run-focus-percent) { display: block; font-size: 16px; line-height: 1.3; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',
     '.run-focus-detail { display: block; font-size: 12.5px; line-height: 1.48; margin-top: 4px; opacity: .76; }',
@@ -1093,7 +1101,7 @@ function managerMarkup(): string {
     '  .mode-cards { grid-template-columns: 1fr; }',
     '  .card, .card[data-cbm-section="selection-import"], .card[data-cbm-section="live-log"], .card:first-child { grid-column: 1; }',
     '}',
-    '@media (max-width: 520px) { .statusbar { align-items: stretch; } .status-pill { width: 100%; justify-content: space-between; } .header { padding: 9px 10px; } .workflow-shell { padding: 8px 10px; } .workflow-shell-top span { display: none; } .content { padding: 10px; } .hero { padding: 11px; } }',
+    '@media (max-width: 520px) { .content { --cbm-content-pad-top: 10px; padding: var(--cbm-content-pad-top); } .statusbar { align-items: stretch; } .status-pill { width: 100%; justify-content: space-between; } .header { padding: 9px 10px; } .workflow-shell { padding: 8px 10px; } .workflow-shell-top span { display: none; } .hero { padding: 11px; } }',
     '.active-operation-bar { display: none; }',
     ':host([data-cbm-workflow-busy="true"]) .body { grid-template-rows: auto auto minmax(0,1fr); }',
     ':host([data-cbm-workflow-busy="true"]) .active-operation-bar { align-items: center; background: color-mix(in srgb,Canvas 90%,var(--cbm-accent) 10%); border-bottom: 1px solid var(--cbm-border); display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 8px 16px; }',

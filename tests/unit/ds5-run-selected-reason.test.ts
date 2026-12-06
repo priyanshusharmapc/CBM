@@ -26,6 +26,22 @@ describe("DS-5 Run selected explains why it is disabled", () => {
       /Select at least one conversation/u,
     );
   });
+  it("words the running reason by operation kind", () => {
+    expect(runSelectedBlockedReason({ ...READY, running: true, operation: "scan" })).toBe(
+      "A scan is in progress. Wait for it to finish or stop it.",
+    );
+    expect(runSelectedBlockedReason({ ...READY, running: true, operation: "local-outputs" })).toBe(
+      "Local outputs are updating. Wait for them to finish.",
+    );
+    expect(runSelectedBlockedReason({ ...READY, running: true })).toBe(
+      "A backup run is in progress. Wait for it to finish or stop it.",
+    );
+    for (const operation of ["run", null] as const) {
+      expect(runSelectedBlockedReason({ ...READY, running: true, operation })).toBe(
+        "A backup run is in progress. Wait for it to finish or stop it.",
+      );
+    }
+  });
   it("names running, attaching, resume and recovery blockers", () => {
     expect(runSelectedBlockedReason({ ...READY, running: true })).toMatch(/in progress/u);
     expect(runSelectedBlockedReason({ ...READY, attaching: true })).toMatch(/Connecting/u);

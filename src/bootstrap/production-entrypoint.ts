@@ -676,6 +676,21 @@ function createReviewActions(
  */
 export type DashboardOperationKind = "scan" | "run" | "local-outputs" | null;
 
+/** Pure: the operation kind the Dashboard and Selection footer describe. */
+export function dashboardOperationKind(
+  running: boolean,
+  activeOperation: string | undefined,
+): DashboardOperationKind {
+  if (!running) {
+    return null;
+  }
+  return activeOperation === "scan"
+    ? "scan"
+    : activeOperation === "run"
+      ? "run"
+      : "local-outputs";
+}
+
 export function presentDashboardGuidance(
   manager: OperationalManagerController,
   state: {
@@ -2784,13 +2799,10 @@ export function installProductionEntrypoint(
       destroyed,
       archiveReady,
       attaching: archiveAttachmentPromise !== null,
-      operation: !running
-        ? null
-        : manager.host.dataset.cbmActiveOperation === "scan"
-          ? "scan"
-          : manager.host.dataset.cbmActiveOperation === "run"
-            ? "run"
-            : "local-outputs",
+      operation: dashboardOperationKind(
+        running,
+        manager.host.dataset.cbmActiveOperation,
+      ),
       resumablePending: resumableRun !== null,
       recoveryPending: recoveryActionable,
       scannedCount: liveInventoryConversationIds?.size ?? null,
@@ -2832,6 +2844,10 @@ export function installProductionEntrypoint(
             recoveryPending:
               recoveryActionable,
             selectedCount,
+            operation: dashboardOperationKind(
+              running,
+              manager.host.dataset.cbmActiveOperation,
+            ),
           });
     for (const button of actionButtons(
       manager,

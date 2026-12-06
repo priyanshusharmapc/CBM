@@ -8380,7 +8380,49 @@ test("U6-2 busy states: held scan gives scan wording and no backup wording, with
   await expectBusyReasons(page, dialog, "A scan is in progress. Use Stop scan in the bar above.", "Scanning ChatGPT");
   const text = await dialog.locator("[data-cbm-tab-panel=\"overview\"] .hero, .mode-reason").allTextContents();
   expect(text.join(" ")).not.toMatch(/backup run|Pause/);
+  // U6c: the Selection footer reason speaks about the scan, not a backup run.
+  await dialog.getByRole("tab", { name: "Scan & Select", exact: true }).click();
+  const footerReason = dialog.locator("[data-cbm-run-selected-reason]");
+  await expect(footerReason).toHaveText("A scan is in progress. Wait for it to finish or stop it.");
+  await expect(footerReason).not.toHaveText(/backup run/);
 });
+
+for (const [width, height] of [[1024, 768], [944, 768]] as const) {
+  test("U6c: a long run title keeps the percentage beside the text and above the lanes at " + String(width), async ({ page }) => {
+    test.setTimeout(180_000);
+    const detailRequests: string[] = [];
+    await page.setViewportSize({ width, height });
+    await ctRoutes(page, detailRequests, { hold: true });
+    const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+    await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+    await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+    await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+    await dialog.locator('button.mode-card[data-cbm-mode="full-export"]').click();
+    await expect(page.locator("[data-cbm-preflight]")).toBeVisible({ timeout: 30_000 });
+    await confirmReview(page);
+    await expect.poll(() => detailRequests.length, { timeout: 60_000 }).toBeGreaterThan(0);
+    await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+    await expect(dialog.locator(".run-lanes")).toBeVisible();
+    const layout = await page.evaluate((hostId) => {
+      const root = document.getElementById(hostId)!.shadowRoot!;
+      const title = root.querySelector<HTMLElement>(".run-focus strong:not(.run-focus-percent)")!;
+      const detail = root.querySelector<HTMLElement>(".run-focus-detail")!;
+      title.textContent = "T".repeat(200);
+      detail.textContent = "Object 1200 of 14500 \u00b7 comparison \u2192 transaction \u2192 outputs \u2192 index \u2192 verification";
+      const percent = root.querySelector<HTMLElement>(".run-focus-percent")!.getBoundingClientRect();
+      const copy = title.parentElement!.getBoundingClientRect();
+      const lanes = root.querySelector<HTMLElement>(".run-lanes")!.getBoundingClientRect();
+      return {
+        overlapsCopy: percent.top < copy.bottom && percent.bottom > copy.top,
+        aboveLanes: percent.bottom <= lanes.top + 1,
+        titleTruncates: title.scrollWidth > title.clientWidth,
+      };
+    }, CT_HOST);
+    expect(layout.overlapsCopy).toBe(true);
+    expect(layout.aboveLanes).toBe(true);
+    expect(layout.titleTruncates).toBe(true);
+  });
+}
 
 test("U6-2 busy states: held Full Export and held Current Thread keep every disabled card explained", async ({ page }) => {
   test.setTimeout(240_000);
@@ -8471,7 +8513,8 @@ test("U6-6: Logs at 1440 keep DEBUG on one line and the sticky filter bar sits a
 test("U6-4: the Selection toolbar sits at the top of the scrolled content at 1024", async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1024, height: 768 });
-  await u3OpenSelection(page, 120, true);
+  const selectionDialog = await u3OpenSelection(page, 120, true);
   await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(selectionDialog).toHaveAttribute("data-cbm-panel-layout", "strip");
   await expectStickyAtContentTop(page, '[data-cbm-section="selection-import"] .selection-toolbar:not(.selection-toolbar-inline)', false);
 });

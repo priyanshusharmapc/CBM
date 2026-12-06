@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  dashboardOperationKind,
   presentDashboardGuidance,
   type DashboardOperationKind,
 } from "../../src/bootstrap/production-entrypoint.js";
@@ -105,5 +106,15 @@ describe("Dashboard guidance by operation kind", () => {
     expect(
       present({ archiveReady: false, attaching: true }).get("[data-cbm-hero-text]")?.textContent,
     ).toBe("Attaching the archive. Backup modes unlock when it is ready.");
+  });
+});
+
+describe("dashboardOperationKind", () => {
+  it("maps the running flag and active-operation attribute", () => {
+    expect(dashboardOperationKind(false, "scan")).toBeNull();
+    expect(dashboardOperationKind(false, undefined)).toBeNull();
+    expect(dashboardOperationKind(true, "scan")).toBe("scan");
+    expect(dashboardOperationKind(true, "run")).toBe("run");
+    expect(dashboardOperationKind(true, undefined)).toBe("local-outputs");
   });
 });
