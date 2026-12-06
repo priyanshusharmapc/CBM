@@ -657,6 +657,8 @@ export interface RunSelectedAvailabilityInput {
   readonly selectedCount: number;
   /** Active operation kind; only changes the wording of the running reason. */
   readonly operation?: "scan" | "run" | "local-outputs" | null;
+  /** The attached archive's on-disk index is missing or invalid (in-memory block). */
+  readonly indexBlocked?: boolean;
 }
 
 /**
@@ -680,6 +682,9 @@ export function runSelectedBlockedReason(
   }
   if (input.attaching) {
     return "Connecting to the local archive…";
+  }
+  if (input.indexBlocked === true) {
+    return "The attached archive's index on disk is missing or invalid. Rebuild it with Attach, or reattach the archive.";
   }
   if (!input.archiveReady) {
     return "Attach or create a local archive before running a backup.";

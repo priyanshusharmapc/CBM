@@ -674,6 +674,9 @@ function createReviewActions(
  * exposes through aria-describedby. Presentation only: no action ID, handler or
  * enable/disable gate is changed here.
  */
+const INDEX_BLOCKED_REASON =
+  "The attached archive's index on disk is missing or invalid. Rebuild it with Attach, or reattach the archive.";
+
 export type DashboardOperationKind = "scan" | "run" | "local-outputs" | null;
 
 /** Pure: the operation kind the Dashboard and Selection footer describe. */
@@ -702,6 +705,8 @@ export function presentDashboardGuidance(
     readonly recoveryPending: boolean;
     readonly scannedCount: number | null;
     readonly selectedCount: number;
+    /** Bug 2: the attached archive's on-disk index is in question. */
+    readonly indexBlocked?: boolean;
   },
 ): void {
   const shadow = manager.host.shadowRoot;
@@ -723,6 +728,8 @@ export function presentDashboardGuidance(
     backupReason = runBusy;
   } else if (state.operation === "local-outputs") {
     backupReason = outputsBusy;
+  } else if (state.indexBlocked === true) {
+    backupReason = INDEX_BLOCKED_REASON;
   } else if (!state.archiveReady) {
     backupReason = state.attaching
       ? "The archive is being attached. Backup modes unlock when it is ready."
@@ -741,6 +748,8 @@ export function presentDashboardGuidance(
     recoveryReason = runBusy;
   } else if (state.operation === "local-outputs") {
     recoveryReason = outputsBusy;
+  } else if (state.indexBlocked === true) {
+    recoveryReason = INDEX_BLOCKED_REASON;
   } else if (!state.archiveReady) {
     recoveryReason = "Recovery needs an attached archive.";
   } else if (!state.recoveryPending) {
@@ -778,6 +787,10 @@ export function presentDashboardGuidance(
     title = "A backup is in progress";
     text =
       "Use Pause or Stop in the bar above. Progress is on the Run tab.";
+  } else if (state.indexBlocked === true) {
+    primary = "attach-archive";
+    title = "Archive index needs attention";
+    text = INDEX_BLOCKED_REASON;
   } else if (!state.archiveReady) {
     primary = "attach-archive";
     text = state.attaching
@@ -2446,6 +2459,10 @@ export function installProductionEntrypoint(
   let inventory:
     ReconciledArchiveInventory =
     reconcileArchiveInventory([]);
+  // Bug 2: in-memory only. Set while the currently attached archive's on-disk index is being
+  // questioned by a failed or pending attach/rebuild attempt; cleared when a read-only inspection
+  // of the attached archive's disk index is valid again, or a reattach/rebuild succeeds.
+  let attachedIndexBlockedReason: string | null = null;
   let runtime:
     ProductionArchiveRuntime | null = null;
   let workflowStatusGeneration = 0;
@@ -2877,6 +2894,7 @@ export function installProductionEntrypoint(
       !destroyed &&
       !running &&
       archiveAttachmentPromise === null &&
+      attachedIndexBlockedReason === null &&
       archiveReady;
     const ordinaryWorkflowEnabled =
       workflowEnabled &&
@@ -2905,6 +2923,7 @@ export function installProductionEntrypoint(
     presentDashboardGuidance(manager, {
       destroyed,
       archiveReady,
+      indexBlocked: attachedIndexBlockedReason !== null,
       attaching: archiveAttachmentPromise !== null,
       operation: dashboardOperationKind(
         running,
@@ -2955,6 +2974,7 @@ export function installProductionEntrypoint(
               running,
               manager.host.dataset.cbmActiveOperation,
             ),
+            indexBlocked: attachedIndexBlockedReason !== null,
           });
     for (const button of actionButtons(
       manager,
@@ -4680,6 +4700,7 @@ export function installProductionEntrypoint(
               opened.version,
           }),
         });
+        attachedIndexBlockedReason = null;
         manager.host.dataset.cbmArchiveAttached =
           "true";
         setTextSlots(
@@ -4724,6 +4745,41 @@ export function installProductionEntrypoint(
       if (!destroyed) {
         refreshWorkflowActionability();
       }
+    }
+  }
+
+  /**
+   * Bug 2: read-only inspection of the currently attached archive's on-disk index. The block
+   * clears only when the inspection is valid, has a state, and names the attached archive; any
+   * thrown or invalid inspection keeps it. Nothing is written, detached or cleared.
+   */
+  async function revalidateAttachedIndex(): Promise<void> {
+    if (attachedIndexBlockedReason === null || destroyed) {
+      return;
+    }
+    const current = runtime;
+    if (current === null) {
+      attachedIndexBlockedReason = null;
+      refreshWorkflowActionability();
+      return;
+    }
+    try {
+      const bytes = await current.currentIndexBytes();
+      const inspected = await current.worker.client.inspect(bytes);
+      if (
+        runtime === current &&
+        inspected.validation.valid &&
+        inspected.state !== null &&
+        inspected.state !== undefined &&
+        inspected.state.archiveUuid === current.archiveUuid
+      ) {
+        attachedIndexBlockedReason = null;
+      }
+    } catch {
+      // An unreadable or invalid disk index keeps the block.
+    }
+    if (!destroyed) {
+      refreshWorkflowActionability();
     }
   }
 
@@ -5198,6 +5254,12 @@ export function installProductionEntrypoint(
               error.code === "INDEX_INVALID"
             );
           if (isRecoverableIndexFailure) {
+            if (runtime !== null) {
+              // Bug 2: the attached archive's disk index may be the damaged one; block ordinary
+              // workflows until a read-only inspection shows it is valid again.
+              attachedIndexBlockedReason = INDEX_BLOCKED_REASON;
+              refreshWorkflowActionability();
+            }
             const approved =
               await presentOperatorReview({
                 title:
@@ -5228,6 +5290,7 @@ export function installProductionEntrypoint(
                     recoverySeen,
                     "Archive directory selection was cancelled. No archive was attached.",
                   );
+                  void revalidateAttachedIndex();
                   return;
                 }
                 const message =
@@ -5238,7 +5301,10 @@ export function installProductionEntrypoint(
                   recoverySeen,
                   `Archive Recovery failed: ${message}`,
                 );
+                void revalidateAttachedIndex();
               });
+            } else {
+              await revalidateAttachedIndex();
             }
             return;
           }
@@ -5251,6 +5317,7 @@ export function installProductionEntrypoint(
               seenGeneration,
               "Archive directory selection was cancelled. No archive was attached.",
             );
+            void revalidateAttachedIndex();
             return;
           }
           publishWorkflowStatusIfCurrent(

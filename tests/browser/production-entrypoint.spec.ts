@@ -9059,3 +9059,192 @@ test("N2: a completed run's clean Problems card does not say No action required 
   await expect(cleanTitle).toHaveText("No action required");
   await expect(cleanDetail).toHaveText("The durable problem registry has no unresolved records for the selected conversations.");
 });
+
+// ---- Bug 2: attached archive index block (in memory) ----
+const INDEX_BLOCKED_TEXT = "The attached archive's index on disk is missing or invalid. Rebuild it with Attach, or reattach the archive.";
+
+async function archiveFileHashes(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(async () => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const out: Record<string, string> = {};
+    for (const [key, bytes] of files) {
+      if (key.includes("/_logs/_activity/") || key.startsWith("_logs/_activity/")) continue;
+      const digest = await crypto.subtle.digest("SHA-256", bytes.slice());
+      out[key] = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    return out;
+  });
+}
+
+// Attach attempts leave transient scratch the archive itself does not own: the root-path-budget probe and the writer lock file.
+const ATTEMPT_SCRATCH = /(^|\/)\.cbm-path-probe-|Archive System\/locks\/archive-write\.lock\.json$/;
+
+function diffHashes(before: Record<string, string>, after: Record<string, string>) {
+  return {
+    added: Object.keys(after).filter((key) => !(key in before) && !ATTEMPT_SCRATCH.test(key)),
+    removed: Object.keys(before).filter((key) => !(key in after)),
+    changed: Object.keys(before).filter((key) => key in after && before[key] !== after[key]),
+  };
+}
+
+async function damageMainIndex(page: Page): Promise<{ key: string; original: number[] }> {
+  return page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const key = [...files.keys()].find((k) => /(^|\/)Index\/Archive Index\.sqlite$/.test(k));
+    if (key === undefined) throw new Error("expected the canonical Archive Index");
+    const original = files.get(key)!.slice();
+    const damaged = original.slice();
+    for (let i = 0; i < 64; i += 1) damaged[i] = 0x5a;
+    files.set(key, damaged);
+    return { key, original: Array.from(original) };
+  });
+}
+
+async function expectIndexBlocked(page: Page, dialog: ReturnType<Page["getByRole"]>): Promise<void> {
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  for (const mode of ["full-export", "incremental-sync", "current-thread", "recovery"]) {
+    await expect(dialog.locator('button.mode-card[data-cbm-mode="' + mode + '"]')).toBeDisabled();
+    await expect(dialog.locator("#cbm-mode-reason-" + mode)).toHaveText(INDEX_BLOCKED_TEXT);
+  }
+  await expect(dialog.locator("[data-cbm-hero-title]")).toHaveText("Archive index needs attention");
+  await expect(dialog.locator('button[data-cbm-action="run-selected-sync"]').first()).toBeDisabled();
+  await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeDisabled();
+}
+
+async function bootDamagedCandidate(page: Page, queue: number) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await ctRoutes(page, [], { hold: false });
+  const dialog = await ctBoot(page, "https://chatgpt.com/");
+  await page.evaluate((count) => {
+    const q = (window as unknown as { __cbmMockPickerQueue: string[] }).__cbmMockPickerQueue;
+    for (let i = 0; i < count; i += 1) q.push("archive-d");
+  }, queue);
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  return dialog;
+}
+
+test("S3b D1: a refused rebuild of a damaged main index keeps ordinary workflows blocked without changing archive bytes", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
+  const dialog = await bootDamagedCandidate(page, 3);
+  const { key, original } = await damageMainIndex(page);
+  const before = await archiveFileHashes(page);
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(page.locator("[data-cbm-preflight-confirm]")).toContainText("Rebuild Archive Index", { timeout: 30_000 });
+  // Pending block while the prompt is open.
+  await page.locator("[data-cbm-preflight-confirm]").click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Archive Recovery failed: filesystem Recovery found no validated conversation records", { timeout: 60_000 });
+  await expectIndexBlocked(page, dialog);
+  const after = await archiveFileHashes(page);
+  const diff = diffHashes(before, after);
+  expect(diff.removed).toEqual([]);
+  expect(diff.changed).toEqual([]);
+  // The existing refusal path preserves a copy of the damaged index as Recovery evidence (pe:6425); nothing else is added.
+  expect(diff.added.filter((added) => !added.includes("Index/Recovery Evidence/")), "files added other than the Recovery evidence copy").toEqual([]);
+  await testInfo.attach("d1-added-files", { body: JSON.stringify(diff.added), contentType: "application/json" });
+  const mainNow = await page.evaluate((k) => Array.from((window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.get(k) ?? []), key);
+  expect(mainNow.slice(0, 64)).toEqual(Array(64).fill(0x5a));
+  expect(mainNow.length).toBe(original.length);
+});
+
+test("S3b D5: Refresh health after a refused rebuild keeps the block; the UI state is recorded", async ({ page }, testInfo) => {
+  test.setTimeout(180_000);
+  const dialog = await bootDamagedCandidate(page, 3);
+  await damageMainIndex(page);
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(page.locator("[data-cbm-preflight-confirm]")).toContainText("Rebuild Archive Index", { timeout: 30_000 });
+  await page.locator("[data-cbm-preflight-confirm]").click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Archive Recovery failed", { timeout: 60_000 });
+  await expectIndexBlocked(page, dialog);
+  const before = await archiveFileHashes(page);
+  await dialog.getByRole("tab", { name: "Settings", exact: true }).click();
+  await dialog.getByRole("button", { name: "Refresh health" }).click();
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await expectIndexBlocked(page, dialog);
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+  const shown = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    return {
+      status: root.querySelector("[data-cbm-workflow-status]")?.textContent ?? null,
+      indexTile: root.querySelector('[data-cbm-kpi="index"]')?.textContent ?? null,
+      healthLine: root.querySelector('[data-cbm-section="archive-visibility"] .projection-note')?.textContent ?? null,
+      archiveRecovery: (root.querySelector('[data-cbm-section="archive-visibility"]') as HTMLElement | null)?.dataset.cbmArchiveRecovery ?? null,
+      dashboardRows: Array.from(root.querySelectorAll("[data-cbm-dashboard-body] p"), (p) => p.textContent),
+    };
+  }, CT_HOST);
+  await testInfo.attach("d5-ui-after-refresh-health", { body: JSON.stringify(shown, null, 2), contentType: "application/json" });
+  const diff = diffHashes(before, await archiveFileHashes(page));
+  expect(diff).toEqual({ added: [], removed: [], changed: [] });
+});
+
+test("S3b D3: restoring the original index bytes before cancelling clears the block", async ({ page }) => {
+  test.setTimeout(180_000);
+  const dialog = await bootDamagedCandidate(page, 3);
+  const { key, original } = await damageMainIndex(page);
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(page.locator("[data-cbm-preflight-confirm]")).toContainText("Rebuild Archive Index", { timeout: 30_000 });
+  await expect(dialog.locator('button.mode-card[data-cbm-mode="full-export"]')).toBeDisabled();
+  await page.evaluate(([k, bytes]) => {
+    (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.set(k as string, new Uint8Array(bytes as number[]));
+  }, [key, original] as const);
+  await page.locator("[data-cbm-preflight-cancel]").click();
+  await expect(dialog.locator('button.mode-card[data-cbm-mode="full-export"]')).toBeEnabled({ timeout: 30_000 });
+  await expect(dialog.locator("#cbm-mode-reason-full-export")).toBeHidden();
+  await expect(dialog.locator("[data-cbm-hero-title]")).not.toHaveText("Archive index needs attention");
+});
+
+test("S3b D2: cancelling the rebuild prompt keeps a resumable run and blocks ordinary workflows without changing bytes", async ({ page }) => {
+  test.setTimeout(300_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const interrupted = await ctInterruptCurrentThread(page, false);
+  const dialog = await interrupted.reopen();
+  await damageMainIndex(page);
+  const before = await archiveFileHashes(page);
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(page.locator("[data-cbm-preflight-confirm]")).toContainText("Rebuild Archive Index", { timeout: 30_000 });
+  await page.locator("[data-cbm-preflight-cancel]").click();
+  await expect(dialog.locator("[data-cbm-preflight]")).toBeHidden();
+  await expectIndexBlocked(page, dialog);
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-resume-state]")).toContainText(interrupted.runId);
+  await expect(dialog.locator('button[data-cbm-action="resume-run"]')).toBeDisabled();
+  expect(diffHashes(before, await archiveFileHashes(page))).toEqual({ added: [], removed: [], changed: [] });
+});
+
+test("S3b D4: a successful rebuild reattach clears the block", async ({ page }) => {
+  test.setTimeout(420_000);
+  const dialog = await bootDamagedCandidate(page, 4);
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.locator('button.mode-card[data-cbm-mode="full-export"]').click();
+  await expect(page.locator("[data-cbm-preflight]")).toBeVisible({ timeout: 30_000 });
+  await confirmReview(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(/full-export settled: committed 2/, { timeout: 240_000 });
+  const host = page.locator("#chatgpt-backup-manager-ui");
+  await expect(host).toHaveAttribute("data-cbm-workflow-actionable", "true");
+  await expect(host).not.toHaveAttribute("data-cbm-offline-reader", "generating");
+  await damageMainIndex(page);
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(page.locator("[data-cbm-preflight-confirm]")).toContainText("Rebuild Archive Index", { timeout: 30_000 });
+  await expect(dialog.locator('button.mode-card[data-cbm-mode="full-export"]')).toBeDisabled();
+  await page.locator("[data-cbm-preflight-confirm]").click();
+  await expect(dialog.locator("[data-cbm-hero-title]")).not.toHaveText("Archive index needs attention", { timeout: 120_000 });
+  await expect(dialog.locator('button.mode-card[data-cbm-mode="full-export"]')).toBeEnabled({ timeout: 60_000 });
+  await expect(dialog.locator("#cbm-mode-reason-full-export")).toBeHidden();
+});
+
+test("S3b D6: a cancelled folder picker never sets the index block", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await ctRoutes(page, [], { hold: false });
+  const dialog = await ctBoot(page, "https://chatgpt.com/");
+  await page.evaluate(() => {
+    Object.defineProperty(window, "showDirectoryPicker", { configurable: true, value: async () => { throw new DOMException("The user aborted a request.", "AbortError"); } });
+  });
+  // First attach: nothing attached, picker cancelled.
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Archive directory selection was cancelled. No archive was attached.");
+  await expect(dialog.locator("[data-cbm-hero-title]")).not.toHaveText("Archive index needs attention");
+  await expect(dialog.locator("#cbm-mode-reason-full-export")).toHaveText("Attach a local archive before starting a backup.");
+});

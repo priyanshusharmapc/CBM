@@ -42,6 +42,11 @@ describe("DS-5 Run selected explains why it is disabled", () => {
       );
     }
   });
+  it("names a blocked attached-archive index before other readiness reasons", () => {
+    expect(runSelectedBlockedReason({ ...READY, indexBlocked: true })).toMatch(/index on disk is missing or invalid/u);
+    expect(runSelectedBlockedReason({ ...READY, indexBlocked: false })).toBeNull();
+    expect(runSelectedBlockedReason({ ...READY, running: true, indexBlocked: true })).toMatch(/in progress/u);
+  });
   it("names running, attaching, resume and recovery blockers", () => {
     expect(runSelectedBlockedReason({ ...READY, running: true })).toMatch(/in progress/u);
     expect(runSelectedBlockedReason({ ...READY, attaching: true })).toMatch(/Connecting/u);

@@ -44,6 +44,7 @@ function present(
     operation: DashboardOperationKind;
     scannedCount: number | null;
     selectedCount: number;
+    indexBlocked: boolean;
   }>,
 ): Map<string, FakeNode> {
   const { manager, slots } = fakeManager();
@@ -129,5 +130,21 @@ describe("B4: a settled scan that found 0 conversations", () => {
     const noArchiveText = noArchive.get("[data-cbm-hero-text]")?.textContent ?? "";
     expect(noArchiveText).toBe("The scan found no conversations. Choose the local archive folder first, or check Settings \u2014 Scan scopes.");
     expect(noArchiveText).not.toMatch(/Select some|everything below|back them up/);
+  });
+});
+
+describe("Bug 2: the attached archive's disk index is blocked", () => {
+  it("explains every disabled mode and points to Attach", () => {
+    const slots = present({ indexBlocked: true });
+    expect(slots.get("[data-cbm-hero-title]")?.textContent).toBe("Archive index needs attention");
+    for (const mode of MODES) {
+      const slot = slots.get('[data-cbm-mode-reason="' + mode + '"]')!;
+      expect(slot.hidden).toBe(false);
+      expect(slot.textContent).toMatch(/index on disk is missing or invalid/);
+    }
+  });
+  it("does not override a running operation's wording", () => {
+    const slots = present({ indexBlocked: true, operation: "scan" });
+    expect(slots.get('[data-cbm-mode-reason="full-export"]')?.textContent).toBe("A scan is in progress. Use Stop scan in the bar above.");
   });
 });
