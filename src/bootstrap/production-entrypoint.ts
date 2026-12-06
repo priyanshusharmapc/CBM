@@ -3020,6 +3020,11 @@ export function installProductionEntrypoint(
             localRecoveryHealth.reason +
             ". Recovery becomes available when the current operation finishes."
           : "Recovery is available when the archive reports a recoverable state.";
+      // Bug 2: an idle invalid-index block is the reason Recovery is unavailable, not a running operation.
+      if (attachedIndexBlockedReason !== null && !running) {
+        recoveryReasonSlot.textContent =
+          "Recovery is unavailable while the attached archive\u2019s index on disk is missing or invalid. Rebuild it with Attach, or reattach the archive.";
+      }
     }
     // N2/P1: say which kind of problems the zero-problem copy counts while recovery is required.
     presentProblemsRecoveryContext(manager, recoveryActionable);
@@ -5283,6 +5288,10 @@ export function installProductionEntrypoint(
               // workflows until a read-only inspection shows it is valid again.
               attachedIndexBlockedReason = INDEX_BLOCKED_REASON;
               refreshWorkflowActionability();
+              // Read-only check of the currently attached archive, not the newly selected
+              // folder: a healthy unchanged attachment must not stay blocked by a failed
+              // attempt to open a different damaged folder.
+              await revalidateAttachedIndex();
             }
             const approved =
               await presentOperatorReview({

@@ -9114,6 +9114,15 @@ async function expectIndexBlocked(page: Page, dialog: ReturnType<Page["getByRole
   await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeDisabled();
 }
 
+const IDLE_BLOCKED_RECOVERY_NOTE = "Recovery is unavailable while the attached archive\u2019s index on disk is missing or invalid. Rebuild it with Attach, or reattach the archive.";
+
+async function expectIdleBlockedRecoveryNote(dialog: ReturnType<Page["getByRole"]>): Promise<void> {
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  const note = dialog.locator("#cbm-recovery-reason");
+  await expect(note).toHaveText(IDLE_BLOCKED_RECOVERY_NOTE);
+  await expect(note).not.toContainText("current operation finishes");
+}
+
 async function bootDamagedCandidate(page: Page, queue: number) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await ctRoutes(page, [], { hold: false });
@@ -9138,6 +9147,7 @@ test("S3b D1: a refused rebuild of a damaged main index keeps ordinary workflows
   await page.locator("[data-cbm-preflight-confirm]").click();
   await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Archive Recovery failed: filesystem Recovery found no validated conversation records", { timeout: 60_000 });
   await expectIndexBlocked(page, dialog);
+  await expectIdleBlockedRecoveryNote(dialog);
   const after = await archiveFileHashes(page);
   const diff = diffHashes(before, after);
   expect(diff.removed).toEqual([]);
@@ -9341,4 +9351,47 @@ test("lease pending: a synchronous exception between the claim and the lease wai
   expect((await inspectMockArchiveIndex(page)).runs).toHaveLength(0);
   await setLease("pass");
   await expectScanCompletes(page, dialog);
+});
+// ---- Bug 2 review conditions ----
+
+test("S3b D7: opening a different damaged folder never blocks the healthy attached archive", async ({ page }) => {
+  test.setTimeout(180_000);
+  const dialog = await bootDamagedCandidate(page, 1);
+  // A second folder that holds a copy of the archive with a damaged main index.
+  await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    for (const [key, bytes] of [...files]) {
+      if (!key.startsWith("archive-d/")) continue;
+      const copy = bytes.slice();
+      if (/\/Index\/Archive Index\.sqlite$/.test(key)) for (let i = 0; i < 64; i += 1) copy[i] = 0x5a;
+      files.set("archive-e/" + key.slice("archive-d/".length), copy);
+    }
+    const directories = (window as unknown as { __cbmMockDirectories: Set<string> }).__cbmMockDirectories;
+    for (const directory of [...directories]) {
+      if (directory === "archive-d" || directory.startsWith("archive-d/")) directories.add("archive-e" + directory.slice("archive-d".length));
+    }
+    (window as unknown as { __cbmMockPickerQueue: string[] }).__cbmMockPickerQueue.push("archive-e", "archive-e");
+  });
+  const before = await archiveFileHashes(page);
+  const host = page.locator("#chatgpt-backup-manager-ui");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(page.locator("[data-cbm-preflight-confirm]")).toContainText("Rebuild Archive Index", { timeout: 30_000 });
+  const expectHealthy = async () => {
+    await expect(dialog.locator("[data-cbm-hero-title]")).not.toHaveText("Archive index needs attention");
+    await expect(dialog.locator('button.mode-card[data-cbm-mode="full-export"]')).toBeEnabled();
+    await expect(dialog.locator("#cbm-mode-reason-full-export")).toBeHidden();
+  };
+  // While the prompt for the other folder is open, the current archive stays actionable.
+  await expectHealthy();
+  await expect(host).toHaveAttribute("data-cbm-workflow-actionable", "true");
+  await page.locator("[data-cbm-preflight-cancel]").click();
+  await expect(dialog.locator("[data-cbm-preflight]")).toBeHidden();
+  await expectHealthy();
+  await expect(host).toHaveAttribute("data-cbm-workflow-actionable", "true");
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  await expect(dialog.locator("#cbm-recovery-reason")).not.toHaveText(IDLE_BLOCKED_RECOVERY_NOTE);
+  const diff = diffHashes(before, await archiveFileHashes(page));
+  expect(diff.removed).toEqual([]);
+  expect(diff.changed).toEqual([]);
 });
