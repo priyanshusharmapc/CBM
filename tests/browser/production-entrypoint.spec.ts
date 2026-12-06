@@ -7627,11 +7627,19 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
   await expect(pause).toHaveAccessibleName("Pause acquisition");
   await expect(pausedText).toBeVisible();
   await expect(pausedText).toHaveText("Acquisition paused. Local processing of in-flight work continues.");
-  await expect(status).toContainText("New acquisition scheduling is paused");
+  // The shared status slot is rewritten every second by the inventory watch, so the
+  // immediate Pause message is transient. The stable paused signals are the
+  // pressed control, the dedicated paused text and the pause-aware 429 status, which
+  // must not promise a retry that the scheduler will not admit until Resume.
+  await expect(status).toContainText("Paused. No new requests are sent until you resume.");
+  await expect(status).toContainText("rate-limiting requests (HTTP 429)");
+  await expect(status).not.toContainText("retrying in");
   await pause.click();
   await expect(pause).toHaveAttribute("aria-pressed", "false");
   await expect(pausedText).toBeHidden();
-  await expect(status).toContainText("Acquisition scheduling resumed");
+  // After Resume the normal rate-limit status returns on the next tick.
+  await expect(status).not.toContainText("Paused. No new requests");
+  await expect(status).toContainText("rate-limiting requests (HTTP 429)");
 
   // Skip keeps its bounded behavior and starts no run: during a scan it is
   // disabled (U5-C), so a click cannot change the operation.

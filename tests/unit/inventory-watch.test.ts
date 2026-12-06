@@ -65,3 +65,48 @@ describe("round 7: inventory watch (Scan + run source resolution)", () => {
     expect(n).toBe(2);
   });
 });
+
+describe("U6d: pause-aware inventory status", () => {
+  const base = { phase: "listing General", discovered: 0, lastHttpStatus: 429, retryCountdownMs: 34_000, elapsedMs: 14_000, stopHint: "Stop cancels the scan." };
+
+  it("drops the retry countdown while paused and keeps the 429 context", () => {
+    const paused = formatInventoryStatus({ ...base, paused: true });
+    expect(paused.rateLimited).toBe(true);
+    expect(paused.text).toContain("14 s elapsed");
+    expect(paused.text).toContain("rate-limiting requests (HTTP 429)");
+    expect(paused.text).toContain("Paused. No new requests are sent until you resume.");
+    expect(paused.text).not.toMatch(/retrying/u);
+    expect(paused.text).toContain("Stop cancels the scan.");
+  });
+
+  it("shows the countdown again once resumed", () => {
+    expect(formatInventoryStatus({ ...base, paused: false }).text).toContain("retrying in 34 s");
+    expect(formatInventoryStatus(base).text).toContain("retrying in 34 s");
+  });
+
+  it("notes a pause without a rate limit", () => {
+    const paused = formatInventoryStatus({ phase: "Scanning", discovered: 3, lastHttpStatus: 200, retryCountdownMs: null, elapsedMs: 5_000, stopHint: "", paused: true });
+    expect(paused.rateLimited).toBe(false);
+    expect(paused.text).toContain("Paused. No new requests are sent until you resume.");
+  });
+
+  it("the watch reads the live pause state each tick and never changes the stall watchdog", () => {
+    let t = 0;
+    let paused = false;
+    const texts: string[] = [];
+    let stalled: Error | null = null;
+    const watch = createInventoryWatch({
+      lane: { transportLane: () => ({ lastHttpStatus: 429, retryCountdownMs: 9_000 }) }, stallLimitMs: 4_000,
+      initialPhase: "Scanning", stopHint: "", stallAdvice: "later", now: () => t, isPaused: () => paused,
+      setInterval: () => 1, clearInterval: () => undefined, onStatus: (s) => texts.push(s.text), onStall: (e) => { stalled = e; },
+    });
+    t = 1_000; watch.tick();
+    paused = true; t = 2_000; watch.tick();
+    paused = false; t = 3_000; watch.tick();
+    expect(texts[0]).toContain("retrying in 9 s");
+    expect(texts[1]).toContain("Paused.");
+    expect(texts[2]).toContain("retrying in 9 s");
+    t = 5_000; watch.tick();
+    expect(stalled).not.toBeNull();
+  });
+});

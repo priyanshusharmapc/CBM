@@ -4786,6 +4786,7 @@ export function installProductionEntrypoint(
         stallLimitMs: scanStallLimitMs,
         initialPhase: "Scanning",
         stopHint: "Stop cancels the scan.",
+        isPaused: () => requestScheduler.isAcquisitionPaused(),
         stallAdvice:
           "The scan was stopped; wait a few minutes and choose Scan again.",
         setInterval: (fn, ms) => windowValue.setInterval(fn, ms),
@@ -5669,6 +5670,7 @@ export function installProductionEntrypoint(
           SCAN_STALL_GRACE_MS,
         initialPhase: "Resolving signed-in source",
         stopHint: "Stop cancels the run.",
+        isPaused: () => requestScheduler.isAcquisitionPaused(),
         stallAdvice:
           "The run stopped before changing the archive; wait a few minutes and start it again.",
         setInterval: (fn, ms) => windowValue.setInterval(fn, ms),

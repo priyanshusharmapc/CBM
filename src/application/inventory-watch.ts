@@ -37,14 +37,35 @@ export function formatInventoryStatus(input: {
   readonly retryCountdownMs: number | null;
   readonly elapsedMs: number;
   readonly stopHint: string;
+  /** New acquisition scheduling is paused: no retry will be admitted until Resume. */
+  readonly paused?: boolean;
 }): { readonly text: string; readonly rateLimited: boolean } {
   const rateLimited =
     input.lastHttpStatus === 429 || input.retryCountdownMs !== null;
   const base =
     input.phase + " · discovered " + String(input.discovered) +
     " · " + String(Math.floor(input.elapsedMs / 1000)) + " s elapsed";
+  const pausedNote =
+    "Paused. No new requests are sent until you resume.";
   if (!rateLimited) {
-    return { text: base, rateLimited };
+    return {
+      text: input.paused === true ? base + " · " + pausedNote : base,
+      rateLimited,
+    };
+  }
+  if (input.paused === true) {
+    // The countdown would be misleading: the scheduler admits nothing until Resume.
+    return {
+      rateLimited,
+      text:
+        base +
+        " · ChatGPT is rate-limiting requests (HTTP " +
+        String(input.lastHttpStatus ?? 429) +
+        "). " +
+        pausedNote +
+        " " +
+        input.stopHint,
+    };
   }
   return {
     rateLimited,
@@ -68,6 +89,8 @@ export function createInventoryWatch(options: {
   readonly stallAdvice: string;
   readonly onStatus: (status: InventoryWatchStatus) => void;
   readonly onStall: (error: Error) => void;
+  /** Presentation only: reads the current Pause state; never affects the watchdog. */
+  readonly isPaused?: () => boolean;
   readonly now?: () => number;
   readonly setInterval?: (fn: () => void, ms: number) => unknown;
   readonly clearInterval?: (handle: unknown) => void;
@@ -86,6 +109,7 @@ export function createInventoryWatch(options: {
     const status = formatInventoryStatus({
       phase, discovered, elapsedMs, stopHint: options.stopHint,
       lastHttpStatus: lane.lastHttpStatus, retryCountdownMs: lane.retryCountdownMs,
+      paused: options.isPaused?.() ?? false,
     });
     options.onStatus({ ...status, elapsedMs, phase, discovered });
     if (now() - lastProgressAt > options.stallLimitMs) {
