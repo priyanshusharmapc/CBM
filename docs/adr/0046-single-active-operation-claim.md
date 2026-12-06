@@ -1,4 +1,4 @@
-# ADR-0046: One active operation per manager, owned by a claim
+﻿# ADR-0046: One active operation per manager, owned by a claim
 
 Status: Accepted (UI branch decision, 2026-12-06; release-blocker pass)
 
@@ -37,3 +37,9 @@ Browser tests in `tests/browser/production-entrypoint.spec.ts` ("lease pending: 
 ## Supersedes / superseded by
 
 None.
+
+## Amendment: derived/refresh claims and the pre-lease window (review conditions)
+
+- Derived outputs and Refresh outputs now take their claim with `claimActiveOperation()` after their own lease is granted. If another operation already owns the slot, they release that lease without mutation and report that another operation is running. They release only their own claim in `finally`. This closes an interleaving where a granted derived/refresh lease overwrote a pending run's claim and settlement promise.
+- A synchronous exception between a run's claim and the lease hand-off is caught by the `executeMode` wrapper, which releases the held lease and the claim only if that claim still owns the slot, then rethrows.
+- While a run only waits for its lease, Stop reports "Stopping before the backup starts. No ChatGPT request has been made." The Stop dialog and Stop semantics are unchanged.

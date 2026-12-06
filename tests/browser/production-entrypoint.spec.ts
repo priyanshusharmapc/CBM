@@ -8785,6 +8785,9 @@ test("lease pending: Stop during the hold then a grant starts nothing and releas
   await expect(page.locator("[data-cbm-preflight]")).toBeVisible();
   await confirmReview(page);
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-run-stop", "requested");
+  // Before the lease is granted no provider or run work exists, so the status must not claim in-flight work.
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Stopping before the backup starts. No ChatGPT request has been made.");
+  await expect(dialog.locator("[data-cbm-workflow-status]")).not.toContainText("In-flight work");
   const requestsAtStop = track.all();
   await grantPendingLease(page);
   // Wait for the attempt to end, then check the invariants before the status wording.
@@ -9247,4 +9250,95 @@ test("S3b D6: a cancelled folder picker never sets the index block", async ({ pa
   await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Archive directory selection was cancelled. No archive was attached.");
   await expect(dialog.locator("[data-cbm-hero-title]")).not.toHaveText("Archive index needs attention");
   await expect(dialog.locator("#cbm-mode-reason-full-export")).toHaveText("Attach a local archive before starting a backup.");
+});
+// ---- Review conditions for the single active-operation claim (ADR-0046) ----
+
+test("lease pending: a Refresh outputs lease granted while a run waits does not overwrite the run claim", async ({ page }) => {
+  test.setTimeout(240_000);
+  const detailRequests: string[] = [];
+  const { dialog, setLease } = await bootAttached(page, detailRequests);
+  const track = trackBackendRequests(page);
+  const host = page.locator("#chatgpt-backup-manager-ui");
+  await setLease("hold");
+  // Refresh outputs starts first and waits for its lease.
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+  const refresh = dialog.locator('button[data-cbm-action="refresh-outputs"]');
+  await expect(refresh).toBeEnabled();
+  await refresh.click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __cbmLeaseGrant: unknown }).__cbmLeaseGrant !== null)).toBe(true);
+  // Keep the first (Refresh outputs) lease request for later; the next request is the run.
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, (() => void) | null>;
+    w.__cbmRefreshGrant = w.__cbmLeaseGrant ?? null;
+    w.__cbmLeaseGrant = null;
+    w.__cbmLeaseRelease = null;
+  });
+  await startFullExport(page, dialog);
+  await expect(host).toHaveAttribute("data-cbm-active-operation", "run");
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __cbmLeaseRelease: unknown }).__cbmLeaseRelease !== null)).toBe(true);
+  // The Refresh outputs lease is granted while the run still owns the slot.
+  await page.evaluate(() => (window as unknown as Record<string, (() => void) | null>).__cbmRefreshGrant?.());
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Another operation is already running, so Refresh outputs was not started.", { timeout: 30_000 });
+  // The run claim must be untouched: still busy, still a run, and a Scan is still refused.
+  await expect(host).toHaveAttribute("data-cbm-workflow-busy", "true");
+  await expect(host).toHaveAttribute("data-cbm-active-operation", "run");
+  await expectScanRefusedWhileRunOwnsIt(page, dialog, track);
+  expect(track.inventory()).toBe(0);
+  // The refused Refresh outputs released its lease, so no real run lock is held.
+  expect(await page.evaluate(async () => ((await navigator.locks.query()).held ?? []).filter((lock) => String(lock.name).startsWith("chatgpt-backup-manager:run:")).length)).toBe(0);
+  // Refusing the run's lease now unwinds exactly the run; nothing is left busy.
+  await refusePendingLease(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Another tab or window is already running", { timeout: 30_000 });
+  await expectNoBusyLeak(page, dialog);
+  expect(detailRequests).toEqual([]);
+  await setLease("pass");
+  await expectScanCompletes(page, dialog);
+});
+
+test("lease pending: destroying the manager while a run waits for its lease starts nothing and leaves no lock", async ({ page }) => {
+  test.setTimeout(240_000);
+  const detailRequests: string[] = [];
+  const { dialog, setLease } = await bootAttached(page, detailRequests);
+  const track = trackBackendRequests(page);
+  await setLease("hold");
+  await startFullExport(page, dialog);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
+  const requestsAtDestroy = track.all();
+  await page.evaluate(() => {
+    const controller = (window as unknown as Record<symbol, { destroy(): Promise<void> } | undefined>)[Symbol.for("chatgpt-backup-manager.production-entrypoint-controller")];
+    (window as unknown as { __cbmDestroyDone: boolean }).__cbmDestroyDone = false;
+    void controller!.destroy().then(() => { (window as unknown as { __cbmDestroyDone: boolean }).__cbmDestroyDone = true; });
+  });
+  await grantPendingLease(page);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __cbmDestroyDone: boolean }).__cbmDestroyDone), { timeout: 60_000 }).toBe(true);
+  expect(track.all(), "provider requests after destroy").toBe(requestsAtDestroy);
+  expect(detailRequests).toEqual([]);
+  expect(await page.evaluate(async () => ((await navigator.locks.query()).held ?? []).filter((lock) => String(lock.name).startsWith("chatgpt-backup-manager:run:")).length)).toBe(0);
+  const files = await page.evaluate(() => [...(window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.keys()].filter((key) => /_logs\/run-/.test(key)));
+  expect(files).toEqual([]);
+});
+
+test("lease pending: a synchronous exception between the claim and the lease wait releases the claim", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  const { dialog, setLease } = await bootAttached(page, detailRequests);
+  await setLease("hold");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.locator('button.mode-card[data-cbm-mode="full-export"]').click();
+  await expect(page.locator("[data-cbm-preflight]")).toBeVisible({ timeout: 30_000 });
+  // The run id is generated after the claim and before the lease wait.
+  await page.evaluate(() => {
+    const w = window as unknown as { __cbmRandomUuid: () => string; __cbmRunIdThrows: number };
+    w.__cbmRandomUuid = crypto.randomUUID.bind(crypto);
+    w.__cbmRunIdThrows = 0;
+    crypto.randomUUID = () => { w.__cbmRunIdThrows += 1; throw new Error("synthetic run id failure"); };
+  });
+  await confirmReview(page);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __cbmRunIdThrows: number }).__cbmRunIdThrows)).toBeGreaterThan(0);
+  await page.evaluate(() => { crypto.randomUUID = (window as unknown as { __cbmRandomUuid: () => `${string}-${string}-${string}-${string}-${string}` }).__cbmRandomUuid; });
+  await expectNoBusyLeak(page, dialog);
+  expect(detailRequests).toEqual([]);
+  expect((await inspectMockArchiveIndex(page)).runs).toHaveLength(0);
+  await setLease("pass");
+  await expectScanCompletes(page, dialog);
 });

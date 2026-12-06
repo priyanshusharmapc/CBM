@@ -4094,7 +4094,21 @@ export function installProductionEntrypoint(
     const readerSettingOn =
       settingsPanel.runtimeSettings()
         .outputs.offlineReader;
-    beginActiveOperation();
+    // The lease wait above can interleave with another operation's claim (ADR-0046).
+    const derivedClaim = claimActiveOperation();
+    if (derivedClaim === null) {
+      await derivedRunLease.release().catch(() => undefined);
+      if (!destroyed) {
+        if (!automaticReader) {
+          workflowStatus(manager).textContent =
+            "Another operation is already running, so derived outputs were not started.";
+        } else {
+          manager.host.dataset.cbmOfflineReader = "skipped";
+        }
+        refreshWorkflowActionability();
+      }
+      return;
+    }
     refreshWorkflowActionability();
     manager.host.dataset
       .cbmOfflineReader =
@@ -4300,7 +4314,7 @@ export function installProductionEntrypoint(
         );
     } finally {
       await derivedRunLease.release().catch(() => undefined);
-      endActiveOperation();
+      releaseActiveOperation(derivedClaim);
       if (!destroyed) {
         refreshWorkflowActionability();
       }
@@ -4336,7 +4350,17 @@ export function installProductionEntrypoint(
       (typeof windowValue.crypto?.randomUUID === "function"
         ? windowValue.crypto.randomUUID().replaceAll("-", "").slice(0, 24)
         : Math.random().toString(36).slice(2, 26));
-    beginActiveOperation();
+    // The lease wait above can interleave with another operation's claim (ADR-0046).
+    const refreshClaim = claimActiveOperation();
+    if (refreshClaim === null) {
+      await refreshLease.release().catch(() => undefined);
+      if (!destroyed) {
+        workflowStatus(manager).textContent =
+          "Another operation is already running, so Refresh outputs was not started.";
+        refreshWorkflowActionability();
+      }
+      return;
+    }
     refreshWorkflowActionability();
     manager.host.dataset.cbmOutputRefresh = "running";
     workflowStatus(manager).textContent =
@@ -4473,7 +4497,7 @@ export function installProductionEntrypoint(
         );
       }
       await refreshLease.release().catch(() => undefined);
-      endActiveOperation();
+      releaseActiveOperation(refreshClaim);
       if (!destroyed) {
         refreshWorkflowActionability();
       }
@@ -6502,7 +6526,51 @@ export function installProductionEntrypoint(
     });
   }
 
+  // The run claim is exposed here only between the claim and the lease hand-off, so a
+  // synchronous exception in that window can never leak the busy/settlement state.
+  let preLeaseRunClaim: ActiveOperationClaim | null = null;
+  let preLeaseRunLease: Awaited<ReturnType<typeof acquireRunLeaseOrExplain>> = null;
+
   async function executeMode(
+    mode: ArchiveWorkflowMode,
+    resumeContext:
+      | {
+          readonly run:
+            ResumableRunSnapshot;
+          readonly authorization:
+            ManualResumeAuthorization;
+        }
+      | null = null,
+  ): Promise<void> {
+    try {
+      await executeModeBody(mode, resumeContext);
+    } catch (error) {
+      const claim = preLeaseRunClaim;
+      const heldLease = preLeaseRunLease;
+      preLeaseRunClaim = null;
+      preLeaseRunLease = null;
+      await heldLease?.release().catch(() => undefined);
+      // Only the claim owner clears shared state; another operation's slot is never touched.
+      if (claim !== null && activeOperationClaim === claim) {
+        activeRunStop = null;
+        activeUserSkip = null;
+        if (laneTimer !== null) {
+          window.clearInterval(laneTimer);
+          laneTimer = null;
+        }
+        if (!destroyed) {
+          setWorkflowBusy(manager, false, requestScheduler.isAcquisitionPaused());
+        }
+        releaseActiveOperation(claim);
+        if (!destroyed) {
+          refreshWorkflowActionability();
+        }
+      }
+      throw error;
+    }
+  }
+
+  async function executeModeBody(
     mode: ArchiveWorkflowMode,
     resumeContext:
       | {
@@ -7327,6 +7395,7 @@ export function installProductionEntrypoint(
         "Another operation is already running, so the backup was not started.";
       return;
     }
+    preLeaseRunClaim = operationClaim;
     const skipOrder =
       mode === "current-thread"
         ? requestedConversationIds
@@ -7433,6 +7502,8 @@ export function installProductionEntrypoint(
       BundledLocalProcessingPool | null =
       null;
     let stopRequested = false;
+    // False while the run only waits for the archive lease; no provider or run work exists yet.
+    let leaseGranted = false;
     const runAbortController =
       new AbortController();
     activeRunStop = () => {
@@ -7457,8 +7528,9 @@ export function installProductionEntrypoint(
       });
       requestScheduler.dispose();
       localProcessing?.dispose();
-      workflowStatus(manager).textContent =
-        "Stopping the active backup safely. In-flight work is being settled before the run is terminalized.";
+      workflowStatus(manager).textContent = leaseGranted
+        ? "Stopping the active backup safely. In-flight work is being settled before the run is terminalized."
+        : "Stopping before the backup starts. No ChatGPT request has been made.";
       manager.host.dataset.cbmRunStop =
         "requested";
     };
@@ -7513,12 +7585,16 @@ export function installProductionEntrypoint(
             mode,
           );
     if (runLease === null) {
+      preLeaseRunClaim = null;
       unwindPendingRun();
       manager.activateTab("overview");
       refreshWorkflowActionability();
       return;
     }
+    preLeaseRunLease = runLease;
     if (stopRequested || destroyed) {
+      preLeaseRunClaim = null;
+      preLeaseRunLease = null;
       // Stopped (or destroyed) while the lease was pending: nothing may start.
       await runLease.release().catch(() => undefined);
       unwindPendingRun();
@@ -7577,6 +7653,10 @@ export function installProductionEntrypoint(
       },
     );
 
+    // Hand-off: from here the run's own try/finally owns the lease and the claim.
+    preLeaseRunClaim = null;
+    preLeaseRunLease = null;
+    leaseGranted = true;
     activeOwnedRunId = id;
     try {
       releaseRunPreparedSource =
