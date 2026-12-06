@@ -8330,6 +8330,12 @@ test("U6-1/U6-3/U6-5: live run phase text, truthful Pause display, and cancelled
   // U6-5: Stop gives cancelled Results the Inspect archive and Logs actions.
   await dialog.locator('button[data-cbm-action="stop-run"]').first().click();
   await expect(page.locator("[data-cbm-preflight]")).toBeVisible();
+  // Owner ruling: the run Stop dialog no longer promises that unfinished work stays resumable.
+  const stopBody = page.locator("[data-cbm-preflight-body]");
+  await expect(stopBody).toContainText("Committed archive files remain.");
+  await expect(stopBody).toContainText("Unfinished work may stay resumable; if it does, Resume is offered on the Run tab.");
+  await expect(stopBody).toContainText("Resume does not start by itself after Stop.");
+  await expect(stopBody).not.toContainText("stays resumable or recoverable");
   gate.hold = false;
   await confirmReview(page);
   const review = dialog.locator('[data-cbm-section="review"]');

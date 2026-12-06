@@ -11160,7 +11160,7 @@ export function installProductionEntrypoint(
           allowConfirm: true,
           lines: [
             "Committed archive files remain.",
-            "Unfinished work stays resumable or recoverable.",
+            "Unfinished work may stay resumable; if it does, Resume is offered on the Run tab.",
             "Resume does not start by itself after Stop.",
           ],
         }).then((accepted) => {
