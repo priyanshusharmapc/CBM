@@ -3173,10 +3173,35 @@ export function installProductionEntrypoint(
       // status even if the Archive visibility slot itself is unavailable.
     }
 
+    // The Dashboard must not keep a stale "ready" or "index valid" claim after the disk read failed.
+    {
+      const shadow = manager.host.shadowRoot;
+      const visibility = shadow?.querySelector<HTMLElement>(
+        '[data-cbm-section="archive-visibility"]',
+      );
+      if (visibility !== null && visibility !== undefined) {
+        visibility.dataset.cbmArchiveRecovery = "required";
+      }
+      for (const row of shadow?.querySelectorAll<HTMLElement>(
+        "[data-cbm-dashboard-body] p",
+      ) ?? []) {
+        const text = row.textContent ?? "";
+        if (text.startsWith("Local recovery state:")) {
+          row.textContent =
+            "Local recovery state: required \u00b7 " + localRecoveryHealth.reason;
+        } else if (text.startsWith("Last verification:")) {
+          row.textContent =
+            "Last verification: unavailable \u00b7 the archive index on disk could not be read";
+        }
+      }
+    }
+
     const visibleDetail =
       "Archive refresh failed: " +
       message +
-      " Ordinary backup actions are blocked until Refresh Archive or Recovery succeeds.";
+      (attachedIndexBlockedReason !== null
+        ? " Ordinary backup actions stay blocked. Use Attach to rebuild the archive index, or reattach the archive."
+        : " Ordinary backup actions are blocked until Refresh Archive or Recovery succeeds.");
     workflowStatus(
       manager,
     ).textContent =

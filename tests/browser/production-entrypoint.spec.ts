@@ -9186,6 +9186,15 @@ test("S3b D5: Refresh health after a refused rebuild keeps the block; the UI sta
     };
   }, CT_HOST);
   await testInfo.attach("d5-ui-after-refresh-health", { body: JSON.stringify(shown, null, 2), contentType: "application/json" });
+  // The Dashboard must not keep a stale ready / index-valid claim after the disk read failed.
+  expect(shown.archiveRecovery).toBe("required");
+  expect(shown.dashboardRows.filter((row) => row?.startsWith("Local recovery state:"))).toEqual([expect.stringMatching(/^Local recovery state: required \u00b7 Archive refresh failed: /)]);
+  expect(shown.dashboardRows.filter((row) => row?.startsWith("Last verification:"))).toEqual(["Last verification: unavailable \u00b7 the archive index on disk could not be read"]);
+  expect(shown.dashboardRows.join("\n")).not.toContain("Local recovery state: ready");
+  expect(shown.dashboardRows.join("\n")).not.toContain("index valid");
+  // Only Attach (rebuild or reattach) clears this block, so the status must not promise Refresh Archive or Recovery.
+  expect(shown.status).toContain("Use Attach to rebuild the archive index, or reattach the archive.");
+  expect(shown.status).not.toContain("until Refresh Archive or Recovery succeeds");
   const diff = diffHashes(before, await archiveFileHashes(page));
   expect(diff).toEqual({ added: [], removed: [], changed: [] });
 });
