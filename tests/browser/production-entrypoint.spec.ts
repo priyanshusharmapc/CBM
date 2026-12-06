@@ -6919,6 +6919,13 @@ test("a second Incremental Sync still creates a run when its visible review is c
   await expect(status).toContainText("failed 0");
   expect(await incrementalRunDirectories(page)).toHaveLength(1);
 
+  // The first run is terminal, but the automatic Offline Reader rebuild may still own the
+  // launcher: its mode items stay disabled until the post-run refresh marks the workflow
+  // actionable. Wait for that observable idle state before the second launch.
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "false");
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-actionable", "true");
+  await expect(page.locator("#chatgpt-backup-manager-ui")).not.toHaveAttribute("data-cbm-offline-reader", "generating");
+
   // The signed-in journal's second attempt activated a null-attribute button
   // 9ms after Incremental Sync and before the hierarchy read returned. That is
   // the still-mounted preflight confirm, whose listeners are not attached yet.
