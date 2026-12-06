@@ -8818,6 +8818,29 @@ test("B2/B3/B6: recovery-required labels are truthful and the reason is shown wh
   const indexTile = dialog.locator('[data-cbm-kpi="index"]');
   await expect(indexTile).not.toContainText("Healthy");
   await expect(indexTile).toContainText("Recovery required");
+  // P1: Problems separates backup problem records from the local recovery state.
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-problems-empty]")).toHaveText("No unresolved backup problems. Local recovery is required; use Recovery above.");
+  // N1: a scan held by HTTP 429 disables Recovery but must not hide why recovery is required.
+  await page.route(/\/backend-api\/conversations(\?|$)/, async (route) => {
+    await route.fulfill({ status: 429, contentType: "application/json", headers: { "retry-after": "45" }, body: JSON.stringify({ detail: "rate limited" }) });
+  });
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).first().click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("rate-limiting requests (HTTP 429)", { timeout: 30_000 });
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "scan");
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  await expect(reason).toContainText("Archive Index replacement recovery is required");
+  await expect(reason).toContainText("Recovery becomes available when the current operation finishes.");
+  await expect(reason).not.toContainText("Recovery is available when the archive reports a recoverable state.");
+  await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeDisabled();
+  await dialog.locator('button[data-cbm-action="stop-run"]').first().click();
+  await expect(page.locator("[data-cbm-preflight]")).toBeVisible();
+  await confirmReview(page);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 60_000 });
+  await expect(reason).toContainText("Recovery uses local archive files only");
+  await expect(reason).toContainText("Archive Index replacement recovery is required");
+  await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeEnabled();
 });
 
 test("B7: Settings and Logs copy carries no stale internal task IDs or old tab names", async ({ page }) => {

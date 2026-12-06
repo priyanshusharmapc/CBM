@@ -2889,11 +2889,26 @@ export function installProductionEntrypoint(
         "#cbm-recovery-reason",
       );
     if (recoveryReasonSlot !== null && recoveryReasonSlot !== undefined) {
+      // N1: while another operation runs, Recovery is disabled but still required; keep the real reason.
       recoveryReasonSlot.textContent = recoveryReady
         ? "Recovery required: " +
           localRecoveryHealth.reason +
           ". Recovery uses local archive files only and makes no ChatGPT requests."
-        : "Recovery is available when the archive reports a recoverable state.";
+        : recoveryActionable
+          ? "Recovery required: " +
+            localRecoveryHealth.reason +
+            ". Recovery becomes available when the current operation finishes."
+          : "Recovery is available when the archive reports a recoverable state.";
+    }
+    // P1: say which kind of problems the empty state counts while recovery is required.
+    const problemsEmpty =
+      manager.host.shadowRoot?.querySelector<HTMLElement>(
+        "[data-cbm-problems-empty]",
+      );
+    if (problemsEmpty !== null && problemsEmpty !== undefined) {
+      problemsEmpty.textContent = recoveryActionable
+        ? "No unresolved backup problems. Local recovery is required; use Recovery above."
+        : "No unresolved problems. Problems from earlier runs stay listed here until they are resolved.";
     }
     for (const button of actionButtons(
       manager,
