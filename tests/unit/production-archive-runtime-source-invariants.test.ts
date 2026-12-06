@@ -197,7 +197,7 @@ describe("production archive runtime source invariants", () => {
         'mode === "recovery" &&',
       );
     const runStart = entrypointSource.indexOf(
-      "beginActiveOperation();",
+      "= claimActiveOperation();",
       explicitRecoveryStart,
     );
     expect(explicitRecoveryStart).toBeGreaterThanOrEqual(0);
