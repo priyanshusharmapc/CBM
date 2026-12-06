@@ -8210,6 +8210,15 @@ for (const [width, height] of [[1024, 768], [1440, 900]] as const) {
       expect(Math.abs(boxes.reasonTop - boxes.cardBottom)).toBeLessThanOrEqual(12);
       expect(Math.abs(boxes.reasonLeft - boxes.cardLeft)).toBeLessThanOrEqual(2);
     }
+    const fullExportEnd = () => page.evaluate((hostId) => {
+      const root = document.getElementById(hostId)!.shadowRoot!;
+      const card = root.querySelector('button.mode-card[data-cbm-mode="full-export"]')!.getBoundingClientRect();
+      const reason = root.getElementById('cbm-mode-reason-full-export')!.getBoundingClientRect();
+      return { cardBottom: card.bottom, reasonBottom: reason.bottom, viewport: window.innerHeight };
+    }, CT_HOST);
+    const s0 = await fullExportEnd();
+    expect(s0.cardBottom).toBeLessThanOrEqual(s0.viewport);
+    expect(s0.reasonBottom).toBeLessThanOrEqual(s0.viewport);
     await expect(dialog.locator("#cbm-mode-reason-recovery")).toContainText("attached archive");
     await expect(dialog.locator("#cbm-mode-reason-full-export")).toContainText("Attach a local archive");
     await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
@@ -8239,6 +8248,8 @@ for (const [width, height] of [[1024, 768], [1440, 900]] as const) {
     expect(layout.destinationTop).toBeLessThan(layout.viewport);
     expect(layout.modeTop).toBeLessThan(layout.viewport);
     expect(layout.modeTop).toBeLessThan(layout.dashboardTop);
+    const attached = await fullExportEnd();
+    expect(attached.cardBottom).toBeLessThanOrEqual(attached.viewport);
   });
 }
 
@@ -8271,9 +8282,30 @@ test("U6-1/U6-3/U6-5: live run phase text, truthful Pause display, and cancelled
   await expect(tile.locator("strong")).toHaveText("Paused");
   await expect(tile.locator("small")).toContainText("paused");
   const lane = dialog.locator('[data-cbm-lane="acquisition-pause"]');
-  if (await lane.count() > 0) await expect(lane).toContainText("paused");
+  await expect(lane).toContainText("paused \u2014 local processing continues");
   await pause.click();
   await expect(tile.locator("strong")).not.toHaveText("Paused");
+  // Run details: one full-width four-column grid, no nested scroll, KPIs stay above the fold at 1024.
+  const details = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const focus = root.querySelector<HTMLElement>(".run-focus")!;
+    const lanes = root.querySelector<HTMLElement>(".run-lanes")!;
+    const kpis = root.querySelector<HTMLElement>(".run-kpis")!;
+    const columns = getComputedStyle(lanes).gridTemplateColumns.split(" ").length;
+    const runId = Array.from(lanes.querySelectorAll("dt")).find((dt) => dt.textContent === "Run id")?.nextElementSibling as HTMLElement | undefined;
+    return {
+      focusWidth: focus.getBoundingClientRect().width,
+      lanesWidth: lanes.getBoundingClientRect().width,
+      columns,
+      kpisTop: kpis.getBoundingClientRect().top,
+      viewport: window.innerHeight,
+      runIdLines: runId === undefined ? -1 : Math.round(runId.getBoundingClientRect().height / (parseFloat(getComputedStyle(runId).fontSize) * 1.4)),
+    };
+  }, CT_HOST);
+  expect(details.lanesWidth).toBeGreaterThan(details.focusWidth * 0.85);
+  expect(details.columns, JSON.stringify(details)).toBe(4);
+  expect(details.kpisTop).toBeLessThan(details.viewport);
+  expect(details.runIdLines).toBe(1);
   // The Processing-now details are not trapped in a nested scroll box.
   const nested = await page.evaluate((hostId) => {
     const el = document.getElementById(hostId)!.shadowRoot!.querySelector<HTMLElement>(".run-lanes");
@@ -8292,24 +8324,6 @@ test("U6-1/U6-3/U6-5: live run phase text, truthful Pause display, and cancelled
   await expect(review.getByRole("button", { name: "Open activity" })).toHaveCount(0);
   await review.getByRole("button", { name: "Logs", exact: true }).click();
   await expect(dialog.locator('[data-cbm-tab="activity"]')).toHaveAttribute("aria-selected", "true");
-  // U6-6: DEBUG and other level labels stay on one line; filters are opaque and sticky at the top.
-  const logs = await page.evaluate((hostId) => {
-    const root = document.getElementById(hostId)!.shadowRoot!;
-    const levels = Array.from(root.querySelectorAll<HTMLElement>(".operational-activity-list .log-level"));
-    const filters = root.querySelector<HTMLElement>(".log-filters")!;
-    const style = getComputedStyle(filters);
-    return {
-      wrapped: levels.filter((el) => el.getClientRects().length > 1 || el.scrollWidth > el.clientWidth + 1).length,
-      levelCount: levels.length,
-      position: style.position,
-      top: style.top,
-      background: style.backgroundColor,
-    };
-  }, CT_HOST);
-  expect(logs.wrapped).toBe(0);
-  expect(logs.position).toBe("sticky");
-  expect(logs.top).toBe("0px");
-  expect(logs.background).not.toMatch(/rgba\(.*,\s*0(\.\d+)?\)$/);
 });
 
 test("U6-4: only the main Selection toolbar is sticky, so the failure bar cannot cover it", async ({ page }) => {
@@ -8339,4 +8353,125 @@ test("U6-4: only the main Selection toolbar is sticky, so the failure bar cannot
   }, CT_HOST);
   expect(overlap).toBe(false);
   await expect(dialog.getByRole("button", { name: "Select all", exact: true })).toBeVisible();
+});
+
+async function expectBusyReasons(page: Page, dialog: ReturnType<Page["getByRole"]>, reason: string, heroTitle: string): Promise<void> {
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-hero-title]")).toHaveText(heroTitle);
+  for (const mode of ["full-export", "incremental-sync", "current-thread", "recovery"]) {
+    const card = dialog.locator('button.mode-card[data-cbm-mode="' + mode + '"]');
+    await expect(card).toBeDisabled();
+    await expect(card).toHaveAttribute("aria-describedby", "cbm-mode-reason-" + mode);
+    const slot = dialog.locator("#cbm-mode-reason-" + mode);
+    await expect(slot).toBeVisible();
+    await expect(slot).toHaveText(reason);
+  }
+}
+
+test("U6-2 busy states: held scan gives scan wording and no backup wording, with Scan available in S0", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await u2Boot(page);
+  const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
+  const scan = dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).first();
+  await expect(scan).toBeEnabled();
+  await scan.click();
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "scan");
+  await expectBusyReasons(page, dialog, "A scan is in progress. Use Stop scan in the bar above.", "Scanning ChatGPT");
+  const text = await dialog.locator("[data-cbm-tab-panel=\"overview\"] .hero, .mode-reason").allTextContents();
+  expect(text.join(" ")).not.toMatch(/backup run|Pause/);
+});
+
+test("U6-2 busy states: held Full Export and held Current Thread keep every disabled card explained", async ({ page }) => {
+  test.setTimeout(240_000);
+  for (const mode of ["full-export", "current-thread"] as const) {
+    const detailRequests: string[] = [];
+    const gate = { hold: true };
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await ctRoutes(page, detailRequests, gate);
+    const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+    await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+    await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+    await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+    await dialog.locator('button.mode-card[data-cbm-mode="' + mode + '"]').click();
+    await expect(page.locator("[data-cbm-preflight]")).toBeVisible({ timeout: 30_000 });
+    await confirmReview(page);
+    if (mode === "full-export") await expect.poll(() => detailRequests.length, { timeout: 60_000 }).toBeGreaterThan(0);
+    await expectBusyReasons(page, dialog, "A backup run is in progress. Use Pause or Stop in the bar above.", "A backup is in progress");
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.goto("about:blank");
+  }
+});
+
+async function expectStickyAtContentTop(page: Page, barSelector: string, spacer: boolean): Promise<void> {
+  const result = await page.evaluate(([hostId, selector, addSpacer]) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const content = root.querySelector<HTMLElement>(".content")!;
+    if (addSpacer) {
+      const filler = document.createElement("div");
+      filler.style.height = "3000px";
+      root.querySelector('[data-cbm-tab-panel]:not([hidden])')!.append(filler);
+    }
+    content.scrollTop = content.scrollHeight;
+    const bar = root.querySelector<HTMLElement>(selector)!;
+    const barBox = bar.getBoundingClientRect();
+    const contentBox = content.getBoundingClientRect();
+    const hit = root.elementFromPoint(barBox.left + 24, contentBox.top + 4);
+    return {
+      scrolled: content.scrollTop > 0,
+      delta: barBox.top - contentBox.top,
+      hitInsideBar: hit !== null && bar.contains(hit),
+    };
+  }, [CT_HOST, barSelector, spacer] as const);
+  expect(result.scrolled).toBe(true);
+  expect(Math.abs(result.delta)).toBeLessThanOrEqual(1);
+  expect(result.hitInsideBar).toBe(true);
+}
+
+test("U6-6: Logs at 1440 keep DEBUG on one line and the sticky filter bar sits at the top of the scrolled content", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await ctRoutes(page, detailRequests, { hold: true });
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.locator('button.mode-card[data-cbm-mode="full-export"]').click();
+  await expect(page.locator("[data-cbm-preflight]")).toBeVisible({ timeout: 30_000 });
+  await confirmReview(page);
+  await expect.poll(() => detailRequests.length, { timeout: 60_000 }).toBeGreaterThan(0);
+  await dialog.locator('[data-cbm-tab="activity"]').click();
+  await expect(dialog).toHaveAttribute("data-cbm-panel-layout", "rail");
+  const rows = dialog.locator('.operational-activity-list > li[data-severity="debug"]');
+  await expect(rows.first()).toBeVisible({ timeout: 30_000 });
+  expect(await rows.count()).toBeGreaterThan(0);
+  const metrics = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const levels = Array.from(root.querySelectorAll<HTMLElement>('.operational-activity-list > li[data-severity="debug"] .log-level'));
+    const row = root.querySelector<HTMLElement>('.operational-activity-list > li[data-severity="debug"]')!;
+    return {
+      display: getComputedStyle(row).display,
+      texts: Array.from(new Set(levels.map((el) => el.textContent))),
+      wrapped: levels.filter((el) => el.getClientRects().length > 1 || el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().height > 1.6 * parseFloat(getComputedStyle(el).lineHeight || "20")).length,
+    };
+  }, CT_HOST);
+  expect(metrics.display).toBe("grid");
+  expect(metrics.texts).toEqual(["DEBUG"]);
+  expect(metrics.wrapped).toBe(0);
+  const bar = await page.evaluate((hostId) => {
+    const style = getComputedStyle(document.getElementById(hostId)!.shadowRoot!.querySelector<HTMLElement>(".log-filters")!);
+    return { position: style.position, background: style.backgroundColor };
+  }, CT_HOST);
+  expect(bar.position).toBe("sticky");
+  expect(bar.background).not.toMatch(/rgba\(.*,\s*0(\.\d+)?\)$/);
+  await expectStickyAtContentTop(page, ".log-filters", true);
+});
+
+test("U6-4: the Selection toolbar sits at the top of the scrolled content at 1024", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await u3OpenSelection(page, 120, true);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expectStickyAtContentTop(page, '[data-cbm-section="selection-import"] .selection-toolbar:not(.selection-toolbar-inline)', false);
 });
