@@ -216,6 +216,7 @@ import {
   type OperationalManagerController,
 } from "../ui/operational-manager.js";
 import {
+  applyAcquisitionPauseDisplay,
   projectOperationalState,
   projectSourceCompletionCounts,
   renderNoActiveOperationalState,
@@ -637,6 +638,162 @@ function syncProblemsMenuCount(
       : "Problems";
 }
 
+/**
+ * U6-5: the Results next actions. Inspect archive and Logs only switch tabs, so
+ * they carry no gate and are shared by the completed and cancelled Results.
+ */
+function createReviewActions(
+  manager: OperationalManagerController,
+): HTMLElement {
+  const doc = manager.host.ownerDocument;
+  const actions = doc.createElement("div");
+  actions.className = "review-actions";
+  const archiveButton = doc.createElement("button");
+  archiveButton.type = "button";
+  archiveButton.className = "control";
+  archiveButton.textContent = "Inspect archive";
+  archiveButton.addEventListener(
+    "click",
+    () => manager.activateTab("archive"),
+  );
+  const logsButton = doc.createElement("button");
+  logsButton.type = "button";
+  logsButton.className = "control";
+  logsButton.textContent = "Logs";
+  logsButton.addEventListener(
+    "click",
+    () => manager.activateTab("activity"),
+  );
+  actions.append(archiveButton, logsButton);
+  return actions;
+}
+
+/**
+ * U6-2: the Dashboard hero follows the archive, scan, selection and run state,
+ * and each disabled backup mode shows a visible reason that its card also
+ * exposes through aria-describedby. Presentation only: no action ID, handler or
+ * enable/disable gate is changed here.
+ */
+function presentDashboardGuidance(
+  manager: OperationalManagerController,
+  state: {
+    readonly destroyed: boolean;
+    readonly archiveReady: boolean;
+    readonly attaching: boolean;
+    readonly running: boolean;
+    readonly resumablePending: boolean;
+    readonly recoveryPending: boolean;
+    readonly scannedCount: number | null;
+    readonly selectedCount: number;
+  },
+): void {
+  const shadow = manager.host.shadowRoot;
+  if (shadow === null || state.destroyed) {
+    return;
+  }
+  const plural = (count: number): string =>
+    String(count) + (count === 1 ? " conversation" : " conversations");
+
+  let backupReason: string | null = null;
+  if (!state.archiveReady) {
+    backupReason = state.attaching
+      ? "The archive is being attached. Backup modes unlock when it is ready."
+      : "Attach a local archive before starting a backup.";
+  } else if (state.running) {
+    backupReason =
+      "A backup run is in progress. Use Pause or Stop in the bar above.";
+  } else if (state.resumablePending) {
+    backupReason =
+      "An interrupted run is waiting. Resume it on the Run tab before starting another backup.";
+  } else if (state.recoveryPending) {
+    backupReason =
+      "Recovery is required first. Use Recovery or open Problems.";
+  }
+  let recoveryReason: string | null = null;
+  if (!state.archiveReady) {
+    recoveryReason = "Recovery needs an attached archive.";
+  } else if (state.running) {
+    recoveryReason =
+      "A backup run is in progress. Use Pause or Stop in the bar above.";
+  } else if (!state.recoveryPending) {
+    recoveryReason =
+      "Recovery is available only when an interrupted or problem state is reported.";
+  }
+  for (const [kind, reason] of [
+    ["full-export", backupReason],
+    ["incremental-sync", backupReason],
+    ["current-thread", backupReason],
+    ["recovery", recoveryReason],
+  ] as const) {
+    const slot = shadow.querySelector<HTMLElement>(
+      '[data-cbm-mode-reason="' + kind + '"]',
+    );
+    if (slot !== null) {
+      slot.textContent = reason ?? "";
+      slot.hidden = reason === null;
+    }
+  }
+
+  let title = "Back up ChatGPT with a local canonical archive";
+  let text: string;
+  let primary: "attach-archive" | "scan-live" | null;
+  if (!state.archiveReady) {
+    primary = "attach-archive";
+    text = state.attaching
+      ? "Attaching the archive. Scan and backup modes unlock when it is ready."
+      : "Next: choose the local archive folder. Scan and backup modes unlock after it is attached.";
+  } else if (state.running) {
+    primary = null;
+    title = "A backup is in progress";
+    text =
+      "Use Pause or Stop in the bar above. Progress is on the Run tab.";
+  } else if (state.resumablePending) {
+    primary = null;
+    title = "An interrupted run is waiting";
+    text =
+      "Open the Run tab to Resume it. Other backup modes stay locked until then.";
+  } else if (state.recoveryPending) {
+    primary = null;
+    title = "Recovery is required";
+    text = "Use Recovery below, or open Problems for the reason.";
+  } else if (state.scannedCount === null) {
+    primary = "scan-live";
+    text =
+      "Next: scan the signed-in account to list conversations, or start a backup mode below.";
+  } else if (state.selectedCount > 0) {
+    primary = null;
+    text =
+      plural(state.selectedCount) +
+      " selected. Open Scan & Select and press Run selected, or start a backup mode below.";
+  } else {
+    primary = null;
+    text =
+      plural(state.scannedCount) +
+      " found. Select some on Scan & Select, or start a Full Export of everything below.";
+  }
+  const heroTitle = shadow.querySelector<HTMLElement>(
+    "[data-cbm-hero-title]",
+  );
+  if (heroTitle !== null) {
+    heroTitle.textContent = title;
+  }
+  const heroText = shadow.querySelector<HTMLElement>(
+    "[data-cbm-hero-text]",
+  );
+  if (heroText !== null) {
+    heroText.textContent = text;
+  }
+  for (const action of ["attach-archive", "scan-live"] as const) {
+    for (const button of shadow.querySelectorAll<HTMLButtonElement>(
+      '[data-cbm-tab-panel="overview"] .hero-actions > button[data-cbm-action="' +
+        action +
+        '"]',
+    )) {
+      button.classList.toggle("primary", primary === action);
+    }
+  }
+}
+
 function renderRunReview(
   manager: OperationalManagerController,
   input: {
@@ -724,30 +881,7 @@ function renderRunReview(
     kpis.append(card);
   }
 
-  const actions = doc.createElement("div");
-  actions.className = "review-actions";
-  const archiveButton =
-    doc.createElement("button");
-  archiveButton.type = "button";
-  archiveButton.className = "control";
-  archiveButton.textContent = "Inspect archive";
-  archiveButton.addEventListener(
-    "click",
-    () => manager.activateTab("archive"),
-  );
-  const activityButton =
-    doc.createElement("button");
-  activityButton.type = "button";
-  activityButton.className = "control";
-  activityButton.textContent = "Open activity";
-  activityButton.addEventListener(
-    "click",
-    () => manager.activateTab("activity"),
-  );
-  actions.append(
-    archiveButton,
-    activityButton,
-  );
+  const actions = createReviewActions(manager);
 
   const detail = doc.createElement("details");
   detail.className = "disclosure";
@@ -1072,6 +1206,9 @@ function syncPauseState(
       "aria-pressed",
       String(paused),
     );
+  }
+  if (manager.host.shadowRoot !== null) {
+    applyAcquisitionPauseDisplay(manager.host.shadowRoot, paused);
   }
   const stateText =
     manager.host.shadowRoot?.querySelector<HTMLElement>(
@@ -2618,6 +2755,17 @@ export function installProductionEntrypoint(
         ),
       );
     }
+
+    presentDashboardGuidance(manager, {
+      destroyed,
+      archiveReady,
+      attaching: archiveAttachmentPromise !== null,
+      running,
+      resumablePending: resumableRun !== null,
+      recoveryPending: recoveryActionable,
+      scannedCount: liveInventoryConversationIds?.size ?? null,
+      selectedCount,
+    });
 
     const importOnlyReason =
       importOnlySelectionBlockedReason({
@@ -5598,6 +5746,21 @@ export function installProductionEntrypoint(
             requestedAttachmentIds.length === 0 &&
             requestedProjectSourceIds.length === 0,
         });
+      // U6-1: source resolution is finished. Replace the inventory-phase
+      // "complete · discovered N" status with the truthful run phase and put the
+      // Dashboard scan pill back to "N found". Presentation only.
+      setTextSlots(
+        manager,
+        "[data-cbm-scan-state]",
+        String(liveInventory.conversations.length) + " found",
+      );
+      workflowStatus(manager).textContent =
+        "Backing up " +
+        String(requestedIds.length) +
+        (requestedIds.length === 1 ? " conversation" : " conversations") +
+        " \u00b7 " +
+        (RUN_MODE_LABELS[mode] ?? mode) +
+        ". Acquisition is under way.";
       const progressiveLiveSource =
         createProgressiveProductionLiveSource({
           client,
@@ -7922,6 +8085,8 @@ export function installProductionEntrypoint(
             snapshot.pacingDelayMs,
           adaptiveSlowdownLevel:
             snapshot.adaptiveSlowdownLevel,
+          acquisitionPaused:
+            requestScheduler.isAcquisitionPaused(),
         });
       };
 
@@ -10087,7 +10252,7 @@ export function installProductionEntrypoint(
               kpis.append(card);
             }
             reviewSection.dataset.cbmReviewState = "cancelled";
-            reviewSection.replaceChildren(heading, note, kpis);
+            reviewSection.replaceChildren(heading, note, kpis, createReviewActions(manager));
           }
         }
         manager.activateTab(

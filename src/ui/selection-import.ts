@@ -1909,7 +1909,7 @@ export function mountSelectionImportUi(input: {
     });
     const failureTools =
       documentValue.createElement("div");
-    failureTools.className = "selection-toolbar";
+    failureTools.className = "selection-toolbar selection-toolbar-inline";
     failureTools.append(failureToggle, selectFailures);
     selectedSection.append(failureTools);
 
@@ -1982,7 +1982,7 @@ export function mountSelectionImportUi(input: {
     if (pageCount > 1) {
       const pager =
         documentValue.createElement("div");
-      pager.className = "selection-toolbar";
+      pager.className = "selection-toolbar selection-toolbar-inline";
       const previous =
         documentValue.createElement("button");
       previous.type = "button";
@@ -2112,7 +2112,7 @@ export function mountSelectionImportUi(input: {
       if (sourcePageCount > 1) {
         const pager =
           documentValue.createElement("div");
-        pager.className = "selection-toolbar";
+        pager.className = "selection-toolbar selection-toolbar-inline";
         const previous =
           documentValue.createElement("button");
         previous.type = "button";
@@ -2201,7 +2201,7 @@ export function mountSelectionImportUi(input: {
       if (attachmentPageCount > 1) {
         const pager =
           documentValue.createElement("div");
-        pager.className = "selection-toolbar";
+        pager.className = "selection-toolbar selection-toolbar-inline";
         const previous =
           documentValue.createElement("button");
         previous.type = "button";

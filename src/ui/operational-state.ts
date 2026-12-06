@@ -666,6 +666,46 @@ export function renderNoActiveOperationalState(
   ]);
 }
 
+const PACING_PAUSED_VALUE = "Paused";
+const PACING_PAUSED_NOTE =
+  "new acquisition scheduling is paused; in-flight work continues";
+
+/**
+ * U6-3: keep the visible Pacing tile and "Acquisition pause" lane row truthful
+ * when Pause acquisition is toggled between full Run-state renders. Presentation
+ * only; the scheduler state is read by the caller.
+ */
+export function applyAcquisitionPauseDisplay(
+  root: ParentNode,
+  paused: boolean,
+): void {
+  const tile = root.querySelector<HTMLElement>(
+    '[data-cbm-tile="pacing"]',
+  );
+  if (tile !== null) {
+    const value = tile.querySelector("strong");
+    const note = tile.querySelector("small");
+    if (value !== null) {
+      value.textContent = paused
+        ? PACING_PAUSED_VALUE
+        : (tile.dataset.cbmLiveValue ?? "Ready");
+    }
+    if (note !== null) {
+      note.textContent = paused
+        ? PACING_PAUSED_NOTE
+        : (tile.dataset.cbmLiveNote ?? "normal bounded pacing");
+    }
+  }
+  const lane = root.querySelector<HTMLElement>(
+    '[data-cbm-lane="acquisition-pause"]',
+  );
+  if (lane !== null) {
+    lane.textContent = paused
+      ? "paused - local processing continues"
+      : "scheduling";
+  }
+}
+
 export function renderWorkflowRunState(
   controller: OperationalManagerController,
   input: {
@@ -708,6 +748,8 @@ export function renderWorkflowRunState(
       readonly totalAdmissions: number;
       readonly pacingDelayMs: number | null;
       readonly adaptiveSlowdownLevel: number;
+      /** U6-3: new acquisition scheduling is paused (Pause acquisition). */
+      readonly acquisitionPaused?: boolean;
     };
     readonly lanes?: readonly (readonly [string, string])[];
     readonly processing?: {
@@ -895,7 +937,7 @@ export function renderWorkflowRunState(
       documentValue.createElement("dl");
     lanes.className = "run-lanes";
     lanes.style.cssText =
-      "display:grid;grid-template-columns:max-content 1fr;gap:2px 8px;margin:8px 0 0;max-height:140px;overflow:auto;width:100%;";
+      "display:grid;grid-template-columns:max-content 1fr;gap:2px 8px;margin:8px 0 0;width:100%;";
     for (const [label, value] of input.lanes) {
       const term =
         documentValue.createElement("dt");
@@ -907,6 +949,8 @@ export function renderWorkflowRunState(
         detail.dataset.cbmLane = "http-status";
       } else if (label === "Retry countdown") {
         detail.dataset.cbmLane = "retry-countdown";
+      } else if (label === "Acquisition pause") {
+        detail.dataset.cbmLane = "acquisition-pause";
       }
       lanes.append(term, detail);
     }
@@ -1031,6 +1075,20 @@ export function renderWorkflowRunState(
           : "Resolving";
   const provider =
     input.provider;
+  const pacingLiveValue =
+    provider === undefined
+      ? "—"
+      : provider.pacingDelayMs === null
+        ? "Ready"
+        : formatDurationMs(
+            provider.pacingDelayMs,
+          );
+  const pacingLiveNote =
+    provider === undefined
+      ? "Scheduler timing not available yet"
+      : provider.adaptiveSlowdownLevel > 0
+        ? `adaptive slowdown level ${String(provider.adaptiveSlowdownLevel)}`
+        : "normal bounded pacing";
   const telemetryRows: readonly [
     string,
     string,
@@ -1067,18 +1125,12 @@ export function renderWorkflowRunState(
     ],
     [
       "Pacing",
-      provider === undefined
-        ? "—"
-        : provider.pacingDelayMs === null
-          ? "Ready"
-          : formatDurationMs(
-              provider.pacingDelayMs,
-            ),
-      provider === undefined
-        ? "Scheduler timing not available yet"
-        : provider.adaptiveSlowdownLevel > 0
-          ? `adaptive slowdown level ${String(provider.adaptiveSlowdownLevel)}`
-          : "normal bounded pacing",
+      provider?.acquisitionPaused === true
+        ? PACING_PAUSED_VALUE
+        : pacingLiveValue,
+      provider?.acquisitionPaused === true
+        ? PACING_PAUSED_NOTE
+        : pacingLiveNote,
     ],
   ];
   for (
@@ -1092,6 +1144,11 @@ export function renderWorkflowRunState(
       documentValue.createElement("div");
     item.className =
       "run-telemetry-item";
+    if (label === "Pacing") {
+      item.dataset.cbmTile = "pacing";
+      item.dataset.cbmLiveValue = pacingLiveValue;
+      item.dataset.cbmLiveNote = pacingLiveNote;
+    }
     const span =
       documentValue.createElement("span");
     span.textContent = label;
