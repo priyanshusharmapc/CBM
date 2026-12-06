@@ -8754,3 +8754,22 @@ for (const [width, total] of [[1024, 0], [1024, 3], [1024, 60], [944, 0], [944, 
     expect(on.failures).toEqual([]);
   });
 }
+
+test("B4: a settled live scan with 0 results is reported as finished, not as not yet scanned", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const dialog = await u3OpenSelection(page, 0, true);
+  const host = page.locator("#chatgpt-backup-manager-ui");
+  await expect(host).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 60_000 });
+  const selection = dialog.locator('[data-cbm-section="selection-import"]');
+  await expect(selection).toContainText(/signed-in scan finished and found no conversations in the selected scan scopes/);
+  await expect(selection).not.toContainText(/listed yet/);
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  const hero = dialog.locator("[data-cbm-hero-text]");
+  await expect(hero).toContainText("The scan found no conversations. Choose the local archive folder first");
+  await expect(hero).not.toContainText(/Select some|everything below/);
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await expect(hero).toHaveText("The scan found no conversations. Check Settings \u2014 Scan scopes, then scan again.");
+  await expect(dialog.locator('[data-cbm-tab-panel="overview"] .hero-actions > .primary')).toHaveAttribute("data-cbm-action", "scan-live");
+});

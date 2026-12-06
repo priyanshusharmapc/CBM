@@ -118,3 +118,16 @@ describe("dashboardOperationKind", () => {
     expect(dashboardOperationKind(true, undefined)).toBe("local-outputs");
   });
 });
+
+describe("B4: a settled scan that found 0 conversations", () => {
+  it("never offers advice the user cannot follow, with or without an archive", () => {
+    const withArchive = present({ scannedCount: 0 });
+    const text = withArchive.get("[data-cbm-hero-text]")?.textContent ?? "";
+    expect(text).toBe("The scan found no conversations. Check Settings \u2014 Scan scopes, then scan again.");
+    expect(text).not.toMatch(/Select some|everything below/);
+    const noArchive = present({ archiveReady: false, scannedCount: 0 });
+    const noArchiveText = noArchive.get("[data-cbm-hero-text]")?.textContent ?? "";
+    expect(noArchiveText).toBe("The scan found no conversations. Choose the local archive folder first, or check Settings \u2014 Scan scopes.");
+    expect(noArchiveText).not.toMatch(/Select some|everything below|back them up/);
+  });
+});

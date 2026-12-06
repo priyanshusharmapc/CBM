@@ -782,6 +782,8 @@ export function presentDashboardGuidance(
     primary = "attach-archive";
     text = state.attaching
       ? "Attaching the archive. Backup modes unlock when it is ready."
+      : state.scannedCount === 0
+        ? "The scan found no conversations. Choose the local archive folder first, or check Settings \u2014 Scan scopes."
       : state.scannedCount !== null
         ? plural(state.scannedCount) +
           " found. Choose the local archive folder to back them up."
@@ -799,6 +801,10 @@ export function presentDashboardGuidance(
     primary = "scan-live";
     text =
       "Next: scan the signed-in account to list conversations, or start a backup mode below.";
+  } else if (state.scannedCount === 0) {
+    primary = "scan-live";
+    text =
+      "The scan found no conversations. Check Settings \u2014 Scan scopes, then scan again.";
   } else if (state.selectedCount > 0) {
     primary = null;
     text =
@@ -4628,6 +4634,7 @@ export function installProductionEntrypoint(
     metadata:
       readonly ConversationSelectionMetadata[] =
       Object.freeze([]),
+    origin?: "live-scan",
   ): readonly string[] {
     const preserved =
       reconcileConversationSelectionForInventory(
@@ -4638,6 +4645,7 @@ export function installProductionEntrypoint(
     selection.setInventory(
       nextInventory,
       metadata,
+      ...(origin === undefined ? [] : [origin] as const),
     );
     if (preserved.length > 0) {
       selection.setState(
@@ -4871,6 +4879,7 @@ export function installProductionEntrypoint(
       selection.setInventory(
         liveInventory,
         liveMetadata,
+        "live-scan",
       );
       const count =
         liveInventory.conversations.length;
@@ -5762,6 +5771,7 @@ export function installProductionEntrypoint(
           liveInventorySelectionMetadata(
             remoteInventory,
           ),
+          "live-scan",
         );
       const allIds =
         liveInventory.conversations.map(

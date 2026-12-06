@@ -180,6 +180,8 @@ export interface SelectionImportUiController {
     inventory: ReconciledArchiveInventory,
     metadata?:
       readonly ConversationSelectionMetadata[],
+    /** B4: "live-scan" marks an inventory that a finished signed-in scan produced. */
+    origin?: "live-scan",
   ): void;
   setState(next: SelectionUiState): void;
   refresh(): void;
@@ -1420,6 +1422,7 @@ export function mountSelectionImportUi(input: {
   let sourcePage = 0;
   let attachmentPage = 0;
   let failureOnly = false;
+  let inventoryOrigin: "live-scan" | null = null;
   let failureIds = new Set<string>();
   const SELECTION_PAGE_SIZE = 100;
 
@@ -1935,7 +1938,9 @@ export function mountSelectionImportUi(input: {
     pageNote.className = "projection-note";
     pageNote.textContent =
       view.totalConversationCount === 0
-        ? "No conversations listed yet. Use Scan ChatGPT on the Dashboard tab to list your signed-in conversations."
+        ? inventoryOrigin === "live-scan"
+          ? "The signed-in scan finished and found no conversations in the selected scan scopes. Check Settings \u2014 Scan scopes, then scan again."
+          : "No conversations listed yet. Use Scan ChatGPT on the Dashboard tab to list your signed-in conversations."
         : failureFiltered.length === 0
         ? "No conversations in this view."
         : `Showing ${String(pageStart + 1)}–${String(pageStart + pageRows.length)} of ${String(failureFiltered.length)}`;
@@ -2439,7 +2444,9 @@ export function mountSelectionImportUi(input: {
         nextMetadata:
           readonly ConversationSelectionMetadata[] =
           Object.freeze([]),
+        origin?: "live-scan",
       ): void {
+        inventoryOrigin = origin ?? null;
         inventory = nextInventory;
         metadata =
           Object.freeze([
