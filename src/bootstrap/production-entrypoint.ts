@@ -7235,6 +7235,11 @@ export function installProductionEntrypoint(
       manager.host.dataset.cbmRunStop =
         "requested";
     };
+    // Identity of this attempt's shared state, so a lease refusal can undo only
+    // what this attempt set and never another operation's controls.
+    const ownRunStop = activeRunStop;
+    const ownLaneTimer = laneTimer;
+    const ownUserSkip = activeUserSkip;
 
     let runCountersSnapshot: {
       readonly selected: number;
@@ -7254,7 +7259,33 @@ export function installProductionEntrypoint(
             mode,
           );
     if (runLease === null) {
-      activeRunStop = null;
+      if (activeRunStop === ownRunStop) {
+        activeRunStop = null;
+        if (!destroyed) {
+          // Lease refused: undo the busy presentation this attempt set before
+          // the lock wait. A Stop or Pause during the wait leaves the shared
+          // scheduler disposed or paused, so replace it exactly as a settled
+          // run does.
+          if (ownLaneTimer !== null && laneTimer === ownLaneTimer) {
+            window.clearInterval(laneTimer);
+            laneTimer = null;
+          }
+          if (activeUserSkip === ownUserSkip) {
+            activeUserSkip = null;
+          }
+          if (
+            stopRequested ||
+            requestScheduler.isAcquisitionPaused()
+          ) {
+            replaceIdleRequestScheduler();
+          }
+          setWorkflowBusy(
+            manager,
+            false,
+            requestScheduler.isAcquisitionPaused(),
+          );
+        }
+      }
       manager.activateTab("overview");
       refreshWorkflowActionability();
       return;
