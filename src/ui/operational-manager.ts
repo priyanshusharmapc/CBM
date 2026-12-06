@@ -1997,6 +1997,128 @@ export function installOperationalManager(
     attributeFilter: ["data-cbm-workflow-busy"],
     attributes: true,
   });
+  // U5-D: modal focus management for the confirmation dialog. While it is
+  // shown the rest of the manager is inert, focus starts on Confirm (or
+  // Cancel), Tab stays inside, and focus returns where it came from.
+  const preflightDialog = shadow.querySelector<HTMLElement>(
+    "[data-cbm-preflight]",
+  );
+  let preflightReturnFocus: HTMLElement | null = null;
+  // A launcher menu item that started a confirmation; opening the manager
+  // moves focus programmatically, so the menu item is the real opener.
+  let preflightMenuInvoker: HTMLElement | null = null;
+  const onMenuInvoke = (event: Event): void => {
+    const item = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+      '[role="menuitem"]',
+    );
+    preflightMenuInvoker = item ?? null;
+  };
+  const clearMenuInvoker = (event: Event): void => {
+    const target = event.target as HTMLElement | null;
+    if (target?.closest(".launcher-menu") === null) {
+      preflightMenuInvoker = null;
+    }
+  };
+  shadow.addEventListener("pointerdown", clearMenuInvoker, true);
+  shadow.addEventListener("keydown", clearMenuInvoker, true);
+  let preflightWasOpen = false;
+  const preflightInertTargets = (): HTMLElement[] =>
+    Array.from(
+      shadow.querySelectorAll<HTMLElement>(
+        ".manager > .header, .workflow-shell, [data-cbm-active-operation-bar], .workspace",
+      ),
+    );
+  const isFocusable = (element: HTMLElement | null): element is HTMLElement =>
+    element !== null &&
+    element.isConnected &&
+    !(element as HTMLButtonElement).disabled &&
+    element.getClientRects().length > 0 &&
+    element.closest("[hidden], [inert]") === null;
+  const preflightFocusables = (): HTMLElement[] =>
+    preflightDialog === null
+      ? []
+      : Array.from(
+          preflightDialog.querySelectorAll<HTMLElement>(
+            'button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter(isFocusable);
+  const onPreflightKeyDown = (event: KeyboardEvent): void => {
+    if (event.key !== "Tab" || preflightDialog === null || preflightDialog.hidden) {
+      return;
+    }
+    const focusables = preflightFocusables();
+    if (focusables.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    const current = shadow.activeElement;
+    if (event.shiftKey && (current === first || !preflightDialog.contains(current))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (current === last || !preflightDialog.contains(current))) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+  preflightDialog?.addEventListener("keydown", onPreflightKeyDown);
+  const syncPreflightFocus = (): void => {
+    if (preflightDialog === null) {
+      return;
+    }
+    const isOpen = !preflightDialog.hidden;
+    if (isOpen === preflightWasOpen) {
+      return;
+    }
+    preflightWasOpen = isOpen;
+    if (isOpen) {
+      const active = shadow.activeElement;
+      preflightReturnFocus =
+        preflightMenuInvoker ??
+        (active instanceof HTMLElement && !preflightDialog.contains(active)
+          ? active
+          : null);
+      preflightMenuInvoker = null;
+      for (const target of preflightInertTargets()) {
+        target.inert = true;
+      }
+      const confirmButton = preflightDialog.querySelector<HTMLElement>(
+        "[data-cbm-preflight-confirm]",
+      );
+      const cancelButton = preflightDialog.querySelector<HTMLElement>(
+        "[data-cbm-preflight-cancel]",
+      );
+      (isFocusable(confirmButton) ? confirmButton : cancelButton)?.focus();
+      return;
+    }
+    for (const target of preflightInertTargets()) {
+      target.inert = false;
+    }
+    const stored: HTMLElement | null = preflightReturnFocus;
+    preflightReturnFocus = null;
+    const fromLauncherMenu =
+      stored !== null && stored.closest(".launcher-menu") !== null;
+    if (isFocusable(stored)) {
+      stored.focus();
+      return;
+    }
+    const launcherButton = shadow.querySelector<HTMLElement>(".launcher");
+    if (fromLauncherMenu && isFocusable(launcherButton)) {
+      launcherButton.focus();
+      return;
+    }
+    shadow
+      .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      ?.focus();
+  };
+  const preflightObserver = new MutationObserver(syncPreflightFocus);
+  if (preflightDialog !== null) {
+    preflightObserver.observe(preflightDialog, {
+      attributeFilter: ["hidden"],
+      attributes: true,
+    });
+  }
   const buildMarker = shadow.querySelector<HTMLElement>(
     "[data-cbm-build-marker]",
   );
@@ -2897,6 +3019,7 @@ export function installOperationalManager(
   launcher.addEventListener("click", toggleManager);
   launcher.addEventListener("keydown", onLauncherKeyDown);
   menu.addEventListener("keydown", onMenuKeyDown);
+  menu.addEventListener("click", onMenuInvoke, true);
   menu.addEventListener("click", onMenuClick);
   closeButton.addEventListener("click", closeManager);
   minimizeButton.addEventListener("click", closeManager);
@@ -3072,6 +3195,11 @@ export function installOperationalManager(
       statusSlotObserver.disconnect();
       statusBusyObserver.disconnect();
       runtimePhaseObserver.disconnect();
+      preflightObserver.disconnect();
+      menu.removeEventListener("click", onMenuInvoke, true);
+      shadow.removeEventListener("pointerdown", clearMenuInvoker, true);
+      shadow.removeEventListener("keydown", clearMenuInvoker, true);
+      preflightDialog?.removeEventListener("keydown", onPreflightKeyDown);
       announcePolicy.dispose();
       if (announcerResetTimer !== null) {
         globalThis.clearTimeout(announcerResetTimer);

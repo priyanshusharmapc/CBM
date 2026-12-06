@@ -8008,3 +8008,93 @@ test("U5-B: a Pause left on when a scan settles is reset, visible and never rest
   await expect(dialog.locator("[data-cbm-status-announcer][aria-live=\"polite\"]")).toHaveCount(1);
   await expect(status).toHaveAttribute("aria-live", "off");
 });
+
+async function u5dFocus(page: Page): Promise<{ id: string; mode: string; text: string; inPreflight: boolean; tab: string | null }> {
+  return page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const active = root.activeElement as HTMLElement | null;
+    return {
+      id: active?.dataset.cbmAction ?? active?.dataset.cbmMenu ?? "",
+      mode: active?.dataset.cbmMode ?? "",
+      text: (active?.textContent ?? "").trim(),
+      inPreflight: active?.closest("[data-cbm-preflight]") !== null && active !== null,
+      tab: active?.getAttribute("role") ?? null,
+    };
+  }, CT_HOST);
+}
+
+async function u5dRunRequestedCount(page: Page): Promise<number> {
+  return page.evaluate((hostId) => {
+    const diagnostics = (window as unknown as { __CBM_DIAGNOSTICS__?: { activity?: () => readonly { eventType: string }[] } }).__CBM_DIAGNOSTICS__;
+    const fromDiagnostics = diagnostics?.activity?.();
+    if (fromDiagnostics !== undefined) {
+      return fromDiagnostics.filter((event) => event.eventType === "run.user-requested").length;
+    }
+    const text = document.getElementById(hostId)!.shadowRoot!.querySelector('[data-cbm-tab-panel="activity"]')?.textContent ?? "";
+    return text.split("run.user-requested").length - 1;
+  }, CT_HOST);
+}
+
+test("U5-D: the confirmation dialog traps focus, Escape starts nothing and focus returns to the opener", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  await ctRoutes(page, detailRequests, { hold: false });
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  const preflight = page.locator("[data-cbm-preflight]");
+  const runsBefore = await u5dRunRequestedCount(page);
+
+  // From the Dashboard mode card.
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  const card = dialog.locator('button.mode-card[data-cbm-mode="full-export"]');
+  await card.focus();
+  await page.keyboard.press("Enter");
+  await expect(preflight).toBeVisible({ timeout: 30_000 });
+  await expect.poll(async () => (await u5dFocus(page)).inPreflight).toBe(true);
+  expect((await u5dFocus(page)).text).toBe(await page.locator("[data-cbm-preflight-confirm]").textContent());
+  for (const inert of [".manager > .header", ".workflow-shell", ".workspace", "[data-cbm-active-operation-bar]"]) {
+    expect(await page.evaluate(([hostId, sel]) => (document.getElementById(hostId)!.shadowRoot!.querySelector(sel) as HTMLElement).inert, [CT_HOST, inert] as const)).toBe(true);
+  }
+  for (let press = 0; press < 5; press += 1) {
+    await page.keyboard.press("Tab");
+    expect((await u5dFocus(page)).inPreflight, "Tab " + String(press)).toBe(true);
+  }
+  await page.keyboard.press("Shift+Tab");
+  expect((await u5dFocus(page)).inPreflight).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(preflight).toBeHidden();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toHaveText("The run was not started.");
+  await expect.poll(async () => (await u5dFocus(page)).mode).toBe("full-export");
+  for (const inert of [".manager > .header", ".workflow-shell", ".workspace"]) {
+    expect(await page.evaluate(([hostId, sel]) => (document.getElementById(hostId)!.shadowRoot!.querySelector(sel) as HTMLElement).inert, [CT_HOST, inert] as const)).toBe(false);
+  }
+
+  // From the launcher menu: focus returns to the launcher, or to the active
+  // tab when the menu item is gone.
+  const launcher = page.getByRole("button", { name: /^(Open|Minimize) ChatGPT Backup Manager$/ });
+  // The menu is reachable while the manager is minimized; the keyboard opens
+  // only the menu (Q2 click behavior is unchanged).
+  await dialog.getByRole("button", { name: "Minimize", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await launcher.focus();
+  await page.keyboard.press("Enter");
+  const item = page.getByRole("menuitem", { name: "Full Export", exact: true });
+  await expect(item).toBeVisible();
+  await item.focus();
+  await page.keyboard.press("Enter");
+  await expect(preflight).toBeVisible({ timeout: 30_000 });
+  await expect.poll(async () => (await u5dFocus(page)).inPreflight).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(preflight).toBeHidden();
+  // The menu item is gone (menu closed), so focus returns to the launcher.
+  await expect.poll(() => page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const active = root.activeElement as HTMLElement | null;
+    return active !== null && (active.classList.contains("launcher") || active.getAttribute("role") === "tab");
+  }, CT_HOST)).toBe(true);
+  const after = await u5dFocus(page);
+  expect(after.inPreflight).toBe(false);
+  expect(await u5dRunRequestedCount(page)).toBe(runsBefore);
+  expect(detailRequests).toEqual([]);
+});
