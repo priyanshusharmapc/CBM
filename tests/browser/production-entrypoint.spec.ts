@@ -8155,3 +8155,188 @@ test("U5-E: the backup confirmation groups its facts and keeps Start backup and 
   await expect(dialog.locator("[data-cbm-workflow-status]")).toHaveText("The run was not started.");
   expect(detailRequests).toEqual([]);
 });
+
+// ---- U6: bounded UI repair pass (Opus final review, section 7.1 items 1-6 and 7.2 item 1) ----
+
+for (const [label, width, height] of [["rail", 1440, 900], ["strip", 1024, 768]] as const) {
+  test("U6-7: tablist keyboard navigation in " + label + " layout (ArrowRight, End, Home)", async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width, height });
+    await u3Routes(page, 0);
+    const dialog = await ctBoot(page, "https://chatgpt.com/");
+    await expect(dialog).toHaveAttribute("data-cbm-panel-layout", label);
+    const state = () => page.evaluate((hostId) => {
+      const root = document.getElementById(hostId)!.shadowRoot!;
+      const active = root.activeElement as HTMLElement | null;
+      const selected = root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      const visible = Array.from(root.querySelectorAll<HTMLElement>("[data-cbm-tab-panel]")).filter((panel) => !panel.hidden).map((panel) => panel.dataset.cbmTabPanel);
+      return { focused: active?.dataset.cbmTab ?? null, selected: selected?.dataset.cbmTab ?? null, visible };
+    }, CT_HOST);
+    await dialog.locator('[data-cbm-tab="overview"]').focus();
+    await expect.poll(state).toEqual({ focused: "overview", selected: "overview", visible: ["overview"] });
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(state).toEqual({ focused: "selection", selected: "selection", visible: ["selection"] });
+    await page.keyboard.press("End");
+    await expect.poll(state).toEqual({ focused: "activity", selected: "activity", visible: ["activity"] });
+    await page.keyboard.press("Home");
+    await expect.poll(state).toEqual({ focused: "overview", selected: "overview", visible: ["overview"] });
+  });
+}
+
+for (const [width, height] of [[1024, 768], [1440, 900]] as const) {
+  test("U6-2: Dashboard hero follows state, disabled modes show a visible associated reason, modes stay above the inventory list at " + String(width), async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.setViewportSize({ width, height });
+    await u3Routes(page, 14);
+    const dialog = await ctBoot(page, "https://chatgpt.com/");
+    const heroPrimary = () => page.evaluate((hostId) =>
+      Array.from(document.getElementById(hostId)!.shadowRoot!.querySelectorAll<HTMLElement>('[data-cbm-tab-panel="overview"] .hero-actions > .primary'), (b) => b.dataset.cbmAction), CT_HOST);
+    await expect.poll(heroPrimary).toEqual(["attach-archive"]);
+    // Every disabled mode shows its own reason, visible and associated.
+    for (const mode of ["full-export", "incremental-sync", "current-thread", "recovery"]) {
+      const card = dialog.locator('button.mode-card[data-cbm-mode="' + mode + '"]');
+      await expect(card).toBeDisabled();
+      const describedBy = await card.getAttribute("aria-describedby");
+      expect(describedBy).toBe("cbm-mode-reason-" + mode);
+      const reason = dialog.locator("#cbm-mode-reason-" + mode);
+      await expect(reason).toBeVisible();
+      await expect(reason).not.toHaveText("");
+      const boxes = await page.evaluate(([hostId, id, m]) => {
+        const root = document.getElementById(hostId)!.shadowRoot!;
+        const c = root.querySelector('button.mode-card[data-cbm-mode="' + m + '"]')!.getBoundingClientRect();
+        const r = root.getElementById(id)!.getBoundingClientRect();
+        return { cardBottom: c.bottom, reasonTop: r.top, cardLeft: c.left, reasonLeft: r.left };
+      }, [CT_HOST, "cbm-mode-reason-" + mode, mode] as const);
+      expect(Math.abs(boxes.reasonTop - boxes.cardBottom)).toBeLessThanOrEqual(12);
+      expect(Math.abs(boxes.reasonLeft - boxes.cardLeft)).toBeLessThanOrEqual(2);
+    }
+    await expect(dialog.locator("#cbm-mode-reason-recovery")).toContainText("attached archive");
+    await expect(dialog.locator("#cbm-mode-reason-full-export")).toContainText("Attach a local archive");
+    await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+    await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+    await expect.poll(heroPrimary).toEqual(["scan-live"]);
+    for (const mode of ["full-export", "incremental-sync", "current-thread"]) {
+      await expect(dialog.locator("#cbm-mode-reason-" + mode)).toBeHidden();
+      await expect(dialog.locator('button.mode-card[data-cbm-mode="' + mode + '"]')).toBeEnabled();
+    }
+    await expect(dialog.locator("#cbm-mode-reason-recovery")).toContainText("only when an interrupted or problem state");
+    await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).first().click();
+    await expect(dialog.locator("[data-cbm-scan-state]").first()).toHaveText("14 found", { timeout: 60_000 });
+    await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+    await expect.poll(heroPrimary).toEqual([]);
+    await expect(dialog.locator("[data-cbm-hero-text]")).toContainText("14 conversations found");
+    // The long inventory list no longer pushes Destination, Scan and Backup modes below the fold.
+    const layout = await page.evaluate((hostId) => {
+      const root = document.getElementById(hostId)!.shadowRoot!;
+      const rect = (selector: string) => root.querySelector(selector)!.getBoundingClientRect();
+      return {
+        modeTop: rect('button.mode-card[data-cbm-mode="full-export"]').top,
+        dashboardTop: rect('[data-cbm-section="dashboard"]').top,
+        destinationTop: rect("[data-cbm-destination-state]").top,
+        viewport: window.innerHeight,
+      };
+    }, CT_HOST);
+    expect(layout.destinationTop).toBeLessThan(layout.viewport);
+    expect(layout.modeTop).toBeLessThan(layout.viewport);
+    expect(layout.modeTop).toBeLessThan(layout.dashboardTop);
+  });
+}
+
+test("U6-1/U6-3/U6-5: live run phase text, truthful Pause display, and cancelled Results actions", async ({ page }) => {
+  test.setTimeout(240_000);
+  const detailRequests: string[] = [];
+  const gate = { hold: true };
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await ctRoutes(page, detailRequests, gate);
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.locator('button.mode-card[data-cbm-mode="full-export"]').click();
+  await expect(page.locator("[data-cbm-preflight]")).toBeVisible({ timeout: 30_000 });
+  await confirmReview(page);
+  await expect.poll(() => detailRequests.length, { timeout: 60_000 }).toBeGreaterThan(0);
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  // U6-1: no stale inventory-phase text; the pill reads "N found".
+  await expect(status).toContainText("Backing up 2 conversations \u00b7 Full Export");
+  await expect(status).not.toContainText("discovered");
+  await expect(dialog.locator("[data-cbm-scan-state]").first()).toHaveText("2 found");
+  // U6-3: Pause updates the visible pacing tile and lane row immediately.
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  const tile = dialog.locator('[data-cbm-tile="pacing"]');
+  await expect(tile).toBeVisible();
+  await expect(tile.locator("strong")).not.toHaveText("Paused");
+  const pause = dialog.locator('button[data-cbm-action="pause-acquisition"]');
+  await pause.click();
+  await expect(tile.locator("strong")).toHaveText("Paused");
+  await expect(tile.locator("small")).toContainText("paused");
+  const lane = dialog.locator('[data-cbm-lane="acquisition-pause"]');
+  if (await lane.count() > 0) await expect(lane).toContainText("paused");
+  await pause.click();
+  await expect(tile.locator("strong")).not.toHaveText("Paused");
+  // The Processing-now details are not trapped in a nested scroll box.
+  const nested = await page.evaluate((hostId) => {
+    const el = document.getElementById(hostId)!.shadowRoot!.querySelector<HTMLElement>(".run-lanes");
+    return el === null ? null : getComputedStyle(el).overflowY;
+  }, CT_HOST);
+  expect(nested === null || nested === "visible").toBe(true);
+  // U6-5: Stop gives cancelled Results the Inspect archive and Logs actions.
+  await dialog.locator('button[data-cbm-action="stop-run"]').first().click();
+  await expect(page.locator("[data-cbm-preflight]")).toBeVisible();
+  gate.hold = false;
+  await confirmReview(page);
+  const review = dialog.locator('[data-cbm-section="review"]');
+  await expect(review).toContainText("Backup cancelled", { timeout: 60_000 });
+  await expect(dialog.locator('[data-cbm-tab-panel="review"] > .section-heading h2')).toHaveText("Results");
+  await expect(review.getByRole("button", { name: "Inspect archive", exact: true })).toBeVisible();
+  await expect(review.getByRole("button", { name: "Open activity" })).toHaveCount(0);
+  await review.getByRole("button", { name: "Logs", exact: true }).click();
+  await expect(dialog.locator('[data-cbm-tab="activity"]')).toHaveAttribute("aria-selected", "true");
+  // U6-6: DEBUG and other level labels stay on one line; filters are opaque and sticky at the top.
+  const logs = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const levels = Array.from(root.querySelectorAll<HTMLElement>(".operational-activity-list .log-level"));
+    const filters = root.querySelector<HTMLElement>(".log-filters")!;
+    const style = getComputedStyle(filters);
+    return {
+      wrapped: levels.filter((el) => el.getClientRects().length > 1 || el.scrollWidth > el.clientWidth + 1).length,
+      levelCount: levels.length,
+      position: style.position,
+      top: style.top,
+      background: style.backgroundColor,
+    };
+  }, CT_HOST);
+  expect(logs.wrapped).toBe(0);
+  expect(logs.position).toBe("sticky");
+  expect(logs.top).toBe("0px");
+  expect(logs.background).not.toMatch(/rgba\(.*,\s*0(\.\d+)?\)$/);
+});
+
+test("U6-4: only the main Selection toolbar is sticky, so the failure bar cannot cover it", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const dialog = await u3OpenSelection(page, 60, true);
+  const positions = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    return Array.from(root.querySelectorAll<HTMLElement>('[data-cbm-section="selection-import"] .selection-toolbar'), (el) => ({
+      inline: el.classList.contains("selection-toolbar-inline"),
+      position: getComputedStyle(el).position,
+    }));
+  }, CT_HOST);
+  expect(positions.filter((p) => !p.inline).map((p) => p.position)).toEqual(["sticky"]);
+  expect(positions.filter((p) => p.inline).length).toBeGreaterThan(0);
+  for (const bar of positions.filter((p) => p.inline)) expect(bar.position).toBe("static");
+  // Scrolled to the bottom: the failure bar and the main toolbar never overlap.
+  const overlap = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    for (const el of Array.from(root.querySelectorAll<HTMLElement>("*"))) {
+      const oy = getComputedStyle(el).overflowY;
+      if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight + 4) el.scrollTop = el.scrollHeight;
+    }
+    const main = root.querySelector<HTMLElement>('[data-cbm-section="selection-import"] .selection-toolbar:not(.selection-toolbar-inline)')!.getBoundingClientRect();
+    const failure = root.querySelector<HTMLElement>('[data-cbm-section="selection-import"] .selection-toolbar-inline')!.getBoundingClientRect();
+    return !(failure.bottom <= main.top || failure.top >= main.bottom);
+  }, CT_HOST);
+  expect(overlap).toBe(false);
+  await expect(dialog.getByRole("button", { name: "Select all", exact: true })).toBeVisible();
+});
