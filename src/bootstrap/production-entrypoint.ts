@@ -3167,6 +3167,7 @@ export function installProductionEntrypoint(
       renderArchiveRefreshFailure(
         manager,
         errorName + ": " + message,
+        attachedIndexBlockedReason !== null,
       );
     } catch {
       // Keep the primary refresh failure visible through the workflow
@@ -3191,7 +3192,7 @@ export function installProductionEntrypoint(
             "Local recovery state: required \u00b7 " + localRecoveryHealth.reason;
         } else if (text.startsWith("Last verification:")) {
           row.textContent =
-            "Last verification: unavailable \u00b7 the archive index on disk could not be read";
+            "Last verification: unavailable \u00b7 the archive index on disk could not be verified";
         }
       }
     }

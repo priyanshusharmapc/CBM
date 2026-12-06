@@ -517,6 +517,7 @@ function textRow(
 export function renderArchiveRefreshFailure(
   manager: OperationalManagerController,
   message: string,
+  indexBlocked = false,
 ): void {
   const shadow = manager.host.shadowRoot;
   if (shadow === null) {
@@ -549,7 +550,9 @@ export function renderArchiveRefreshFailure(
   warning.className =
     "projection-note";
   warning.textContent =
-    "The attached archive could not be revalidated. Ordinary workflow actions remain blocked until Refresh Archive or Recovery succeeds.";
+    indexBlocked
+      ? "The attached archive could not be revalidated. Ordinary workflows stay blocked until Attach rebuilds the archive index or the archive is reattached."
+      : "The attached archive could not be revalidated. Ordinary workflow actions remain blocked until Refresh Archive or Recovery succeeds.";
   const detail =
     documentValue.createElement("p");
   detail.className =

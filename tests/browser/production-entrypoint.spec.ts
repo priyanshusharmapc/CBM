@@ -9187,9 +9187,10 @@ test("S3b D5: Refresh health after a refused rebuild keeps the block; the UI sta
   }, CT_HOST);
   await testInfo.attach("d5-ui-after-refresh-health", { body: JSON.stringify(shown, null, 2), contentType: "application/json" });
   // The Dashboard must not keep a stale ready / index-valid claim after the disk read failed.
+  expect(shown.healthLine).toBe("The attached archive could not be revalidated. Ordinary workflows stay blocked until Attach rebuilds the archive index or the archive is reattached.");
   expect(shown.archiveRecovery).toBe("required");
   expect(shown.dashboardRows.filter((row) => row?.startsWith("Local recovery state:"))).toEqual([expect.stringMatching(/^Local recovery state: required \u00b7 Archive refresh failed: /)]);
-  expect(shown.dashboardRows.filter((row) => row?.startsWith("Last verification:"))).toEqual(["Last verification: unavailable \u00b7 the archive index on disk could not be read"]);
+  expect(shown.dashboardRows.filter((row) => row?.startsWith("Last verification:"))).toEqual(["Last verification: unavailable \u00b7 the archive index on disk could not be verified"]);
   expect(shown.dashboardRows.join("\n")).not.toContain("Local recovery state: ready");
   expect(shown.dashboardRows.join("\n")).not.toContain("index valid");
   // Only Attach (rebuild or reattach) clears this block, so the status must not promise Refresh Archive or Recovery.
@@ -9442,12 +9443,73 @@ test("S3b D8: Refresh health fails closed when the on-disk index is openable but
     const root = document.getElementById(hostId)!.shadowRoot!;
     return {
       status: root.querySelector("[data-cbm-workflow-status]")?.textContent ?? null,
+      healthLine: root.querySelector('[data-cbm-section="archive-visibility"] .projection-note')?.textContent ?? null,
       archiveRecovery: (root.querySelector('[data-cbm-section="archive-visibility"]') as HTMLElement | null)?.dataset.cbmArchiveRecovery ?? null,
       dashboardRows: Array.from(root.querySelectorAll("[data-cbm-dashboard-body] p"), (p) => p.textContent),
     };
   }, CT_HOST);
   await testInfo.attach("d8-ui-after-refresh-health", { body: JSON.stringify(shown, null, 2), contentType: "application/json" });
+  // No attached-index block exists in this path, so the existing health-line copy is preserved.
+  expect(shown.healthLine).toContain("Ordinary workflow actions remain blocked until Refresh Archive or Recovery succeeds.");
   expect(shown.archiveRecovery).toBe("required");
   expect(shown.dashboardRows.join("\n")).not.toContain("Local recovery state: ready");
+  expect(diffHashes(before, await archiveFileHashes(page))).toEqual({ added: [], removed: [], changed: [] });
+});
+test("S3b D9: Refresh health fails closed when the same-archive index opens but fails validation", async ({ page }, testInfo) => {
+  test.setTimeout(240_000);
+  const dialog = await bootDamagedCandidate(page, 1);
+  const key = await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const found = [...files.keys()].find((k) => /(^|\/)Index\/Archive Index\.sqlite$/.test(k));
+    if (found === undefined) throw new Error("expected the canonical Archive Index");
+    return found;
+  });
+  const originalBytes = await page.evaluate((k) => Array.from((window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.get(k)!), key);
+  // Same archive UUID, openable, but archive_state.last_commit_id names a missing commit (foreign keys off).
+  const sqlite = (await sqlite3InitModule()) as unknown as SqliteRuntimePort;
+  const database = openTransientSqliteDatabase(sqlite, Uint8Array.from(originalBytes));
+  let mutated: Uint8Array;
+  let uuidBefore: string;
+  let uuidAfter: string;
+  try {
+    uuidBefore = String(queryRows<{ archive_uuid: string }>(database, "SELECT archive_uuid FROM archive_state WHERE id = 1")[0]?.archive_uuid);
+    execute(database, "PRAGMA foreign_keys = OFF");
+    execute(database, "UPDATE archive_state SET last_commit_id = 'missing-commit-d9' WHERE id = 1");
+    uuidAfter = String(queryRows<{ archive_uuid: string }>(database, "SELECT archive_uuid FROM archive_state WHERE id = 1")[0]?.archive_uuid);
+    mutated = exportSqliteDatabase(sqlite, database);
+  } finally {
+    database.close();
+  }
+  expect(uuidAfter).toBe(uuidBefore);
+  // The mutated bytes open with the same archive UUID, so only validation can reject them.
+  await page.evaluate(([k, bytes]) => {
+    (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.set(k as string, Uint8Array.from(bytes as number[]));
+  }, [key, Array.from(mutated)] as const);
+  const before = await archiveFileHashes(page);
+  await dialog.getByRole("tab", { name: "Settings", exact: true }).click();
+  await dialog.getByRole("button", { name: "Refresh health" }).click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Archive refresh failed", { timeout: 60_000 });
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("failed validation for the attached archive");
+  await expect(dialog.locator("[data-cbm-workflow-status]")).not.toContainText("does not belong");
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-archive-refresh", "failed");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  for (const mode of ["full-export", "incremental-sync", "current-thread"]) {
+    await expect(dialog.locator('button.mode-card[data-cbm-mode="' + mode + '"]')).toBeDisabled();
+  }
+  await expect(dialog.locator('button[data-cbm-action="run-selected-sync"]').first()).toBeDisabled();
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+  const shown = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    return {
+      archiveRecovery: (root.querySelector('[data-cbm-section="archive-visibility"]') as HTMLElement | null)?.dataset.cbmArchiveRecovery ?? null,
+      dashboardRows: Array.from(root.querySelectorAll("[data-cbm-dashboard-body] p"), (p) => p.textContent ?? ""),
+    };
+  }, CT_HOST);
+  await testInfo.attach("d9-ui-after-refresh-health", { body: JSON.stringify(shown, null, 2), contentType: "application/json" });
+  expect(shown.archiveRecovery).toBe("required");
+  const joined = shown.dashboardRows.join("\n");
+  expect(joined).not.toContain("Local recovery state: ready");
+  expect(joined).not.toContain("index valid");
+  expect(joined).toContain("Last verification: unavailable \u00b7 the archive index on disk could not be verified");
   expect(diffHashes(before, await archiveFileHashes(page))).toEqual({ added: [], removed: [], changed: [] });
 });
