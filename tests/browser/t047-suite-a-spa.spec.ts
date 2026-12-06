@@ -241,7 +241,11 @@ test("T047 Suite A direct-injection SPA survives virtualization, route changes, 
     5_000,
   );
 
-  await expect(launcher).toBeVisible();
+  // U3.5: while the manager is open the launcher is named "Minimize ...".
+  const openLauncher = page.getByRole("button", {
+    name: "Minimize ChatGPT Backup Manager",
+  });
+  await expect(openLauncher).toBeVisible();
   expect(
     await page.locator(
       "#chatgpt-backup-manager-ui",

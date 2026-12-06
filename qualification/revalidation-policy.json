@@ -212,6 +212,7 @@
     "src/ui/production-collision-decision.ts",
     "src/ui/selection-import.ts",
     "src/ui/settings-panel.ts",
+    "src/ui/status-announcer.ts",
     "src/verify/core-source-output-verifier.ts",
     "src/verify/docx-package-verifier.ts",
     "src/verify/markdown-fidelity-verifier.ts",

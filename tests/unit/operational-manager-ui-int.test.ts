@@ -36,7 +36,11 @@ interface MutationRegistration {
 class SyntheticResizeObserver {
   readonly observed = new Set<SyntheticElement>();
 
-  constructor(readonly callback: () => void) {}
+  constructor(
+    readonly callback: (
+      entries: Array<{ contentRect: { width: number } }>,
+    ) => void,
+  ) {}
 
   observe(element: SyntheticElement): void {
     this.observed.add(element);
@@ -240,7 +244,7 @@ class SyntheticElement extends SyntheticParent {
                 const observers = [...this.resizeObservers];
                 queueMicrotask(() => {
                   for (const observer of observers) {
-                    observer.callback();
+                    observer.callback([{ contentRect: { width } }]);
                   }
                 });
               }
