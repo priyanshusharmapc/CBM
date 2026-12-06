@@ -3357,6 +3357,22 @@ export function installProductionEntrypoint(
     ) {
       return;
     }
+    // Do not trust the in-memory validation when the on-disk index disagrees: an openable
+    // index that is invalid, stateless, or belongs to another archive fails the refresh closed.
+    if (!inspected.validation.valid) {
+      throw new Error(
+        "The archive index on disk failed validation for the attached archive.",
+      );
+    }
+    if (
+      inspected.state === null ||
+      inspected.state === undefined ||
+      inspected.state.archiveUuid !== runtime.archiveUuid
+    ) {
+      throw new Error(
+        "The archive index on disk does not belong to the attached archive.",
+      );
+    }
 
     const conversationIds =
       Object.freeze(

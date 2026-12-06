@@ -9404,3 +9404,50 @@ test("S3b D7: opening a different damaged folder never blocks the healthy attach
   expect(diff.removed).toEqual([]);
   expect(diff.changed).toEqual([]);
 });
+test("S3b D8: Refresh health fails closed when the on-disk index is openable but belongs to another archive", async ({ page }, testInfo) => {
+  test.setTimeout(240_000);
+  const dialog = await bootDamagedCandidate(page, 1);
+  // Attach a second, fresh archive so a valid index with a different archive UUID exists, then return to the first.
+  await page.evaluate(() => {
+    (window as unknown as { __cbmMockPickerQueue: string[] }).__cbmMockPickerQueue.push("archive-f", "archive-d");
+  });
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("destination switched and qualified", { timeout: 60_000 });
+  await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("destination switched and qualified", { timeout: 60_000 });
+  await expect(dialog.locator('button.mode-card[data-cbm-mode="full-export"]')).toBeEnabled();
+  const foreignUuid = await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const own = [...files.keys()].find((k) => /^archive-d\/(.*\/)?Index\/Archive Index\.sqlite$/.test(k));
+    const foreign = [...files.keys()].find((k) => /^archive-f\/(.*\/)?Index\/Archive Index\.sqlite$/.test(k));
+    if (own === undefined || foreign === undefined) throw new Error("expected both archive indexes");
+    files.set(own, files.get(foreign)!.slice());
+    return foreign;
+  });
+  expect(foreignUuid).toContain("archive-f/");
+  const before = await archiveFileHashes(page);
+  await dialog.getByRole("tab", { name: "Settings", exact: true }).click();
+  await dialog.getByRole("button", { name: "Refresh health" }).click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Archive refresh failed", { timeout: 60_000 });
+  const host = page.locator("#chatgpt-backup-manager-ui");
+  await expect(host).toHaveAttribute("data-cbm-archive-refresh", "failed");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  for (const mode of ["full-export", "incremental-sync", "current-thread"]) {
+    await expect(dialog.locator('button.mode-card[data-cbm-mode="' + mode + '"]')).toBeDisabled();
+  }
+  await expect(dialog.locator('button[data-cbm-action="run-selected-sync"]').first()).toBeDisabled();
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+  const shown = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    return {
+      status: root.querySelector("[data-cbm-workflow-status]")?.textContent ?? null,
+      archiveRecovery: (root.querySelector('[data-cbm-section="archive-visibility"]') as HTMLElement | null)?.dataset.cbmArchiveRecovery ?? null,
+      dashboardRows: Array.from(root.querySelectorAll("[data-cbm-dashboard-body] p"), (p) => p.textContent),
+    };
+  }, CT_HOST);
+  await testInfo.attach("d8-ui-after-refresh-health", { body: JSON.stringify(shown, null, 2), contentType: "application/json" });
+  expect(shown.archiveRecovery).toBe("required");
+  expect(shown.dashboardRows.join("\n")).not.toContain("Local recovery state: ready");
+  expect(diffHashes(before, await archiveFileHashes(page))).toEqual({ added: [], removed: [], changed: [] });
+});
