@@ -9136,6 +9136,27 @@ async function bootDamagedCandidate(page: Page, queue: number) {
   return dialog;
 }
 
+/** T2: the Dashboard rows and the Archive & Verify card must not keep a ready / index-valid / Healthy claim. */
+async function expectBlockedViewsTruthful(page: Page): Promise<void> {
+  const facts = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const visibility = root.querySelector('[data-cbm-section="archive-visibility"]') as HTMLElement | null;
+    return {
+      rows: Array.from(root.querySelectorAll("[data-cbm-dashboard-body] p"), (p) => p.textContent ?? ""),
+      marker: visibility?.dataset.cbmArchiveRecovery ?? null,
+      archiveText: visibility?.textContent ?? "",
+    };
+  }, CT_HOST);
+  const rows = facts.rows.join("\n");
+  expect(rows).not.toContain("Local recovery state: ready");
+  expect(rows).not.toContain("index valid");
+  expect(rows).toContain("Local recovery state: required");
+  expect(rows).toContain("Last verification: unavailable");
+  expect(facts.marker).toBe("required");
+  expect(facts.archiveText).not.toContain("Healthy");
+  expect(facts.archiveText).toContain("Archive index needs attention");
+}
+
 test("S3b D1: a refused rebuild of a damaged main index keeps ordinary workflows blocked without changing archive bytes", async ({ page }, testInfo) => {
   test.setTimeout(180_000);
   const dialog = await bootDamagedCandidate(page, 3);
@@ -9143,11 +9164,13 @@ test("S3b D1: a refused rebuild of a damaged main index keeps ordinary workflows
   const before = await archiveFileHashes(page);
   await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
   await expect(page.locator("[data-cbm-preflight-confirm]")).toContainText("Rebuild Archive Index", { timeout: 30_000 });
-  // Pending block while the prompt is open.
+  // Pending block while the prompt is open: the views already say so, no Refresh health needed.
+  await expectBlockedViewsTruthful(page);
   await page.locator("[data-cbm-preflight-confirm]").click();
   await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Archive Recovery failed: filesystem Recovery found no validated conversation records", { timeout: 60_000 });
   await expectIndexBlocked(page, dialog);
   await expectIdleBlockedRecoveryNote(dialog);
+  await expectBlockedViewsTruthful(page);
   const after = await archiveFileHashes(page);
   const diff = diffHashes(before, after);
   expect(diff.removed).toEqual([]);
@@ -9187,7 +9210,12 @@ test("S3b D5: Refresh health after a refused rebuild keeps the block; the UI sta
   }, CT_HOST);
   await testInfo.attach("d5-ui-after-refresh-health", { body: JSON.stringify(shown, null, 2), contentType: "application/json" });
   // The Dashboard must not keep a stale ready / index-valid claim after the disk read failed.
-  expect(shown.healthLine).toBe("The attached archive could not be revalidated. Ordinary workflows stay blocked until Attach rebuilds the archive index or the archive is reattached.");
+  expect(shown.healthLine).toBe("The attached archive could not be revalidated. Ordinary workflows stay blocked. Use Attach to rebuild the archive index, or reattach the archive.");
+  // W1: a complete sentence and no action that is not available in this state.
+  expect(shown.status).toContain("file is not a database. Ordinary backup actions stay blocked. Use Attach to rebuild the archive index, or reattach the archive.");
+  expect(shown.status).not.toContain("database Ordinary");
+  expect(shown.status).not.toContain("Refresh Archive");
+  expect(shown.status).not.toContain("Recovery succeeds");
   expect(shown.archiveRecovery).toBe("required");
   expect(shown.dashboardRows.filter((row) => row?.startsWith("Local recovery state:"))).toEqual([expect.stringMatching(/^Local recovery state: required \u00b7 Archive refresh failed: /)]);
   expect(shown.dashboardRows.filter((row) => row?.startsWith("Last verification:"))).toEqual(["Last verification: unavailable \u00b7 the archive index on disk could not be verified"]);
@@ -9450,7 +9478,7 @@ test("S3b D8: Refresh health fails closed when the on-disk index is openable but
   }, CT_HOST);
   await testInfo.attach("d8-ui-after-refresh-health", { body: JSON.stringify(shown, null, 2), contentType: "application/json" });
   // A foreign main index with no valid replacement candidate sets the attached-index block.
-  expect(shown.healthLine).toContain("Ordinary workflows stay blocked until Attach rebuilds the archive index or the archive is reattached.");
+  expect(shown.healthLine).toContain("Use Attach to rebuild the archive index, or reattach the archive.");
   expect(shown.archiveRecovery).toBe("required");
   expect(shown.dashboardRows.join("\n")).not.toContain("Local recovery state: ready");
   expect(diffHashes(before, await archiveFileHashes(page))).toEqual({ added: [], removed: [], changed: [] });
@@ -9802,4 +9830,125 @@ test("recovery claim: Recovery with an unhealthy conversation hands its single c
   }
   await expect(dialog.locator('button[data-cbm-action="pause-acquisition"]')).toHaveAttribute("aria-pressed", "false");
   await expect(dialog.locator("[data-cbm-active-operation-bar]")).toBeHidden();
+});
+// ---- Final score findings T1-T4 and W1 ----
+
+async function problemsFacts(page: Page) {
+  return page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const section = root.querySelector('[data-cbm-section="problems"]') as HTMLElement | null;
+    return {
+      text: section?.textContent ?? "",
+      real: section?.querySelectorAll("[data-test-real]").length ?? 0,
+      menu: root.querySelector('[data-cbm-menu="problems"]')?.textContent ?? null,
+      rows: Array.from(root.querySelectorAll("[data-cbm-dashboard-body] p"), (p) => p.textContent ?? ""),
+    };
+  }, CT_HOST);
+}
+
+for (const withReal of [true, false]) {
+  test("T1/W1: after Recovery the Problems tab drops the stale refresh failure" + (withReal ? " and keeps real entries" : " and reconciles with the unresolved count"), async ({ page }) => {
+    test.setTimeout(240_000);
+    const dialog = await bootDamagedCandidate(page, 1);
+    if (withReal) {
+      await page.evaluate((hostId) => {
+        const root = document.getElementById(hostId)!.shadowRoot!;
+        const section = root.querySelector('[data-cbm-section="problems"]') as HTMLElement;
+        for (const label of ["one", "two"]) {
+          const entry = document.createElement("div");
+          entry.className = "problem";
+          entry.dataset.testReal = label;
+          entry.textContent = "Synthetic real unresolved entry " + label;
+          section.append(entry);
+        }
+        (root.querySelector('[data-cbm-menu="problems"]') as HTMLElement).textContent = "Problems (2)";
+      }, CT_HOST);
+    }
+    const key = await mainIndexKey(page);
+    const original = (await readMockFile(page, key))!;
+    await writeMockFile(page, key, damaged(original));
+    await writeMockFile(page, key + ".next", original);
+    await refreshHealthFails(page, dialog);
+    // The transient failure card is shown while the refresh is failing.
+    const failing = await problemsFacts(page);
+    expect(failing.text).toContain("SQLITE_NOTADB");
+    expect(failing.menu).toBe("Problems (1)");
+    // W1: a complete sentence, exact labels, and only actions that are available (Recovery is, via the .next).
+    const status = (await dialog.locator("[data-cbm-workflow-status]").textContent()) ?? "";
+    expect(status).toContain("file is not a database. Ordinary backup actions stay blocked. Use Recovery on the Problems tab, or use Refresh health in Settings to check again.");
+    expect(status).not.toContain("Refresh Archive");
+    expect(status).not.toContain("database Ordinary");
+    await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+    await expect(dialog.locator('[data-cbm-section="archive-visibility"]')).toContainText("Use Recovery on the Problems tab, or Refresh health in Settings to check again.");
+    await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+    await dialog.locator('button[data-cbm-action="run-recovery"]').click();
+    await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Recovery completed the interrupted canonical Archive Index replacement", { timeout: 60_000 });
+    const after = await problemsFacts(page);
+    expect(after.text).not.toContain("SQLITE_NOTADB");
+    expect(after.text).not.toContain("Error:");
+    if (withReal) {
+      expect(after.real).toBe(2);
+      expect(after.menu).toBe("Problems (2)");
+    } else {
+      expect(after.menu).toBe("Problems");
+      expect(after.text).toContain("No unresolved problems");
+      expect(after.rows.join("\n")).toContain("Unresolved problems: 0");
+    }
+  });
+}
+
+test("T3/T4: while a run waits for its lease the Dashboard and Run tab say the backup has not started", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  const { dialog, setLease } = await bootAttached(page, detailRequests);
+  await setLease("hold");
+  await startFullExport(page, dialog);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-hero-title]")).toHaveText("Waiting for the archive run lease");
+  await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("in progress");
+  await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("Pause");
+  for (const mode of ["full-export", "incremental-sync", "current-thread", "recovery"]) {
+    await expect(dialog.locator("#cbm-mode-reason-" + mode)).toContainText("The backup has not started yet");
+    await expect(dialog.locator("#cbm-mode-reason-" + mode)).not.toContainText("in progress");
+  }
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  const runTab = dialog.locator('[data-cbm-tab-panel="run"]');
+  await expect(runTab).toContainText("The backup has not started yet. It is waiting for the archive run lease");
+  await expect(runTab).not.toContainText("No backup run is active");
+  await refusePendingLease(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Another tab or window is already running", { timeout: 30_000 });
+  await expectNoBusyLeak(page, dialog);
+  await expect(runTab).toContainText("No backup run is active");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-hero-title]")).not.toHaveText("Waiting for the archive run lease");
+});
+
+test("T3/T4: during the Recovery prelude the Dashboard and Run tab describe local preparation", async ({ page }) => {
+  test.setTimeout(240_000);
+  const { dialog, setLease, recovery } = await bootPendingRecovery(page);
+  await setLease("hold");
+  await recovery.click();
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-hero-title]")).toHaveText("Recovery preparation is underway");
+  await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("in progress");
+  await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("Pause or Stop");
+  for (const mode of ["full-export", "incremental-sync", "current-thread", "recovery"]) {
+    const reason = dialog.locator("#cbm-mode-reason-" + mode);
+    await expect(reason).toContainText("Recovery preparation is underway");
+    await expect(reason).not.toContainText("A backup run is in progress");
+    await expect(reason).not.toContainText("Use Pause or Stop");
+  }
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  const runTab = dialog.locator('[data-cbm-tab-panel="run"]');
+  await expect(runTab).toContainText("Recovery preparation is underway");
+  await expect(runTab).not.toContainText("No backup run is active");
+  await grantPendingLease(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Recovery completed the interrupted canonical Archive Index replacement", { timeout: 60_000 });
+  // The preparation signal is cleared at settle.
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-hero-title]")).not.toHaveText("Recovery preparation is underway");
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  await expect(runTab).not.toContainText("Recovery preparation is underway");
 });

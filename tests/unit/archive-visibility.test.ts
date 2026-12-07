@@ -284,7 +284,7 @@ describe("T045 archive visibility projection", () => {
       ),
     ).toEqual([
       "Archive refresh failed",
-      "The attached archive could not be revalidated. Ordinary workflow actions remain blocked until Refresh Archive or Recovery succeeds.",
+      "The attached archive could not be revalidated. Ordinary workflows stay blocked. Use Recovery on the Problems tab, or Refresh health in Settings to check again.",
       "synthetic index refresh failure",
     ]);
   });

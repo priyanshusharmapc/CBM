@@ -221,6 +221,7 @@ import {
   projectOperationalState,
   projectSourceCompletionCounts,
   renderNoActiveOperationalState,
+  renderPendingRunOperationalState,
   renderOperationalProjection,
   renderWorkflowRunState,
   type OperationalCountSet,
@@ -622,6 +623,57 @@ function preparedSourceSelectionMetadata(
   );
 }
 
+/**
+ * T1: a refresh failure temporarily replaces the Problems section with a transient error card. The
+ * real section content is kept here and restored after a successful refresh, so a stale failure
+ * (for example SQLITE_NOTADB) never outlives the recovery while real unresolved entries survive.
+ */
+const SAVED_PROBLEMS_SECTIONS = new WeakMap<
+  HTMLElement,
+  { readonly nodes: readonly Node[]; readonly menuText: string | null }
+>();
+
+function saveProblemsBeforeTransientFailure(
+  manager: OperationalManagerController,
+  section: HTMLElement,
+): void {
+  if (SAVED_PROBLEMS_SECTIONS.has(section)) {
+    return;
+  }
+  const button = manager.host.shadowRoot?.querySelector<HTMLButtonElement>(
+    '[data-cbm-menu="problems"]',
+  );
+  SAVED_PROBLEMS_SECTIONS.set(section, {
+    nodes: Array.from(section.childNodes),
+    menuText: button?.textContent ?? null,
+  });
+}
+
+function restoreProblemsAfterSuccessfulRefresh(
+  manager: OperationalManagerController,
+  recoveryRequired: boolean,
+): void {
+  const section = manager.host.shadowRoot?.querySelector<HTMLElement>(
+    '[data-cbm-section="problems"]',
+  );
+  if (section === null || section === undefined) {
+    return;
+  }
+  const saved = SAVED_PROBLEMS_SECTIONS.get(section);
+  if (saved === undefined) {
+    return;
+  }
+  SAVED_PROBLEMS_SECTIONS.delete(section);
+  section.replaceChildren(...saved.nodes);
+  const button = manager.host.shadowRoot?.querySelector<HTMLButtonElement>(
+    '[data-cbm-menu="problems"]',
+  );
+  if (button !== null && button !== undefined && saved.menuText !== null) {
+    button.textContent = saved.menuText;
+  }
+  presentProblemsRecoveryContext(manager, recoveryRequired);
+}
+
 function syncProblemsMenuCount(
   manager: OperationalManagerController,
   count: number,
@@ -678,15 +730,29 @@ function createReviewActions(
 const INDEX_BLOCKED_REASON =
   "The attached archive's index on disk is missing or invalid. Rebuild it with Attach, or reattach the archive.";
 
-export type DashboardOperationKind = "scan" | "run" | "local-outputs" | null;
+export type DashboardOperationKind =
+  | "scan"
+  | "run"
+  | "run-pending"
+  | "recovery-preparation"
+  | "local-outputs"
+  | null;
 
 /** Pure: the operation kind the Dashboard and Selection footer describe. */
 export function dashboardOperationKind(
   running: boolean,
   activeOperation: string | undefined,
+  pendingStart: "lease-wait" | "recovery-preparation" | null = null,
 ): DashboardOperationKind {
   if (!running) {
     return null;
+  }
+  // A claimed run that has not started its provider work is not "a backup in progress".
+  if (activeOperation === "run" && pendingStart === "lease-wait") {
+    return "run-pending";
+  }
+  if (activeOperation === "run" && pendingStart === "recovery-preparation") {
+    return "recovery-preparation";
   }
   return activeOperation === "scan"
     ? "scan"
@@ -721,12 +787,20 @@ export function presentDashboardGuidance(
     "A backup run is in progress. Use Pause or Stop in the bar above.";
   const outputsBusy =
     "Local outputs are updating. Backup modes unlock when they finish.";
+  const runPending =
+    "The backup has not started yet. It is waiting for the archive run lease. Use Stop in the bar above to cancel it.";
+  const recoveryPreparing =
+    "Recovery preparation is underway. It uses local files only, makes no ChatGPT requests, and cannot be stopped or paused.";
 
   let backupReason: string | null = null;
   if (state.operation === "scan") {
     backupReason = scanBusy;
   } else if (state.operation === "run") {
     backupReason = runBusy;
+  } else if (state.operation === "run-pending") {
+    backupReason = runPending;
+  } else if (state.operation === "recovery-preparation") {
+    backupReason = recoveryPreparing;
   } else if (state.operation === "local-outputs") {
     backupReason = outputsBusy;
   } else if (state.indexBlocked === true) {
@@ -747,6 +821,10 @@ export function presentDashboardGuidance(
     recoveryReason = scanBusy;
   } else if (state.operation === "run") {
     recoveryReason = runBusy;
+  } else if (state.operation === "run-pending") {
+    recoveryReason = runPending;
+  } else if (state.operation === "recovery-preparation") {
+    recoveryReason = recoveryPreparing;
   } else if (state.operation === "local-outputs") {
     recoveryReason = outputsBusy;
   } else if (state.indexBlocked === true) {
@@ -788,6 +866,14 @@ export function presentDashboardGuidance(
     title = "A backup is in progress";
     text =
       "Use Pause or Stop in the bar above. Progress is on the Run tab.";
+  } else if (state.operation === "run-pending") {
+    primary = null;
+    title = "Waiting for the archive run lease";
+    text = runPending;
+  } else if (state.operation === "recovery-preparation") {
+    primary = null;
+    title = "Recovery preparation is underway";
+    text = recoveryPreparing;
   } else if (state.indexBlocked === true) {
     primary = "attach-archive";
     title = "Archive index needs attention";
@@ -939,6 +1025,7 @@ function renderRunReview(
     return;
   }
 
+  SAVED_PROBLEMS_SECTIONS.delete(problems);
   const doc = manager.host.ownerDocument;
   const heading = doc.createElement("h2");
   const permittedGaps =
@@ -2492,6 +2579,11 @@ export function installProductionEntrypoint(
   // questioned by a failed or pending attach/rebuild attempt; cleared when a read-only inspection
   // of the attached archive's disk index is valid again, or a reattach/rebuild succeeds.
   let attachedIndexBlockedReason: string | null = null;
+  // The claimed run has not started its provider work yet (lease wait, or Recovery preparation).
+  let pendingStartValue: "lease-wait" | "recovery-preparation" | null = null;
+  function pendingStartPhase(): "lease-wait" | "recovery-preparation" | null {
+    return pendingStartValue;
+  }
   let runtime:
     ProductionArchiveRuntime | null = null;
   let workflowStatusGeneration = 0;
@@ -2957,6 +3049,7 @@ export function installProductionEntrypoint(
       operation: dashboardOperationKind(
         running,
         manager.host.dataset.cbmActiveOperation,
+        pendingStartPhase(),
       ),
       resumablePending: resumableRun !== null,
       recoveryPending: recoveryActionable,
@@ -3002,6 +3095,7 @@ export function installProductionEntrypoint(
             operation: dashboardOperationKind(
               running,
               manager.host.dataset.cbmActiveOperation,
+              pendingStartPhase(),
             ),
             indexBlocked: attachedIndexBlockedReason !== null,
           });
@@ -3220,6 +3314,58 @@ export function installProductionEntrypoint(
     return false;
   }
 
+  /** Dashboard rows and the Archive card must not keep a ready / index-valid claim once the disk index is unverified. */
+  function markArchiveViewsUnverified(reason: string): void {
+    const shadow = manager.host.shadowRoot;
+    const visibility = shadow?.querySelector<HTMLElement>(
+      '[data-cbm-section="archive-visibility"]',
+    );
+    if (visibility !== null && visibility !== undefined) {
+      visibility.dataset.cbmArchiveRecovery = "required";
+    }
+    for (const row of shadow?.querySelectorAll<HTMLElement>(
+      "[data-cbm-dashboard-body] p",
+    ) ?? []) {
+      const text = row.textContent ?? "";
+      if (text.startsWith("Local recovery state:")) {
+        row.textContent = "Local recovery state: required \u00b7 " + reason;
+      } else if (text.startsWith("Last verification:")) {
+        row.textContent =
+          "Last verification: unavailable \u00b7 the archive index on disk could not be verified";
+      }
+    }
+  }
+
+  /** T2: applied the moment the attached-index block holds, without waiting for a later Refresh health. */
+  function applyIndexBlockedViews(): void {
+    if (destroyed) {
+      return;
+    }
+    markArchiveViewsUnverified(
+      "the attached archive's index on disk is missing or invalid",
+    );
+    try {
+      renderArchiveRefreshFailure(manager, INDEX_BLOCKED_REASON, true, {
+        heading: "Archive index needs attention",
+        warning:
+          "The attached archive's index on disk is missing or invalid. Ordinary workflows stay blocked. Use Attach to rebuild the archive index, or reattach the archive.",
+      });
+    } catch {
+      // The Dashboard rows and the marker above already carry the truthful state.
+    }
+    refreshWorkflowActionability();
+  }
+
+  /** Restores the idle Run tab after a pending-start state that ended without a run. */
+  function clearPendingRunState(): void {
+    const section = manager.host.shadowRoot?.querySelector<HTMLElement>(
+      '[data-cbm-section="operational-state"]',
+    );
+    if (section?.dataset.cbmRuntimeStatus === "pending-start") {
+      renderNoActiveOperationalState(manager);
+    }
+  }
+
   async function handleArchiveRefreshFailure(
     error: unknown,
   ): Promise<void> {
@@ -3296,34 +3442,19 @@ export function installProductionEntrypoint(
     }
 
     // The Dashboard must not keep a stale "ready" or "index valid" claim after the disk read failed.
-    {
-      const shadow = manager.host.shadowRoot;
-      const visibility = shadow?.querySelector<HTMLElement>(
-        '[data-cbm-section="archive-visibility"]',
-      );
-      if (visibility !== null && visibility !== undefined) {
-        visibility.dataset.cbmArchiveRecovery = "required";
-      }
-      for (const row of shadow?.querySelectorAll<HTMLElement>(
-        "[data-cbm-dashboard-body] p",
-      ) ?? []) {
-        const text = row.textContent ?? "";
-        if (text.startsWith("Local recovery state:")) {
-          row.textContent =
-            "Local recovery state: required \u00b7 " + localRecoveryHealth.reason;
-        } else if (text.startsWith("Last verification:")) {
-          row.textContent =
-            "Last verification: unavailable \u00b7 the archive index on disk could not be verified";
-        }
-      }
-    }
+    markArchiveViewsUnverified(localRecoveryHealth.reason);
 
+    // W1: a complete sentence, exact action labels, and only the actions that are actually available.
+    const trimmedMessage = message.trim();
+    const messageSentence = /[.!?]$/.test(trimmedMessage)
+      ? trimmedMessage
+      : trimmedMessage + ".";
     const visibleDetail =
       "Archive refresh failed: " +
-      message +
+      messageSentence +
       (attachedIndexBlockedReason !== null
         ? " Ordinary backup actions stay blocked. Use Attach to rebuild the archive index, or reattach the archive."
-        : " Ordinary backup actions are blocked until Refresh Archive or Recovery succeeds.");
+        : " Ordinary backup actions stay blocked. Use Recovery on the Problems tab, or use Refresh health in Settings to check again.");
     workflowStatus(
       manager,
     ).textContent =
@@ -3352,6 +3483,7 @@ export function installProductionEntrypoint(
       item.className = "problem";
       item.textContent =
         errorName + ": " + message;
+      saveProblemsBeforeTransientFailure(manager, problemsSection);
       problemsSection.replaceChildren(
         heading,
         item,
@@ -3535,6 +3667,8 @@ export function installProductionEntrypoint(
         });
       recoveryActionable = true;
     }
+    // T1: a successful refresh retires any transient failure card and restores the real Problems content.
+    restoreProblemsAfterSuccessfulRefresh(manager, recoveryActionable);
     const activeArchiveRuntime =
       runtime;
     const conversationStates =
@@ -4972,8 +5106,20 @@ export function installProductionEntrypoint(
     } catch {
       // An unreadable or invalid disk index keeps the block.
     }
-    if (!destroyed) {
-      refreshWorkflowActionability();
+    if (destroyed) {
+      return;
+    }
+    if (attachedIndexBlockedReason !== null) {
+      // T2: the block holds, so the Dashboard and Archive & Verify must say so now.
+      applyIndexBlockedViews();
+      return;
+    }
+    refreshWorkflowActionability();
+    // The block was cleared: rebuild the views that the block had marked unverified.
+    try {
+      await refreshArchiveVisibility();
+    } catch (refreshError) {
+      await handleArchiveRefreshFailure(refreshError);
     }
   }
 
@@ -6722,6 +6868,7 @@ export function installProductionEntrypoint(
       const claim = preLeaseRunClaim;
       const heldLease = preLeaseRunLease;
       preLeaseRunClaim = null;
+      pendingStartValue = null;
       preLeaseRunLease = null;
       await heldLease?.release().catch(() => undefined);
       // Only the claim owner clears shared state; another operation's slot is never touched.
@@ -6736,6 +6883,7 @@ export function installProductionEntrypoint(
           setWorkflowBusy(manager, false, requestScheduler.isAcquisitionPaused());
           // Clear any Recovery-preparation reason left on Stop, Pause and Skip.
           setRecoveryPreparationControlsLocked(manager, false);
+          clearPendingRunState();
         }
         releaseActiveOperation(claim);
         if (!destroyed) {
@@ -7038,12 +7186,14 @@ export function installProductionEntrypoint(
       }
       recoveryPreludeClaim = recoveryClaim;
       preLeaseRunClaim = recoveryClaim;
+      pendingStartValue = "recovery-preparation";
       const recoveryRuntime = runtime;
       let recoveryContinuesToRun = false;
       // Releases only this Recovery's own claim; used by every exit that does not continue to the run phase.
       const abortRecoveryPrelude = (): void => {
         if (preLeaseRunClaim === recoveryClaim) {
           preLeaseRunClaim = null;
+          pendingStartValue = null;
         }
         if (activeOperationClaim === recoveryClaim) {
           if (!destroyed) {
@@ -7053,6 +7203,7 @@ export function installProductionEntrypoint(
               requestScheduler.isAcquisitionPaused(),
             );
             setRecoveryPreparationControlsLocked(manager, false);
+            clearPendingRunState();
           }
           releaseActiveOperation(recoveryClaim);
           if (!destroyed) {
@@ -7076,6 +7227,7 @@ export function installProductionEntrypoint(
       workflowStatus(manager).textContent =
         "Waiting for the archive run lease before Recovery starts. " +
         RECOVERY_PREPARATION_CONTROL_REASON;
+      renderPendingRunOperationalState(manager, "recovery-preparation");
       const recoveryPreludeLease =
         await acquireRunLeaseOrExplain(
           recoveryRuntime,
@@ -7116,7 +7268,7 @@ export function installProductionEntrypoint(
           });
           workflowStatus(manager).textContent =
             "Recovery was not started: the attached archive's index on disk is missing, invalid, or belongs to another archive, and no valid replacement exists. Nothing was changed. Rebuild it with Attach, or reattach the archive.";
-          refreshWorkflowActionability();
+          applyIndexBlockedViews();
           return;
         }
         const indexRecoveryRequired =
@@ -7680,6 +7832,8 @@ export function installProductionEntrypoint(
       return;
     }
     preLeaseRunClaim = operationClaim;
+    pendingStartValue =
+      mode === "recovery" ? "recovery-preparation" : "lease-wait";
     const skipOrder =
       mode === "current-thread"
         ? requestedConversationIds
@@ -7738,6 +7892,10 @@ export function installProductionEntrypoint(
     refreshWorkflowActionability();
     workflowStatus(manager).textContent =
       "Waiting for the archive run lease before the backup starts. No ChatGPT request has been made yet.";
+    renderPendingRunOperationalState(
+      manager,
+      mode === "recovery" ? "recovery-preparation" : "lease-wait",
+    );
     recordOperationalActivity({
       category: "ui",
       eventType:
@@ -7846,6 +8004,7 @@ export function installProductionEntrypoint(
             false,
             requestScheduler.isAcquisitionPaused(),
           );
+          clearPendingRunState();
         }
       }
       releaseActiveOperation(operationClaim);
@@ -7870,6 +8029,7 @@ export function installProductionEntrypoint(
           );
     if (runLease === null) {
       preLeaseRunClaim = null;
+      pendingStartValue = null;
       unwindPendingRun();
       manager.activateTab("overview");
       refreshWorkflowActionability();
@@ -7878,6 +8038,7 @@ export function installProductionEntrypoint(
     preLeaseRunLease = runLease;
     if (stopRequested || destroyed) {
       preLeaseRunClaim = null;
+      pendingStartValue = null;
       preLeaseRunLease = null;
       // Stopped (or destroyed) while the lease was pending: nothing may start.
       await runLease.release().catch(() => undefined);
@@ -7939,6 +8100,7 @@ export function installProductionEntrypoint(
 
     // Hand-off: from here the run's own try/finally owns the lease and the claim.
     preLeaseRunClaim = null;
+    pendingStartValue = null;
     preLeaseRunLease = null;
     leaseGranted = true;
     activeOwnedRunId = id;
@@ -11351,6 +11513,7 @@ export function installProductionEntrypoint(
         item.className = "problem";
         item.textContent =
           visibleFailureDetail;
+        SAVED_PROBLEMS_SECTIONS.delete(problemsSection);
         problemsSection.replaceChildren(
           heading,
           item,

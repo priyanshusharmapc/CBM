@@ -97,6 +97,22 @@ describe("Dashboard guidance by operation kind", () => {
     );
   });
 
+  it("says a claimed run has not started while it waits for its lease", () => {
+    const slots = present({ operation: "run-pending" });
+    expect(slots.get("[data-cbm-hero-title]")?.textContent).toBe("Waiting for the archive run lease");
+    const all = [...slots.values()].map((slot) => slot.textContent).join(" ");
+    expect(all).toContain("has not started yet");
+    expect(all).not.toMatch(/in progress|Pause/);
+  });
+
+  it("describes Recovery preparation as local and not stoppable, never as a backup in progress", () => {
+    const slots = present({ operation: "recovery-preparation" });
+    expect(slots.get("[data-cbm-hero-title]")?.textContent).toBe("Recovery preparation is underway");
+    const all = [...slots.values()].map((slot) => slot.textContent).join(" ");
+    expect(all).toContain("local files only");
+    expect(all).not.toMatch(/backup run is in progress|in the bar above|A backup is in progress/);
+  });
+
   it("uses the no-archive and attaching copy", () => {
     expect(present({ archiveReady: false }).get("[data-cbm-hero-text]")?.textContent).toBe(
       "Next: choose the local archive folder. Backup modes unlock after it is attached. You can scan ChatGPT now to preview conversations.",
@@ -117,6 +133,9 @@ describe("dashboardOperationKind", () => {
     expect(dashboardOperationKind(true, "scan")).toBe("scan");
     expect(dashboardOperationKind(true, "run")).toBe("run");
     expect(dashboardOperationKind(true, undefined)).toBe("local-outputs");
+    expect(dashboardOperationKind(true, "run", "lease-wait")).toBe("run-pending");
+    expect(dashboardOperationKind(true, "run", "recovery-preparation")).toBe("recovery-preparation");
+    expect(dashboardOperationKind(true, "scan", "lease-wait")).toBe("scan");
   });
 });
 

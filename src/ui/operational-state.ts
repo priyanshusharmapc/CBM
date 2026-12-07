@@ -666,6 +666,50 @@ export function renderNoActiveOperationalState(
   ]);
 }
 
+/**
+ * T4: while a claimed run waits for its archive lease, or Recovery prepares locally, the Run tab
+ * must not claim that no run is pending and must not imply provider work is in progress.
+ */
+export function renderPendingRunOperationalState(
+  controller: OperationalManagerController,
+  phase: "lease-wait" | "recovery-preparation",
+): void {
+  const shadow = controller.host.shadowRoot;
+  if (shadow === null) {
+    return;
+  }
+  const documentValue = controller.host.ownerDocument;
+  const stateSection = shadow.querySelector<HTMLElement>(
+    '[data-cbm-section="operational-state"]',
+  );
+  const logSection = shadow.querySelector<HTMLElement>(
+    '[data-cbm-section="live-log"]',
+  );
+  if (stateSection === null || logSection === null) {
+    return;
+  }
+  stateSection.dataset.cbmRuntimeStatus = "pending-start";
+  logSection.dataset.cbmRuntimeStatus = "pending-start";
+  const stateHeading = documentValue.createElement("h2");
+  stateHeading.textContent = "Operational state";
+  const stateMessage = documentValue.createElement("p");
+  stateMessage.className = "projection-note";
+  stateMessage.textContent =
+    phase === "recovery-preparation"
+      ? "Recovery preparation is underway. It uses local files only and makes no ChatGPT requests. Run details appear here if Recovery continues into a run."
+      : "The backup has not started yet. It is waiting for the archive run lease, and no ChatGPT request has been made.";
+  replaceChildren(stateSection, [stateHeading, stateMessage]);
+  const logHeading = documentValue.createElement("h2");
+  logHeading.textContent = "Live forensic log";
+  const logMessage = documentValue.createElement("p");
+  logMessage.className = "projection-note";
+  logMessage.textContent =
+    phase === "recovery-preparation"
+      ? "There is no run log yet: Recovery preparation is underway."
+      : "There is no run log yet: the backup has not started.";
+  replaceChildren(logSection, [logHeading, logMessage]);
+}
+
 const PACING_PAUSED_VALUE = "Paused";
 const PACING_PAUSED_NOTE =
   "new acquisition scheduling is paused; in-flight work continues";

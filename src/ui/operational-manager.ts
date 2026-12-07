@@ -656,7 +656,13 @@ export interface RunSelectedAvailabilityInput {
   readonly recoveryPending: boolean;
   readonly selectedCount: number;
   /** Active operation kind; only changes the wording of the running reason. */
-  readonly operation?: "scan" | "run" | "local-outputs" | null;
+  readonly operation?:
+    | "scan"
+    | "run"
+    | "run-pending"
+    | "recovery-preparation"
+    | "local-outputs"
+    | null;
   /** The attached archive's on-disk index is missing or invalid (in-memory block). */
   readonly indexBlocked?: boolean;
 }
@@ -677,6 +683,12 @@ export function runSelectedBlockedReason(
     }
     if (input.operation === "local-outputs") {
       return "Local outputs are updating. Wait for them to finish.";
+    }
+    if (input.operation === "run-pending") {
+      return "The backup has not started yet. It is waiting for the archive run lease.";
+    }
+    if (input.operation === "recovery-preparation") {
+      return "Recovery preparation is underway. Wait for it to finish.";
     }
     return "A backup run is in progress. Wait for it to finish or stop it.";
   }

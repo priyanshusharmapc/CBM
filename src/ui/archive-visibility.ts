@@ -518,6 +518,10 @@ export function renderArchiveRefreshFailure(
   manager: OperationalManagerController,
   message: string,
   indexBlocked = false,
+  options: {
+    readonly heading?: string;
+    readonly warning?: string;
+  } = {},
 ): void {
   const shadow = manager.host.shadowRoot;
   if (shadow === null) {
@@ -544,15 +548,16 @@ export function renderArchiveRefreshFailure(
   const heading =
     documentValue.createElement("h2");
   heading.textContent =
-    "Archive refresh failed";
+    options.heading ?? "Archive refresh failed";
   const warning =
     documentValue.createElement("p");
   warning.className =
     "projection-note";
   warning.textContent =
-    indexBlocked
-      ? "The attached archive could not be revalidated. Ordinary workflows stay blocked until Attach rebuilds the archive index or the archive is reattached."
-      : "The attached archive could not be revalidated. Ordinary workflow actions remain blocked until Refresh Archive or Recovery succeeds.";
+    options.warning ??
+    (indexBlocked
+      ? "The attached archive could not be revalidated. Ordinary workflows stay blocked. Use Attach to rebuild the archive index, or reattach the archive."
+      : "The attached archive could not be revalidated. Ordinary workflows stay blocked. Use Recovery on the Problems tab, or Refresh health in Settings to check again.");
   const detail =
     documentValue.createElement("p");
   detail.className =
