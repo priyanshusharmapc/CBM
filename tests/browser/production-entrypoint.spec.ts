@@ -9693,13 +9693,14 @@ test("recovery claim: a pending Recovery holds the single active operation until
   await recovery.click();
   await expect(host).toHaveAttribute("data-cbm-active-operation", "run");
   await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Waiting for the archive run lease before Recovery starts");
-  // Preparation is local-only and cannot be stopped or paused: the controls are disabled with a stated reason and do nothing.
+  // Preparation is local-only: the controls are disabled with a stated reason, do nothing, and become available when the run begins.
   for (const action of ["stop-run", "pause-acquisition", "skip-current"]) {
     const control = dialog.locator('button[data-cbm-action="' + action + '"]');
     await expect(control).toBeDisabled();
-    await expect(control).toHaveAttribute("title", "Recovery preparation uses local files only and makes no ChatGPT requests. It cannot be stopped or paused.");
+    await expect(control).toHaveAttribute("title", "Recovery preparation uses local files only and makes no ChatGPT requests. Controls become available when the Recovery run begins.");
   }
-  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("It cannot be stopped or paused.");
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Controls become available when the Recovery run begins.");
+  await expect(dialog.locator("[data-cbm-workflow-status]")).not.toContainText("cannot be stopped");
   await page.evaluate((hostId) => {
     const root = document.getElementById(hostId)!.shadowRoot!;
     for (const action of ["stop-run", "pause-acquisition"]) (root.querySelector('button[data-cbm-action="' + action + '"]') as HTMLButtonElement).click();
@@ -9948,11 +9949,18 @@ test("T3/T4: during the Recovery prelude the Dashboard and Run tab describe loca
   await expect(dialog.locator("[data-cbm-active-operation-heading]")).not.toContainText("Backup run in progress");
   await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("in progress");
   await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("Pause or Stop");
+  await expect(dialog.locator("[data-cbm-hero-text]")).toContainText("Controls become available when the Recovery run begins.");
+  await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("cannot be stopped");
   for (const mode of ["full-export", "incremental-sync", "current-thread", "recovery"]) {
     const reason = dialog.locator("#cbm-mode-reason-" + mode);
     await expect(reason).toContainText("Recovery preparation is underway");
+    await expect(reason).toContainText("Controls become available when the Recovery run begins.");
+    await expect(reason).not.toContainText("cannot be stopped");
     await expect(reason).not.toContainText("A backup run is in progress");
     await expect(reason).not.toContainText("Use Pause or Stop");
+    await expect(reason).not.toContainText("Stop");
+    await expect(reason).not.toContainText("Pause");
+    await expect(reason).not.toContainText("Skip");
   }
   await dialog.getByRole("tab", { name: "Run", exact: true }).click();
   const runTab = dialog.locator('[data-cbm-tab-panel="run"]');

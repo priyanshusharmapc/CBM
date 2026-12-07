@@ -790,7 +790,7 @@ export function presentDashboardGuidance(
   const runPending =
     "The backup has not started yet. It is waiting for the archive run lease. Use Stop in the bar above to cancel it.";
   const recoveryPreparing =
-    "Recovery preparation is underway. It uses local files only, makes no ChatGPT requests, and cannot be stopped or paused.";
+    "Recovery preparation is underway. It uses local files only and makes no ChatGPT requests. Controls become available when the Recovery run begins.";
 
   let backupReason: string | null = null;
   if (state.operation === "scan") {
@@ -1654,7 +1654,7 @@ function setWorkflowBusy(
 }
 
 const RECOVERY_PREPARATION_CONTROL_REASON =
-  "Recovery preparation uses local files only and makes no ChatGPT requests. It cannot be stopped or paused.";
+  "Recovery preparation uses local files only and makes no ChatGPT requests. Controls become available when the Recovery run begins.";
 
 /**
  * The Recovery prelude is local-only and has no Stop or Pause target, so those controls stay
