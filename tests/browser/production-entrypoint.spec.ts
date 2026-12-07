@@ -8708,7 +8708,7 @@ test("lease refusal: a refused Full Export leaves no busy state and the next Ful
   await expect.poll(() => detailRequests.length, { timeout: 60_000 }).toBeGreaterThan(0);
 });
 
-test("lease refusal: Pause during the pending lease is undone and the next scan completes", async ({ page }) => {
+test("lease refusal: Pause and Skip are disabled with a visible reason during the pending lease, and the next scan completes", async ({ page }) => {
   test.setTimeout(180_000);
   const detailRequests: string[] = [];
   const { dialog, setLease } = await bootAttached(page, detailRequests);
@@ -8716,11 +8716,29 @@ test("lease refusal: Pause during the pending lease is undone and the next scan 
   await startFullExport(page, dialog);
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
   const pause = dialog.locator('button[data-cbm-action="pause-acquisition"]');
-  await pause.click();
-  await expect(pause).toHaveAttribute("aria-pressed", "true");
+  const skip = dialog.locator('button[data-cbm-action="skip-current"]');
+  const stop = dialog.locator('button[data-cbm-action="stop-run"]').first();
+  const reason = dialog.locator("[data-cbm-lease-wait-reason]");
+  await expect(pause).toBeDisabled();
+  await expect(pause).toHaveAttribute("aria-disabled", "true");
+  await expect(skip).toBeDisabled();
+  await expect(stop).toBeEnabled();
+  await expect(reason).toBeVisible();
+  await expect(reason).toContainText("Pause and Skip become available when the backup starts");
+  await expect(pause).toHaveAttribute("aria-describedby", "cbm-lease-wait-reason");
+  // The disabled control is a real no-op: a press cannot pause the scheduler.
+  await page.evaluate((hostId) => {
+    const button = document.getElementById(hostId)!.shadowRoot!.querySelector<HTMLButtonElement>('button[data-cbm-action="pause-acquisition"]')!;
+    button.click();
+  }, CT_HOST);
+  await settleFrames(page);
+  await expect(pause).toHaveAttribute("aria-pressed", "false");
+  await expect(dialog.locator("[data-cbm-pause-state]")).toBeHidden();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).not.toContainText("scheduling is paused");
   await refusePendingLease(page);
   await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Another tab or window is already running", { timeout: 30_000 });
   await expectNoBusyLeak(page, dialog);
+  await expect(reason).toBeHidden();
   expect(detailRequests).toEqual([]);
   await setLease("pass");
   await expectScanCompletes(page, dialog);
@@ -10077,4 +10095,90 @@ test("P1 refresh failure: real problem entries are kept, explained as temporaril
   await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
   await expect(note).toHaveCount(0);
   await expect(entries).toHaveCount(realCount);
+});
+
+// ---- P2: Archive & Verify reasons, Verify without an archive, and the active-scan Recovery copy ----
+
+test("P2 Archive actions: while a run is active, Verify and derived copies are disabled with visible reasons", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  const { dialog, setLease } = await bootAttached(page, detailRequests);
+  await setLease("hold");
+  await startFullExport(page, dialog);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+  const panel = dialog.locator('[data-cbm-tab-panel="archive"]');
+  const verify = panel.locator('button[data-cbm-action="verify-archive"]');
+  await expect(verify).toBeDisabled();
+  await expect(verify).toHaveAttribute("aria-disabled", "true");
+  await expect(verify).toHaveAttribute("aria-describedby", "cbm-verify-reason");
+  await expect(panel.locator('[data-cbm-group-reason="verify"]')).toContainText("Verification is available when the active operation finishes.");
+  for (const action of ["generate-derived", "regenerate-reader"]) {
+    await expect(panel.locator('button[data-cbm-action="' + action + '"]')).toBeDisabled();
+  }
+  await expect(panel.locator('[data-cbm-group-reason="derived"]')).toContainText("Derived copies can be generated when the active operation finishes.");
+  await expect(panel.locator('[data-cbm-group-reason="outputs"]')).toContainText("Derived copies can be generated when the active operation finishes.");
+  // A press on the disabled Verify control writes nothing: the workflow status is not a refusal.
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  const before = (await status.textContent()) ?? "";
+  await page.evaluate((hostId) => {
+    const button = document.getElementById(hostId)!.shadowRoot!.querySelector<HTMLButtonElement>('[data-cbm-tab-panel="archive"] button[data-cbm-action="verify-archive"]')!;
+    button.click();
+  }, CT_HOST);
+  await settleFrames(page);
+  await expect(status).toHaveText(before);
+  expect(detailRequests).toEqual([]);
+  await setLease("pass");
+  await grantPendingLease(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(/full-export settled/, { timeout: 120_000 });
+  await expectScanCompletes(page, dialog);
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+  await expect(verify).toBeEnabled();
+  await expect(panel.locator('[data-cbm-group-reason="verify"]')).toBeHidden();
+});
+
+test("P2 Verify without an attached archive is disabled with a visible reason", async ({ page }) => {
+  const detailRequests: string[] = [];
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await ctRoutes(page, detailRequests, { hold: false });
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+  const verify = dialog.locator('[data-cbm-tab-panel="archive"] button[data-cbm-action="verify-archive"]');
+  await expect(verify).toBeDisabled();
+  await expect(dialog.locator('[data-cbm-group-reason="verify"]')).toContainText("Attach an archive before verification.");
+  expect(detailRequests).toEqual([]);
+});
+
+test("P2 active scan: Problems says Recovery is available when the current operation finishes, not Use Recovery above", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  const { dialog } = await bootAttached(page, detailRequests);
+  const host = page.locator("#chatgpt-backup-manager-ui");
+  const key = await mainIndexKey(page);
+  const original = (await readMockFile(page, key))!;
+  // A leftover Index .next with a healthy main index: Refresh health reports Recovery required and keeps the clean card.
+  await writeMockFile(page, key + ".next", original);
+  await dialog.locator('[data-cbm-tab="settings"]').click();
+  await dialog.getByRole("button", { name: "Refresh health" }).click();
+  await expect(host).toHaveAttribute("data-cbm-recovery-prompt", "required");
+  // Hold the signed-in conversation list so the scan stays active while Problems is inspected.
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/chatgpt\.com\/backend-api\/conversations(\?|$)/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).first().click();
+  await expect(host).toHaveAttribute("data-cbm-active-operation", "scan");
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  const detail = dialog.locator("[data-cbm-problems-empty]");
+  await expect(detail).toContainText("Recovery is available when the current operation finishes.");
+  await expect(detail).not.toContainText("use Recovery above");
+  release();
+  await expect(host).not.toHaveAttribute("data-cbm-active-operation", /.+/, { timeout: 60_000 });
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  await expect(detail).toContainText("use Recovery above");
 });

@@ -961,9 +961,14 @@ function presentProblemsRecoveryContext(
   const empty = shadow.querySelector<HTMLElement>(
     "[data-cbm-problems-empty]",
   );
+  // P2: while an operation runs, Recovery is not clickable, so the copy must not point at it.
+  const busy =
+    manager.host.dataset.cbmWorkflowBusy === "true";
   if (empty !== null) {
     empty.textContent = recoveryRequired
-      ? "No unresolved backup problems. Local recovery is required; use Recovery above."
+      ? busy
+        ? "No unresolved backup problems. Local recovery is required. Recovery is available when the current operation finishes."
+        : "No unresolved backup problems. Local recovery is required; use Recovery above."
       : PROBLEMS_EMPTY_DEFAULT;
   }
   const title = shadow.querySelector<HTMLElement>(
@@ -980,7 +985,9 @@ function presentProblemsRecoveryContext(
   if (detail !== null) {
     detail.textContent = recoveryRequired
       ? PROBLEMS_CLEAN_DETAIL +
-        " Local recovery is required; use Recovery above."
+        (busy
+          ? " Local recovery is required. Recovery is available when the current operation finishes."
+          : " Local recovery is required; use Recovery above.")
       : PROBLEMS_CLEAN_DETAIL;
   }
 }
@@ -1657,12 +1664,31 @@ function setWorkflowBusy(
       manager,
       action,
     )) {
-      button.disabled = !busy;
+      const waitingForLease =
+        action !== "stop-run" &&
+        busy &&
+        manager.host.dataset.cbmLeaseWait === "true";
+      button.disabled = !busy || waitingForLease;
       button.setAttribute(
         "aria-disabled",
-        String(!busy),
+        String(!busy || waitingForLease),
       );
     }
+  }
+  const leaseWaitReason =
+    manager.host.shadowRoot?.querySelector<HTMLElement>(
+      "[data-cbm-lease-wait-reason]",
+    );
+  if (
+    leaseWaitReason !== null &&
+    leaseWaitReason !== undefined
+  ) {
+    leaseWaitReason.hidden =
+      !busy ||
+      manager.host.dataset.cbmLeaseWait !== "true";
+  }
+  if (!busy) {
+    delete manager.host.dataset.cbmLeaseWait;
   }
   syncPauseState(manager, paused);
   if (!busy) {
@@ -1670,6 +1696,92 @@ function setWorkflowBusy(
   }
   manager.host.dataset.cbmWorkflowBusy =
     String(busy);
+}
+
+/**
+ * While a backup waits for the archive run lease, Pause and Skip have no run to act on. They
+ * stay disabled with a visible reason. Stop stays enabled because it can abort the pending start.
+ */
+function setLeaseWaitControls(
+  manager: OperationalManagerController,
+  waiting: boolean,
+): void {
+  if (waiting) {
+    manager.host.dataset.cbmLeaseWait = "true";
+  } else {
+    delete manager.host.dataset.cbmLeaseWait;
+  }
+  const busy = manager.host.dataset.cbmWorkflowBusy === "true";
+  const disabled = !busy || waiting;
+  for (const action of ["pause-acquisition", "skip-current"]) {
+    for (const button of actionButtons(manager, action)) {
+      button.disabled = disabled;
+      button.setAttribute("aria-disabled", String(disabled));
+      if (waiting) {
+        button.setAttribute("aria-describedby", "cbm-lease-wait-reason");
+      } else {
+        button.removeAttribute("aria-describedby");
+      }
+    }
+  }
+  const leaseWaitReason =
+    manager.host.shadowRoot?.querySelector<HTMLElement>(
+      "[data-cbm-lease-wait-reason]",
+    );
+  if (leaseWaitReason !== null && leaseWaitReason !== undefined) {
+    leaseWaitReason.hidden = !waiting;
+  }
+}
+
+/**
+ * Shows a group's visible reason (or hides it when the action is available). The reason slot
+ * is referenced by aria-describedby from each action, so the reason is also announced.
+ */
+function setGroupReason(
+  manager: OperationalManagerController,
+  group: string,
+  reason: string | null,
+): void {
+  const slot = manager.host.shadowRoot?.querySelector<HTMLElement>(
+    '[data-cbm-group-reason="' + group + '"]',
+  );
+  if (slot !== null && slot !== undefined) {
+    slot.textContent = reason ?? "";
+    slot.hidden = reason === null;
+  }
+}
+
+function derivedCopiesBlockedReason(input: {
+  readonly destroyed: boolean;
+  readonly running: boolean;
+  readonly attaching: boolean;
+  readonly archiveReady: boolean;
+  readonly indexBlocked: boolean;
+  readonly resumablePending: boolean;
+  readonly recoveryPending: boolean;
+}): string | null {
+  if (input.destroyed) {
+    return null;
+  }
+  if (input.running) {
+    return "Derived copies can be generated when the active operation finishes.";
+  }
+  if (input.attaching) {
+    return "Derived copies can be generated after the archive finishes attaching.";
+  }
+  if (input.indexBlocked) {
+    return "Derived copies need a healthy archive index. Rebuild it with Attach, or reattach the archive.";
+  }
+  if (!input.archiveReady) {
+    return "Attach an archive before generating derived copies.";
+  }
+  if (input.resumablePending) {
+    return "Resume or dismiss the interrupted run before generating derived copies.";
+  }
+  if (input.recoveryPending) {
+    return "Recovery is required first. Use Recovery on the Problems tab.";
+  }
+  return null;
 }
 
 const RECOVERY_PREPARATION_CONTROL_REASON =
@@ -3230,6 +3342,48 @@ export function installProductionEntrypoint(
         );
       }
     }
+    const derivedReason = derivedReady
+      ? null
+      : derivedCopiesBlockedReason({
+          destroyed,
+          running,
+          attaching:
+            archiveAttachmentPromise !== null,
+          archiveReady,
+          indexBlocked:
+            attachedIndexBlockedReason !== null,
+          resumablePending:
+            resumableRun !== null,
+          recoveryPending:
+            recoveryActionable,
+        });
+    setGroupReason(manager, "derived", derivedReason);
+    setGroupReason(manager, "outputs", derivedReason);
+
+    // Verify re-hashes local files only. It waits for the active operation, an in-flight check,
+    // and an attached archive, and says so visibly instead of writing a refusal on click.
+    const verifyReady =
+      !running &&
+      !verificationInFlight &&
+      runtime !== null;
+    const verifyReason = verifyReady
+      ? null
+      : running
+        ? "Verification is available when the active operation finishes. It does not contact ChatGPT."
+        : verificationInFlight
+          ? "Archive verification is already running."
+          : "Attach an archive before verification. This check does not contact ChatGPT.";
+    for (const button of actionButtons(
+      manager,
+      "verify-archive",
+    )) {
+      button.disabled = !verifyReady;
+      button.setAttribute(
+        "aria-disabled",
+        String(!verifyReady),
+      );
+    }
+    setGroupReason(manager, "verify", verifyReason);
 
     const resumeReady =
       workflowEnabled &&
@@ -7962,6 +8116,9 @@ export function installProductionEntrypoint(
       stage: mode === "recovery" ? "recovery-preparation" : "pending",
       mode,
     });
+    if (mode !== "recovery") {
+      setLeaseWaitControls(manager, true);
+    }
     refreshWorkflowActionability();
     workflowStatus(manager).textContent =
       "Waiting for the archive run lease before the backup starts. No ChatGPT request has been made yet.";
@@ -8177,6 +8334,9 @@ export function installProductionEntrypoint(
     preLeaseRunLease = null;
     leaseGranted = true;
     // The run phase has started: the bar title moves from pending/preparing to in progress.
+    if (mode !== "recovery") {
+      setLeaseWaitControls(manager, false);
+    }
     setActiveOperation(manager, {
       kind: "run",
       label: runOperationLabel(mode, resumeContext !== null),
@@ -12051,6 +12211,7 @@ export function installProductionEntrypoint(
       });
     } finally {
       verificationInFlight = false;
+      refreshWorkflowActionability();
     }
   }
 
