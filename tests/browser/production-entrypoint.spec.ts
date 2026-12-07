@@ -10320,6 +10320,21 @@ test("P2R (a) invalid main index with no valid replacement: Verify and derived c
   await expect(panel.locator('[data-cbm-group-reason="derived"]')).toContainText("healthy archive index");
   await expect(panel.locator('button[data-cbm-action="refresh-outputs"]')).toBeDisabled();
   await expect(panel.locator('[data-cbm-group-reason="outputs"]')).toContainText("healthy archive index");
+  // Each disabled derived or outputs action must point at a visible, non-empty reason, not a hidden or empty target.
+  for (const [action, text] of [
+    ["generate-derived", "healthy archive index"],
+    ["regenerate-reader", "healthy archive index"],
+    ["refresh-outputs", "healthy archive index"],
+  ] as const) {
+    const control = panel.locator('button[data-cbm-action="' + action + '"]');
+    const describedBy = await control.getAttribute("aria-describedby");
+    expect(describedBy, action + " names its reason").toBeTruthy();
+    const reason = dialog.locator("#" + describedBy!);
+    await expect(reason).toBeVisible();
+    await expect(reason).toContainText(text);
+    expect(((await reason.textContent()) ?? "").trim().length).toBeGreaterThan(0);
+  }
+  await expect(panel.locator('[data-cbm-group-reason="verify"]')).toBeVisible();
   const archiveText = (await panel.textContent()) ?? "";
   expect(archiveText).not.toMatch(/archive is (locally )?healthy/i);
   expect(archiveText).not.toMatch(/ready to back up/i);
