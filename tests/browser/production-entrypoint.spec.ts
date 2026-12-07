@@ -9449,8 +9449,8 @@ test("S3b D8: Refresh health fails closed when the on-disk index is openable but
     };
   }, CT_HOST);
   await testInfo.attach("d8-ui-after-refresh-health", { body: JSON.stringify(shown, null, 2), contentType: "application/json" });
-  // No attached-index block exists in this path, so the existing health-line copy is preserved.
-  expect(shown.healthLine).toContain("Ordinary workflow actions remain blocked until Refresh Archive or Recovery succeeds.");
+  // A foreign main index with no valid replacement candidate sets the attached-index block.
+  expect(shown.healthLine).toContain("Ordinary workflows stay blocked until Attach rebuilds the archive index or the archive is reattached.");
   expect(shown.archiveRecovery).toBe("required");
   expect(shown.dashboardRows.join("\n")).not.toContain("Local recovery state: ready");
   expect(diffHashes(before, await archiveFileHashes(page))).toEqual({ added: [], removed: [], changed: [] });
@@ -9511,5 +9511,131 @@ test("S3b D9: Refresh health fails closed when the same-archive index opens but 
   expect(joined).not.toContain("Local recovery state: ready");
   expect(joined).not.toContain("index valid");
   expect(joined).toContain("Last verification: unavailable \u00b7 the archive index on disk could not be verified");
+  expect(diffHashes(before, await archiveFileHashes(page))).toEqual({ added: [], removed: [], changed: [] });
+});
+// ---- Recovery safety: invalid or foreign main index, replacement candidates ----
+
+async function mainIndexKey(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const found = [...(window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.keys()].find((k) => /(^|\/)Index\/Archive Index\.sqlite$/.test(k));
+    if (found === undefined) throw new Error("expected the canonical Archive Index");
+    return found;
+  });
+}
+
+async function readMockFile(page: Page, key: string): Promise<number[] | null> {
+  return page.evaluate((k) => {
+    const bytes = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.get(k);
+    return bytes === undefined ? null : Array.from(bytes);
+  }, key);
+}
+
+async function writeMockFile(page: Page, key: string, bytes: readonly number[]): Promise<void> {
+  await page.evaluate(([k, b]) => {
+    (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles.set(k as string, Uint8Array.from(b as number[]));
+  }, [key, bytes] as const);
+}
+
+function damaged(bytes: readonly number[]): number[] {
+  const copy = [...bytes];
+  for (let i = 0; i < 64; i += 1) copy[i] = 0x5a;
+  return copy;
+}
+
+/** A valid index that belongs to another archive; leaves the first archive attached again. */
+async function obtainForeignIndexBytes(page: Page, dialog: ReturnType<Page["getByRole"]>): Promise<number[]> {
+  await page.evaluate(() => {
+    (window as unknown as { __cbmMockPickerQueue: string[] }).__cbmMockPickerQueue.push("archive-f", "archive-d");
+  });
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  for (let i = 0; i < 2; i += 1) {
+    await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
+    await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("destination switched and qualified", { timeout: 60_000 });
+  }
+  const foreign = await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const key = [...files.keys()].find((k) => /^archive-f\/(.*\/)?Index\/Archive Index\.sqlite$/.test(k));
+    if (key === undefined) throw new Error("expected the foreign archive index");
+    return Array.from(files.get(key)!);
+  });
+  return foreign;
+}
+
+async function refreshHealthFails(page: Page, dialog: ReturnType<Page["getByRole"]>): Promise<void> {
+  await dialog.getByRole("tab", { name: "Settings", exact: true }).click();
+  await dialog.getByRole("button", { name: "Refresh health" }).click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Archive refresh failed", { timeout: 60_000 });
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-archive-refresh", "failed");
+}
+
+async function expectOrdinaryModesDisabled(dialog: ReturnType<Page["getByRole"]>): Promise<void> {
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  for (const mode of ["full-export", "incremental-sync", "current-thread"]) {
+    await expect(dialog.locator('button.mode-card[data-cbm-mode="' + mode + '"]')).toBeDisabled();
+  }
+  await expect(dialog.locator('button[data-cbm-action="run-selected-sync"]').first()).toBeDisabled();
+}
+
+async function expectNoHealthyClaim(dialog: ReturnType<Page["getByRole"]>): Promise<void> {
+  const status = (await dialog.locator("[data-cbm-workflow-status]").textContent()) ?? "";
+  expect(status).not.toContain("locally healthy");
+  expect(status).not.toContain("already locally healthy");
+  expect(status).not.toContain("Recovery is not required");
+}
+
+test("recovery safety (a): an invalid main index with no replacement keeps Recovery and ordinary modes disabled", async ({ page }) => {
+  test.setTimeout(240_000);
+  const dialog = await bootDamagedCandidate(page, 1);
+  const key = await mainIndexKey(page);
+  await writeMockFile(page, key, damaged((await readMockFile(page, key))!));
+  const before = await archiveFileHashes(page);
+  await refreshHealthFails(page, dialog);
+  await expectNoHealthyClaim(dialog);
+  await expectOrdinaryModesDisabled(dialog);
+  await expect(dialog.locator("[data-cbm-hero-title]")).toHaveText("Archive index needs attention");
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeDisabled();
+  expect(diffHashes(before, await archiveFileHashes(page))).toEqual({ added: [], removed: [], changed: [] });
+});
+
+for (const candidate of ["next", "prev"] as const) {
+  test("recovery safety (" + (candidate === "next" ? "b" : "c") + "): an invalid main index with a valid same-UUID ." + candidate + " allows Recovery and re-enables ordinary modes only after success", async ({ page }) => {
+    test.setTimeout(240_000);
+    const dialog = await bootDamagedCandidate(page, 1);
+    const key = await mainIndexKey(page);
+    const original = (await readMockFile(page, key))!;
+    await writeMockFile(page, key, damaged(original));
+    await writeMockFile(page, key + "." + candidate, original);
+    await refreshHealthFails(page, dialog);
+    await expectOrdinaryModesDisabled(dialog);
+    await expect(dialog.locator("[data-cbm-hero-title]")).not.toHaveText("Archive index needs attention");
+    await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+    const recovery = dialog.locator('button[data-cbm-action="run-recovery"]');
+    await expect(recovery).toBeEnabled();
+    await recovery.click();
+    await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Recovery completed the interrupted canonical Archive Index replacement", { timeout: 60_000 });
+    await expect(dialog.locator('button.mode-card[data-cbm-mode="full-export"]')).toBeEnabled({ timeout: 60_000 });
+    expect(await readMockFile(page, key)).toEqual(original);
+    expect(await readMockFile(page, key + "." + candidate)).toBeNull();
+  });
+}
+
+test("recovery safety (d): foreign or damaged replacement candidates never enable Recovery", async ({ page }) => {
+  test.setTimeout(240_000);
+  const dialog = await bootDamagedCandidate(page, 1);
+  const foreign = await obtainForeignIndexBytes(page, dialog);
+  const key = await mainIndexKey(page);
+  const archiveDKey = key.startsWith("archive-f/") ? key.replace("archive-f/", "archive-d/") : key;
+  const original = (await readMockFile(page, archiveDKey))!;
+  await writeMockFile(page, archiveDKey, damaged(original));
+  await writeMockFile(page, archiveDKey + ".next", foreign);
+  await writeMockFile(page, archiveDKey + ".prev", damaged(original));
+  const before = await archiveFileHashes(page);
+  await refreshHealthFails(page, dialog);
+  await expectNoHealthyClaim(dialog);
+  await expectOrdinaryModesDisabled(dialog);
+  await expect(dialog.locator("[data-cbm-hero-title]")).toHaveText("Archive index needs attention");
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeDisabled();
   expect(diffHashes(before, await archiveFileHashes(page))).toEqual({ added: [], removed: [], changed: [] });
 });

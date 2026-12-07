@@ -170,6 +170,7 @@ import type {
 import {
   selectRecoverableProblems,
 } from "../index/problem-registry.js";
+import { CANONICAL_ARCHIVE_INDEX_PATH } from "../index/schema.js";
 /** Round 5: 429 cooldown (60 s) + late-retry delay (30 s) + margin. */
 const SCAN_STALL_GRACE_MS = 150_000;
 declare const __CHATGPT_BACKUP_MANAGER_VERSION__: string | undefined;
@@ -3121,6 +3122,76 @@ export function installProductionEntrypoint(
     }
   }
 
+  // Read-only checks used to classify a failed refresh and to gate Recovery. Nothing here
+  // writes, renames or removes archive files.
+  async function indexBytesValidForRuntime(
+    activeRuntime: ProductionArchiveRuntime,
+    bytes: Uint8Array,
+  ): Promise<boolean> {
+    try {
+      const inspected =
+        await activeRuntime.worker.client.inspect(bytes);
+      return (
+        inspected.validation.valid &&
+        inspected.state !== null &&
+        inspected.state !== undefined &&
+        inspected.state.archiveUuid === activeRuntime.archiveUuid
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  async function diskIndexValidForRuntime(
+    activeRuntime: ProductionArchiveRuntime,
+  ): Promise<boolean> {
+    try {
+      return await indexBytesValidForRuntime(
+        activeRuntime,
+        await activeRuntime.currentIndexBytes(),
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** True when a staged (.next) or previous (.prev) image validates for the attached archive UUID. */
+  async function validReplacementCandidateExists(
+    activeRuntime: ProductionArchiveRuntime,
+  ): Promise<boolean> {
+    for (const path of [
+      CANONICAL_ARCHIVE_INDEX_PATH + ".next",
+      CANONICAL_ARCHIVE_INDEX_PATH + ".prev",
+    ]) {
+      try {
+        if (!(await activeRuntime.filesystem.fileExists(path))) {
+          continue;
+        }
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        for await (const chunk of activeRuntime.filesystem.readChunks(path)) {
+          total += chunk.byteLength;
+          if (total > 512 * 1024 * 1024) {
+            throw new RangeError("replacement candidate exceeds the bounded read limit");
+          }
+          chunks.push(new Uint8Array(chunk));
+        }
+        const bytes = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          bytes.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        if (await indexBytesValidForRuntime(activeRuntime, bytes)) {
+          return true;
+        }
+      } catch {
+        // An unreadable candidate is not eligible.
+      }
+    }
+    return false;
+  }
+
   async function handleArchiveRefreshFailure(
     error: unknown,
   ): Promise<void> {
@@ -3136,6 +3207,28 @@ export function installProductionEntrypoint(
         ? error.name
         : "UnknownError";
 
+    // Classify by evidence: is the on-disk index unusable for this archive, and does a valid
+    // same-UUID replacement candidate exist? Recovery stays available only with a candidate.
+    const failedRuntime = runtime;
+    let diskIndexUnusable = false;
+    let candidateValid = false;
+    if (failedRuntime !== null) {
+      diskIndexUnusable = !(await diskIndexValidForRuntime(failedRuntime));
+      if (diskIndexUnusable) {
+        candidateValid = await validReplacementCandidateExists(failedRuntime);
+      }
+      if (destroyed || runtime !== failedRuntime) {
+        return;
+      }
+    }
+    const blockIndex = diskIndexUnusable && !candidateValid;
+    if (blockIndex) {
+      attachedIndexBlockedReason = INDEX_BLOCKED_REASON;
+    } else if (diskIndexUnusable && candidateValid) {
+      // Recovery may rebuild from the validated candidate; ordinary workflows stay blocked by recoveryActionable.
+      attachedIndexBlockedReason = null;
+    }
+
     localRecoveryHealth =
       Object.freeze({
         ready: false,
@@ -3143,7 +3236,7 @@ export function installProductionEntrypoint(
           "Archive refresh failed: " +
           message,
       });
-    recoveryActionable = true;
+    recoveryActionable = !blockIndex;
     manager.host.dataset
       .cbmArchiveRefresh =
       "failed";
@@ -3374,6 +3467,8 @@ export function installProductionEntrypoint(
         "The archive index on disk does not belong to the attached archive.",
       );
     }
+    // Complete disk validation for this archive succeeded: an earlier index block no longer applies.
+    attachedIndexBlockedReason = null;
 
     const conversationIds =
       Object.freeze(
@@ -6913,6 +7008,32 @@ export function installProductionEntrypoint(
         return;
       }
       try {
+        // Fail closed before any transaction recovery or reconciliation: without a valid
+        // same-UUID replacement candidate, the main index on disk must validate for this archive.
+        const preludeRuntime = runtime;
+        if (
+          !(await validReplacementCandidateExists(preludeRuntime)) &&
+          !(await diskIndexValidForRuntime(preludeRuntime))
+        ) {
+          attachedIndexBlockedReason = INDEX_BLOCKED_REASON;
+          recoveryActionable = false;
+          localRecoveryHealth = Object.freeze({
+            ready: false,
+            reason:
+              "the attached archive's index on disk is missing, invalid, or belongs to another archive",
+          });
+          recordOperationalActivity({
+            category: "filesystem",
+            eventType: "recovery.blocked-invalid-index",
+            severity: "warn",
+            message:
+              "Recovery was not started because the canonical Archive Index on disk is invalid for the attached archive and no valid replacement candidate exists.",
+          });
+          workflowStatus(manager).textContent =
+            "Recovery was not started: the attached archive's index on disk is missing, invalid, or belongs to another archive, and no valid replacement exists. Nothing was changed. Rebuild it with Attach, or reattach the archive.";
+          refreshWorkflowActionability();
+          return;
+        }
         const indexRecoveryRequired =
           await runtime
             .indexReplacementRecoveryRequired();
@@ -6924,6 +7045,11 @@ export function installProductionEntrypoint(
               "manual-index-recovery-" +
                 runtime.ownerId,
             );
+          if (!(await diskIndexValidForRuntime(runtime))) {
+            throw new Error(
+              "the canonical Archive Index on disk is still not valid for the attached archive after reconciliation",
+            );
+          }
         }
 
         const before =
@@ -6963,15 +7089,31 @@ export function installProductionEntrypoint(
             recoveryValidation.valid,
             localConversationIds,
           );
-        localRecoveryHealth =
-          recoveryState.health;
-        recoveryActionable =
-          !recoveryState.health.ready;
+        // A ready result is only reported after the refresh below succeeds; until then the
+        // previous health and actionability stay in force.
+        if (!recoveryState.health.ready) {
+          localRecoveryHealth =
+            recoveryState.health;
+          recoveryActionable = true;
+        }
         requestedConversationIds =
           recoveryState
             .unhealthyConversationIds;
 
         if (recoveryState.health.ready) {
+          const recoveryDoneMessage =
+            recoveryReconciledIndexReplacement
+              ? "Recovery completed the interrupted canonical Archive Index replacement from local files (no ChatGPT requests); the archive is locally healthy."
+              : before.ready
+                ? "Recovery is not required: the attached archive is already locally healthy."
+                : "Recovery completed local transaction reconciliation; no additional conversation-level recovery work remains.";
+          try {
+            await refreshArchiveVisibility();
+          } catch (refreshError) {
+            // Never report a healthy archive after a failed refresh.
+            await handleArchiveRefreshFailure(refreshError);
+            return;
+          }
           recordOperationalActivity({
             category: "filesystem",
             eventType:
@@ -6981,17 +7123,6 @@ export function installProductionEntrypoint(
                 ? "Recovery found no recoverable local state."
                 : "Recovery reconciled pending local transaction state; no conversation-level recovery work remains.",
           });
-          const recoveryDoneMessage =
-            recoveryReconciledIndexReplacement
-              ? "Recovery completed the interrupted canonical Archive Index replacement from local files (no ChatGPT requests); the archive is locally healthy."
-              : before.ready
-                ? "Recovery is not required: the attached archive is already locally healthy."
-                : "Recovery completed local transaction reconciliation; no additional conversation-level recovery work remains.";
-          try {
-            await refreshArchiveVisibility();
-          } catch {
-            // Status below still reports the completed local reconciliation.
-          }
           workflowStatus(
             manager,
           ).textContent =

@@ -1617,4 +1617,21 @@ describe("production archive runtime source invariants", () => {
       "indexMutationAllowed:\n      false as const",
     );
   });
+
+  it("never reports a healthy archive after a failed refresh in the Recovery done path", () => {
+    const entrypointSource = readFileSync(
+      new URL("../../src/bootstrap/production-entrypoint.ts", import.meta.url),
+      "utf8",
+    );
+    const doneStart = entrypointSource.indexOf("const recoveryDoneMessage =");
+    const statusWrite = entrypointSource.indexOf("recoveryDoneMessage;", doneStart);
+    expect(doneStart).toBeGreaterThanOrEqual(0);
+    const slice = entrypointSource.slice(doneStart, statusWrite);
+    expect(slice).toContain("await refreshArchiveVisibility();");
+    expect(slice).toContain("await handleArchiveRefreshFailure(refreshError);");
+    expect(slice).not.toContain("Status below still reports");
+    expect(slice.indexOf("handleArchiveRefreshFailure")).toBeLessThan(slice.length);
+    const failureReturn = slice.indexOf("return;", slice.indexOf("handleArchiveRefreshFailure"));
+    expect(failureReturn).toBeGreaterThan(0);
+  });
 });
