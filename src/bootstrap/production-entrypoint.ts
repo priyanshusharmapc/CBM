@@ -3365,14 +3365,17 @@ export function installProductionEntrypoint(
     const verifyReady =
       !running &&
       !verificationInFlight &&
-      runtime !== null;
+      runtime !== null &&
+      attachedIndexBlockedReason === null;
     const verifyReason = verifyReady
       ? null
       : running
         ? "Verification is available when the active operation finishes. It does not contact ChatGPT."
         : verificationInFlight
           ? "Archive verification is already running."
-          : "Attach an archive before verification. This check does not contact ChatGPT.";
+          : attachedIndexBlockedReason !== null
+            ? "Verify needs a readable archive index. Rebuild it with Attach, or reattach the archive. It does not contact ChatGPT."
+            : "Attach an archive before verification. This check does not contact ChatGPT.";
     for (const button of actionButtons(
       manager,
       "verify-archive",
