@@ -8647,7 +8647,8 @@ async function expectScanRefusedWhileRunOwnsIt(page: Page, dialog: ReturnType<Pa
   await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).first().click();
   await settleFrames(page);
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
-  await expect(dialog.locator("[data-cbm-active-operation-heading]")).toContainText("Backup run in progress");
+  // While the run only waits for its lease the bar must not claim the backup is in progress.
+  await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText(/^(Backup waiting to start|Recovery preparation)/);
   expect(track.all()).toBe(before);
 }
 
@@ -9788,8 +9789,10 @@ test("recovery claim: Recovery with an unhealthy conversation hands its single c
   await expect(recovery).toBeEnabled();
   // Hold the lease so the prelude lease and the run-phase lease can be observed separately.
   await setLease("hold");
+  await recordBarHeadings(page);
   await recovery.click();
   await expect(host).toHaveAttribute("data-cbm-workflow-busy", "true");
+  await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Recovery preparation \u00b7 local files only");
   for (const action of ["stop-run", "pause-acquisition"]) {
     await expect(dialog.locator('button[data-cbm-action="' + action + '"]')).toBeDisabled();
   }
@@ -9816,6 +9819,13 @@ test("recovery claim: Recovery with an unhealthy conversation hands its single c
   const recoveryRun = recoveryRuns[0]!;
   await testInfo.attach("recovery-run-row", { body: JSON.stringify(recoveryRun, null, 2), contentType: "application/json" });
   expect(recoveryRun.status, "the unavailable-1 outcome is not a clean completion").not.toBe("COMPLETED");
+  // The bar called it Recovery preparation first and Recovery (not a backup) in progress once the run phase began.
+  const barSeen = await page.evaluate(() => (window as unknown as { __cbmBarHeadings: string[] }).__cbmBarHeadings);
+  const prep = barSeen.indexOf("Recovery preparation \u00b7 local files only");
+  const active = barSeen.indexOf("Recovery in progress");
+  expect(prep, JSON.stringify(barSeen)).toBeGreaterThanOrEqual(0);
+  expect(active, JSON.stringify(barSeen)).toBeGreaterThan(prep);
+  expect(barSeen.join("|")).not.toContain("Backup run in progress");
   // Recovery is still required and the removed output stays absent.
   expect(await readMockFile(page, removed)).toBeNull();
   await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
@@ -9906,6 +9916,8 @@ test("T3/T4: while a run waits for its lease the Dashboard and Run tab say the b
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
   await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
   await expect(dialog.locator("[data-cbm-hero-title]")).toHaveText("Waiting for the archive run lease");
+  await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Backup waiting to start \u00b7 Full Export");
+  await expect(dialog.locator("[data-cbm-active-operation-heading]")).not.toContainText("in progress");
   await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("in progress");
   await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("Pause");
   for (const mode of ["full-export", "incremental-sync", "current-thread", "recovery"]) {
@@ -9932,6 +9944,8 @@ test("T3/T4: during the Recovery prelude the Dashboard and Run tab describe loca
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
   await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
   await expect(dialog.locator("[data-cbm-hero-title]")).toHaveText("Recovery preparation is underway");
+  await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Recovery preparation \u00b7 local files only");
+  await expect(dialog.locator("[data-cbm-active-operation-heading]")).not.toContainText("Backup run in progress");
   await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("in progress");
   await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("Pause or Stop");
   for (const mode of ["full-export", "incremental-sync", "current-thread", "recovery"]) {
@@ -9951,4 +9965,32 @@ test("T3/T4: during the Recovery prelude the Dashboard and Run tab describe loca
   await expect(dialog.locator("[data-cbm-hero-title]")).not.toHaveText("Recovery preparation is underway");
   await dialog.getByRole("tab", { name: "Run", exact: true }).click();
   await expect(runTab).not.toContainText("Recovery preparation is underway");
+});
+async function recordBarHeadings(page: Page): Promise<void> {
+  await page.evaluate((hostId) => {
+    const heading = document.getElementById(hostId)!.shadowRoot!.querySelector("[data-cbm-active-operation-heading]")!;
+    const seen: string[] = [heading.textContent ?? ""];
+    (window as unknown as { __cbmBarHeadings: string[] }).__cbmBarHeadings = seen;
+    new MutationObserver(() => {
+      const text = heading.textContent ?? "";
+      if (seen[seen.length - 1] !== text) seen.push(text);
+    }).observe(heading, { childList: true, characterData: true, subtree: true });
+  }, CT_HOST);
+}
+
+test("T4: the bar title moves from waiting to start to a Full Export in progress once the lease is granted", async ({ page }) => {
+  test.setTimeout(240_000);
+  const detailRequests: string[] = [];
+  const { dialog, setLease } = await bootAttached(page, detailRequests);
+  await recordBarHeadings(page);
+  await setLease("hold");
+  await startFullExport(page, dialog);
+  await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Backup waiting to start \u00b7 Full Export");
+  await grantPendingLease(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(/full-export settled/, { timeout: 180_000 });
+  const seen = await page.evaluate(() => (window as unknown as { __cbmBarHeadings: string[] }).__cbmBarHeadings);
+  const waiting = seen.indexOf("Backup waiting to start \u00b7 Full Export");
+  const running = seen.indexOf("Backup run in progress \u00b7 Full Export");
+  expect(waiting, JSON.stringify(seen)).toBeGreaterThanOrEqual(0);
+  expect(running, JSON.stringify(seen)).toBeGreaterThan(waiting);
 });

@@ -1499,7 +1499,17 @@ function formatTimeoutTriplet(values: readonly (number | undefined)[]): string {
  */
 type ActiveOperationPresentation =
   | { readonly kind: "scan" }
-  | { readonly kind: "run"; readonly label: string }
+  | {
+      readonly kind: "run";
+      readonly label: string;
+      /**
+       * Explicit stage, never parsed from status prose. "pending": claimed and waiting for the
+       * archive lease. "recovery-preparation": Recovery is preparing locally. "active" (default):
+       * the run phase has started.
+       */
+      readonly stage?: "pending" | "recovery-preparation" | "active";
+      readonly mode?: string;
+    }
   | null;
 
 const RUN_MODE_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -1516,6 +1526,21 @@ function runOperationLabel(
   return resumed ? "Resume" : (RUN_MODE_LABELS[mode] ?? mode);
 }
 
+/** The active-operation bar title follows the explicit stage, so a pending or preparing run is never called in progress. */
+function runBarHeading(
+  operation: Exclude<ActiveOperationPresentation, null | { readonly kind: "scan" }>,
+): string {
+  if (operation.stage === "recovery-preparation") {
+    return "Recovery preparation \u00b7 local files only";
+  }
+  if (operation.stage === "pending") {
+    return "Backup waiting to start \u00b7 " + operation.label;
+  }
+  if (operation.mode === "recovery") {
+    return "Recovery in progress";
+  }
+  return "Backup run in progress \u00b7 " + operation.label;
+}
 function setActiveOperation(
   manager: OperationalManagerController,
   operation: ActiveOperationPresentation,
@@ -1536,7 +1561,7 @@ function setActiveOperation(
         ? "Operation in progress"
         : operation.kind === "scan"
           ? "Scan in progress"
-          : "Backup run in progress · " + operation.label;
+          : runBarHeading(operation);
   }
   for (const button of actionButtons(manager, "stop-run")) {
     button.textContent =
@@ -7221,6 +7246,8 @@ export function installProductionEntrypoint(
       setActiveOperation(manager, {
         kind: "run",
         label: runOperationLabel(mode, false),
+        stage: "recovery-preparation",
+        mode,
       });
       setRecoveryPreparationControlsLocked(manager, true);
       refreshWorkflowActionability();
@@ -7888,6 +7915,8 @@ export function installProductionEntrypoint(
     setActiveOperation(manager, {
       kind: "run",
       label: runOperationLabel(mode, resumeContext !== null),
+      stage: mode === "recovery" ? "recovery-preparation" : "pending",
+      mode,
     });
     refreshWorkflowActionability();
     workflowStatus(manager).textContent =
@@ -8103,6 +8132,13 @@ export function installProductionEntrypoint(
     pendingStartValue = null;
     preLeaseRunLease = null;
     leaseGranted = true;
+    // The run phase has started: the bar title moves from pending/preparing to in progress.
+    setActiveOperation(manager, {
+      kind: "run",
+      label: runOperationLabel(mode, resumeContext !== null),
+      stage: "active",
+      mode,
+    });
     activeOwnedRunId = id;
     try {
       releaseRunPreparedSource =
