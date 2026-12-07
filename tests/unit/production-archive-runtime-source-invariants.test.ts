@@ -1634,4 +1634,27 @@ describe("production archive runtime source invariants", () => {
     const failureReturn = slice.indexOf("return;", slice.indexOf("handleArchiveRefreshFailure"));
     expect(failureReturn).toBeGreaterThan(0);
   });
+
+  it("claims the single active operation in the Recovery prelude before its lease wait and hands the same claim to the run phase", () => {
+    const entrypointSource = readFileSync(
+      new URL("../../src/bootstrap/production-entrypoint.ts", import.meta.url),
+      "utf8",
+    );
+    const preludeStart = entrypointSource.indexOf('mode === "recovery" &&\n      resumeContext === null');
+    const preludeClaim = entrypointSource.indexOf("= claimActiveOperation();", preludeStart);
+    const preludeLease = entrypointSource.indexOf('"recovery",', preludeStart);
+    const reconcile = entrypointSource.indexOf(".reconcileCanonicalIndexReplacement(", preludeStart);
+    const runPhaseClaim = entrypointSource.indexOf("recoveryPreludeClaim ?? claimActiveOperation();", preludeStart);
+    expect(preludeStart).toBeGreaterThanOrEqual(0);
+    // Prelude claim precedes the lease wait and any reconciliation.
+    expect(preludeClaim).toBeGreaterThan(preludeStart);
+    expect(preludeClaim).toBeLessThan(preludeLease);
+    expect(preludeLease).toBeLessThan(reconcile);
+    // The run phase reuses that claim instead of taking a second one.
+    expect(runPhaseClaim).toBeGreaterThan(reconcile);
+    expect(entrypointSource).toContain("recoveryPreludeClaim = recoveryClaim;");
+    // Stop and Pause stay disabled during the local-only prelude and are re-enabled at hand-off.
+    expect(entrypointSource).toContain("setRecoveryPreparationControlsLocked(manager, true);");
+    expect(entrypointSource).toContain("recoveryContinuesToRun = true;");
+  });
 });

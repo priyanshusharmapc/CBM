@@ -9664,6 +9664,21 @@ test("recovery claim: a pending Recovery holds the single active operation until
   await recovery.click();
   await expect(host).toHaveAttribute("data-cbm-active-operation", "run");
   await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Waiting for the archive run lease before Recovery starts");
+  // Preparation is local-only and cannot be stopped or paused: the controls are disabled with a stated reason and do nothing.
+  for (const action of ["stop-run", "pause-acquisition", "skip-current"]) {
+    const control = dialog.locator('button[data-cbm-action="' + action + '"]');
+    await expect(control).toBeDisabled();
+    await expect(control).toHaveAttribute("title", "Recovery preparation uses local files only and makes no ChatGPT requests. It cannot be stopped or paused.");
+  }
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("It cannot be stopped or paused.");
+  await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    for (const action of ["stop-run", "pause-acquisition"]) (root.querySelector('button[data-cbm-action="' + action + '"]') as HTMLButtonElement).click();
+  }, CT_HOST);
+  await settleFrames(page);
+  await expect(page.locator("[data-cbm-preflight]")).toBeHidden();
+  await expect(dialog.locator('button[data-cbm-action="pause-acquisition"]')).toHaveAttribute("aria-pressed", "false");
+  await expect(host).not.toHaveAttribute("data-cbm-run-stop", /.+/);
   // Scan is refused and makes no inventory request.
   await expectScanRefusedWhileRunOwnsIt(page, dialog, track);
   expect(track.inventory()).toBe(0);
@@ -9681,6 +9696,7 @@ test("recovery claim: a pending Recovery holds the single active operation until
   await grantPendingLease(page);
   await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Recovery completed the interrupted canonical Archive Index replacement", { timeout: 60_000 });
   await expect(host).toHaveAttribute("data-cbm-recovery-result", "index-replacement-completed");
+  await expect(dialog.locator("[data-cbm-workflow-status]")).not.toContainText("Another operation is already running");
   expect(await readMockFile(page, key + ".next")).toBeNull();
   expect(await readMockFile(page, key)).toEqual(original);
   expect(track.inventory()).toBe(0);
@@ -9714,4 +9730,48 @@ test("recovery claim: destroying the manager during a pending Recovery waits for
   expect(await readMockFile(page, key)).toEqual(mainBefore);
   expect(await readMockFile(page, key + ".next")).toEqual(original);
   void dialog;
+});
+test("recovery claim: Recovery with an unhealthy conversation hands its single claim to the run phase", async ({ page }, testInfo) => {
+  test.setTimeout(420_000);
+  const detailRequests: string[] = [];
+  const { dialog } = await bootAttached(page, detailRequests);
+  const host = page.locator("#chatgpt-backup-manager-ui");
+  await startFullExport(page, dialog);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(/full-export settled: committed 2/, { timeout: 240_000 });
+  await expect(host).toHaveAttribute("data-cbm-workflow-actionable", "true");
+  await expect(host).not.toHaveAttribute("data-cbm-offline-reader", "generating");
+  const runsBefore = (await inspectMockArchiveIndex(page)).runs.length;
+  const requestsBefore = detailRequests.length;
+  // One conversation loses a required local file, so Recovery has conversation-level work.
+  const removed = await page.evaluate(() => {
+    const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
+    const key = [...files.keys()].find((k) => /\/Conversation\.md$/.test(k));
+    if (key === undefined) throw new Error("expected a Conversation.md output");
+    files.delete(key);
+    return key;
+  });
+  await dialog.getByRole("tab", { name: "Settings", exact: true }).click();
+  await dialog.getByRole("button", { name: "Refresh health" }).click();
+  await expect(host).toHaveAttribute("data-cbm-recovery-prompt", "required");
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  const recovery = dialog.locator('button[data-cbm-action="run-recovery"]');
+  await expect(recovery).toBeEnabled();
+  await recovery.click();
+  await expect(host).toHaveAttribute("data-cbm-workflow-busy", "true");
+  await expect(host).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 120_000 });
+  await expect(host).not.toHaveAttribute("data-cbm-active-operation", /.+/);
+  const status = (await dialog.locator("[data-cbm-workflow-status]").textContent()) ?? "";
+  await testInfo.attach("recovery-run-phase-status", { body: JSON.stringify({ status, removed }), contentType: "application/json" });
+  expect(status).not.toContain("Another operation is already running");
+  expect((await inspectMockArchiveIndex(page)).runs, "exactly one run row for the Recovery").toHaveLength(runsBefore + 1);
+  expect(detailRequests.length, "Recovery makes no provider detail request").toBe(requestsBefore);
+  expect(await page.evaluate(async () => ((await navigator.locks.query()).held ?? []).filter((lock) => String(lock.name).startsWith("chatgpt-backup-manager:run:")).length)).toBe(0);
+  // The synthetic engine cannot regenerate the removed output, so the archive may still need Recovery;
+  // the claim and lease must nevertheless be released at settle.
+  expect(status).toContain("recovery settled");
+  for (const action of ["pause-acquisition", "skip-current", "stop-run"]) {
+    await expect(dialog.locator('button[data-cbm-action="' + action + '"]')).toBeDisabled();
+  }
+  await expect(dialog.locator('button[data-cbm-action="pause-acquisition"]')).toHaveAttribute("aria-pressed", "false");
+  await expect(dialog.locator("[data-cbm-active-operation-bar]")).toBeHidden();
 });

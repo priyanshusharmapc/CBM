@@ -1541,6 +1541,34 @@ function setWorkflowBusy(
     String(busy);
 }
 
+const RECOVERY_PREPARATION_CONTROL_REASON =
+  "Recovery preparation uses local files only and makes no ChatGPT requests. It cannot be stopped or paused.";
+
+/**
+ * The Recovery prelude is local-only and has no Stop or Pause target, so those controls stay
+ * disabled with a stated reason until the run phase installs its real controls.
+ */
+function setRecoveryPreparationControlsLocked(
+  manager: OperationalManagerController,
+  locked: boolean,
+): void {
+  for (const action of [
+    "stop-run",
+    "pause-acquisition",
+    "skip-current",
+  ]) {
+    for (const button of actionButtons(manager, action)) {
+      if (locked) {
+        button.disabled = true;
+        button.setAttribute("aria-disabled", "true");
+        button.title = RECOVERY_PREPARATION_CONTROL_REASON;
+      } else {
+        button.title = "";
+      }
+    }
+  }
+}
+
 function runId(
   windowValue: Window,
   mode: ArchiveWorkflowMode,
@@ -7022,6 +7050,7 @@ export function installProductionEntrypoint(
               false,
               requestScheduler.isAcquisitionPaused(),
             );
+            setRecoveryPreparationControlsLocked(manager, false);
           }
           releaseActiveOperation(recoveryClaim);
           if (!destroyed) {
@@ -7040,9 +7069,11 @@ export function installProductionEntrypoint(
         kind: "run",
         label: runOperationLabel(mode, false),
       });
+      setRecoveryPreparationControlsLocked(manager, true);
       refreshWorkflowActionability();
       workflowStatus(manager).textContent =
-        "Waiting for the archive run lease before Recovery starts. No ChatGPT request has been made yet.";
+        "Waiting for the archive run lease before Recovery starts. " +
+        RECOVERY_PREPARATION_CONTROL_REASON;
       const recoveryPreludeLease =
         await acquireRunLeaseOrExplain(
           recoveryRuntime,
@@ -7223,6 +7254,8 @@ export function installProductionEntrypoint(
         }
         // Unhealthy conversations remain: the run phase reuses this Recovery's single claim.
         recoveryContinuesToRun = true;
+        // The run phase installs its real Stop and Pause targets and re-enables the controls.
+        setRecoveryPreparationControlsLocked(manager, false);
       } catch (error) {
         localRecoveryHealth =
           Object.freeze({
