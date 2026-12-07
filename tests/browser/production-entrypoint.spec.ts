@@ -1931,7 +1931,7 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
       "[data-cbm-workflow-status]",
     ),
   ).toContainText(
-    /Stopping the active backup safely|durably terminalized as CANCELLED/,
+    /Stopping the active backup safely|Backup stopped by you before it finished/,
   );
 
   releaseDetail();
@@ -1952,7 +1952,7 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
         "[data-cbm-workflow-status]",
       ),
     ).toContainText(
-      "durably terminalized as CANCELLED",
+      "Backup stopped by you before it finished",
       {
         timeout: 60_000,
       },
@@ -4115,6 +4115,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     .toContainText(
       "Review Problems",
     );
+  await expect(status).toContainText("Technical details are on the Run tab.");
   await page.evaluate(() => {
     (
       window as unknown as {
@@ -10406,4 +10407,31 @@ test("P2R (c) active scan with recovery required: Recovery is disabled and Probl
   await expect(host).not.toHaveAttribute("data-cbm-active-operation", /.+/, { timeout: 60_000 });
   await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
   await expect(copy).toContainText("use Recovery above");
+});
+
+// ---- P3: attention Results route to Problems, plain outcome copy, and Technical details ----
+
+test("P3 attention Results: plain outcome, the failed conversation by title, a direct Open Problems route, and raw codes only under Technical details", async ({ page }) => {
+  test.setTimeout(240_000);
+  const detailRequests: string[] = [];
+  const { dialog } = await bootAttached(page, detailRequests, ["ct-other"]);
+  await startFullExport(page, dialog);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(/full-export settled/, { timeout: 120_000 });
+  const review = dialog.locator('[data-cbm-section="review"]');
+  await expect(review.getByRole("heading", { name: "Backup completed with attention required" })).toBeVisible();
+  await expect(review.locator("p.projection-note").first()).toContainText("some conversations need attention");
+  await expect(review.locator("[data-cbm-results-attention]")).toHaveText("Needs attention first: Other selected fixture.");
+  const openProblems = review.getByRole("button", { name: "Open Problems", exact: true });
+  await expect(openProblems).toBeVisible();
+  await openProblems.click();
+  await expect(dialog.locator('[data-cbm-tab-panel="problems"]')).toBeVisible();
+  // Raw completion and path text is kept, but only inside the Technical details disclosure.
+  await dialog.getByRole("tab", { name: "Results", exact: true }).click();
+  const technical = review.locator("details.disclosure");
+  await expect(technical.locator("summary")).toHaveText("Technical details");
+  await expect(review.locator("p.projection-note").first()).not.toContainText("durable report");
+  await expect(review.locator("p.projection-note").first()).not.toContainText("T030");
+  await technical.locator("summary").click();
+  await expect(technical).toContainText("T030 headline partial");
+  await expect(technical).toContainText("Execution report:");
 });

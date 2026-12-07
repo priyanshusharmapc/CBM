@@ -697,6 +697,7 @@ function syncProblemsMenuCount(
  */
 function createReviewActions(
   manager: OperationalManagerController,
+  includeProblems = false,
 ): HTMLElement {
   const doc = manager.host.ownerDocument;
   const actions = doc.createElement("div");
@@ -717,7 +718,20 @@ function createReviewActions(
     "click",
     () => manager.activateTab("activity"),
   );
-  actions.append(archiveButton, logsButton);
+  // Attention Results get a direct route to the Problems tab (same tab activation as the other review actions).
+  const problemsButton = doc.createElement("button");
+  problemsButton.type = "button";
+  problemsButton.className = "control primary";
+  problemsButton.textContent = "Open Problems";
+  problemsButton.addEventListener(
+    "click",
+    () => manager.activateTab("problems"),
+  );
+  actions.append(
+    ...(includeProblems ? [problemsButton] : []),
+    archiveButton,
+    logsButton,
+  );
   return actions;
 }
 
@@ -1053,10 +1067,28 @@ function renderRunReview(
             ? "Backup cancelled"
             : "Backup failed";
 
+  const outcomeSentence = permittedGaps
+    ? "The backup finished. Some conversations were skipped as the rules allow."
+    : input.headline === "clean-complete"
+      ? "The backup finished and every selected conversation was saved."
+      : input.headline === "partial"
+        ? "The backup finished, but some conversations need attention. Open Problems to see which ones and what to do next."
+        : input.headline === "cancelled"
+          ? "The backup was stopped before it finished. Conversations already saved stay in the archive."
+          : "The backup failed before it finished. Open Problems for the reason and the next step.";
   const note = doc.createElement("p");
   note.className = "projection-note";
-  note.textContent =
-    `${input.mode} · durable report ${input.artifactPath}`;
+  note.textContent = outcomeSentence;
+  const firstProblemTitle =
+    input.durableProblems[0]?.detail.context.conversationTitle ?? "";
+  const attentionNote = doc.createElement("p");
+  attentionNote.className = "projection-note";
+  attentionNote.dataset.cbmResultsAttention = "";
+  attentionNote.textContent =
+    firstProblemTitle === ""
+      ? ""
+      : "Needs attention first: " + firstProblemTitle + ".";
+  attentionNote.hidden = firstProblemTitle === "";
 
   const kpis = doc.createElement("div");
   kpis.className = "review-kpis";
@@ -1080,18 +1112,50 @@ function renderRunReview(
     kpis.append(card);
   }
 
-  const actions = createReviewActions(manager);
+  const actions = createReviewActions(
+    manager,
+    input.durableProblems.length > 0 ||
+      input.headline === "partial" ||
+      input.headline === "failed",
+  );
 
   const detail = doc.createElement("details");
   detail.className = "disclosure";
   const summary = doc.createElement("summary");
-  summary.textContent = "Archive and completion details";
+  summary.textContent = "Technical details";
   const body = doc.createElement("div");
   body.className = "disclosure-body";
   const archiveState = doc.createElement("p");
+  const completionLabel =
+    input.headline === "clean-complete"
+      ? "complete"
+      : input.headline === "partial"
+        ? "attention required"
+        : input.headline === "cancelled"
+          ? "stopped"
+          : "failed";
+  const semanticLabel =
+    input.semanticPending === null
+      ? "refreshed on the next run"
+      : input.semanticPending === 0
+        ? "current"
+        : String(input.semanticPending) + " conversation(s) not yet current";
   archiveState.textContent =
-    `T030 completion: ${input.headline} · ${input.semanticPending === null ? "semantic status not recomputed during archive reconnect" : `semantic non-current: ${String(input.semanticPending)}`}.${input.failureDetail}`;
-  body.append(archiveState);
+    "Completion: " + completionLabel + ". Semantic index: " + semanticLabel + ".";
+  const technical = doc.createElement("p");
+  technical.className = "projection-note";
+  technical.dataset.cbmTechnicalDetail = "";
+  technical.textContent =
+    "T030 headline " + input.headline + "; semantic non-current " +
+    (input.semanticPending === null
+      ? "not recomputed during archive reconnect"
+      : String(input.semanticPending)) +
+    "." + input.failureDetail +
+    " Execution report: " + input.artifactPath + "." +
+    (input.headline === "cancelled"
+      ? " Terminal state: CANCELLED, durably recorded."
+      : "");
+  body.append(archiveState, technical);
   for (const reviewNote of input.reviewNotes ?? []) {
     const note = doc.createElement("p");
     note.className = "projection-note";
@@ -1103,6 +1167,7 @@ function renderRunReview(
   section.replaceChildren(
     heading,
     note,
+    attentionNote,
     kpis,
     actions,
     detail,
@@ -10599,8 +10664,15 @@ export function installProductionEntrypoint(
           phase:
             operationalPhase(status),
           detail:
-            `T030 classified this run as ${completion.report.headline}. Execution report: ${completion.artifact.path}. Semantic status is disclosed separately and is not silently promoted into a T030 rule.` +
-            failureDetail,
+            "Backup " +
+            (completion.report.headline === "clean-complete"
+              ? "finished."
+              : completion.report.headline === "partial"
+                ? "finished with attention required."
+                : completion.report.headline === "cancelled"
+                  ? "was stopped."
+                  : "failed.") +
+            " Open Results for the outcome, Problems and Technical details.",
           selected:
             report.summary.selected,
           committed:
@@ -11139,7 +11211,7 @@ export function installProductionEntrypoint(
           "CANCELLED";
         const detail =
           cancellationPersisted
-            ? "Backup stopped by the operator and durably terminalized as CANCELLED."
+            ? "Backup stopped by you before it finished. Conversations already saved stay in the archive. Open Results for Technical details."
             : durableRunLineageExists
               ? "Backup stop was requested, but durable terminal publication needs Recovery before another ordinary run starts."
               : "Backup setup was stopped before a durable run was created.";
@@ -11714,7 +11786,7 @@ export function installProductionEntrypoint(
         },
       );
       workflowStatus(manager).textContent =
-        `${mode} did not complete: ${visibleFailureDetail}`;
+        `${mode} did not complete. ${failureGuidance} Technical details are on the Run tab.`;
       const reviewSection =
         manager.host.shadowRoot?.querySelector<HTMLElement>(
           '[data-cbm-section="review"]',
