@@ -6994,27 +6994,79 @@ export function installProductionEntrypoint(
     }
 
     let recoveryReconciledIndexReplacement = false;
+    // Exactly one claim per Recovery: taken before the lease wait, reused by the run phase.
+    let recoveryPreludeClaim: ActiveOperationClaim | null = null;
     if (
       mode === "recovery" &&
       resumeContext === null
     ) {
+      const recoveryClaim = claimActiveOperation();
+      if (recoveryClaim === null) {
+        workflowStatus(manager).textContent =
+          "Another operation is already running, so Recovery was not started.";
+        return;
+      }
+      recoveryPreludeClaim = recoveryClaim;
+      preLeaseRunClaim = recoveryClaim;
+      const recoveryRuntime = runtime;
+      let recoveryContinuesToRun = false;
+      // Releases only this Recovery's own claim; used by every exit that does not continue to the run phase.
+      const abortRecoveryPrelude = (): void => {
+        if (preLeaseRunClaim === recoveryClaim) {
+          preLeaseRunClaim = null;
+        }
+        if (activeOperationClaim === recoveryClaim) {
+          if (!destroyed) {
+            setWorkflowBusy(
+              manager,
+              false,
+              requestScheduler.isAcquisitionPaused(),
+            );
+          }
+          releaseActiveOperation(recoveryClaim);
+          if (!destroyed) {
+            refreshWorkflowActionability();
+          }
+        }
+      };
+      const preludeStale = (): boolean =>
+        destroyed || runtime !== recoveryRuntime;
+      setWorkflowBusy(
+        manager,
+        true,
+        requestScheduler.isAcquisitionPaused(),
+      );
+      setActiveOperation(manager, {
+        kind: "run",
+        label: runOperationLabel(mode, false),
+      });
+      refreshWorkflowActionability();
+      workflowStatus(manager).textContent =
+        "Waiting for the archive run lease before Recovery starts. No ChatGPT request has been made yet.";
       const recoveryPreludeLease =
         await acquireRunLeaseOrExplain(
-          runtime,
+          recoveryRuntime,
           "recovery",
         );
       if (recoveryPreludeLease === null) {
-        refreshWorkflowActionability();
+        abortRecoveryPrelude();
+        return;
+      }
+      if (preludeStale()) {
+        await recoveryPreludeLease.release().catch(() => undefined);
+        abortRecoveryPrelude();
         return;
       }
       try {
         // Fail closed before any transaction recovery or reconciliation: without a valid
         // same-UUID replacement candidate, the main index on disk must validate for this archive.
-        const preludeRuntime = runtime;
-        if (
-          !(await validReplacementCandidateExists(preludeRuntime)) &&
-          !(await diskIndexValidForRuntime(preludeRuntime))
-        ) {
+        const preludeRuntime = recoveryRuntime;
+        const candidateExists = await validReplacementCandidateExists(preludeRuntime);
+        const diskValid = candidateExists || (await diskIndexValidForRuntime(preludeRuntime));
+        if (preludeStale()) {
+          return;
+        }
+        if (!candidateExists && !diskValid) {
           attachedIndexBlockedReason = INDEX_BLOCKED_REASON;
           recoveryActionable = false;
           localRecoveryHealth = Object.freeze({
@@ -7037,6 +7089,9 @@ export function installProductionEntrypoint(
         const indexRecoveryRequired =
           await runtime
             .indexReplacementRecoveryRequired();
+        if (preludeStale()) {
+          return;
+        }
         recoveryReconciledIndexReplacement =
           indexRecoveryRequired;
         if (indexRecoveryRequired) {
@@ -7061,6 +7116,9 @@ export function installProductionEntrypoint(
             runtime,
             now(),
           );
+        }
+        if (preludeStale()) {
+          return;
         }
 
         const [
@@ -7089,6 +7147,9 @@ export function installProductionEntrypoint(
             recoveryValidation.valid,
             localConversationIds,
           );
+        if (preludeStale()) {
+          return;
+        }
         // A ready result is only reported after the refresh below succeeds; until then the
         // previous health and actionability stay in force.
         if (!recoveryState.health.ready) {
@@ -7160,6 +7221,8 @@ export function installProductionEntrypoint(
           refreshWorkflowActionability();
           return;
         }
+        // Unhealthy conversations remain: the run phase reuses this Recovery's single claim.
+        recoveryContinuesToRun = true;
       } catch (error) {
         localRecoveryHealth =
           Object.freeze({
@@ -7199,6 +7262,9 @@ export function installProductionEntrypoint(
         await recoveryPreludeLease
           .release()
           .catch(() => undefined);
+        if (!recoveryContinuesToRun) {
+          abortRecoveryPrelude();
+        }
       }
     }
 
@@ -7571,7 +7637,8 @@ export function installProductionEntrypoint(
     }
     // Claim the single active operation after confirmation and route checks and before any
     // shared run state changes or the archive-lease wait, so a Scan cannot interleave.
-    const operationClaim = claimActiveOperation();
+    const operationClaim =
+      recoveryPreludeClaim ?? claimActiveOperation();
     if (operationClaim === null) {
       workflowStatus(manager).textContent =
         "Another operation is already running, so the backup was not started.";

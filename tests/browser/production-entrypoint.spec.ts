@@ -9639,3 +9639,79 @@ test("recovery safety (d): foreign or damaged replacement candidates never enabl
   await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeDisabled();
   expect(diffHashes(before, await archiveFileHashes(page))).toEqual({ added: [], removed: [], changed: [] });
 });
+// ---- Recovery prelude owns the single active operation before its lease wait ----
+
+async function bootPendingRecovery(page: Page) {
+  const dialog = await bootDamagedCandidate(page, 1);
+  const setLease = await installLeaseControl(page);
+  const key = await mainIndexKey(page);
+  const original = (await readMockFile(page, key))!;
+  await writeMockFile(page, key, damaged(original));
+  await writeMockFile(page, key + ".next", original);
+  await refreshHealthFails(page, dialog);
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  const recovery = dialog.locator('button[data-cbm-action="run-recovery"]');
+  await expect(recovery).toBeEnabled();
+  return { dialog, setLease, key, original, recovery };
+}
+
+test("recovery claim: a pending Recovery holds the single active operation until its lease is granted", async ({ page }) => {
+  test.setTimeout(240_000);
+  const { dialog, setLease, key, original, recovery } = await bootPendingRecovery(page);
+  const track = trackBackendRequests(page);
+  const host = page.locator("#chatgpt-backup-manager-ui");
+  await setLease("hold");
+  await recovery.click();
+  await expect(host).toHaveAttribute("data-cbm-active-operation", "run");
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Waiting for the archive run lease before Recovery starts");
+  // Scan is refused and makes no inventory request.
+  await expectScanRefusedWhileRunOwnsIt(page, dialog, track);
+  expect(track.inventory()).toBe(0);
+  // Attach is refused and never reaches the folder picker.
+  await page.evaluate(() => { (window as unknown as { __cbmMockPickerQueue: string[] }).__cbmMockPickerQueue.push("archive-d"); });
+  const pickerBefore = await page.evaluate(() => (window as unknown as { __cbmMockPickerState: { count: number } }).__cbmMockPickerState.count);
+  const attach = dialog.locator('button[data-cbm-action="attach-archive"]').first();
+  if (await attach.isEnabled()) await attach.click();
+  await settleFrames(page);
+  expect(await page.evaluate(() => (window as unknown as { __cbmMockPickerState: { count: number } }).__cbmMockPickerState.count)).toBe(pickerBefore);
+  expect(await page.evaluate(() => (window as unknown as { __cbmMockPickerQueue: string[] }).__cbmMockPickerQueue.length)).toBe(1);
+  await expect(host).toHaveAttribute("data-cbm-active-operation", "run");
+  // Nothing was reconciled while the lease is pending.
+  expect(await readMockFile(page, key + ".next")).toEqual(original);
+  await grantPendingLease(page);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Recovery completed the interrupted canonical Archive Index replacement", { timeout: 60_000 });
+  await expect(host).toHaveAttribute("data-cbm-recovery-result", "index-replacement-completed");
+  expect(await readMockFile(page, key + ".next")).toBeNull();
+  expect(await readMockFile(page, key)).toEqual(original);
+  expect(track.inventory()).toBe(0);
+  await expectNoBusyLeak(page, dialog);
+  await setLease("pass");
+  await expectScanCompletes(page, dialog);
+});
+
+test("recovery claim: destroying the manager during a pending Recovery waits for settlement and leaves nothing held", async ({ page }) => {
+  test.setTimeout(240_000);
+  const { dialog, setLease, key, original, recovery } = await bootPendingRecovery(page);
+  const track = trackBackendRequests(page);
+  await setLease("hold");
+  await recovery.click();
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
+  const requestsAtDestroy = track.all();
+  const mainBefore = await readMockFile(page, key);
+  await page.evaluate(() => {
+    const controller = (window as unknown as Record<symbol, { destroy(): Promise<void> } | undefined>)[Symbol.for("chatgpt-backup-manager.production-entrypoint-controller")];
+    (window as unknown as { __cbmDestroyDone: boolean }).__cbmDestroyDone = false;
+    void controller!.destroy().then(() => { (window as unknown as { __cbmDestroyDone: boolean }).__cbmDestroyDone = true; });
+  });
+  await settleFrames(page);
+  // Destroy is waiting for the pending Recovery claim.
+  expect(await page.evaluate(() => (window as unknown as { __cbmDestroyDone: boolean }).__cbmDestroyDone)).toBe(false);
+  await grantPendingLease(page);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __cbmDestroyDone: boolean }).__cbmDestroyDone), { timeout: 60_000 }).toBe(true);
+  expect(track.all(), "provider requests after destroy").toBe(requestsAtDestroy);
+  expect(await page.evaluate(async () => ((await navigator.locks.query()).held ?? []).filter((lock) => String(lock.name).startsWith("chatgpt-backup-manager:run:")).length)).toBe(0);
+  // A destroyed Recovery changes nothing: the damaged main and the candidate are untouched.
+  expect(await readMockFile(page, key)).toEqual(mainBefore);
+  expect(await readMockFile(page, key + ".next")).toEqual(original);
+  void dialog;
+});
