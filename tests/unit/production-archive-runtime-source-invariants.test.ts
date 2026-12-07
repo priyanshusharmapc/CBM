@@ -1657,4 +1657,24 @@ describe("production archive runtime source invariants", () => {
     expect(entrypointSource).toContain("setRecoveryPreparationControlsLocked(manager, true);");
     expect(entrypointSource).toContain("recoveryContinuesToRun = true;");
   });
+
+  it("clears the Recovery-preparation control reason in the executeMode exception cleanup", () => {
+    const source = readFileSync(
+      new URL("../../src/bootstrap/production-entrypoint.ts", import.meta.url),
+      "utf8",
+    );
+    const wrapperStart = source.indexOf("await executeModeBody(mode, resumeContext);");
+    const wrapperEnd = source.indexOf("async function executeModeBody(", wrapperStart);
+    expect(wrapperStart).toBeGreaterThanOrEqual(0);
+    const wrapper = source.slice(wrapperStart, wrapperEnd);
+    const busyOff = wrapper.indexOf("setWorkflowBusy(manager, false");
+    const unlock = wrapper.indexOf("setRecoveryPreparationControlsLocked(manager, false);");
+    const release = wrapper.indexOf("releaseActiveOperation(claim);");
+    expect(busyOff).toBeGreaterThanOrEqual(0);
+    // The reason is cleared right after the busy state is cleared, before the claim is released.
+    expect(unlock).toBeGreaterThan(busyOff);
+    expect(unlock).toBeLessThan(release);
+    // Only the owner of the claim runs this cleanup.
+    expect(wrapper).toContain("activeOperationClaim === claim");
+  });
 });

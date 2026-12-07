@@ -9734,7 +9734,8 @@ test("recovery claim: destroying the manager during a pending Recovery waits for
 test("recovery claim: Recovery with an unhealthy conversation hands its single claim to the run phase", async ({ page }, testInfo) => {
   test.setTimeout(420_000);
   const detailRequests: string[] = [];
-  const { dialog } = await bootAttached(page, detailRequests);
+  const { dialog, setLease } = await bootAttached(page, detailRequests);
+  const track = trackBackendRequests(page);
   const host = page.locator("#chatgpt-backup-manager-ui");
   await startFullExport(page, dialog);
   await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(/full-export settled: committed 2/, { timeout: 240_000 });
@@ -9742,6 +9743,7 @@ test("recovery claim: Recovery with an unhealthy conversation hands its single c
   await expect(host).not.toHaveAttribute("data-cbm-offline-reader", "generating");
   const runsBefore = (await inspectMockArchiveIndex(page)).runs.length;
   const requestsBefore = detailRequests.length;
+  const backendBefore = track.all();
   // One conversation loses a required local file, so Recovery has conversation-level work.
   const removed = await page.evaluate(() => {
     const files = (window as unknown as { __cbmMockFiles: Map<string, Uint8Array> }).__cbmMockFiles;
@@ -9756,8 +9758,22 @@ test("recovery claim: Recovery with an unhealthy conversation hands its single c
   await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
   const recovery = dialog.locator('button[data-cbm-action="run-recovery"]');
   await expect(recovery).toBeEnabled();
+  // Hold the lease so the prelude lease and the run-phase lease can be observed separately.
+  await setLease("hold");
   await recovery.click();
   await expect(host).toHaveAttribute("data-cbm-workflow-busy", "true");
+  for (const action of ["stop-run", "pause-acquisition"]) {
+    await expect(dialog.locator('button[data-cbm-action="' + action + '"]')).toBeDisabled();
+  }
+  await grantPendingLease(page);
+  // The run phase has installed its real controls: Stop and Pause are enabled with no prelude-only title.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __cbmLeaseGrant: unknown }).__cbmLeaseGrant !== null)).toBe(true);
+  for (const action of ["stop-run", "pause-acquisition"]) {
+    const control = dialog.locator('button[data-cbm-action="' + action + '"]');
+    await expect(control).toBeEnabled();
+    await expect(control).toHaveAttribute("title", "");
+  }
+  await grantPendingLease(page);
   await expect(host).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 120_000 });
   await expect(host).not.toHaveAttribute("data-cbm-active-operation", /.+/);
   const status = (await dialog.locator("[data-cbm-workflow-status]").textContent()) ?? "";
@@ -9765,6 +9781,18 @@ test("recovery claim: Recovery with an unhealthy conversation hands its single c
   expect(status).not.toContain("Another operation is already running");
   expect((await inspectMockArchiveIndex(page)).runs, "exactly one run row for the Recovery").toHaveLength(runsBefore + 1);
   expect(detailRequests.length, "Recovery makes no provider detail request").toBe(requestsBefore);
+  expect(track.all(), "Recovery makes no backend request at all").toBe(backendBefore);
+  const runsAfter = (await inspectMockArchiveIndex(page)).runs;
+  const recoveryRuns = runsAfter.filter((run) => run.run_id.includes("run-recovery-"));
+  expect(recoveryRuns, "exactly one recovery-mode run row").toHaveLength(1);
+  const recoveryRun = recoveryRuns[0]!;
+  await testInfo.attach("recovery-run-row", { body: JSON.stringify(recoveryRun, null, 2), contentType: "application/json" });
+  expect(recoveryRun.status, "the unavailable-1 outcome is not a clean completion").not.toBe("COMPLETED");
+  // Recovery is still required and the removed output stays absent.
+  expect(await readMockFile(page, removed)).toBeNull();
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  await expect(dialog.locator("#cbm-recovery-reason")).toContainText("Recovery required:");
+  await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeEnabled();
   expect(await page.evaluate(async () => ((await navigator.locks.query()).held ?? []).filter((lock) => String(lock.name).startsWith("chatgpt-backup-manager:run:")).length)).toBe(0);
   // The synthetic engine cannot regenerate the removed output, so the archive may still need Recovery;
   // the claim and lease must nevertheless be released at settle.

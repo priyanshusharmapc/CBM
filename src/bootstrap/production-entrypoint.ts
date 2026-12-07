@@ -6734,6 +6734,8 @@ export function installProductionEntrypoint(
         }
         if (!destroyed) {
           setWorkflowBusy(manager, false, requestScheduler.isAcquisitionPaused());
+          // Clear any Recovery-preparation reason left on Stop, Pause and Skip.
+          setRecoveryPreparationControlsLocked(manager, false);
         }
         releaseActiveOperation(claim);
         if (!destroyed) {
