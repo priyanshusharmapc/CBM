@@ -10182,3 +10182,119 @@ test("P2 active scan: Problems says Recovery is available when the current opera
   await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
   await expect(detail).toContainText("use Recovery above");
 });
+
+// ---- Logs C2: toolbar feedback for Pause log, Copy log and Export NDJSON ----
+
+type LogToolbarWindow = {
+  __copied: string[];
+  __exports: Array<{ download: string; href: string }>;
+};
+
+test("Logs C2: Pause log says whether the log view is paused, beside the control and through the single announcer", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { dialog } = await bootAttached(page, []);
+  await dialog.locator('[data-cbm-tab="activity"]').click();
+  const pause = dialog.locator('button[data-cbm-action="pause-log"]');
+  const feedback = dialog.locator("[data-cbm-log-toolbar-status]");
+  await expect(feedback).toBeHidden();
+  await pause.click();
+  await expect(feedback).toBeVisible();
+  await expect(feedback).toHaveText("Log view paused. New events wait until you resume.");
+  await expect(feedback).toHaveAttribute("aria-live", "off");
+  await expect(pause).toHaveText("Resume log");
+  await expect(pause).toHaveAttribute("aria-describedby", "cbm-log-toolbar-status");
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveText("Log view paused. New events wait until you resume.");
+  await pause.click();
+  await expect(feedback).toHaveText("Log view resumed.");
+  await expect(pause).toHaveText("Pause log");
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveText("Log view resumed.");
+});
+
+test("Logs C2: Copy log reports success with the copied NDJSON payload", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { dialog } = await bootAttached(page, []);
+  await page.evaluate(() => {
+    const w = window as unknown as LogToolbarWindow;
+    w.__copied = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: (text: string) => { w.__copied.push(text); return Promise.resolve(); } },
+    });
+  });
+  await dialog.locator('[data-cbm-tab="activity"]').click();
+  await dialog.locator('button[data-cbm-action="copy-activity-log"]').click();
+  const feedback = dialog.locator("[data-cbm-log-toolbar-status]");
+  await expect(feedback).toHaveText("Log copied to the clipboard.");
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveText("Log copied to the clipboard.");
+  const copied = await page.evaluate(() => (window as unknown as LogToolbarWindow).__copied);
+  expect(copied).toHaveLength(1);
+  expect(copied[0]!.length).toBeGreaterThan(0);
+});
+
+test("Logs C2: Copy log reports a rejected or unavailable clipboard instead of failing silently", async ({ page }) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const { dialog } = await bootAttached(page, []);
+  await dialog.locator('[data-cbm-tab="activity"]').click();
+  const copy = dialog.locator('button[data-cbm-action="copy-activity-log"]');
+  const feedback = dialog.locator("[data-cbm-log-toolbar-status]");
+  const failure = "Could not copy the log. Use Export NDJSON instead.";
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new Error("clipboard denied")) },
+    });
+  });
+  await copy.click();
+  await expect(feedback).toHaveText(failure);
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveText(failure);
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: () => { throw new Error("synchronous clipboard failure"); } },
+    });
+  });
+  await copy.click();
+  await expect(feedback).toHaveText(failure);
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+  });
+  await copy.click();
+  await expect(feedback).toHaveText("Clipboard is unavailable here. Use Export NDJSON instead.");
+  expect(pageErrors).toEqual([]);
+});
+
+test("Logs C2: Export NDJSON reports the handed-off download and a blocked export", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { dialog } = await bootAttached(page, []);
+  await page.evaluate(() => {
+    const w = window as unknown as LogToolbarWindow;
+    w.__exports = [];
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      w.__exports.push({ download: this.download, href: this.href });
+    };
+  });
+  await dialog.locator('[data-cbm-tab="activity"]').click();
+  const exportButton = dialog.locator('button[data-cbm-action="export-activity-log"]');
+  const feedback = dialog.locator("[data-cbm-log-toolbar-status]");
+
+  await exportButton.click();
+  const success = "Log export handed to the browser. Check your downloads for the NDJSON file.";
+  await expect(feedback).toHaveText(success);
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveText(success);
+  const exports = await page.evaluate(() => (window as unknown as LogToolbarWindow).__exports);
+  expect(exports).toHaveLength(1);
+  expect(exports[0]!.download).toMatch(/^chatgpt-backup-manager-activity-.*\.ndjson$/);
+
+  await page.evaluate(() => {
+    URL.createObjectURL = () => { throw new Error("blob creation blocked"); };
+  });
+  await exportButton.click();
+  await expect(feedback).toHaveText("Could not export the log. Try Copy log instead.");
+  await expect(dialog.locator("[data-cbm-status-announcer]")).toHaveText("Could not export the log. Try Copy log instead.");
+  expect((await page.evaluate(() => (window as unknown as LogToolbarWindow).__exports))).toHaveLength(1);
+});

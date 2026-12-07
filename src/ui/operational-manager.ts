@@ -1493,7 +1493,7 @@ function managerMarkup(): string {
     '</div></div></details>',
     '</section>',
     '<section class="tab-panel" role="tabpanel" id="cbm-panel-activity" aria-labelledby="cbm-tab-activity" data-cbm-tab-panel="activity" hidden>',
-    '<div class="section-heading"><div><h2>Logs</h2><p>Detailed activity is stored in the selected archive\'s activity log. The run journal keeps canonical run events and high-severity failures.</p></div><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-log">Pause log</button><button class="control" type="button" data-cbm-action="copy-activity-log">Copy log</button><button class="control" type="button" data-cbm-action="export-activity-log">Export NDJSON</button></div></div>',
+    '<div class="section-heading"><div><h2>Logs</h2><p>Detailed activity is stored in the selected archive\'s activity log. The run journal keeps canonical run events and high-severity failures.</p></div><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-log" aria-describedby="cbm-log-toolbar-status">Pause log</button><button class="control" type="button" data-cbm-action="copy-activity-log" aria-describedby="cbm-log-toolbar-status">Copy log</button><button class="control" type="button" data-cbm-action="export-activity-log" aria-describedby="cbm-log-toolbar-status">Export NDJSON</button></div><p class="projection-note" id="cbm-log-toolbar-status" data-cbm-log-toolbar-status aria-live="off" hidden></p></div>',
     '<div class="selection-toolbar log-filters"><label class="log-filter"><span>Search</span><input data-cbm-log-search placeholder="Search log"></label><label class="log-filter"><span>Conversation ID</span><input data-cbm-log-conversation placeholder="Conversation id"></label><label class="log-filter"><span>Project</span><input data-cbm-log-project placeholder="Project"></label><label class="log-filter"><span>Lane or category</span><input data-cbm-log-lane placeholder="Lane or category"></label></div>',
     '<section class="card" data-cbm-section="session-activity" aria-label="Current operational activity" aria-live="off" aria-atomic="false"><h2>Current operational activity</h2><p>No operational events have been observed yet.</p></section>',
     '<section class="card" data-cbm-section="live-log" aria-label="Run forensic log" aria-live="off" aria-atomic="false"><h2>Run forensic log</h2><p>No durable run stream is currently projected.</p></section>',
@@ -2824,6 +2824,19 @@ export function installOperationalManager(
       diagnosticsApi;
   }
 
+  // Toolbar feedback: one visible slot beside the Logs buttons, announced through the existing
+  // single polite announcer policy. The slot itself stays aria-live off.
+  const logToolbarStatus = shadow.querySelector<HTMLElement>(
+    "[data-cbm-log-toolbar-status]",
+  );
+  const showLogToolbarStatus = (text: string): void => {
+    if (logToolbarStatus !== null) {
+      logToolbarStatus.textContent = text;
+      logToolbarStatus.hidden = false;
+    }
+    announcePolicy.write({ kind: "event", text });
+  };
+
   const copyActivity = (): void => {
     const payload =
       operationalActivityNdjson(
@@ -2856,20 +2869,23 @@ export function installOperationalManager(
         message:
           "Clipboard API is unavailable; use Export NDJSON instead.",
       });
+      showLogToolbarStatus("Clipboard is unavailable here. Use Export NDJSON instead.");
       return;
     }
-    void clipboard
-      .writeText(payload)
+    void Promise.resolve()
+      .then(() => clipboard.writeText(payload))
       .then(
-        () =>
+        () => {
           recordOperationalActivity({
             category: "ui",
             eventType:
               "ui.activity-copy-complete",
             message:
               "Activity log copied to clipboard.",
-          }),
-        (error: unknown) =>
+          });
+          showLogToolbarStatus("Log copied to the clipboard.");
+        },
+        (error: unknown) => {
           recordOperationalActivity({
             category: "error",
             eventType:
@@ -2887,7 +2903,9 @@ export function installOperationalManager(
                   ? error.message
                   : String(error),
             }),
-          }),
+          });
+          showLogToolbarStatus("Could not copy the log. Use Export NDJSON instead.");
+        },
       );
   };
 
@@ -2908,32 +2926,47 @@ export function installOperationalManager(
             .encode(payload).byteLength,
       }),
     });
-    const blob =
-      new Blob(
-        [payload],
-        {
-          type:
-            "application/x-ndjson;charset=utf-8",
-        },
-      );
-    const href =
-      globalThis.URL.createObjectURL(
-        blob,
-      );
-    const anchor =
-      documentValue.createElement("a");
-    anchor.href = href;
-    anchor.download =
-      "chatgpt-backup-manager-activity-" +
-      new Date()
-        .toISOString()
-        .replaceAll(":", "-") +
-      ".ndjson";
-    anchor.style.display =
-      "none";
-    documentValue.body.append(anchor);
-    anchor.click();
-    anchor.remove();
+    let href: string;
+    try {
+      const blob =
+        new Blob(
+          [payload],
+          {
+            type:
+              "application/x-ndjson;charset=utf-8",
+          },
+        );
+      href =
+        globalThis.URL.createObjectURL(
+          blob,
+        );
+      const anchor =
+        documentValue.createElement("a");
+      anchor.href = href;
+      anchor.download =
+        "chatgpt-backup-manager-activity-" +
+        new Date()
+          .toISOString()
+          .replaceAll(":", "-") +
+        ".ndjson";
+      anchor.style.display =
+        "none";
+      documentValue.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+    } catch (error) {
+      recordOperationalActivity({
+        category: "error",
+        eventType: "ui.activity-export-failed",
+        severity: "error",
+        message: "Activity log export could not be handed to the browser.",
+        data: Object.freeze({
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        }),
+      });
+      showLogToolbarStatus("Could not export the log. Try Copy log instead.");
+      return;
+    }
     windowValue.setTimeout(
       () =>
         globalThis.URL.revokeObjectURL(
@@ -2948,6 +2981,7 @@ export function installOperationalManager(
       message:
         "Activity log export was handed to the browser download flow.",
     });
+    showLogToolbarStatus("Log export handed to the browser. Check your downloads for the NDJSON file.");
   };
 
   for (const button of copyActivityButtons) {
@@ -3142,6 +3176,11 @@ export function installOperationalManager(
           ? "Resume log"
           : "Pause log";
     }
+    showLogToolbarStatus(
+      host.dataset.cbmLogPaused === "true"
+        ? "Log view paused. New events wait until you resume."
+        : "Log view resumed.",
+    );
     renderActivity();
   });
   for (const selector of [
