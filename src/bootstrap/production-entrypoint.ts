@@ -1233,23 +1233,39 @@ function renderRunReview(
         : " · " + detail.context.projectName);
     const actions = doc.createElement("div");
     actions.className = "problem-actions";
+    const feedback = doc.createElement("p");
+    feedback.className = "problem-meta";
+    feedback.dataset.cbmProblemFeedback = "";
+    feedback.setAttribute("role", "status");
+    const showFeedback = (text: string): void => {
+      feedback.textContent = text;
+    };
+    const copyProblemText = (value: string): void => {
+      try {
+        navigator.clipboard.writeText(value).then(
+          () => showFeedback("Copied"),
+          () => showFeedback("Could not copy"),
+        );
+      } catch {
+        showFeedback("Could not copy");
+      }
+    };
+    const showProblemUpdateFailed = (): void => {
+      showFeedback("Could not update this problem");
+    };
     const copyId = doc.createElement("button");
     copyId.type = "button";
     copyId.className = "control";
     copyId.textContent = "Copy conversation ID";
     copyId.addEventListener("click", () => {
-      void navigator.clipboard?.writeText(
-        detail.context.conversationId,
-      );
+      copyProblemText(detail.context.conversationId);
     });
     const copyTitle = doc.createElement("button");
     copyTitle.type = "button";
     copyTitle.className = "control";
     copyTitle.textContent = "Copy title";
     copyTitle.addEventListener("click", () => {
-      void navigator.clipboard?.writeText(
-        detail.context.conversationTitle,
-      );
+      copyProblemText(detail.context.conversationTitle);
     });
     const retry = doc.createElement("button");
     retry.type = "button";
@@ -1270,7 +1286,8 @@ function renderRunReview(
         ?.setProblemState(problem.problemId, "DEFERRED")
         .then(() => {
           badge.textContent = "DEFERRED · " + problem.severity;
-        });
+        })
+        .catch(() => showProblemUpdateFailed());
     });
     const reviewed = doc.createElement("button");
     reviewed.type = "button";
@@ -1285,7 +1302,8 @@ function renderRunReview(
         .then(() => {
           badge.textContent =
             "USER_REVIEWED · " + problem.severity;
-        });
+        })
+        .catch(() => showProblemUpdateFailed());
     });
     const jump = doc.createElement("button");
     jump.type = "button";
@@ -1310,6 +1328,7 @@ function renderRunReview(
       scopeLine,
       reason,
       actions,
+      feedback,
     );
     list.append(item);
   }
@@ -1319,7 +1338,7 @@ function renderRunReview(
   const openActivity = doc.createElement("button");
   openActivity.type = "button";
   openActivity.className = "control primary";
-  openActivity.textContent = "Open Activity";
+  openActivity.textContent = "Open Logs";
   openActivity.addEventListener(
     "click",
     () => manager.activateTab("activity"),
@@ -3509,9 +3528,15 @@ export function installProductionEntrypoint(
       item.textContent =
         errorName + ": " + message;
       saveProblemsBeforeTransientFailure(manager, problemsSection);
+      const temporaryNote = documentValue.createElement("p");
+      temporaryNote.className = "problem-meta";
+      temporaryNote.dataset.cbmProblemsTemporarilyUnavailable = "";
+      temporaryNote.textContent =
+        "Problems from earlier runs are temporarily unavailable while the archive is revalidated. They are not deleted and return when the refresh succeeds.";
       problemsSection.replaceChildren(
         heading,
         item,
+        temporaryNote,
       );
       syncProblemsMenuCount(manager, 1);
     }
@@ -5264,12 +5289,31 @@ export function installProductionEntrypoint(
     });
   }
 
+  function refuseScanWhileOperationActive(): void {
+    if (manager.host.dataset.cbmActiveOperation === "scan") {
+      return;
+    }
+    setTextSlots(
+      manager,
+      "[data-cbm-scan-state]",
+      "Scan not started: another archive operation is already in progress. No ChatGPT request was made.",
+    );
+  }
+
   async function scanLiveInventory(): Promise<void> {
-    if (destroyed || running) {
+    if (destroyed) {
+      return;
+    }
+    if (running) {
+      refuseScanWhileOperationActive();
       return;
     }
     await settingsPanel.ready;
-    if (destroyed || running) {
+    if (destroyed) {
+      return;
+    }
+    if (running) {
+      refuseScanWhileOperationActive();
       return;
     }
     beginActiveOperation();

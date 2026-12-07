@@ -7119,7 +7119,7 @@ async function ctRestoreFiles(page: Page, snapshot: Awaited<ReturnType<typeof ct
   }, snapshot);
 }
 
-async function ctRoutes(page: Page, detailRequests: string[], gate: { hold: boolean }, projectHeaders?: Array<string | null>) {
+async function ctRoutes(page: Page, detailRequests: string[], gate: { hold: boolean }, projectHeaders?: Array<string | null>, failDetailIds: readonly string[] = []) {
   await page.route("https://chatgpt.com/**", async (route) => {
     const requestUrl = new URL(route.request().url());
     const pathValue = requestUrl.pathname;
@@ -7147,6 +7147,10 @@ async function ctRoutes(page: Page, detailRequests: string[], gate: { hold: bool
       const id = detail[1]!;
       detailRequests.push(id);
       projectHeaders?.push(route.request().headers()["chatgpt-project-id"] ?? null);
+      if (failDetailIds.includes(id)) {
+        await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "synthetic provider failure" }) });
+        return;
+      }
       if (gate.hold) {
         // A provider delay that outlasts the page.
         await new Promise<void>(() => undefined);
@@ -8671,9 +8675,9 @@ async function expectNoBusyLeak(page: Page, dialog: ReturnType<Page["getByRole"]
   await expect(dialog.locator('button.mode-card[data-cbm-mode="full-export"]')).toBeEnabled();
 }
 
-async function bootAttached(page: Page, detailRequests: string[]) {
+async function bootAttached(page: Page, detailRequests: string[], failDetailIds: readonly string[] = []) {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await ctRoutes(page, detailRequests, { hold: false });
+  await ctRoutes(page, detailRequests, { hold: false }, undefined, failDetailIds);
   const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
   const setLease = await installLeaseControl(page);
   await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
@@ -10001,4 +10005,76 @@ test("T4: the bar title moves from waiting to start to a Full Export in progress
   const running = seen.indexOf("Backup run in progress \u00b7 Full Export");
   expect(waiting, JSON.stringify(seen)).toBeGreaterThanOrEqual(0);
   expect(running, JSON.stringify(seen)).toBeGreaterThan(waiting);
+});
+// ---- P1 UI: problem-card feedback, Open Logs label, visible scan refusal, transient Problems note ----
+
+test("P1 problem card: copy shows Copied or Could not copy, and the Open Logs label replaces Open Activity", async ({ page }) => {
+  test.setTimeout(240_000);
+  const detailRequests: string[] = [];
+  const { dialog } = await bootAttached(page, detailRequests, ["ct-other"]);
+  await startFullExport(page, dialog);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(/full-export settled/, { timeout: 120_000 });
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  const card = dialog.locator('[data-cbm-section="problems"] .problem').first();
+  await expect(card).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Open Logs", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Open Activity", exact: true })).toHaveCount(0);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.resolve() } });
+  });
+  await card.getByRole("button", { name: "Copy title", exact: true }).click();
+  await expect(card.locator("[data-cbm-problem-feedback]")).toHaveText("Copied");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => Promise.reject(new Error("clipboard denied")) } });
+  });
+  await card.getByRole("button", { name: "Copy conversation ID", exact: true }).click();
+  await expect(card.locator("[data-cbm-problem-feedback]")).toHaveText("Could not copy");
+  await dialog.getByRole("button", { name: "Open Logs", exact: true }).click();
+  await expect(dialog.locator('[data-cbm-tab-panel="activity"]')).toBeVisible();
+});
+
+test("P1 scan refusal: a scan requested while an archive operation runs shows the reason and makes no inventory or provider request", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  const { dialog, setLease } = await bootAttached(page, detailRequests);
+  await setLease("hold");
+  await startFullExport(page, dialog);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  const track = trackBackendRequests(page);
+  const statusBefore = (await dialog.locator("[data-cbm-workflow-status]").textContent()) ?? "";
+  await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).first().click();
+  await expect(dialog.locator("[data-cbm-scan-state]").first()).toHaveText("Scan not started: another archive operation is already in progress. No ChatGPT request was made.");
+  await settleFrames(page);
+  expect((await dialog.locator("[data-cbm-workflow-status]").textContent()) ?? "").toBe(statusBefore);
+  expect(track.inventory()).toBe(0);
+  expect(track.all()).toBe(0);
+  expect(detailRequests).toEqual([]);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
+});
+
+test("P1 refresh failure: real problem entries are kept, explained as temporarily unavailable, and restored after the refresh succeeds", async ({ page }) => {
+  test.setTimeout(240_000);
+  const detailRequests: string[] = [];
+  const { dialog } = await bootAttached(page, detailRequests, ["ct-other"]);
+  await startFullExport(page, dialog);
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText(/full-export settled/, { timeout: 120_000 });
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  const entries = dialog.locator('[data-cbm-section="problems"] .problem');
+  const realCount = await entries.count();
+  expect(realCount).toBeGreaterThan(0);
+  const key = await mainIndexKey(page);
+  const original = (await readMockFile(page, key))!;
+  await writeMockFile(page, key, damaged(original));
+  await writeMockFile(page, key + ".next", original);
+  await refreshHealthFails(page, dialog);
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  const note = dialog.locator("[data-cbm-problems-temporarily-unavailable]");
+  await expect(note).toContainText("temporarily unavailable while the archive is revalidated");
+  await expect(note).toContainText("They are not deleted");
+  await dialog.locator('button[data-cbm-action="run-recovery"]').click();
+  await expect(dialog.locator("[data-cbm-workflow-status]")).toContainText("Recovery completed the interrupted canonical Archive Index replacement", { timeout: 60_000 });
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  await expect(note).toHaveCount(0);
+  await expect(entries).toHaveCount(realCount);
 });
