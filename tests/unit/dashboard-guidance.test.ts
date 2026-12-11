@@ -45,6 +45,7 @@ function present(
     scannedCount: number | null;
     selectedCount: number;
     indexBlocked: boolean;
+    attentionText: string | null;
   }>,
 ): Map<string, FakeNode> {
   const { manager, slots } = fakeManager();
@@ -103,6 +104,23 @@ describe("Dashboard guidance by operation kind", () => {
     const all = [...slots.values()].map((slot) => slot.textContent).join(" ");
     expect(all).toContain("has not started yet");
     expect(all).not.toMatch(/in progress|Pause/);
+  });
+
+  it("points the hero at Results after a failed run instead of the idle scan prompt", () => {
+    const slots = present({
+      attentionText: "The last backup needs attention. Open Results for the outcome and Problems for what to do next.",
+      scannedCount: 14,
+    });
+    expect(slots.get("[data-cbm-hero-title]")?.textContent).toBe("The last backup needs attention");
+    expect(slots.get("[data-cbm-hero-text]")?.textContent).toContain("Open Results");
+    expect(slots.get("[data-cbm-hero-text]")?.textContent).not.toContain("Next: scan");
+  });
+
+  it("names Choose archive in the invalid-index hero, and Attach on the mode cards", () => {
+    const slots = present({ indexBlocked: true });
+    expect(slots.get("[data-cbm-hero-title]")?.textContent).toBe("Archive index needs attention");
+    expect(slots.get("[data-cbm-hero-text]")?.textContent).toContain("Choose archive to rebuild it");
+    expect(slots.get('[data-cbm-mode-reason="full-export"]')?.textContent).toContain("Rebuild it with Attach");
   });
 
   it("describes Recovery preparation as local and not stoppable, never as a backup in progress", () => {

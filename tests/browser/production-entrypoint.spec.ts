@@ -7303,6 +7303,10 @@ test("legacy Current Thread run without a durable target is closed safely instea
       [JSON.stringify(["ct-other"]), interrupted.runId]);
   });
   const dialog = await interrupted.reopen();
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-dashboard-body]")).toContainText("interrupted, waiting for Resume");
+  await expect(dialog.locator("[data-cbm-dashboard-body]")).not.toContainText("Last run result: RUNNING");
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
   const before = interrupted.detailRequests.length;
   await dialog.getByRole("button", { name: "Resume interrupted run" }).click();
   await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("cannot be resumed safely", { timeout: 60_000 });
@@ -7316,13 +7320,28 @@ test("legacy Current Thread run without a durable target is closed safely instea
   await expect(review.getByRole("button", { name: "Open Problems", exact: true })).toBeVisible();
   await review.locator("details.disclosure > summary").click();
   await expect(review.locator("[data-cbm-technical-detail]")).toContainText("CURRENT_THREAD_TARGET_UNRECOVERABLE");
+  await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
+  const problem = dialog.locator('[data-cbm-section="problems"] article.problem');
+  await expect(problem.locator(".problem-title")).toHaveText("Current Thread could not be resumed");
+  await expect(problem.locator(".problem-badge")).toHaveText("BLOCKED · ERROR");
+  await expect(problem.locator(".problem-meta").first()).toContainText("cannot be resumed safely");
+  await expect(problem.locator(".problem-meta").first()).not.toContainText("CURRENT_THREAD_TARGET_UNRECOVERABLE");
+  await expect(problem.getByRole("button", { name: "Copy explanation", exact: true })).toBeVisible();
+  await expect(problem.locator("[data-cbm-technical-detail]")).toContainText("CURRENT_THREAD_TARGET_UNRECOVERABLE");
+  await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  const failedRun = dialog.locator('[data-cbm-section="operational-state"]');
+  await expect(failedRun).toContainText("Run failed");
+  await expect(failedRun).toContainText("Run did not finish");
+  await expect(failedRun).not.toContainText("Canonical run settled");
+  await expect(failedRun).toContainText("Not finished");
+  await expect(failedRun).not.toContainText("Preparing");
   expect(interrupted.detailRequests.slice(before)).toEqual([]);
   const after = await inspectMockArchiveIndex(page);
   const run = after.runs.find((candidate) => candidate.run_id === interrupted.runId)!;
   expect(run.status).toBe("FAILED");
   expect(after.runItems.filter((item) => item.run_id === interrupted.runId)).toHaveLength(0);
-  const problem = after.problems.find((candidate) => candidate.run_id === interrupted.runId);
-  expect(problem?.detail_json).toContain("CURRENT_THREAD_TARGET_UNRECOVERABLE");
+  const savedProblem = after.problems.find((candidate) => candidate.run_id === interrupted.runId);
+  expect(savedProblem?.detail_json).toContain("CURRENT_THREAD_TARGET_UNRECOVERABLE");
   // The archive has a way forward: ordinary modes are available again.
   await dialog.getByRole("tab", { name: "Dashboard" }).click().catch(() => undefined);
   for (const mode of ["full-export", "incremental-sync", "current-thread"]) {
@@ -7806,7 +7825,7 @@ async function u3OpenSelection(page: Page, total: number, scan: boolean) {
 
 test("U3 F1/F5/F6: one footer live region, grouped filters, single empty-state note", async ({ page }) => {
   test.setTimeout(120_000);
-  const dialog = await u3OpenSelection(page, 0, true);
+  const dialog = await u3OpenSelection(page, 0, false);
   const selection = dialog.locator('[data-cbm-section="selection-import"]');
   const count = dialog.locator("[data-cbm-selection-footer-count]");
   await expect(count).toHaveText("0 conversations selected");
@@ -7817,11 +7836,17 @@ test("U3 F1/F5/F6: one footer live region, grouped filters, single empty-state n
   await expect(footer.locator('[role="status"], [aria-live]')).toHaveCount(1);
   await expect(footer.locator("[data-cbm-run-selected-reason]")).toHaveAttribute("role", "status");
   // F6: one note, no empty bordered list container.
-  const note = "No conversations listed yet. Use Scan ChatGPT on the Dashboard tab to list your signed-in conversations.";
+  const note = "No conversations listed yet. Use Scan ChatGPT on this page to list your signed-in conversations.";
   await expect(selection.getByText(note, { exact: true })).toHaveCount(1);
+  const scanOnThisTab = dialog.locator('[data-cbm-tab-panel="selection"] button[data-cbm-action="scan-live"]');
+  await expect(scanOnThisTab).toHaveCount(1);
+  await expect(scanOnThisTab).toHaveText("Scan ChatGPT");
+  await expect(selection.locator("button[data-cbm-action]:not([data-cbm-action='scan-live'])")).toHaveCount(0);
   await expect(selection.getByText("No conversations in this view.")).toHaveCount(0);
   await expect(selection.locator(".selection-list")).toHaveCount(0);
-  await expect(selection.locator("button[data-cbm-action]")).toHaveCount(0);
+  await scanOnThisTab.click();
+  await expect(dialog.locator("[data-cbm-scan-state]").first()).toHaveText("0 found", { timeout: 60_000 });
+  await expect(dialog.locator('[data-cbm-tab="selection"]')).toHaveAttribute("aria-selected", "true");
   // F5: grouped filters keep every control.
   for (const [legend, labels] of [
     ["Location", ["General", "Projects"]],
@@ -8174,8 +8199,9 @@ test("U5-E: the backup confirmation groups its facts and keeps Start backup and 
   await expect(body.locator(".preflight-group > h3")).toHaveText(["Scope", "Destination", "Comparison", "Settings used", "Outputs"]);
   await expect(body.locator(".preflight-group dl")).not.toHaveCount(0);
   for (const fact of [
-    "No individual conversations are selected. Confirming exports every conversation in the current inventory.",
-    "Selected conversations: ",
+    "No signed-in inventory is on screen yet. Confirming starts Full Export, which acquires that inventory when the run starts and then backs up every conversation it finds.",
+    "Selected conversations: none yet; the run acquires the signed-in inventory at start",
+    "New to this archive: counted after the signed-in inventory is acquired at run start",
     "Project Sources selected: 0",
     "Known attachments in this scope: ",
     "Scan scopes: ",
@@ -8389,6 +8415,8 @@ test("U6-1/U6-3/U6-5: live run phase text, truthful Pause display, and cancelled
   await expect(review.getByRole("button", { name: "Open activity" })).toHaveCount(0);
   await review.getByRole("button", { name: "Logs", exact: true }).click();
   await expect(dialog.locator('[data-cbm-tab="activity"]')).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.locator('[data-cbm-section="recent-runs"]')).toBeInViewport();
+  await expect(dialog.locator('[data-cbm-section="recent-runs"] h2')).toBeFocused();
   // B1: after Stop the Run tab reports an ended run, not live placeholders or a pulsing lane.
   await dialog.getByRole("tab", { name: "Run", exact: true }).click();
   const endedState = dialog.locator('[data-cbm-section="operational-state"]');
@@ -8802,6 +8830,75 @@ test("lease refusal: Stop during the pending lease leaves no stale bar and the n
   await expectScanCompletes(page, dialog);
 });
 
+test("a Scan refusal during a run clears after Stop and restores the found count", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  const { dialog, setLease } = await bootAttached(page, detailRequests);
+  await setLease("pass");
+  await expectScanCompletes(page, dialog);
+  await setLease("hold");
+  await startFullExport(page, dialog);
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await dialog.getByRole("button", { name: "Scan ChatGPT", exact: true }).first().click();
+  await expect(dialog.locator("[data-cbm-scan-state]").first()).toContainText("Scan not started");
+  await dialog.locator('button[data-cbm-action="stop-run"]').first().click();
+  await expect(page.locator("[data-cbm-preflight]")).toBeVisible();
+  await confirmReview(page);
+  await grantPendingLease(page);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-workflow-busy", "false", { timeout: 90_000 });
+  await expect(dialog.locator("[data-cbm-scan-state]").first()).toHaveText("2 found");
+});
+
+test("run elapsed advances while a conversation request is still open", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  const gate = { hold: true };
+  await ctRoutes(page, detailRequests, gate);
+  const dialog = await ctBoot(page, "https://chatgpt.com/c/ct-current");
+  await dialog.getByRole("button", { name: "Choose archive", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-destination-state]")).toContainText("Attached");
+  await dialog.locator('button.mode-card[data-cbm-mode="full-export"]').click();
+  await expect(page.locator("[data-cbm-preflight]")).toBeVisible({ timeout: 30_000 });
+  await confirmReview(page);
+  const elapsed = dialog.locator('[data-cbm-lane="run-elapsed"]');
+  await expect(elapsed).toBeVisible({ timeout: 60_000 });
+  await expect.poll(async () => (await elapsed.textContent()) ?? "", { timeout: 8_000 }).not.toBe("0s");
+  gate.hold = false;
+});
+
+test("disabled launcher actions look disabled, and Home, End and Escape stay on the enabled items", async ({ page }) => {
+  test.setTimeout(120_000);
+  const detailRequests: string[] = [];
+  await ctRoutes(page, detailRequests, { hold: false });
+  await page.goto("https://chatgpt.com/");
+  await installMockArchiveFileSystem(page);
+  await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
+  await page.waitForFunction((hostId) => document.getElementById(hostId)?.dataset.cbmProductionComposition === "production-entrypoint-1", CT_HOST);
+  const launcher = page.getByRole("button", { name: "Open ChatGPT Backup Manager" });
+  const menu = page.getByRole("menu", { name: "Backup actions" });
+  for (const [width, height] of [[1024, 768], [1440, 900]] as const) {
+    await page.setViewportSize({ width, height });
+    await launcher.focus();
+    await launcher.press("ArrowDown");
+    await expect(menu).toBeVisible();
+    const fullExport = menu.getByRole("menuitem", { name: "Full Export", exact: true });
+    await expect(fullExport).toBeDisabled();
+    const style = await fullExport.evaluate((element) => {
+      const computed = getComputedStyle(element);
+      return { opacity: computed.opacity, cursor: computed.cursor };
+    });
+    expect(Number(style.opacity), width + "x" + height).toBeLessThan(1);
+    expect(style.cursor, width + "x" + height).toBe("not-allowed");
+    await expect(menu.getByRole("menuitem", { name: "Open Backup Manager", exact: true })).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(menu.getByRole("menuitem", { name: "Problems", exact: true })).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(menu.getByRole("menuitem", { name: "Open Backup Manager", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeHidden();
+  }
+});
+
 test("lease pending: a Scan is refused while a Full Export waits for its lease, and a later Scan works once the lease is refused", async ({ page }) => {
   test.setTimeout(180_000);
   const detailRequests: string[] = [];
@@ -9173,6 +9270,8 @@ async function expectIndexBlocked(page: Page, dialog: ReturnType<Page["getByRole
     await expect(dialog.locator("#cbm-mode-reason-" + mode)).toHaveText(INDEX_BLOCKED_TEXT);
   }
   await expect(dialog.locator("[data-cbm-hero-title]")).toHaveText("Archive index needs attention");
+  await expect(dialog.locator("[data-cbm-hero-text]")).toContainText("Choose archive to rebuild it");
+  await expect(dialog.locator(".hero-actions > button.primary[data-cbm-action='attach-archive']")).toHaveText("Choose archive");
   await expect(dialog.locator('button[data-cbm-action="run-selected-sync"]').first()).toBeDisabled();
   await expect(dialog.locator('button[data-cbm-action="run-recovery"]')).toBeDisabled();
 }
@@ -10479,4 +10578,8 @@ test("P3 attention Results: plain outcome, the failed conversation by title, a d
   await technical.locator("summary").click();
   await expect(technical).toContainText("T030 headline partial");
   await expect(technical).toContainText("Execution report:");
+  await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
+  await expect(dialog.locator("[data-cbm-hero-title]")).toHaveText("The last backup needs attention");
+  await expect(dialog.locator("[data-cbm-hero-text]")).toContainText("Open Results");
+  await expect(dialog.locator("[data-cbm-hero-text]")).not.toContainText("Next: scan");
 });

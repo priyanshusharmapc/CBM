@@ -218,6 +218,7 @@ import {
 } from "../ui/operational-manager.js";
 import {
   applyAcquisitionPauseDisplay,
+  formatDurationMs,
   projectOperationalState,
   projectSourceCompletionCounts,
   renderNoActiveOperationalState,
@@ -745,7 +746,20 @@ function createReviewActions(
   logsButton.textContent = "Logs";
   logsButton.addEventListener(
     "click",
-    () => manager.activateTab("activity"),
+    () => {
+      manager.activateTab("activity");
+      const recent = manager.host.shadowRoot?.querySelector<HTMLElement>(
+        '[data-cbm-section="recent-runs"]',
+      );
+      recent?.scrollIntoView({ block: "start" });
+      const heading = recent?.querySelector<HTMLElement>("h2");
+      if (heading !== null && heading !== undefined) {
+        if (!heading.hasAttribute("tabindex")) {
+          heading.tabIndex = -1;
+        }
+        heading.focus();
+      }
+    },
   );
   // Attention Results get a direct route to the Problems tab (same tab activation as the other review actions).
   const problemsButton = doc.createElement("button");
@@ -772,6 +786,9 @@ function createReviewActions(
  */
 const INDEX_BLOCKED_REASON =
   "The attached archive's index on disk is missing or invalid. Rebuild it with Attach, or reattach the archive.";
+/** The hero highlights Choose archive, so its sentence names that control. Mode cards keep Attach. */
+const INDEX_BLOCKED_HERO =
+  "The attached archive's index on disk is missing or invalid. Choose archive to rebuild it, or use Attach on the destination card.";
 
 export type DashboardOperationKind =
   | "scan"
@@ -817,6 +834,8 @@ export function presentDashboardGuidance(
     readonly selectedCount: number;
     /** Bug 2: the attached archive's on-disk index is in question. */
     readonly indexBlocked?: boolean;
+    /** Set after a failed or partial run so the hero does not fall back to the idle scan prompt. */
+    readonly attentionText?: string | null;
   },
 ): void {
   const shadow = manager.host.shadowRoot;
@@ -920,7 +939,7 @@ export function presentDashboardGuidance(
   } else if (state.indexBlocked === true) {
     primary = "attach-archive";
     title = "Archive index needs attention";
-    text = INDEX_BLOCKED_REASON;
+    text = INDEX_BLOCKED_HERO;
   } else if (!state.archiveReady) {
     primary = "attach-archive";
     text = state.attaching
@@ -940,6 +959,10 @@ export function presentDashboardGuidance(
     primary = null;
     title = "Recovery is required";
     text = "Use Recovery below, or open Problems for the reason.";
+  } else if (state.attentionText) {
+    primary = null;
+    title = "The last backup needs attention";
+    text = state.attentionText;
   } else if (state.scannedCount === null) {
     primary = "scan-live";
     text =
@@ -2836,6 +2859,8 @@ export function installProductionEntrypoint(
   // Round 7: conversation ids of the last successful signed-in inventory.
   let liveInventoryConversationIds:
     ReadonlySet<string> | null = null;
+  /** Idle hero after a failed or partial run. Cleared by a clean completion or a new scan. */
+  let dashboardAttention: string | null = null;
   let inventory:
     ReconciledArchiveInventory =
     reconcileArchiveInventory([]);
@@ -3268,6 +3293,20 @@ export function installProductionEntrypoint(
   ): void {
     const archiveReady =
       runtime !== null;
+    if (!running) {
+      const refusalPrefix = "Scan not started:";
+      for (const slot of manager.host.shadowRoot?.querySelectorAll<HTMLElement>(
+        "[data-cbm-scan-state]",
+      ) ?? []) {
+        if ((slot.textContent ?? "").startsWith(refusalPrefix)) {
+          const count = liveInventoryConversationIds?.size;
+          slot.textContent =
+            count === undefined
+              ? "Not scanned"
+              : String(count) + " found";
+        }
+      }
+    }
     const selectedCount =
       projection
         ?.selectedConversationIds
@@ -3319,6 +3358,7 @@ export function installProductionEntrypoint(
       recoveryPending: recoveryActionable,
       scannedCount: liveInventoryConversationIds?.size ?? null,
       selectedCount,
+      attentionText: dashboardAttention,
     });
 
     const importOnlyReason =
@@ -4280,7 +4320,11 @@ export function installProductionEntrypoint(
       "Last run result: " +
         (lastRun === null
           ? "none recorded"
-          : lastRun.status + " · " + lastRun.mode),
+          : resumableRun !== null &&
+              lastRun.runId === resumableRun.runId &&
+              lastRun.status === "RUNNING"
+            ? "interrupted, waiting for Resume · " + lastRun.mode
+            : lastRun.status + " · " + lastRun.mode),
       "Last verification: " +
         (lastOperatorVerification === null
           ? "index " +
@@ -4397,6 +4441,7 @@ export function installProductionEntrypoint(
         doc.createElement("h2");
       heading.textContent =
         "Recent run logs";
+      heading.tabIndex = -1;
       const policy =
         doc.createElement("p");
       policy.className =
@@ -5787,6 +5832,7 @@ export function installProductionEntrypoint(
         "[data-cbm-scan-state]",
         `${String(count)} found`,
       );
+      dashboardAttention = null;
       manager.host.dataset.cbmLiveSession =
         "inventory-ready";
       workflowStatus(manager).textContent =
@@ -7885,15 +7931,23 @@ export function installProductionEntrypoint(
           : inventory.conversations.map((record) =>
               String(record.identity.id),
             );
+      const inventoryAcquiredAtStart =
+        explicitIds.length === 0 &&
+        inventory.conversations.length === 0 &&
+        liveInventoryConversationIds === null;
       const scopeText =
         mode === "current-thread"
           ? currentId === null
             ? "Current Thread needs an open conversation (a /c/<conversation-id> page, including Project and custom-GPT chats)."
             : "Current Thread backs up one conversation through the canonical archive."
           : explicitIds.length === 0
-            ? mode === "full-export"
-              ? "No individual conversations are selected. Confirming exports every conversation in the current inventory."
-              : "No individual conversations are selected. Confirming reconciles every conversation in the current inventory."
+            ? inventoryAcquiredAtStart && mode === "full-export"
+              ? "No signed-in inventory is on screen yet. Confirming starts Full Export, which acquires that inventory when the run starts and then backs up every conversation it finds."
+              : inventoryAcquiredAtStart
+                ? "No signed-in inventory is on screen yet. Confirming starts Incremental Sync, which acquires that inventory when the run starts and then reconciles every conversation it finds."
+                : mode === "full-export"
+                  ? "No individual conversations are selected. Confirming exports every conversation in the current inventory."
+                  : "No individual conversations are selected. Confirming reconciles every conversation in the current inventory."
             : String(explicitIds.length) +
               " selected conversation(s) will enter this run.";
       const newCount = reviewScopeIds.filter(
@@ -7924,10 +7978,12 @@ export function installProductionEntrypoint(
             ? "Conversation id: " +
               (currentId ?? "missing")
             : "Selected conversations: " +
-              String(reviewScopeIds.length) +
-              (explicitIds.length === 0
-                ? " (every conversation in the current inventory)"
-                : ""),
+              (inventoryAcquiredAtStart
+                ? "none yet; the run acquires the signed-in inventory at start"
+                : String(reviewScopeIds.length) +
+                  (explicitIds.length === 0
+                    ? " (every conversation in the current inventory)"
+                    : "")),
           mode === "current-thread"
             ? "Title: " +
               (currentRecord === null
@@ -7972,14 +8028,16 @@ export function installProductionEntrypoint(
             ? "Source: signed-in ChatGPT."
             : "Source order: the signed-in account is scanned first. This prepared import is used only if that scan fails. The counts above describe the inventory now on screen.",
           "New to this archive: " +
-            String(
-              mode === "current-thread"
-                ? currentId !== null &&
-                  !localIds.has(currentId)
-                  ? 1
-                  : 0
-                : newCount,
-            ),
+            (inventoryAcquiredAtStart && mode !== "current-thread"
+              ? "counted after the signed-in inventory is acquired at run start"
+              : String(
+                  mode === "current-thread"
+                    ? currentId !== null &&
+                      !localIds.has(currentId)
+                      ? 1
+                      : 0
+                    : newCount,
+                )),
           "Already archived, comparison still required: " +
             String(
               mode === "current-thread"
@@ -8199,10 +8257,22 @@ export function installProductionEntrypoint(
       startedAtMs: number | null;
       attempt: number | null;
     } = { conversationId: null, startedAtMs: null, attempt: null };
+    let runElapsedOriginMs: number | null = null;
     laneTimer = window.setInterval(() => {
       const root = manager.host.shadowRoot;
+      if (root === null) {
+        return;
+      }
+      const runElapsed = root.querySelector<HTMLElement>(
+        '[data-cbm-lane="run-elapsed"]',
+      );
+      if (runElapsed !== null && runElapsedOriginMs !== null) {
+        runElapsed.textContent = formatDurationMs(
+          Date.now() - runElapsedOriginMs,
+        );
+      }
       const lane = acquisitionClient?.transportLane();
-      if (root === null || lane === undefined) {
+      if (lane === undefined) {
         return;
       }
       const http = root.querySelector<HTMLElement>(
@@ -8424,6 +8494,7 @@ export function installProductionEntrypoint(
     }
     const runPrepareStartedAtMs =
       Date.now();
+    runElapsedOriginMs = runPrepareStartedAtMs;
     renderWorkflowRunState(
       manager,
       {
@@ -11118,6 +11189,11 @@ export function installProductionEntrypoint(
       // classification, then where to look. The execution report path, the
       // semantic count and any raw engine failure are in Results > Technical
       // details.
+      dashboardAttention =
+        completion.report.headline === "clean-complete" ||
+        completion.report.headline === "cancelled"
+          ? null
+          : "The last backup needs attention. Open Results for the outcome and Problems for what to do next.";
       workflowStatus(manager).textContent =
         `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, skipped ${String(report.summary.skipped)}, failed ${String(report.summary.failed)}; T030 ${completion.report.headline}.` +
         (completion.report.headline === "clean-complete"
@@ -11910,6 +11986,8 @@ export function installProductionEntrypoint(
           ...(knownSourceMode === undefined ? {} : { sourceMode: knownSourceMode }),
         },
       );
+      dashboardAttention =
+        "The last backup needs attention. Open Results for what happened and Problems for the record.";
       workflowStatus(manager).textContent =
         `${mode} did not complete. ${failureReason}` +
         (targetUnrecoverable && terminalFailurePersisted
@@ -11963,10 +12041,69 @@ export function installProductionEntrypoint(
           documentValue.createElement("h2");
         heading.textContent = "Problems";
         const item =
-          documentValue.createElement("div");
+          documentValue.createElement("article");
         item.className = "problem";
-        item.textContent =
-          visibleFailureDetail;
+        const header =
+          documentValue.createElement("div");
+        header.className = "problem-header";
+        const title =
+          documentValue.createElement("strong");
+        title.className = "problem-title";
+        title.textContent = targetUnrecoverable
+          ? "Current Thread could not be resumed"
+          : "Backup run failed";
+        const badge =
+          documentValue.createElement("span");
+        badge.className = "problem-badge";
+        badge.dataset.tone = "danger";
+        badge.textContent = "BLOCKED · ERROR";
+        header.append(title, badge);
+        const reason =
+          documentValue.createElement("p");
+        reason.className = "problem-meta";
+        reason.textContent =
+          (targetUnrecoverable
+            ? failureReason
+            : message + " ") +
+          failureGuidance;
+        const actions =
+          documentValue.createElement("div");
+        actions.className = "problem-actions";
+        const feedback =
+          documentValue.createElement("p");
+        feedback.className = "problem-meta";
+        feedback.dataset.cbmProblemFeedback = "";
+        const copy =
+          documentValue.createElement("button");
+        copy.type = "button";
+        copy.className = "control";
+        copy.textContent = "Copy explanation";
+        copy.addEventListener("click", () => {
+          const copied = reason.textContent ?? "";
+          try {
+            navigator.clipboard.writeText(copied).then(
+              () => {
+                feedback.textContent = "Copied";
+              },
+              () => {
+                feedback.textContent = "Could not copy";
+              },
+            );
+          } catch {
+            feedback.textContent = "Could not copy";
+          }
+        });
+        actions.append(copy);
+        item.append(
+          header,
+          reason,
+          actions,
+          feedback,
+          technicalDetailsDisclosure(
+            documentValue,
+            visibleFailureDetail,
+          ),
+        );
         SAVED_PROBLEMS_SECTIONS.delete(problemsSection);
         problemsSection.replaceChildren(
           heading,

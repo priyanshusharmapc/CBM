@@ -571,7 +571,7 @@ export function projectOperationalState(input: {
   });
 }
 
-function formatDurationMs(
+export function formatDurationMs(
   value: number | null | undefined,
 ): string {
   if (
@@ -890,8 +890,7 @@ export function renderWorkflowRunState(
         )
       : input.phase === "complete" ||
           input.phase === "partial" ||
-          input.phase === "cancelled" ||
-          input.phase === "failed"
+          input.phase === "cancelled"
         ? 100
         : 0;
 
@@ -960,7 +959,9 @@ export function renderWorkflowRunState(
         ? "Waiting for the next canonical object"
         : input.phase === "starting"
           ? "Opening the canonical execution pipeline"
-          : "Canonical run settled";
+          : input.phase === "failed"
+            ? "Run did not finish"
+            : "Canonical run settled";
   const focusDetail =
     documentValue.createElement("span");
   focusDetail.className =
@@ -1025,9 +1026,11 @@ export function renderWorkflowRunState(
   ][] = [
     [
       "Progress",
-      input.selected === undefined
-        ? "Preparing"
-        : `${String(completed)} / ${String(input.selected)}`,
+      input.phase === "failed" && input.selected === undefined
+        ? "Not finished"
+        : input.selected === undefined
+          ? "Preparing"
+          : `${String(completed)} / ${String(input.selected)}`,
     ],
     [
       "Elapsed",
@@ -1035,10 +1038,11 @@ export function renderWorkflowRunState(
     ],
     [
       "ETA",
-      input.phase === "complete" ||
-      input.phase === "partial" ||
-      input.phase === "cancelled" ||
       input.phase === "failed"
+        ? "Not finished"
+        : input.phase === "complete" ||
+          input.phase === "partial" ||
+          input.phase === "cancelled"
         ? "Done"
         : input.etaMs === null
           ? "Calculating"
@@ -1067,6 +1071,9 @@ export function renderWorkflowRunState(
     const strong =
       documentValue.createElement("strong");
     strong.textContent = value;
+    if (label === "Elapsed") {
+      strong.dataset.cbmLane = "run-elapsed";
+    }
     const span =
       documentValue.createElement("span");
     span.textContent = label;
