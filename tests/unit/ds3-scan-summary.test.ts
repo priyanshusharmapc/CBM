@@ -32,11 +32,16 @@ describe("DS-3 scan scope summary and WARN visibility", () => {
     expect(text).toContain("6 conversation(s) have no usable provider date");
   });
 
-  it("always shows the reason for WARN and ERROR activity events", () => {
+  it("shows the human-readable message at every severity, and operator data only when verbose", () => {
     expect(activityEventDetail("warn", "why", false)).toBe(" · why");
     expect(activityEventDetail("error", "boom", false)).toBe(" · boom");
-    expect(activityEventDetail("info", "detail", false)).toBe("");
+    expect(activityEventDetail("info", "detail", false)).toBe(" · detail");
+    expect(activityEventDetail("debug", "detail", false)).toBe(" · detail");
     expect(activityEventDetail("info", "detail", true)).toBe(" · detail");
+    expect(activityEventDetail("info", "detail", true, { path: "a" })).toBe(
+      ' · detail · {"path":"a"}',
+    );
     expect(activityEventDetail("warn", null, false)).toBe("");
+    expect(activityEventDetail("info", null, true, {})).toBe("");
   });
 });

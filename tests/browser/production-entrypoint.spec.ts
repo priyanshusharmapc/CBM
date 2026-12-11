@@ -1037,28 +1037,117 @@ async function installMockArchiveFileSystem(
   });
 }
 
+// Mock archive bytes cross the page boundary as base64 text. A JSON array of
+// numbers is about four times larger, and its synchronous (de)serialization
+// (plus the retained trace copy) blocked the single test worker for seconds
+// per transfer, which made archive-heavy tests sensitive to host contention.
+async function readMockArchiveFile(
+  page: Page,
+  filePath: string,
+): Promise<Uint8Array> {
+  const encoded = await page.evaluate((key) => {
+    const bytes = (
+      window as unknown as {
+        __cbmMockFiles: Map<string, Uint8Array>;
+      }
+    ).__cbmMockFiles.get(key);
+    if (bytes === undefined) {
+      return "";
+    }
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    return btoa(binary);
+  }, filePath);
+  return new Uint8Array(Buffer.from(encoded, "base64"));
+}
+
+async function writeMockArchiveFile(
+  page: Page,
+  filePath: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  await page.evaluate(([key, encoded]) => {
+    const binary = atob(encoded);
+    const decoded = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      decoded[index] = binary.charCodeAt(index);
+    }
+    (
+      window as unknown as {
+        __cbmMockFiles: Map<string, Uint8Array>;
+      }
+    ).__cbmMockFiles.set(key, decoded);
+  }, [filePath, Buffer.from(bytes).toString("base64")] as const);
+}
+
+/** Whole mock archive (every file and directory) as base64 text, for reload tests. */
+async function snapshotMockArchive(page: Page): Promise<{
+  readonly files: readonly (readonly [string, string])[];
+  readonly directories: readonly string[];
+}> {
+  return page.evaluate(() => {
+    const host = window as unknown as {
+      __cbmMockFiles: Map<string, Uint8Array>;
+      __cbmMockDirectories: Set<string>;
+    };
+    const encode = (bytes: Uint8Array): string => {
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      return btoa(binary);
+    };
+    return {
+      files: Array.from(host.__cbmMockFiles.entries(), ([filePath, bytes]) => [filePath, encode(bytes)] as const),
+      directories: Array.from(host.__cbmMockDirectories),
+    };
+  });
+}
+
+/** Replaces the mock archive with a snapshot from snapshotMockArchive (byte-identical). */
+async function restoreMockArchive(
+  page: Page,
+  snapshot: Awaited<ReturnType<typeof snapshotMockArchive>>,
+  replace = true,
+): Promise<void> {
+  await page.evaluate(([archiveSnapshot, clear]) => {
+    const host = window as unknown as {
+      __cbmMockFiles: Map<string, Uint8Array>;
+      __cbmMockDirectories: Set<string>;
+    };
+    const decode = (encoded: string): Uint8Array => {
+      const binary = atob(encoded);
+      const decoded = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        decoded[index] = binary.charCodeAt(index);
+      }
+      return decoded;
+    };
+    if (clear) {
+      host.__cbmMockFiles.clear();
+      host.__cbmMockDirectories.clear();
+    }
+    for (const [filePath, encoded] of archiveSnapshot.files) {
+      host.__cbmMockFiles.set(filePath, decode(encoded));
+    }
+    for (const directory of archiveSnapshot.directories) {
+      host.__cbmMockDirectories.add(directory);
+    }
+  }, [snapshot, replace] as const);
+}
+
 async function mutateMockArchiveIndex(
   page: Page,
   mutate: (
     database: SqliteDatabasePort,
   ) => void,
 ): Promise<void> {
-  const bytes =
-    await page.evaluate(() =>
-      Array.from(
-        (
-          window as unknown as {
-            __cbmMockFiles:
-              Map<
-                string,
-                Uint8Array
-              >;
-          }
-        ).__cbmMockFiles.get(
-          "Index/Archive Index.sqlite",
-        ) ?? [],
-      ),
-    );
+  const bytes = await readMockArchiveFile(
+    page,
+    "Index/Archive Index.sqlite",
+  );
   const sqlite =
     (await sqlite3InitModule()) as unknown as
       SqliteRuntimePort;
@@ -1079,24 +1168,10 @@ async function mutateMockArchiveIndex(
   } finally {
     database.close();
   }
-  await page.evaluate(
-    (databaseBytes) => {
-      (
-        window as unknown as {
-          __cbmMockFiles:
-            Map<
-              string,
-              Uint8Array
-            >;
-        }
-      ).__cbmMockFiles.set(
-        "Index/Archive Index.sqlite",
-        Uint8Array.from(
-          databaseBytes,
-        ),
-      );
-    },
-    Array.from(exported),
+  await writeMockArchiveFile(
+    page,
+    "Index/Archive Index.sqlite",
+    exported,
   );
 }
 
@@ -1144,22 +1219,10 @@ async function inspectMockArchiveIndex(
     readonly created_at: string;
   }[];
 }> {
-  const bytes =
-    await page.evaluate(() =>
-      Array.from(
-        (
-          window as unknown as {
-            __cbmMockFiles:
-              Map<
-                string,
-                Uint8Array
-              >;
-          }
-        ).__cbmMockFiles.get(
-          "Index/Archive Index.sqlite",
-        ) ?? [],
-      ),
-    );
+  const bytes = await readMockArchiveFile(
+    page,
+    "Index/Archive Index.sqlite",
+  );
   const sqlite =
     (await sqlite3InitModule()) as unknown as
       SqliteRuntimePort;
@@ -4116,6 +4179,12 @@ test("built userscript executes all four canonical local/manual workflow modes w
       "Review Problems",
     );
   await expect(status).toContainText("Technical details are on the Run tab.");
+  // Failed Results: plain reason first, a direct route to Problems, and the failure code only under Technical details.
+  const failedReview = dialog.locator('[data-cbm-section="review"]');
+  await expect(failedReview.getByRole("button", { name: "Open Problems", exact: true })).toBeVisible();
+  await expect(failedReview.locator("p.projection-note").first()).not.toContainText("FINAL_FLUSH_FAILED");
+  await expect(failedReview.locator("details.disclosure > summary")).toHaveText("Technical details");
+  await expect(failedReview.locator("[data-cbm-technical-detail]")).toContainText("FINAL_FLUSH_FAILED");
   await page.evaluate(() => {
     (
       window as unknown as {
@@ -6995,32 +7064,10 @@ test("refresh and Resume do not treat a rewritten terminal summary as a successf
       ],
     );
   });
-  const snapshot = await page.evaluate(() => {
-    const host = window as unknown as {
-      __cbmMockFiles: Map<string, Uint8Array>;
-      __cbmMockDirectories: Set<string>;
-    };
-    return {
-      files: [...host.__cbmMockFiles.entries()].map(([filePath, bytes]) => [filePath, Array.from(bytes)] as const),
-      directories: [...host.__cbmMockDirectories],
-    };
-  });
+  const snapshot = await snapshotMockArchive(page);
   await page.reload();
   await installMockArchiveFileSystem(page);
-  await page.evaluate((archiveSnapshot) => {
-    const host = window as unknown as {
-      __cbmMockFiles: Map<string, Uint8Array>;
-      __cbmMockDirectories: Set<string>;
-    };
-    host.__cbmMockFiles.clear();
-    for (const [filePath, bytes] of archiveSnapshot.files) {
-      host.__cbmMockFiles.set(filePath, Uint8Array.from(bytes));
-    }
-    host.__cbmMockDirectories.clear();
-    for (const directory of archiveSnapshot.directories) {
-      host.__cbmMockDirectories.add(directory);
-    }
-  }, snapshot);
+  await restoreMockArchive(page, snapshot);
   await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
   await openForegroundManager(page);
   const reloaded = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
@@ -7095,29 +7142,11 @@ test("refresh and Resume do not treat a rewritten terminal summary as a successf
 const CT_HOST = "chatgpt-backup-manager-ui";
 
 async function ctSnapshotFiles(page: Page) {
-  return page.evaluate(() => {
-    const host = window as unknown as {
-      __cbmMockFiles: Map<string, Uint8Array>;
-      __cbmMockDirectories: Set<string>;
-    };
-    return {
-      files: Array.from(host.__cbmMockFiles.entries(), ([p, b]) => [p, Array.from(b)] as const),
-      directories: Array.from(host.__cbmMockDirectories),
-    };
-  });
+  return snapshotMockArchive(page);
 }
 
 async function ctRestoreFiles(page: Page, snapshot: Awaited<ReturnType<typeof ctSnapshotFiles>>) {
-  await page.evaluate((snap) => {
-    const host = window as unknown as {
-      __cbmMockFiles: Map<string, Uint8Array>;
-      __cbmMockDirectories: Set<string>;
-    };
-    host.__cbmMockFiles.clear();
-    for (const [p, b] of snap.files) host.__cbmMockFiles.set(p, Uint8Array.from(b));
-    host.__cbmMockDirectories.clear();
-    for (const d of snap.directories) host.__cbmMockDirectories.add(d);
-  }, snapshot);
+  await restoreMockArchive(page, snapshot);
 }
 
 async function ctRoutes(page: Page, detailRequests: string[], gate: { hold: boolean }, projectHeaders?: Array<string | null>, failDetailIds: readonly string[] = []) {
@@ -7277,6 +7306,16 @@ test("legacy Current Thread run without a durable target is closed safely instea
   const before = interrupted.detailRequests.length;
   await dialog.getByRole("button", { name: "Resume interrupted run" }).click();
   await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("cannot be resumed safely", { timeout: 60_000 });
+  // The refusal names the reason and the next step, and never suggests a retry of this run.
+  await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("Open the conversation and start Current Thread again.");
+  await expect(dialog.locator("[data-cbm-workflow-status]").first()).not.toContainText("retry");
+  const review = dialog.locator('[data-cbm-section="review"]');
+  await expect(review.getByRole("heading", { name: "Backup failed" })).toBeVisible();
+  await expect(review.locator("p.projection-note").first()).toContainText("did not record which conversation was reviewed");
+  await expect(review.locator("p.projection-note").first()).not.toContainText("CURRENT_THREAD_TARGET_UNRECOVERABLE");
+  await expect(review.getByRole("button", { name: "Open Problems", exact: true })).toBeVisible();
+  await review.locator("details.disclosure > summary").click();
+  await expect(review.locator("[data-cbm-technical-detail]")).toContainText("CURRENT_THREAD_TARGET_UNRECOVERABLE");
   expect(interrupted.detailRequests.slice(before)).toEqual([]);
   const after = await inspectMockArchiveIndex(page);
   const run = after.runs.find((candidate) => candidate.run_id === interrupted.runId)!;
@@ -10195,6 +10234,12 @@ test("Logs C2: Pause log says whether the log view is paused, beside the control
   test.setTimeout(120_000);
   const { dialog } = await bootAttached(page, []);
   await dialog.locator('[data-cbm-tab="activity"]').click();
+  // Spec 18: an INFO row shows the stable event type and its human-readable
+  // message at the default baseline verbosity. The message is not verbose-only.
+  const opened = dialog.locator(".operational-activity-list .log-event", {
+    hasText: "ui.manager-opened",
+  });
+  await expect(opened.first()).toContainText("Backup Manager opened.");
   const pause = dialog.locator('button[data-cbm-action="pause-log"]');
   const feedback = dialog.locator("[data-cbm-log-toolbar-status]");
   await expect(feedback).toBeHidden();

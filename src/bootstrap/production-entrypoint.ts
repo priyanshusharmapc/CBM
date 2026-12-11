@@ -691,9 +691,38 @@ function syncProblemsMenuCount(
       : "Problems";
 }
 
+/** Run lane Attempt value: the durable attempt number once it is recorded. */
+function laneAttemptText(attempt: number | null): string {
+  return attempt === null ? "starting" : String(attempt);
+}
+
+/**
+ * Results keep raw codes, run ids and report paths inside one collapsed
+ * "Technical details" disclosure, after the plain outcome and next actions.
+ */
+function technicalDetailsDisclosure(
+  doc: Document,
+  text: string,
+): HTMLElement {
+  const disclosure = doc.createElement("details");
+  disclosure.className = "disclosure";
+  const summary = doc.createElement("summary");
+  summary.textContent = "Technical details";
+  const body = doc.createElement("div");
+  body.className = "disclosure-body";
+  const detail = doc.createElement("p");
+  detail.className = "projection-note";
+  detail.dataset.cbmTechnicalDetail = "";
+  detail.textContent = text;
+  body.append(detail);
+  disclosure.append(summary, body);
+  return disclosure;
+}
+
 /**
  * U6-5: the Results next actions. Inspect archive and Logs only switch tabs, so
- * they carry no gate and are shared by the completed and cancelled Results.
+ * they carry no gate and are shared by the completed, cancelled and failed
+ * Results. Attention and failed Results also get Open Problems.
  */
 function createReviewActions(
   manager: OperationalManagerController,
@@ -1358,6 +1387,7 @@ function renderRunReview(
         ?.setProblemState(problem.problemId, "DEFERRED")
         .then(() => {
           badge.textContent = "DEFERRED · " + problem.severity;
+          showFeedback("Left for later.");
         })
         .catch(() => showProblemUpdateFailed());
     });
@@ -1374,6 +1404,7 @@ function renderRunReview(
         .then(() => {
           badge.textContent =
             "USER_REVIEWED · " + problem.severity;
+          showFeedback("Marked reviewed.");
         })
         .catch(() => showProblemUpdateFailed());
     });
@@ -2262,6 +2293,18 @@ export const CURRENT_THREAD_TARGET_UNRECOVERABLE_CODE =
 
 export const CURRENT_THREAD_TARGET_UNRECOVERABLE =
   "This interrupted Current Thread run did not record which conversation was reviewed, so it cannot be resumed safely. The run was closed as FAILED without contacting ChatGPT; no conversation had been saved by it, and existing backups are unchanged. Open the conversation and start Current Thread again.";
+
+/** Plain-language reason shown in the status line when Resume refuses a legacy Current Thread run. */
+export const CURRENT_THREAD_TARGET_UNRECOVERABLE_REASON =
+  "This interrupted Current Thread run cannot be resumed safely because it did not record which conversation was reviewed.";
+
+/** Next step once the refused run is durably closed as FAILED. */
+export const CURRENT_THREAD_TARGET_CLOSED_GUIDANCE =
+  "Resume made no ChatGPT request and closed the run as FAILED. The run had saved no conversation, and existing backups are unchanged. Open the conversation and start Current Thread again.";
+
+/** Shorter form for the three-line status slot; Results carries the full text. */
+export const CURRENT_THREAD_TARGET_CLOSED_STATUS =
+  "It was closed as FAILED without a ChatGPT request, and existing backups are unchanged. Open the conversation and start Current Thread again.";
 
 /** A Current Thread run always carries exactly one durable target. */
 export function currentThreadTargetFromRequest(
@@ -8148,6 +8191,14 @@ export function installProductionEntrypoint(
     if (laneTimer !== null) {
       window.clearInterval(laneTimer);
     }
+    // Acquisition-lane values for the conversation in progress. Progress events
+    // render the lanes; this 1 s timer keeps the attempt and elapsed time current
+    // while a request is still waiting.
+    const liveLane: {
+      conversationId: string | null;
+      startedAtMs: number | null;
+      attempt: number | null;
+    } = { conversationId: null, startedAtMs: null, attempt: null };
     laneTimer = window.setInterval(() => {
       const root = manager.host.shadowRoot;
       const lane = acquisitionClient?.transportLane();
@@ -8160,6 +8211,20 @@ export function installProductionEntrypoint(
       const retry = root.querySelector<HTMLElement>(
         '[data-cbm-lane="retry-countdown"]',
       );
+      const attempt = root.querySelector<HTMLElement>(
+        '[data-cbm-lane="attempt"]',
+      );
+      const elapsed = root.querySelector<HTMLElement>(
+        '[data-cbm-lane="conversation-elapsed"]',
+      );
+      if (attempt !== null && liveLane.attempt !== null) {
+        attempt.textContent = String(liveLane.attempt);
+      }
+      if (elapsed !== null && liveLane.startedAtMs !== null) {
+        elapsed.textContent =
+          String(Math.max(0, Date.now() - liveLane.startedAtMs)) +
+          " ms";
+      }
       if (http !== null) {
         http.textContent =
           lane.lastHttpStatus === null
@@ -9008,6 +9073,9 @@ export function installProductionEntrypoint(
               conversationId,
               attemptState.attemptCount,
             );
+            if (liveLane.conversationId === conversationId) {
+              liveLane.attempt = attemptState.attemptCount;
+            }
 
             let progressiveLease:
               ProgressiveProductionLiveSourceLease | null =
@@ -9374,6 +9442,13 @@ export function installProductionEntrypoint(
             });
           } else {
             objectStartedAtMs = nowMs;
+            liveLane.conversationId = conversationId;
+            liveLane.startedAtMs = nowMs;
+            liveLane.attempt =
+              attemptNumberByConversation.get(conversationId) ===
+              undefined
+                ? null
+                : attemptNumberByConversation.get(conversationId)! + 1;
             recordOperationalActivity({
               category: "processing",
               eventType:
@@ -9394,6 +9469,9 @@ export function installProductionEntrypoint(
           activeUserSkip?.settled.add(
             conversationId,
           );
+          if (liveLane.conversationId === conversationId) {
+            liveLane.startedAtMs = null;
+          }
           if (preserved) {
             completedObjects =
               Math.max(
@@ -9642,10 +9720,23 @@ export function installProductionEntrypoint(
               ],
               [
                 "Attempt",
-                String(event.ordinal + 1),
+                // The durable attempt number of this conversation, not its
+                // position in the run (that is the "Object N of M" line).
+                laneAttemptText(
+                  preserved
+                    ? (preservedResumeItems.get(conversationId)
+                        ?.attemptCount ?? null)
+                    : event.phase === "object-start"
+                      ? liveLane.attempt
+                      : (attemptNumberByConversation.get(
+                          conversationId,
+                        ) ?? null),
+                ),
               ],
               [
-                "HTTP status",
+                // Transport-wide: the status of the most recent provider
+                // response, which can belong to an earlier request.
+                "Last HTTP status",
                 acquisitionClient === null ||
                 acquisitionClient.transportLane()
                   .lastHttpStatus === null
@@ -9656,7 +9747,7 @@ export function installProductionEntrypoint(
                     ),
               ],
               [
-                "Request elapsed",
+                "Conversation elapsed",
                 String(Math.max(0, nowMs - objectStartedAtMs)) +
                   " ms",
               ],
@@ -11023,8 +11114,15 @@ export function installProductionEntrypoint(
           forensicEvents,
         }),
       );
+      // The shell status line stays short and plain: counts and the T030
+      // classification, then where to look. The execution report path, the
+      // semantic count and any raw engine failure are in Results > Technical
+      // details.
       workflowStatus(manager).textContent =
-        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, skipped ${String(report.summary.skipped)}, failed ${String(report.summary.failed)}; T030 ${completion.report.headline}; semantic non-current ${String(semanticPending)}. ${completion.artifact.path}.${failureDetail}`;
+        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, skipped ${String(report.summary.skipped)}, failed ${String(report.summary.failed)}; T030 ${completion.report.headline}.` +
+        (completion.report.headline === "clean-complete"
+          ? " Details are in Results."
+          : " Open Results for the outcome and Problems for what needs attention.");
       recordOperationalActivity({
         category: "verification",
         eventType:
@@ -11211,9 +11309,9 @@ export function installProductionEntrypoint(
           "CANCELLED";
         const detail =
           cancellationPersisted
-            ? "Backup stopped by you before it finished. Conversations already saved stay in the archive. Open Results for Technical details."
+            ? "Backup stopped by you before it finished. Conversations already saved stay in the archive."
             : durableRunLineageExists
-              ? "Backup stop was requested, but durable terminal publication needs Recovery before another ordinary run starts."
+              ? "Stop was requested, but the cancelled state could not be saved. Use Recovery before starting another backup."
               : "Backup setup was stopped before a durable run was created.";
         // Round 4: keep the accounting of work accepted before the stop
         // visible (it is durably indexed) and refresh archive projections.
@@ -11296,10 +11394,10 @@ export function installProductionEntrypoint(
           readonly cancelled?: number;
         } | null = durableCancelCounters ?? cancelCountersLive;
         const cancelDetail =
-          cancelCounters === null
+          (cancelCounters === null
             ? detail
             : detail +
-              " Accepted before stop: committed " +
+              " Before the stop: committed " +
               String(cancelCounters.committed) +
               ", unchanged " +
               String(cancelCounters.unchanged) +
@@ -11307,11 +11405,12 @@ export function installProductionEntrypoint(
               String(cancelCounters.failed) +
               (cancelCounters.cancelled === undefined
                 ? ""
-                : ", cancelled / not attempted " +
+                : "; not attempted " +
                   String(cancelCounters.cancelled)) +
               " of " +
               String(cancelCounters.selected) +
-              " selected; accepted items remain indexed.";
+              " selected.") +
+          (cancellationPersisted ? " Details are in Results." : "");
         renderWorkflowRunState(
           manager,
           {
@@ -11389,12 +11488,9 @@ export function installProductionEntrypoint(
               : "Backup stop needs Recovery";
             const note = doc.createElement("p");
             note.className = "projection-note";
-            note.textContent =
-              mode + " · " + id +
-              (cancellationPersisted
-                ? " · CANCELLED · _logs/" + id + "/cancellation-summary.json"
-                : "") +
-              ". Accepted items remain canonical and indexed.";
+            note.textContent = cancellationPersisted
+              ? "The backup was stopped before it finished. Conversations already saved stay in the archive and its index."
+              : "Stop was requested, but the cancelled state could not be saved. Use Recovery before starting another backup.";
             const kpis = doc.createElement("div");
             kpis.className = "review-kpis";
             const rows: readonly (readonly [string, number])[] =
@@ -11422,7 +11518,20 @@ export function installProductionEntrypoint(
               kpis.append(card);
             }
             reviewSection.dataset.cbmReviewState = "cancelled";
-            reviewSection.replaceChildren(heading, note, kpis, createReviewActions(manager));
+            reviewSection.replaceChildren(
+              heading,
+              note,
+              kpis,
+              createReviewActions(manager),
+              technicalDetailsDisclosure(
+                doc,
+                mode + " · " + id +
+                  (cancellationPersisted
+                    ? " · CANCELLED · _logs/" + id + "/cancellation-summary.json"
+                    : "") +
+                  ". Accepted items remain canonical and indexed.",
+              ),
+            );
           }
         }
         manager.activateTab(
@@ -11764,15 +11873,31 @@ export function installProductionEntrypoint(
             ? "The Resume attempt stopped, but the original interrupted run remains open and resumable. A durable problem record was saved; correct the transient cause and retry Resume."
             : "The Resume attempt stopped, but the original interrupted run remains open and resumable. Inspect Activity and the archive logs, then retry Resume after correcting the cause."
           : terminalFailurePersisted
-            ? durableFailureProblemPersisted
-              ? "The run was marked FAILED and a durable problem record was saved. Review Problems, then retry or use Recovery after correcting the cause."
-              : "The run was marked FAILED, but the detailed problem record could not be saved. Inspect Activity and the archive logs before retrying."
-            : "The terminal run state could not be persisted. Reconnect this archive and use Recovery before starting another backup.";
+            ? targetUnrecoverable
+              ? CURRENT_THREAD_TARGET_CLOSED_GUIDANCE +
+                (durableFailureProblemPersisted
+                  ? " A problem record was saved in Problems."
+                  : " The detailed problem record could not be saved.")
+              : durableFailureProblemPersisted
+                ? "The run was marked FAILED and a durable problem record was saved. Review Problems, then retry or use Recovery after correcting the cause."
+                : "The run was marked FAILED, but the detailed problem record could not be saved. Inspect Activity and the archive logs before retrying."
+            : (targetUnrecoverable
+                ? "Resume made no ChatGPT request. "
+                : "") +
+              "The terminal run state could not be persisted. Reconnect this archive and use Recovery before starting another backup.";
+      // A refused legacy Current Thread Resume states its reason in plain
+      // words; the generic guidance alone would wrongly suggest a retry.
+      const failureReason =
+        targetUnrecoverable
+          ? CURRENT_THREAD_TARGET_UNRECOVERABLE_REASON +
+            " "
+          : "";
       const visibleFailureDetail =
         failureCode +
         ": " +
-        message +
-        " " +
+        (targetUnrecoverable
+          ? failureReason
+          : message + " ") +
         failureGuidance;
       renderWorkflowRunState(
         manager,
@@ -11786,7 +11911,10 @@ export function installProductionEntrypoint(
         },
       );
       workflowStatus(manager).textContent =
-        `${mode} did not complete. ${failureGuidance} Technical details are on the Run tab.`;
+        `${mode} did not complete. ${failureReason}` +
+        (targetUnrecoverable && terminalFailurePersisted
+          ? CURRENT_THREAD_TARGET_CLOSED_STATUS
+          : `${failureGuidance} Technical details are on the Run tab.`);
       const reviewSection =
         manager.host.shadowRoot?.querySelector<HTMLElement>(
           '[data-cbm-section="review"]',
@@ -11807,15 +11935,26 @@ export function installProductionEntrypoint(
               : terminalFailurePersisted
                 ? "Backup failed"
                 : "Backup needs recovery";
+        // Plain reason and next step first, a direct route to Problems, and
+        // the failure code only inside Technical details (same pattern as the
+        // settled Results).
         const detail =
           documentValue.createElement("p");
         detail.className =
           "projection-note";
         detail.textContent =
-          visibleFailureDetail;
+          (targetUnrecoverable
+            ? failureReason
+            : message + " ") +
+          failureGuidance;
         reviewSection.replaceChildren(
           heading,
           detail,
+          createReviewActions(manager, true),
+          technicalDetailsDisclosure(
+            documentValue,
+            visibleFailureDetail,
+          ),
         );
       }
       if (problemsSection !== null &&

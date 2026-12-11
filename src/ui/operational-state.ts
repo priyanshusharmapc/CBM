@@ -998,7 +998,7 @@ export function renderWorkflowRunState(
       const detail =
         documentValue.createElement("dd");
       detail.textContent = value;
-      if (label === "HTTP status") {
+      if (label === "Last HTTP status") {
         detail.dataset.cbmLane = "http-status";
       } else if (label === "Retry countdown") {
         detail.dataset.cbmLane = "retry-countdown";
@@ -1006,6 +1006,10 @@ export function renderWorkflowRunState(
         detail.dataset.cbmLane = "run-id";
       } else if (label === "Acquisition pause") {
         detail.dataset.cbmLane = "acquisition-pause";
+      } else if (label === "Attempt") {
+        detail.dataset.cbmLane = "attempt";
+      } else if (label === "Conversation elapsed") {
+        detail.dataset.cbmLane = "conversation-elapsed";
       }
       lanes.append(term, detail);
     }

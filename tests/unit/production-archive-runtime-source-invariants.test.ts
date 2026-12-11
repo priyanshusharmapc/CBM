@@ -1171,10 +1171,13 @@ describe("production archive runtime source invariants", () => {
     expect(managerSource).toContain(
       '.cbmLogVerbosity ===\n      "verbose"',
     );
-    // DS-3: verbosity still gates informational detail; WARN/ERROR reasons
-    // are always shown (see activityEventDetail).
+    // Spec 18: the activity row always appends the human-readable message.
+    // Verbosity still adds operator data and does not hide that message.
     expect(managerSource).toContain(
-      "return verbose || important ?",
+      "parts.push(message);",
+    );
+    expect(managerSource).toContain(
+      "event.data,",
     );
   });
 

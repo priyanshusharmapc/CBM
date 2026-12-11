@@ -631,20 +631,43 @@ function resolveVisibleSidebar(
 }
 
 /**
- * Warnings and errors always carry their explanation in the Activity list;
- * informational events only show it in verbose mode (DS-3: a WARN with no
- * visible reason).
+ * Spec 18: every activity row shows its human-readable message beside the
+ * stable event type, including INFO and DEBUG at baseline verbosity.
+ * Verbosity adds compact operator data; it does not hide the message.
+ * WARN and ERROR reasons stay visible when a message was recorded (DS-3).
+ * `severity` stays in the signature so callers keep passing the event level.
  */
 export function activityEventDetail(
   severity: string,
   message: string | null,
   verbose: boolean,
+  data?: object | null,
 ): string {
-  if (message === null || message.length === 0) {
-    return "";
+  void severity;
+  const parts: string[] = [];
+  if (message !== null && message.length > 0) {
+    parts.push(message);
   }
-  const important = severity === "warn" || severity === "error";
-  return verbose || important ? " · " + message : "";
+  if (
+    verbose &&
+    data !== null &&
+    data !== undefined &&
+    Object.keys(data).length > 0
+  ) {
+    let encoded = "";
+    try {
+      encoded = JSON.stringify(data);
+    } catch {
+      encoded = "";
+    }
+    if (encoded.length > 160) {
+      encoded = encoded.slice(0, 157) + "...";
+    }
+    if (encoded.length > 2) {
+      parts.push(encoded);
+    }
+  }
+  return parts.length === 0 ? "" : " · " + parts.join(" · ");
 }
 
 export interface RunSelectedAvailabilityInput {
@@ -1016,7 +1039,7 @@ function managerMarkup(): string {
     '.mode-card span { font-size: 12.5px; line-height: 1.48; opacity: .76; }',
     '.mode-card:not([disabled]):hover { background: color-mix(in srgb,#10a37f 10%,Canvas); border-color: color-mix(in srgb,#39d0aa 35%,transparent); }',
     '.mode-card[disabled] { cursor: not-allowed; opacity: .68; }',
-    '.section-heading { align-items: flex-end; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }',
+    '.section-heading { align-items: flex-start; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; }',
     '.section-heading h2 { font-size: 17px; line-height: 1.3; margin: 0; }',
     '.section-heading p { font-size: 12.5px; line-height: 1.45; margin: 0; opacity: .76; }',
     '.disclosure { background: var(--cbm-surface); border: 1px solid var(--cbm-border); border-radius: 11px; overflow: clip; }',
@@ -1879,6 +1902,7 @@ export function installOperationalManager(
         event.severity,
         event.message,
         verbose,
+        event.data,
       );
       item.dataset.severity =
         event.severity;
