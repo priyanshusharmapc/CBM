@@ -505,7 +505,6 @@ it.skipIf(!workspace || !samples)("qualifies eight approved synthetic records th
     await installArchive(page, seed);
     await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
     await page.getByRole("button", { name: "Open ChatGPT Backup Manager" }).click();
-    await page.getByRole("menuitem", { name: "Open Backup Manager" }).click();
     const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
     await dialog.locator('button[data-cbm-action="attach-archive"]').first().click();
     const host = page.locator("#chatgpt-backup-manager-ui");

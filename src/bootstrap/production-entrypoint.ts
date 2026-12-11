@@ -3360,6 +3360,26 @@ export function installProductionEntrypoint(
       selectedCount,
       attentionText: dashboardAttention,
     });
+    const launcherReason = manager.host.shadowRoot?.querySelector<HTMLElement>(
+      "#cbm-launcher-disabled-reason",
+    );
+    if (launcherReason !== null && launcherReason !== undefined) {
+      const blocked = Array.from(
+        manager.host.shadowRoot?.querySelectorAll<HTMLButtonElement>(
+          ".launcher-menu button[data-cbm-mode]",
+        ) ?? [],
+      ).filter((button) => button.disabled && !button.hidden);
+      launcherReason.hidden = blocked.length === 0;
+      if (blocked.length > 0) {
+        const modeReason = manager.host.shadowRoot?.querySelector<HTMLElement>(
+          '[data-cbm-mode-reason="full-export"]',
+        )?.textContent?.trim();
+        launcherReason.textContent =
+          modeReason !== undefined && modeReason.length > 0
+            ? modeReason
+            : "Attach an archive before Full Export, Incremental Sync, or Current Thread.";
+      }
+    }
 
     const importOnlyReason =
       importOnlySelectionBlockedReason({
@@ -3907,10 +3927,11 @@ export function installProductionEntrypoint(
     if (runtime === null) {
       renderNoArchiveSelected(manager);
       renderDashboard([
-        "Interface version: " + PRODUCTION_ENTRYPOINT_VERSION,
+        "Build: " + (manager.host.dataset.cbmBuildId ?? "dev"),
         "Archive contract: " + ARCHIVE_CONTRACT_VERSION,
         "No archive is attached.",
-        "Compliance mode: " +
+        "Acquisition: signed-in ChatGPT, manual Run only",
+        "Acquisition detail: " +
           LIVE_ACQUISITION_RELEASE_STATUS,
       ]);
       return;
@@ -4302,9 +4323,9 @@ export function installProductionEntrypoint(
           ),
       ).length;
     renderDashboard([
-      "Interface version: " + PRODUCTION_ENTRYPOINT_VERSION,
+      "Build: " + (manager.host.dataset.cbmBuildId ?? "dev"),
       "Archive contract: " + ARCHIVE_CONTRACT_VERSION,
-      "Destination: " + activeArchiveRuntime.archiveUuid,
+      "Destination: attached local archive",
       "Local recovery state: " +
         (localRecoveryHealth.ready
           ? "ready"
@@ -4327,8 +4348,9 @@ export function installProductionEntrypoint(
             : lastRun.status + " · " + lastRun.mode),
       "Last verification: " +
         (lastOperatorVerification === null
-          ? "index " +
-            (validation.valid ? "valid" : "invalid") +
+          ? (validation.valid
+              ? "the archive index is readable"
+              : "the archive index needs attention") +
             " · quick_check " +
             validation.quickCheck
           : lastOperatorVerification.join(" · ")),
@@ -4346,7 +4368,8 @@ export function installProductionEntrypoint(
       "Attachments: " + String(attachmentCount),
       "Project Sources: " +
         String(countNode("project-source")),
-      "Compliance mode: " +
+      "Acquisition: signed-in ChatGPT, manual Run only",
+      "Acquisition detail: " +
         LIVE_ACQUISITION_RELEASE_STATUS,
     ]);
     const previousRun =
@@ -9898,7 +9921,8 @@ export function installProductionEntrypoint(
             0,
           currentObject: null,
           currentOrdinal: 0,
-          elapsedMs: 0,
+          elapsedMs:
+            Date.now() - runPrepareStartedAtMs,
           etaMs: null,
           sourceMode:
             resolvedSource.sourceMode,
@@ -11194,8 +11218,18 @@ export function installProductionEntrypoint(
         completion.report.headline === "cancelled"
           ? null
           : "The last backup needs attention. Open Results for the outcome and Problems for what to do next.";
+      const plainOutcome =
+        completion.report.headline === "clean-complete"
+          ? "Complete"
+          : completion.report.headline === "partial"
+            ? "Partial"
+            : completion.report.headline === "cancelled"
+              ? "Stopped"
+              : completion.report.headline === "failed"
+                ? "Failed"
+                : completion.report.headline;
       workflowStatus(manager).textContent =
-        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, skipped ${String(report.summary.skipped)}, failed ${String(report.summary.failed)}; T030 ${completion.report.headline}.` +
+        `${mode} settled: committed ${String(report.summary.committed)}, unchanged ${String(report.summary.unchanged)}, rejected ${String(report.summary.rejected)}, unavailable ${String(report.summary.unavailable)}, skipped ${String(report.summary.skipped)}, failed ${String(report.summary.failed)}; ${plainOutcome}.` +
         (completion.report.headline === "clean-complete"
           ? " Details are in Results."
           : " Open Results for the outcome and Problems for what needs attention.");
@@ -12104,12 +12138,16 @@ export function installProductionEntrypoint(
             visibleFailureDetail,
           ),
         );
-        SAVED_PROBLEMS_SECTIONS.delete(problemsSection);
-        problemsSection.replaceChildren(
-          heading,
-          item,
-        );
-        syncProblemsMenuCount(manager, 1);
+        const kept = Array.from(
+          problemsSection.querySelectorAll("article.problem"),
+        ).filter((card) => !card.classList.contains("problem-clean"));
+        problemsSection.querySelector("[data-cbm-problems-empty]")?.remove();
+        problemsSection.querySelector(".problem-clean")?.remove();
+        if (problemsSection.querySelector("h2") === null) {
+          problemsSection.prepend(heading);
+        }
+        problemsSection.append(item);
+        syncProblemsMenuCount(manager, kept.length + 1);
       }
       manager.setWorkflowStage("review");
       manager.activateTab("review");

@@ -5,6 +5,7 @@ import {
   presentDashboardGuidance,
   type DashboardOperationKind,
 } from "../../src/bootstrap/production-entrypoint.js";
+import { terminalRunProgress } from "../../src/ui/operational-state.js";
 import type { OperationalManagerController } from "../../src/ui/operational-manager.js";
 
 interface FakeNode {
@@ -64,6 +65,14 @@ function present(
 }
 
 const MODES = ["full-export", "incremental-sync", "current-thread", "recovery"];
+
+describe("failed run progress", () => {
+  it("does not present a fully processed failed run as 100 percent complete", () => {
+    expect(terminalRunProgress("failed", 3, 3)).toEqual({ percent: 99, label: "Failed" });
+    expect(terminalRunProgress("complete", 3, 3)).toEqual({ percent: 100, label: "100%" });
+    expect(terminalRunProgress("cancelled", 0, 0)).toEqual({ percent: 100, label: "100%" });
+  });
+});
 
 describe("Dashboard guidance by operation kind", () => {
   it("names a scan without backup wording", () => {

@@ -98,7 +98,6 @@ test("R8J workflow stage buttons expose exact aria-current and stage state", asy
   await page.addScriptTag({ path: "dist/chatgpt-backup-manager.user.js" });
   await waitForManager(page);
   await page.getByRole("button", { name: "Open ChatGPT Backup Manager" }).click();
-  await page.getByRole("menuitem", { name: "Open Backup Manager" }).click();
   await expect(page.getByRole("dialog", { name: "ChatGPT Backup Manager" })).toBeVisible();
 
   const snapshot = () =>

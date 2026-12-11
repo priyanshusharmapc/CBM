@@ -53,11 +53,6 @@ async function openForegroundManager(
     "true"
   ) {
     await launcher.click();
-    await page
-      .getByRole("menuitem", {
-        name: "Open Backup Manager",
-      })
-      .click();
   }
 }
 
@@ -2694,11 +2689,6 @@ test("built userscript executes all four canonical local/manual workflow modes w
     "Open ChatGPT Backup Manager",
   );
   await launcher.click();
-  await page
-    .getByRole("menuitem", {
-      name: "Open Backup Manager",
-    })
-    .click();
 
   const dialog =
     page.getByRole(
@@ -2731,13 +2721,13 @@ test("built userscript executes all four canonical local/manual workflow modes w
     "Open ChatGPT Backup Manager",
   );
   await launcher.click();
-  await page
-    .getByRole("menuitem", {
-      name: "Open Backup Manager",
-    })
-    .click();
   await expect(dialog)
     .toBeVisible();
+  await page.getByRole("button", { name: "Open backup menu", exact: true }).click();
+  const backupMenu = page.getByRole("menu", { name: "Backup actions" });
+  await expect(backupMenu).toBeVisible();
+  await expect(backupMenu.getByText("Attach a local archive before starting a backup.")).toBeVisible();
+  await expect(backupMenu.getByRole("menuitem", { name: "Full Export", exact: true })).toHaveAttribute("aria-describedby", "cbm-launcher-disabled-reason");
 
   await expect(
     dialog.locator(
@@ -4364,7 +4354,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
     );
   await expect(status)
     .toContainText(
-      "T030 clean-complete",
+      "Complete",
     );
   await expect(
     collisionDialog,
@@ -4468,7 +4458,7 @@ test("built userscript executes all four canonical local/manual workflow modes w
   );
   await expect(status)
     .toContainText(
-      "T030 clean-complete",
+      "Complete",
     );
   await expect(
     collisionDialog,
@@ -6111,7 +6101,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
   await expectWorkflowStatusWithDiagnostics(
     page,
     status,
-    "T030 clean-complete",
+    "Complete",
     10_000,
   );
 
@@ -6449,7 +6439,7 @@ test("Manual Resume survives reload, preserves run lineage, and does not replay 
   await expect(
     terminalStatus,
   ).toContainText(
-    "T030 clean-complete",
+    "Complete",
   );
   expect(
     providerRequestCount,
@@ -7307,6 +7297,17 @@ test("legacy Current Thread run without a durable target is closed safely instea
   await expect(dialog.locator("[data-cbm-dashboard-body]")).toContainText("interrupted, waiting for Resume");
   await expect(dialog.locator("[data-cbm-dashboard-body]")).not.toContainText("Last run result: RUNNING");
   await dialog.getByRole("tab", { name: "Run", exact: true }).click();
+  await page.evaluate((hostId) => {
+    const section = document.getElementById(hostId)!.shadowRoot!.querySelector('[data-cbm-section="problems"]')!;
+    const card = document.createElement("article");
+    card.className = "problem";
+    card.dataset.cbmSeededProblem = "prior";
+    const title = document.createElement("strong");
+    title.className = "problem-title";
+    title.textContent = "Earlier durable problem";
+    card.append(title);
+    section.append(card);
+  }, CT_HOST);
   const before = interrupted.detailRequests.length;
   await dialog.getByRole("button", { name: "Resume interrupted run" }).click();
   await expect(dialog.locator("[data-cbm-workflow-status]").first()).toContainText("cannot be resumed safely", { timeout: 60_000 });
@@ -7321,12 +7322,14 @@ test("legacy Current Thread run without a durable target is closed safely instea
   await review.locator("details.disclosure > summary").click();
   await expect(review.locator("[data-cbm-technical-detail]")).toContainText("CURRENT_THREAD_TARGET_UNRECOVERABLE");
   await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
-  const problem = dialog.locator('[data-cbm-section="problems"] article.problem');
+  const problem = dialog.locator('[data-cbm-section="problems"] article.problem').filter({ hasText: "Current Thread could not be resumed" });
   await expect(problem.locator(".problem-title")).toHaveText("Current Thread could not be resumed");
   await expect(problem.locator(".problem-badge")).toHaveText("BLOCKED · ERROR");
   await expect(problem.locator(".problem-meta").first()).toContainText("cannot be resumed safely");
   await expect(problem.locator(".problem-meta").first()).not.toContainText("CURRENT_THREAD_TARGET_UNRECOVERABLE");
   await expect(problem.getByRole("button", { name: "Copy explanation", exact: true })).toBeVisible();
+  await expect(dialog.locator('[data-cbm-seeded-problem="prior"]')).toHaveCount(1);
+  await expect(dialog.locator('[data-cbm-section="problems"] article.problem')).toHaveCount(2);
   await expect(problem.locator("[data-cbm-technical-detail]")).toContainText("CURRENT_THREAD_TARGET_UNRECOVERABLE");
   await dialog.getByRole("tab", { name: "Run", exact: true }).click();
   const failedRun = dialog.locator('[data-cbm-section="operational-state"]');
@@ -7681,12 +7684,13 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
     expect(geometry.right).toBeLessThanOrEqual(geometry.viewport + 1);
   }
   await expect(dialog.getByRole("button", { name: "Pause acquisition" })).toHaveCount(1);
-  await expect(dialog.getByRole("button", { name: "Skip current item" })).toHaveCount(1);
+  await expect(dialog.getByRole("button", { name: "Skip next conversation" })).toHaveCount(1);
   // U5-C: the scan names its own Stop and bar heading.
   await expect(dialog.getByRole("button", { name: "Stop scan", exact: true })).toHaveCount(1);
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "scan");
   await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Scan in progress");
-  await expect(dialog.locator("[data-cbm-skip-note]")).toHaveText("Skip applies to backup runs.");
+  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("Skip next conversation");
+  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("has not started");
   await expect(dialog.locator("[data-cbm-skip-note]")).toBeVisible();
 
   // Pause toggles once and toggles back.
@@ -8862,7 +8866,16 @@ test("run elapsed advances while a conversation request is still open", async ({
   await confirmReview(page);
   const elapsed = dialog.locator('[data-cbm-lane="run-elapsed"]');
   await expect(elapsed).toBeVisible({ timeout: 60_000 });
-  await expect.poll(async () => (await elapsed.textContent()) ?? "", { timeout: 8_000 }).not.toBe("0s");
+  await expect.poll(async () => (await elapsed.textContent()) ?? "", { timeout: 8_000 }).toMatch(/^[1-9]/);
+  const firstElapsed = (await elapsed.textContent()) ?? "";
+  await page.waitForTimeout(1200);
+  const secondElapsed = (await elapsed.textContent()) ?? "";
+  expect(secondElapsed).toMatch(/^[1-9]/);
+  expect(secondElapsed).not.toBe(firstElapsed);
+  expect(secondElapsed).not.toBe("—");
+  await dialog.locator('button[data-cbm-action="pause-acquisition"]').click();
+  await expect(elapsed).not.toHaveText("0s");
+  await expect(elapsed).not.toHaveText("—");
   gate.hold = false;
 });
 
@@ -8889,6 +8902,8 @@ test("disabled launcher actions look disabled, and Home, End and Escape stay on 
     });
     expect(Number(style.opacity), width + "x" + height).toBeLessThan(1);
     expect(style.cursor, width + "x" + height).toBe("not-allowed");
+    await expect(menu.locator("#cbm-launcher-disabled-reason")).toBeVisible();
+    await expect(fullExport).toHaveAttribute("aria-describedby", "cbm-launcher-disabled-reason");
     await expect(menu.getByRole("menuitem", { name: "Open Backup Manager", exact: true })).toBeFocused();
     await page.keyboard.press("End");
     await expect(menu.getByRole("menuitem", { name: "Problems", exact: true })).toBeFocused();
@@ -9100,8 +9115,15 @@ test("B2/B3/B6: recovery-required labels are truthful and the reason is shown wh
   // Healthy archive: the new labels, no recovery reason yet.
   const rows = () => dialog.locator('[data-cbm-dashboard-body] p').allTextContents();
   const healthy = await rows();
-  expect(healthy.some((row) => /^Interface version: /.test(row))).toBe(true);
-  expect(healthy.some((row) => /^App version/.test(row))).toBe(false);
+  expect(healthy.some((row) => /^Build: 3\.1\.0\+src\./.test(row))).toBe(true);
+  expect(healthy.some((row) => /^Interface version: /.test(row))).toBe(false);
+  const identity = healthy.find((row) => row.startsWith("Archive identity: "));
+  expect(identity).toBeTruthy();
+  const identityValue = identity!.slice("Archive identity: ".length);
+  expect(healthy.filter((row) => row.includes(identityValue))).toHaveLength(1);
+  expect(healthy).toContain("Destination: attached local archive");
+  expect(healthy).toContain("Acquisition: signed-in ChatGPT, manual Run only");
+  expect(healthy).toContain("Acquisition detail: LIVE_BACKUP_RESTORATION_IN_PROGRESS");
   expect(healthy).toContain("Local recovery state: ready");
   expect(healthy.some((row) => /^Directory permission/.test(row))).toBe(false);
   await expect(dialog.locator("#cbm-recovery-reason")).toHaveText("Recovery is available when the archive reports a recoverable state.");

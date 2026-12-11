@@ -1383,20 +1383,25 @@ function managerMarkup(): string {
     '.preflight-group details > summary { cursor: pointer; font-weight: 650; }',
     '.preflight > .hero-actions { background: color-mix(in srgb, Canvas 94%, CanvasText 6%); border-top: 1px solid var(--cbm-border); bottom: -16px; margin: 0 -16px -16px; padding: 10px 16px; position: sticky; z-index: 1; }',
     '.launcher-menu { background: Canvas; border: 1px solid color-mix(in srgb,CanvasText 22%,transparent); border-radius: 12px; box-shadow: 0 4px 14px color-mix(in srgb,CanvasText 22%,transparent); color: CanvasText; margin: 2px 8px 8px 2px; padding: 6px; }',
+    '.launcher-disabled-reason { font: 550 11px/1.35 ui-sans-serif,system-ui,sans-serif; margin: 6px 2px 2px; }',
+    '.launcher-disabled-reason[hidden] { display: none; }',
+    '.launcher-menu-button { appearance: none; background: Canvas; border: 1px solid color-mix(in srgb,CanvasText 22%,transparent); border-radius: 8px; color: CanvasText; cursor: pointer; font: 700 11px/1 ui-sans-serif,system-ui,sans-serif; margin: 0 8px 4px; min-height: 28px; pointer-events: auto; }',
     '</style>',
     '<div class="launcher-cluster">',
-    '<div class="launcher-menu" role="menu" hidden aria-label="Backup actions">',
+    '<div class="launcher-menu" id="cbm-launcher-menu" role="menu" hidden aria-label="Backup actions">',
     '<button class="launcher-quick" type="button" role="menuitem" data-cbm-menu="open-manager">Open Backup Manager</button>',
-    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="full-export" disabled aria-disabled="true">Full Export</button>',
-    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="incremental-sync" disabled aria-disabled="true">Incremental Sync</button>',
-    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="current-thread" data-cbm-quick="current-thread" disabled aria-disabled="true">Current Thread</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="full-export" disabled aria-disabled="true" aria-describedby="cbm-launcher-disabled-reason">Full Export</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="incremental-sync" disabled aria-disabled="true" aria-describedby="cbm-launcher-disabled-reason">Incremental Sync</button>',
+    '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="current-thread" data-cbm-quick="current-thread" disabled aria-disabled="true" aria-describedby="cbm-launcher-disabled-reason">Current Thread</button>',
     '<button class="launcher-quick" type="button" role="menuitem" data-cbm-mode="recovery" data-cbm-show-when="recovery" hidden>Recovery</button>',
     '<button class="launcher-quick" type="button" role="menuitem" data-cbm-action="resume-run" data-cbm-show-when="resume" hidden>Resume</button>',
     '<button class="launcher-quick" type="button" role="menuitem" data-cbm-quick="archive">Archive</button>',
     '<button class="launcher-quick" type="button" role="menuitem" data-cbm-action="verify-archive">Verify Archive</button>',
     '<button class="launcher-quick" type="button" role="menuitem" data-cbm-menu="problems">Problems</button>',
+    '<p class="launcher-disabled-reason" id="cbm-launcher-disabled-reason">Attach an archive before Full Export, Incremental Sync, or Current Thread.</p>',
     '</div>',
-    '<button class="launcher" type="button" aria-label="Open ChatGPT Backup Manager" aria-haspopup="menu" aria-expanded="false">',
+    '<button class="launcher-menu-button" type="button" aria-label="Open backup menu" aria-haspopup="menu" aria-controls="cbm-launcher-menu" aria-expanded="false">Menu</button>',
+    '<button class="launcher" type="button" aria-label="Open ChatGPT Backup Manager" aria-expanded="false">',
     '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">',
     '<path fill="currentColor" d="M5 3h11a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 4h10V5H6v2Zm0 4h10V9H6v2Zm0 4h7v-2H6v2Zm0 4h10v-2H6v2Z"/>',
     '</svg>',
@@ -1442,7 +1447,7 @@ function managerMarkup(): string {
     '<p class="projection-note workflow-status-slot" aria-live="off" data-cbm-workflow-status>Canonical workflow engine is not attached.</p>',
     '<p class="status-announcer" role="status" aria-live="polite" aria-atomic="true" data-cbm-status-announcer></p>',
     '</section>',
-    '<section class="active-operation-bar" role="region" aria-label="Active operation" data-cbm-active-operation-bar><strong data-cbm-active-operation-heading>Operation in progress</strong><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-acquisition" aria-pressed="false" aria-disabled="true" disabled>Pause acquisition</button><button class="control" type="button" data-cbm-action="skip-current" aria-disabled="true" disabled>Skip current item</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div><span class="pause-state" data-cbm-skip-note hidden>Skip applies to backup runs.</span><span class="pause-state" id="cbm-lease-wait-reason" data-cbm-lease-wait-reason hidden>Pause and Skip become available when the backup starts. Stop can still cancel it now.</span><span class="pause-state" data-cbm-pause-state hidden>Acquisition paused. Local processing of in-flight work continues.</span></section>',
+    '<section class="active-operation-bar" role="region" aria-label="Active operation" data-cbm-active-operation-bar><strong data-cbm-active-operation-heading>Operation in progress</strong><div class="hero-actions"><button class="control" type="button" data-cbm-action="pause-acquisition" aria-pressed="false" aria-disabled="true" disabled>Pause acquisition</button><button class="control" type="button" data-cbm-action="skip-current" aria-disabled="true" disabled>Skip next conversation</button><button class="control" type="button" data-cbm-action="stop-run" aria-disabled="true" disabled>Stop active run</button></div><span class="pause-state" data-cbm-skip-note hidden>Skip next conversation skips the next conversation that has not started. The conversation being saved now is not skipped.</span><span class="pause-state" id="cbm-lease-wait-reason" data-cbm-lease-wait-reason hidden>Pause and Skip become available when the backup starts. Stop can still cancel it now.</span><span class="pause-state" data-cbm-pause-state hidden>Acquisition paused. Local processing of in-flight work continues.</span></section>',
     '<div class="workspace">',
     '<nav class="tabs" role="tablist" aria-orientation="horizontal" aria-label="Backup Manager sections">',
     '<span class="tab-group" aria-hidden="true">Back up</span>',
@@ -1578,6 +1583,8 @@ export function installOperationalManager(
   const shadow = host.attachShadow({ mode: "open" });
   shadow.innerHTML = managerMarkup();
 
+  const queriedMenuButton =
+    shadow.querySelector<HTMLButtonElement>(".launcher-menu-button");
   const queriedLauncher =
     shadow.querySelector<HTMLButtonElement>(".launcher");
   const queriedCluster =
@@ -1599,6 +1606,7 @@ export function installOperationalManager(
   const queriedStageDescription =
     shadow.querySelector<HTMLElement>("[data-cbm-stage-description]");
   if (
+    queriedMenuButton === null ||
     queriedLauncher === null ||
     queriedCluster === null ||
     queriedMenu === null ||
@@ -1612,6 +1620,7 @@ export function installOperationalManager(
   ) {
     throw new Error("T042 operational manager template is incomplete");
   }
+  const menuButton = queriedMenuButton;
   const launcher = queriedLauncher;
   const cluster = queriedCluster;
   const menu = queriedMenu;
@@ -2439,6 +2448,7 @@ export function installOperationalManager(
     }
     menuOpen = next;
     menu.hidden = !menuOpen;
+    menuButton.setAttribute("aria-expanded", String(menuOpen));
     updateLauncherState();
     positionLauncherCluster();
   }
@@ -2640,7 +2650,7 @@ export function installOperationalManager(
     });
   }
 
-  function toggleManager(event: Event): void {
+  function toggleManager(): void {
     if (destroyed) {
       return;
     }
@@ -2648,19 +2658,17 @@ export function installOperationalManager(
       closeManager();
       return;
     }
-    if (
-      event instanceof KeyboardEvent ||
-      ("detail" in event && event.detail === 0)
-    ) {
-      const opening = !menuOpen;
-      setMenuOpen(opening);
-      if (opening) {
-        focusMenuItem(0);
-      }
+    openManager();
+  }
+  function toggleBackupMenu(): void {
+    if (destroyed) {
       return;
     }
-    openManager();
-    setMenuOpen(true);
+    const opening = !menuOpen;
+    setMenuOpen(opening);
+    if (opening) {
+      focusMenuItem(0);
+    }
   }
 
   const onTabClick = (event: Event): void => {
@@ -3123,6 +3131,7 @@ export function installOperationalManager(
     }
   };
   launcher.addEventListener("click", toggleManager);
+  menuButton.addEventListener("click", toggleBackupMenu);
   launcher.addEventListener("keydown", onLauncherKeyDown);
   menu.addEventListener("keydown", onMenuKeyDown);
   menu.addEventListener("click", onMenuInvoke, true);

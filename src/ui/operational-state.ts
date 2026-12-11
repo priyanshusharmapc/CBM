@@ -571,6 +571,27 @@ export function projectOperationalState(input: {
   });
 }
 
+/** Item progress for the Run focus. A failed run never displays as 100% complete. */
+export function terminalRunProgress(
+  phase: string,
+  selected: number,
+  completed: number,
+): { readonly percent: number; readonly label: string } {
+  const ratio =
+    selected > 0
+      ? Math.min(100, Math.round((completed / selected) * 100))
+      : phase === "complete" || phase === "partial" || phase === "cancelled"
+        ? 100
+        : 0;
+  if (phase === "failed") {
+    return {
+      percent: Math.min(ratio, 99),
+      label: "Failed",
+    };
+  }
+  return { percent: ratio, label: `${String(ratio)}%` };
+}
+
 export function formatDurationMs(
   value: number | null | undefined,
 ): string {
@@ -880,19 +901,12 @@ export function renderWorkflowRunState(
     input.selected ?? 0;
   const completed =
     input.completed ?? terminal;
-  const terminalPercent =
-    selected > 0
-      ? Math.min(
-          100,
-          Math.round(
-            (completed / selected) * 100,
-          ),
-        )
-      : input.phase === "complete" ||
-          input.phase === "partial" ||
-          input.phase === "cancelled"
-        ? 100
-        : 0;
+  const progressView = terminalRunProgress(
+    input.phase,
+    selected,
+    completed,
+  );
+  const terminalPercent = progressView.percent;
 
   const progress =
     documentValue.createElement("div");
@@ -903,7 +917,9 @@ export function renderWorkflowRunState(
   );
   progress.setAttribute(
     "aria-label",
-    "Backup progress",
+    input.phase === "failed"
+      ? "Items processed before the run failed"
+      : "Backup progress",
   );
   progress.setAttribute(
     "aria-valuemin",
@@ -980,8 +996,7 @@ export function renderWorkflowRunState(
     documentValue.createElement("strong");
   focusPercent.className =
     "run-focus-percent";
-  focusPercent.textContent =
-    `${String(terminalPercent)}%`;
+  focusPercent.textContent = progressView.label;
   focus.append(
     focusCopy,
     focusPercent,

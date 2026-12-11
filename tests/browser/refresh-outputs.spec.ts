@@ -312,7 +312,6 @@ test("Refresh outputs upgrades an older archive locally without provider request
     );
     await page.addScriptTag({ content: await wrappedUserscriptSource() });
     await page.getByRole("button", { name: "Open ChatGPT Backup Manager" }).click();
-    await page.getByRole("menuitem", { name: "Open Backup Manager" }).click();
     const host = page.locator("#chatgpt-backup-manager-ui");
     await expect(host).toHaveAttribute("data-cbm-archive-attached", "true", { timeout: 30_000 });
     const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });

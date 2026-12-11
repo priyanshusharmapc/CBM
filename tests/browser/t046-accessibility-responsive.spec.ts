@@ -19,11 +19,6 @@ async function openForegroundManager(
     "true"
   ) {
     await launcher.click();
-    await page
-      .getByRole("menuitem", {
-        name: "Open Backup Manager",
-      })
-      .click();
   }
 }
 
@@ -1786,7 +1781,7 @@ test("U3.5 shell semantics: labels, ARIA tab wiring, progress strip, layout hyst
   expect(debugContrast as number).toBeGreaterThanOrEqual(4.5);
   // Launcher menu keeps its item set.
   await dialog.getByRole("button", { name: "Minimize" }).click();
-  await page.getByRole("button", { name: /^Open ChatGPT Backup Manager$/ }).click();
+  await page.getByRole("button", { name: "Open backup menu", exact: true }).click();
   const menu = page.getByRole("menu", { name: "Backup actions" });
   await expect(menu).toBeVisible();
   const background = await menu.evaluate((el) => getComputedStyle(el).backgroundColor);

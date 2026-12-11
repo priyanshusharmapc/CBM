@@ -56,7 +56,6 @@ async function openManager(page: Page) {
     name: "Open ChatGPT Backup Manager",
   });
   await launcher.click();
-  await page.getByRole("menuitem", { name: "Open Backup Manager" }).click();
   const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager" });
   await dialog
     .locator('button[data-cbm-action="attach-archive"]')

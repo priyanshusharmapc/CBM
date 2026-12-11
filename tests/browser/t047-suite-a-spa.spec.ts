@@ -131,11 +131,6 @@ test("T047 Suite A direct-injection SPA survives virtualization, route changes, 
   ).toBe(1);
 
   await launcher.click();
-  await page
-    .getByRole("menuitem", {
-      name: "Open Backup Manager",
-    })
-    .click();
   const dialog = page.getByRole("dialog", {
     name: "ChatGPT Backup Manager",
   });

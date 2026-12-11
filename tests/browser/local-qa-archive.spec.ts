@@ -166,7 +166,6 @@ test("fixed-root archive runs Full Export, repeated Sync, Current Thread and gen
   await expect(host).toHaveAttribute("data-cbm-archive-provider", "local-qa");
   async function openManager() {
     await page.getByRole("button", { name: "Open ChatGPT Backup Manager" }).click();
-    await page.getByRole("menuitem", { name: "Open Backup Manager" }).click();
   }
   await openManager();
   const dialog = page.getByRole("dialog", { name: "ChatGPT Backup Manager", exact: true });
