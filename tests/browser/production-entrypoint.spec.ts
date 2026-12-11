@@ -6967,7 +6967,7 @@ test("a second Incremental Sync still creates a run when its visible review is c
   const confirm = page.locator("[data-cbm-preflight-confirm]");
   async function startLauncherIncrementalSync(): Promise<void> {
     await dialog.getByRole("button", { name: "Minimize", exact: true }).click();
-    await page.getByRole("button", { name: "Open ChatGPT Backup Manager" }).click();
+    await page.getByRole("button", { name: "Open backup menu", exact: true }).click();
     await page.getByRole("menuitem", { name: "Incremental Sync" }).click();
   }
 
@@ -8161,12 +8161,11 @@ test("U5-D: the confirmation dialog traps focus, Escape starts nothing and focus
   // From the launcher menu: focus returns to the launcher, or to the active
   // tab when the menu item is gone.
   const launcher = page.getByRole("button", { name: /^(Open|Minimize) ChatGPT Backup Manager$/ });
-  // The menu is reachable while the manager is minimized; the keyboard opens
-  // only the menu (Q2 click behavior is unchanged).
+  // Enter toggles the manager. ArrowDown opens the menu without opening it.
   await dialog.getByRole("button", { name: "Minimize", exact: true }).click();
   await expect(dialog).toBeHidden();
   await launcher.focus();
-  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
   const item = page.getByRole("menuitem", { name: "Full Export", exact: true });
   await expect(item).toBeVisible();
   await item.focus();
