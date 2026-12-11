@@ -1016,7 +1016,7 @@ describe("UI-INT-001 open Manager panel follows sidebar size", () => {
 });
 
 describe("UI-INT-002 launcher aria-expanded tracks the menu", () => {
-  it("keeps a detail-0 keyboard click coherent: menu open, dialog closed, aria-expanded true", () => {
+  it("toggles the manager on a keyboard click and leaves the menu closed", () => {
     const { controller } = mountManager();
     const menu = menuOf(controller.host);
     expect(menu.hidden).toBe(true);
@@ -1027,9 +1027,9 @@ describe("UI-INT-002 launcher aria-expanded tracks the menu", () => {
       new SyntheticMouseEvent("click", { bubbles: true, detail: 0 }) as unknown as Event,
     );
 
-    expect(menu.hidden).toBe(false);
-    expect(controller.panel.hidden).toBe(true);
-    expect(controller.isOpen()).toBe(false);
+    expect(menu.hidden).toBe(true);
+    expect(controller.panel.hidden).toBe(false);
+    expect(controller.isOpen()).toBe(true);
     expect(controller.launcher.getAttribute("aria-expanded")).toBe("true");
 
     controller.launcher.click();
@@ -1040,7 +1040,7 @@ describe("UI-INT-002 launcher aria-expanded tracks the menu", () => {
     controller.destroy();
   });
 
-  it("opens the dialog and menu together for a detail-1 click and still reports expanded", () => {
+  it("toggles the manager on a pointer click and does not open the menu", () => {
     const { controller } = mountManager();
     const menu = menuOf(controller.host);
 
@@ -1048,10 +1048,24 @@ describe("UI-INT-002 launcher aria-expanded tracks the menu", () => {
       new SyntheticMouseEvent("click", { bubbles: true, detail: 1 }) as unknown as Event,
     );
 
-    expect(menu.hidden).toBe(false);
+    expect(menu.hidden).toBe(true);
     expect(controller.panel.hidden).toBe(false);
     expect(controller.isOpen()).toBe(true);
     expect(controller.launcher.getAttribute("aria-expanded")).toBe("true");
+    controller.destroy();
+  });
+
+  it("opens only the menu from the explicit menu control", () => {
+    const { controller } = mountManager();
+    const menu = menuOf(controller.host);
+    const menuButton = controller.host.shadowRoot?.querySelector(".launcher-menu-button");
+    expect(menuButton).not.toBeNull();
+    menuButton?.dispatchEvent(
+      new SyntheticMouseEvent("click", { bubbles: true, detail: 1 }) as unknown as Event,
+    );
+    expect(menu.hidden).toBe(false);
+    expect(controller.panel.hidden).toBe(true);
+    expect(controller.isOpen()).toBe(false);
     controller.destroy();
   });
 
