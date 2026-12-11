@@ -336,6 +336,12 @@ for (const viewport of VIEWPORTS) {
 
       await page.keyboard.press("Enter");
 
+      const dialog = page.getByRole("dialog", {
+        name: "ChatGPT Backup Manager",
+      });
+      await expect(dialog).toBeVisible();
+      await expect(page.getByRole("button", { name: "Close" })).toBeFocused();
+      await page.getByRole("button", { name: "Open backup menu", exact: true }).click();
       const actionMenu = page.getByRole("menu", {
         name: "Backup actions",
       });
@@ -387,15 +393,6 @@ for (const viewport of VIEWPORTS) {
       });
       expect(labelClipped).toBe(true);
 
-      const dialog = page.getByRole("dialog", {
-        name: "ChatGPT Backup Manager",
-      });
-      await expect(dialog).toBeHidden();
-      await actionMenu
-        .getByRole("menuitem", {
-          name: "Open Backup Manager",
-        })
-        .click();
       await expect(dialog).toBeVisible();
       const painted = await dialog.evaluate((element) => {
         const rect = element.getBoundingClientRect();
@@ -422,11 +419,6 @@ for (const viewport of VIEWPORTS) {
         "aria-modal",
         "false",
       );
-
-      const close = page.getByRole("button", {
-        name: "Close",
-      });
-      await expect(close).toBeFocused();
 
       await expect(
         page.getByRole("button", {
@@ -613,6 +605,7 @@ for (const viewport of VIEWPORTS) {
         ),
       ).toBe(true);
 
+      const close = page.getByRole("button", { name: "Close" });
       const reducedMotion = await close.evaluate(
         (element) => {
           const style = getComputedStyle(element);
