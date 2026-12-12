@@ -1980,7 +1980,10 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "run");
   await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Backup run in progress · Full Export");
   await expect(dialog.locator('button[data-cbm-action="skip-current"]')).toBeEnabled();
-  await expect(dialog.locator("[data-cbm-skip-note]")).toBeHidden();
+  await expect(dialog.locator("[data-cbm-skip-note]")).toBeVisible();
+  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("skips the next conversation that has not started");
+  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("being saved now is not skipped");
+  await expect(dialog.locator("[data-cbm-skip-note]")).not.toContainText("not to this scan");
   await stopButton.click();
   await expect(page.locator("[data-cbm-preflight-title]")).toHaveText("Stop the active run");
   await confirmReview(page);
@@ -7319,6 +7322,17 @@ test("legacy Current Thread run without a durable target is closed safely instea
   await expect(review.locator("p.projection-note").first()).toContainText("did not record which conversation was reviewed");
   await expect(review.locator("p.projection-note").first()).not.toContainText("CURRENT_THREAD_TARGET_UNRECOVERABLE");
   await expect(review.getByRole("button", { name: "Open Problems", exact: true })).toBeVisible();
+  const focusedText = () => page.evaluate((hostId) => {
+    const active = document.getElementById(hostId)!.shadowRoot!.activeElement as HTMLElement | null;
+    return (active?.textContent ?? "").replace(/\s+/g, " ").trim();
+  }, CT_HOST);
+  await expect.poll(focusedText).toBe("Results");
+  await review.getByRole("button", { name: "Open Problems", exact: true }).click();
+  await expect.poll(focusedText).toBe("Problems");
+  await dialog.getByRole("tab", { name: "Results", exact: true }).click();
+  await review.getByRole("button", { name: "Inspect archive", exact: true }).click();
+  await expect.poll(focusedText).toBe("Archive & Verify");
+  await dialog.getByRole("tab", { name: "Results", exact: true }).click();
   await review.locator("details.disclosure > summary").click();
   await expect(review.locator("[data-cbm-technical-detail]")).toContainText("CURRENT_THREAD_TARGET_UNRECOVERABLE");
   await dialog.getByRole("tab", { name: "Problems", exact: true }).click();
@@ -7689,8 +7703,8 @@ test("U2: during a scan the bar is reachable from non-Run tabs; Pause, Skip and 
   await expect(dialog.getByRole("button", { name: "Stop scan", exact: true })).toHaveCount(1);
   await expect(page.locator("#chatgpt-backup-manager-ui")).toHaveAttribute("data-cbm-active-operation", "scan");
   await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Scan in progress");
-  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("Skip next conversation");
-  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("has not started");
+  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("Skip applies to backup runs, not to this scan");
+  await expect(dialog.locator("[data-cbm-skip-note]")).not.toContainText("has not started");
   await expect(dialog.locator("[data-cbm-skip-note]")).toBeVisible();
 
   // Pause toggles once and toggles back.
@@ -9482,6 +9496,51 @@ test("S3b D6: a cancelled folder picker never sets the index block", async ({ pa
   await expect(dialog.locator("[data-cbm-hero-title]")).not.toHaveText("Archive index needs attention");
   await expect(dialog.locator("#cbm-mode-reason-full-export")).toHaveText("Attach a local archive before starting a backup.");
 });
+test("lease wait: Refresh outputs and Generate derived say they are waiting and ignore a second click", async ({ page }) => {
+  test.setTimeout(180_000);
+  const detailRequests: string[] = [];
+  const { dialog, setLease } = await bootAttached(page, detailRequests);
+  await setLease("hold");
+  await dialog.getByRole("tab", { name: "Archive & Verify", exact: true }).click();
+  const refresh = dialog.locator('button[data-cbm-action="refresh-outputs"]');
+  const derived = dialog.locator('button[data-cbm-action="generate-derived"]');
+  const status = dialog.locator("[data-cbm-workflow-status]");
+  await refresh.click();
+  await expect(status).toContainText("Refresh outputs is waiting for the archive run lease.");
+  await expect(status).toContainText("no ChatGPT request is made");
+  await expect(refresh).toBeDisabled();
+  await expect(derived).toBeDisabled();
+  await expect(dialog.locator('[data-cbm-group-reason="outputs"]')).toContainText("waiting for the archive run lease");
+  await expect(dialog.locator('[data-cbm-group-reason="outputs"]')).not.toContainText("Derived copies");
+  const requestsAfterFirst = await page.evaluate(() => (window as unknown as { __cbmLeaseRequests: number }).__cbmLeaseRequests);
+  expect(requestsAfterFirst).toBe(1);
+  await refresh.click({ force: true }).catch(() => undefined);
+  await derived.click({ force: true }).catch(() => undefined);
+  expect(await page.evaluate(() => (window as unknown as { __cbmLeaseRequests: number }).__cbmLeaseRequests)).toBe(1);
+  await expect(page.locator("#chatgpt-backup-manager-ui")).not.toHaveAttribute("data-cbm-active-operation", /.+/);
+  await refusePendingLease(page);
+  await expect(status).toContainText("Another tab or window is already running", { timeout: 30_000 });
+  await expect(refresh).toBeEnabled();
+  await expect(derived).toBeEnabled();
+  await expect(dialog.locator('[data-cbm-group-reason="outputs"]')).toBeHidden();
+
+  await setLease("hold");
+  await derived.click();
+  await expect(status).toContainText("Derived copies are waiting for the archive run lease.");
+  await expect(status).toContainText("no ChatGPT request is made");
+  await expect(derived).toBeDisabled();
+  await expect(refresh).toBeDisabled();
+  await expect(dialog.locator('[data-cbm-group-reason="derived"]')).toContainText("Derived copies are waiting for the archive run lease.");
+  const requestsAtDerived = await page.evaluate(() => (window as unknown as { __cbmLeaseRequests: number }).__cbmLeaseRequests);
+  await derived.click({ force: true }).catch(() => undefined);
+  expect(await page.evaluate(() => (window as unknown as { __cbmLeaseRequests: number }).__cbmLeaseRequests)).toBe(requestsAtDerived);
+  await refusePendingLease(page);
+  await expect(status).toContainText("Another tab or window is already running", { timeout: 30_000 });
+  await expect(derived).toBeEnabled();
+  await expect(refresh).toBeEnabled();
+  expect(detailRequests).toEqual([]);
+});
+
 // ---- Review conditions for the single active-operation claim (ADR-0046) ----
 
 test("lease pending: a Refresh outputs lease granted while a run waits does not overwrite the run claim", async ({ page }) => {
@@ -10277,7 +10336,8 @@ test("P2 Archive actions: while a run is active, Verify and derived copies are d
     await expect(panel.locator('button[data-cbm-action="' + action + '"]')).toBeDisabled();
   }
   await expect(panel.locator('[data-cbm-group-reason="derived"]')).toContainText("Derived copies can be generated when the active operation finishes.");
-  await expect(panel.locator('[data-cbm-group-reason="outputs"]')).toContainText("Derived copies can be generated when the active operation finishes.");
+  await expect(panel.locator('[data-cbm-group-reason="outputs"]')).toContainText("Refresh outputs can run when the active operation finishes.");
+  await expect(panel.locator('[data-cbm-group-reason="outputs"]')).not.toContainText("Derived copies");
   // A press on the disabled Verify control writes nothing: the workflow status is not a refusal.
   const status = dialog.locator("[data-cbm-workflow-status]");
   const before = (await status.textContent()) ?? "";
@@ -10306,6 +10366,9 @@ test("P2 Verify without an attached archive is disabled with a visible reason", 
   const verify = dialog.locator('[data-cbm-tab-panel="archive"] button[data-cbm-action="verify-archive"]');
   await expect(verify).toBeDisabled();
   await expect(dialog.locator('[data-cbm-group-reason="verify"]')).toContainText("Attach an archive before verification.");
+  await expect(dialog.locator('[data-cbm-group-reason="outputs"]')).toContainText("Attach an archive before refreshing outputs.");
+  await expect(dialog.locator('[data-cbm-group-reason="derived"]')).toContainText("Attach an archive before generating derived copies.");
+  await expect(dialog.locator('[data-cbm-group-reason="outputs"]')).not.toContainText("derived copies");
   expect(detailRequests).toEqual([]);
 });
 

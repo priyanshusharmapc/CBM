@@ -721,6 +721,28 @@ function technicalDetailsDisclosure(
 }
 
 /**
+ * Move keyboard focus to the destination tab's heading, the same way Results
+ * Logs focuses Recent run logs. The heading is not in the tab order.
+ */
+function focusPanelHeading(
+  manager: OperationalManagerController,
+  tab: "archive" | "problems" | "review",
+): void {
+  const heading =
+    manager.host.shadowRoot?.querySelector<HTMLElement>(
+      '[data-cbm-tab-panel="' + tab + '"] .section-heading h2',
+    );
+  if (heading === null || heading === undefined) {
+    return;
+  }
+  heading.scrollIntoView({ block: "start" });
+  if (!heading.hasAttribute("tabindex")) {
+    heading.tabIndex = -1;
+  }
+  heading.focus();
+}
+
+/**
  * U6-5: the Results next actions. Inspect archive and Logs only switch tabs, so
  * they carry no gate and are shared by the completed, cancelled and failed
  * Results. Attention and failed Results also get Open Problems.
@@ -738,7 +760,10 @@ function createReviewActions(
   archiveButton.textContent = "Inspect archive";
   archiveButton.addEventListener(
     "click",
-    () => manager.activateTab("archive"),
+    () => {
+      manager.activateTab("archive");
+      focusPanelHeading(manager, "archive");
+    },
   );
   const logsButton = doc.createElement("button");
   logsButton.type = "button";
@@ -768,7 +793,10 @@ function createReviewActions(
   problemsButton.textContent = "Open Problems";
   problemsButton.addEventListener(
     "click",
-    () => manager.activateTab("problems"),
+    () => {
+      manager.activateTab("problems");
+      focusPanelHeading(manager, "problems");
+    },
   );
   actions.append(
     ...(includeProblems ? [problemsButton] : []),
@@ -1686,6 +1714,73 @@ function runBarHeading(
   }
   return "Backup run in progress \u00b7 " + operation.label;
 }
+
+/** Shown only while a scan is the active operation. Skip does not apply to scans. */
+export const SCAN_SKIP_GUIDANCE =
+  "Skip applies to backup runs, not to this scan.";
+
+/** The next unstarted conversation Skip would record. Same order as the Skip click. */
+export function nextUnstartedSkipTarget(control: {
+  readonly inFlightId: string | null;
+  readonly orderedIds: readonly string[];
+  readonly settled: ReadonlySet<string>;
+  readonly skipped: ReadonlySet<string>;
+}): string | null {
+  const currentIndex =
+    control.inFlightId === null
+      ? -1
+      : control.orderedIds.indexOf(control.inFlightId);
+  const searchFrom = currentIndex >= 0 ? currentIndex + 1 : 0;
+  for (
+    let index = searchFrom;
+    index < control.orderedIds.length;
+    index += 1
+  ) {
+    const candidate = control.orderedIds[index] ?? null;
+    if (
+      candidate !== null &&
+      candidate !== control.inFlightId &&
+      !control.settled.has(candidate) &&
+      !control.skipped.has(candidate)
+    ) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Run-only explanation of the existing label. Skip still targets the next
+ * unstarted conversation and leaves the in-flight conversation alone.
+ */
+export function backupRunSkipGuidance(input: {
+  readonly scopeKnown: boolean;
+  readonly targetLabel: string | null;
+}): string {
+  const savedNow =
+    "The conversation being saved now is not skipped.";
+  if (!input.scopeKnown) {
+    return (
+      "Skip next conversation skips the next conversation that has not started. " +
+      savedNow +
+      " The conversation is named after the run scope is known."
+    );
+  }
+  if (input.targetLabel === null) {
+    return (
+      "Skip next conversation skips the next conversation that has not started. " +
+      "There is no later unstarted conversation. " +
+      savedNow
+    );
+  }
+  return (
+    "Skip next conversation skips the next conversation that has not started. Next: " +
+    input.targetLabel +
+    ". " +
+    savedNow
+  );
+}
+
 function setActiveOperation(
   manager: OperationalManagerController,
   operation: ActiveOperationPresentation,
@@ -1723,7 +1818,17 @@ function setActiveOperation(
   const skipNote =
     root?.querySelector<HTMLElement>("[data-cbm-skip-note]");
   if (skipNote !== null && skipNote !== undefined) {
-    skipNote.hidden = !scanning;
+    // Active runs fill this note from the live skip target. Pending and
+    // recovery preparation keep the lease or preparation reason instead.
+    if (scanning) {
+      skipNote.textContent = SCAN_SKIP_GUIDANCE;
+      skipNote.hidden = false;
+    } else if (
+      operation === null ||
+      operation.stage !== "active"
+    ) {
+      skipNote.hidden = true;
+    }
   }
 }
 
@@ -1899,6 +2004,40 @@ function derivedCopiesBlockedReason(input: {
   }
   if (input.recoveryPending) {
     return "Recovery is required first. Use Recovery on the Problems tab.";
+  }
+  return null;
+}
+
+/** Visible reason for the Outputs group. It is not the Derived copies reason. */
+export function outputsBlockedReason(input: {
+  readonly destroyed: boolean;
+  readonly running: boolean;
+  readonly attaching: boolean;
+  readonly archiveReady: boolean;
+  readonly indexBlocked: boolean;
+  readonly resumablePending: boolean;
+  readonly recoveryPending: boolean;
+}): string | null {
+  if (input.destroyed) {
+    return null;
+  }
+  if (input.running) {
+    return "Refresh outputs can run when the active operation finishes. It rebuilds reading copies locally and makes no ChatGPT request.";
+  }
+  if (input.attaching) {
+    return "Refresh outputs can run after the archive finishes attaching. It makes no ChatGPT request.";
+  }
+  if (input.indexBlocked) {
+    return "Refresh outputs needs a healthy archive index. Rebuild it with Attach, or reattach the archive. It makes no ChatGPT request.";
+  }
+  if (!input.archiveReady) {
+    return "Attach an archive before refreshing outputs. Refresh outputs makes no ChatGPT request.";
+  }
+  if (input.resumablePending) {
+    return "Resume or dismiss the interrupted run before refreshing outputs.";
+  }
+  if (input.recoveryPending) {
+    return "Recovery is required first. Use Recovery on the Problems tab before refreshing outputs.";
   }
   return null;
 }
@@ -2902,6 +3041,59 @@ export function installProductionEntrypoint(
   let running = false;
   let activeOwnedRunId: string | null = null;
   let activeUserSkip: UserSkipControl | null = null;
+  /** Set while Refresh outputs or derived copies are awaiting the archive run lease. */
+  let localOutputLeaseWait: "derived" | "refresh" | null = null;
+
+  function skipTargetLabel(id: string): string {
+    const record = inventory.conversations.find(
+      (item) => String(item.identity.id) === id,
+    );
+    const title = record?.displayTitles
+      .find((value) => value.trim().length > 0)
+      ?.trim();
+    if (title !== undefined && title !== id) {
+      return title + " (" + id + ")";
+    }
+    return id;
+  }
+
+  function currentRunSkipGuidance(): string {
+    if (
+      activeUserSkip === null ||
+      activeUserSkip.orderedIds.length === 0
+    ) {
+      return backupRunSkipGuidance({
+        scopeKnown: false,
+        targetLabel: null,
+      });
+    }
+    const target = nextUnstartedSkipTarget(activeUserSkip);
+    return backupRunSkipGuidance({
+      scopeKnown: true,
+      targetLabel:
+        target === null ? null : skipTargetLabel(target),
+    });
+  }
+
+  function refreshActiveRunSkipNote(): void {
+    if (
+      destroyed ||
+      manager.host.dataset.cbmActiveOperation !== "run" ||
+      pendingStartValue !== null ||
+      manager.host.dataset.cbmLeaseWait === "true"
+    ) {
+      return;
+    }
+    const note =
+      manager.host.shadowRoot?.querySelector<HTMLElement>(
+        "[data-cbm-skip-note]",
+      );
+    if (note === null || note === undefined) {
+      return;
+    }
+    note.textContent = currentRunSkipGuidance();
+    note.hidden = false;
+  }
   let acquisitionClient: ChatGptLiveClient | null = null;
   let laneTimer: number | null = null;
   let lastOperatorVerification: readonly string[] | null = null;
@@ -3491,6 +3683,7 @@ export function installProductionEntrypoint(
 
     const derivedReady =
       ordinaryWorkflowEnabled;
+    const outputLeaseLocked = localOutputLeaseWait !== null;
     for (const action of [
       "generate-derived",
       "regenerate-reader",
@@ -3500,33 +3693,39 @@ export function installProductionEntrypoint(
         manager,
         action,
       )) {
-        button.disabled =
-          !derivedReady;
+        const disabled = !derivedReady || outputLeaseLocked;
+        button.disabled = disabled;
         button.setAttribute(
           "aria-disabled",
-          String(
-            !derivedReady,
-          ),
+          String(disabled),
         );
       }
     }
-    const derivedReason = derivedReady
-      ? null
-      : derivedCopiesBlockedReason({
-          destroyed,
-          running,
-          attaching:
-            archiveAttachmentPromise !== null,
-          archiveReady,
-          indexBlocked:
-            attachedIndexBlockedReason !== null,
-          resumablePending:
-            resumableRun !== null,
-          recoveryPending:
-            recoveryActionable,
-        });
+    const blockedInput = {
+      destroyed,
+      running,
+      attaching: archiveAttachmentPromise !== null,
+      archiveReady,
+      indexBlocked: attachedIndexBlockedReason !== null,
+      resumablePending: resumableRun !== null,
+      recoveryPending: recoveryActionable,
+    };
+    const derivedReason = localOutputLeaseWait === "derived"
+      ? "Derived copies are waiting for the archive run lease. No ChatGPT request has been made."
+      : localOutputLeaseWait === "refresh"
+        ? "Derived copies wait while Refresh outputs is waiting for the archive run lease."
+        : derivedReady
+          ? null
+          : derivedCopiesBlockedReason(blockedInput);
+    const outputsReason = localOutputLeaseWait === "refresh"
+      ? "Refresh outputs is waiting for the archive run lease. No ChatGPT request has been made."
+      : localOutputLeaseWait === "derived"
+        ? "Refresh outputs waits while derived copies are waiting for the archive run lease."
+        : derivedReady
+          ? null
+          : outputsBlockedReason(blockedInput);
     setGroupReason(manager, "derived", derivedReason);
-    setGroupReason(manager, "outputs", derivedReason);
+    setGroupReason(manager, "outputs", outputsReason);
 
     // Verify re-hashes local files only. It waits for the active operation, an in-flight check,
     // and an attached archive, and says so visibly instead of writing a refusal on click.
@@ -4748,16 +4947,38 @@ export function installProductionEntrypoint(
       refreshWorkflowActionability();
       return;
     }
+    if (localOutputLeaseWait !== null) {
+      if (!automaticReader) {
+        workflowStatus(manager).textContent =
+          localOutputLeaseWait === "refresh"
+            ? "Refresh outputs is already waiting for the archive run lease, so derived copies were not started."
+            : "Derived copies are already waiting for the archive run lease. No second request was started.";
+      } else if (!destroyed) {
+        manager.host.dataset.cbmOfflineReader = "skipped";
+      }
+      return;
+    }
 
     const activeRuntime =
       runtime;
+    localOutputLeaseWait = "derived";
+    if (!automaticReader) {
+      workflowStatus(manager).textContent =
+        derivedMode === "reader"
+          ? "The Offline Reader is waiting for the archive run lease. Nothing has been regenerated yet, and no ChatGPT request is made."
+          : "Derived copies are waiting for the archive run lease. Nothing has been generated yet, and no ChatGPT request is made.";
+    }
+    refreshWorkflowActionability();
     const derivedRunLease =
       await acquireRunLeaseOrExplain(
         activeRuntime,
         "derived-outputs",
       );
     if (derivedRunLease === null) {
-      refreshWorkflowActionability();
+      localOutputLeaseWait = null;
+      if (!destroyed) {
+        refreshWorkflowActionability();
+      }
       return;
     }
     const operationId =
@@ -4777,7 +4998,16 @@ export function installProductionEntrypoint(
               .slice(2, 14)
       );
 
-    await settingsPanel.ready;
+    try {
+      await settingsPanel.ready;
+    } catch (error) {
+      localOutputLeaseWait = null;
+      await derivedRunLease.release().catch(() => undefined);
+      if (!destroyed) {
+        refreshWorkflowActionability();
+      }
+      throw error;
+    }
     const readerSettingOn =
       settingsPanel.runtimeSettings()
         .outputs.offlineReader;
@@ -4785,6 +5015,7 @@ export function installProductionEntrypoint(
     const derivedClaim = claimActiveOperation();
     if (derivedClaim === null) {
       await derivedRunLease.release().catch(() => undefined);
+      localOutputLeaseWait = null;
       if (!destroyed) {
         if (!automaticReader) {
           workflowStatus(manager).textContent =
@@ -4796,6 +5027,7 @@ export function installProductionEntrypoint(
       }
       return;
     }
+    localOutputLeaseWait = null;
     refreshWorkflowActionability();
     manager.host.dataset
       .cbmOfflineReader =
@@ -5002,6 +5234,7 @@ export function installProductionEntrypoint(
     } finally {
       await derivedRunLease.release().catch(() => undefined);
       releaseActiveOperation(derivedClaim);
+      localOutputLeaseWait = null;
       if (!destroyed) {
         refreshWorkflowActionability();
       }
@@ -5023,13 +5256,27 @@ export function installProductionEntrypoint(
       refreshWorkflowActionability();
       return;
     }
+    if (localOutputLeaseWait !== null) {
+      workflowStatus(manager).textContent =
+        localOutputLeaseWait === "derived"
+          ? "Derived copies are already waiting for the archive run lease, so Refresh outputs was not started."
+          : "Refresh outputs is already waiting for the archive run lease. No second request was started.";
+      return;
+    }
     const activeRuntime = runtime;
+    localOutputLeaseWait = "refresh";
+    workflowStatus(manager).textContent =
+      "Refresh outputs is waiting for the archive run lease. Nothing has been rebuilt yet, and no ChatGPT request is made.";
+    refreshWorkflowActionability();
     const refreshLease = await acquireRunLeaseOrExplain(
       activeRuntime,
       "refresh-outputs",
     );
     if (refreshLease === null) {
-      refreshWorkflowActionability();
+      localOutputLeaseWait = null;
+      if (!destroyed) {
+        refreshWorkflowActionability();
+      }
       return;
     }
     const operationId =
@@ -5041,6 +5288,7 @@ export function installProductionEntrypoint(
     const refreshClaim = claimActiveOperation();
     if (refreshClaim === null) {
       await refreshLease.release().catch(() => undefined);
+      localOutputLeaseWait = null;
       if (!destroyed) {
         workflowStatus(manager).textContent =
           "Another operation is already running, so Refresh outputs was not started.";
@@ -5048,6 +5296,7 @@ export function installProductionEntrypoint(
       }
       return;
     }
+    localOutputLeaseWait = null;
     refreshWorkflowActionability();
     manager.host.dataset.cbmOutputRefresh = "running";
     workflowStatus(manager).textContent =
@@ -5185,6 +5434,7 @@ export function installProductionEntrypoint(
       }
       await refreshLease.release().catch(() => undefined);
       releaseActiveOperation(refreshClaim);
+      localOutputLeaseWait = null;
       if (!destroyed) {
         refreshWorkflowActionability();
       }
@@ -8282,6 +8532,7 @@ export function installProductionEntrypoint(
     } = { conversationId: null, startedAtMs: null, attempt: null };
     let runElapsedOriginMs: number | null = null;
     laneTimer = window.setInterval(() => {
+      refreshActiveRunSkipNote();
       const root = manager.host.shadowRoot;
       if (root === null) {
         return;
@@ -8570,6 +8821,7 @@ export function installProductionEntrypoint(
       stage: "active",
       mode,
     });
+    refreshActiveRunSkipNote();
     activeOwnedRunId = id;
     try {
       releaseRunPreparedSource =
@@ -9114,6 +9366,7 @@ export function installProductionEntrypoint(
           activeUserSkip.orderedIds.length,
           ...engineOrder,
         );
+        refreshActiveRunSkipNote();
       }
       const workflowEngine:
         CanonicalArchiveObjectEnginePort =
@@ -12151,6 +12404,7 @@ export function installProductionEntrypoint(
       }
       manager.setWorkflowStage("review");
       manager.activateTab("review");
+      focusPanelHeading(manager, "review");
       if (runtime !== null) {
         try {
           await refreshArchiveVisibility();
@@ -12513,37 +12767,14 @@ export function installProductionEntrypoint(
       if (activeUserSkip.orderedIds.length === 0) {
         workflowStatus(manager).textContent =
           "Skip names a conversation after the run scope is known. The in-flight conversation keeps its real result.";
+        refreshActiveRunSkipNote();
         return;
       }
-      const currentIndex =
-        activeUserSkip.inFlightId === null
-          ? -1
-          : activeUserSkip.orderedIds.indexOf(
-              activeUserSkip.inFlightId,
-            );
-      const searchFrom =
-        currentIndex >= 0 ? currentIndex + 1 : 0;
-      let targetId: string | null = null;
-      for (
-        let index = searchFrom;
-        index < activeUserSkip.orderedIds.length;
-        index += 1
-      ) {
-        const candidate =
-          activeUserSkip.orderedIds[index] ?? null;
-        if (
-          candidate !== null &&
-          candidate !== activeUserSkip.inFlightId &&
-          !activeUserSkip.settled.has(candidate) &&
-          !activeUserSkip.skipped.has(candidate)
-        ) {
-          targetId = candidate;
-          break;
-        }
-      }
+      const targetId = nextUnstartedSkipTarget(activeUserSkip);
       if (targetId === null) {
         workflowStatus(manager).textContent =
           "There is no later conversation to skip. The in-flight conversation keeps its real result.";
+        refreshActiveRunSkipNote();
         return;
       }
       activeUserSkip.skipped.add(targetId);
@@ -12551,6 +12782,7 @@ export function installProductionEntrypoint(
         "Conversation " +
         targetId +
         " will be recorded as user-skipped when its turn starts. The in-flight conversation keeps its real result.";
+      refreshActiveRunSkipNote();
     });
   }
 
