@@ -12767,14 +12767,37 @@ export function installProductionEntrypoint(
       if (activeUserSkip.orderedIds.length === 0) {
         workflowStatus(manager).textContent =
           "Skip names a conversation after the run scope is known. The in-flight conversation keeps its real result.";
-        refreshActiveRunSkipNote();
         return;
       }
-      const targetId = nextUnstartedSkipTarget(activeUserSkip);
+      const currentIndex =
+        activeUserSkip.inFlightId === null
+          ? -1
+          : activeUserSkip.orderedIds.indexOf(
+              activeUserSkip.inFlightId,
+            );
+      const searchFrom =
+        currentIndex >= 0 ? currentIndex + 1 : 0;
+      let targetId: string | null = null;
+      for (
+        let index = searchFrom;
+        index < activeUserSkip.orderedIds.length;
+        index += 1
+      ) {
+        const candidate =
+          activeUserSkip.orderedIds[index] ?? null;
+        if (
+          candidate !== null &&
+          candidate !== activeUserSkip.inFlightId &&
+          !activeUserSkip.settled.has(candidate) &&
+          !activeUserSkip.skipped.has(candidate)
+        ) {
+          targetId = candidate;
+          break;
+        }
+      }
       if (targetId === null) {
         workflowStatus(manager).textContent =
           "There is no later conversation to skip. The in-flight conversation keeps its real result.";
-        refreshActiveRunSkipNote();
         return;
       }
       activeUserSkip.skipped.add(targetId);
@@ -12782,7 +12805,6 @@ export function installProductionEntrypoint(
         "Conversation " +
         targetId +
         " will be recorded as user-skipped when its turn starts. The in-flight conversation keeps its real result.";
-      refreshActiveRunSkipNote();
     });
   }
 
