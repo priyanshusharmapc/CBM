@@ -19,8 +19,8 @@ describe("U5-C skip guidance", () => {
       scopeKnown: false,
       targetLabel: null,
     });
-    expect(unnamed).toContain("has not started");
-    expect(unnamed).toContain("being saved now is not skipped");
+    expect(unnamed).toContain("next unstarted conversation");
+    expect(unnamed).toContain("not the one being saved now");
     expect(unnamed).toContain("run scope is known");
 
     const named = backupRunSkipGuidance({
@@ -28,13 +28,13 @@ describe("U5-C skip guidance", () => {
       targetLabel: "Fixture title (conv-2)",
     });
     expect(named).toContain("Next: Fixture title (conv-2).");
-    expect(named).toContain("being saved now is not skipped");
+    expect(named).toContain("not the one being saved now");
 
     const none = backupRunSkipGuidance({
       scopeKnown: true,
       targetLabel: null,
     });
-    expect(none).toContain("no later unstarted conversation");
+    expect(none).toContain("No later conversation is left");
   });
 
   it("selects the next unstarted id and leaves the in-flight conversation alone", () => {

@@ -1757,28 +1757,15 @@ export function backupRunSkipGuidance(input: {
   readonly scopeKnown: boolean;
   readonly targetLabel: string | null;
 }): string {
-  const savedNow =
-    "The conversation being saved now is not skipped.";
+  const behavior =
+    "Skips the next unstarted conversation, not the one being saved now.";
   if (!input.scopeKnown) {
-    return (
-      "Skip next conversation skips the next conversation that has not started. " +
-      savedNow +
-      " The conversation is named after the run scope is known."
-    );
+    return behavior + " The name appears when the run scope is known.";
   }
   if (input.targetLabel === null) {
-    return (
-      "Skip next conversation skips the next conversation that has not started. " +
-      "There is no later unstarted conversation. " +
-      savedNow
-    );
+    return behavior + " No later conversation is left.";
   }
-  return (
-    "Skip next conversation skips the next conversation that has not started. Next: " +
-    input.targetLabel +
-    ". " +
-    savedNow
-  );
+  return behavior + " Next: " + input.targetLabel + ".";
 }
 
 function setActiveOperation(

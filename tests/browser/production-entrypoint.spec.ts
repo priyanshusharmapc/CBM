@@ -1981,8 +1981,8 @@ test("operator Stop cancels an active run and terminalizes the same lineage as C
   await expect(dialog.locator("[data-cbm-active-operation-heading]")).toHaveText("Backup run in progress · Full Export");
   await expect(dialog.locator('button[data-cbm-action="skip-current"]')).toBeEnabled();
   await expect(dialog.locator("[data-cbm-skip-note]")).toBeVisible();
-  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("skips the next conversation that has not started");
-  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("being saved now is not skipped");
+  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("next unstarted conversation");
+  await expect(dialog.locator("[data-cbm-skip-note]")).toContainText("not the one being saved now");
   await expect(dialog.locator("[data-cbm-skip-note]")).not.toContainText("not to this scan");
   await stopButton.click();
   await expect(page.locator("[data-cbm-preflight-title]")).toHaveText("Stop the active run");
