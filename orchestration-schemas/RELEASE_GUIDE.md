@@ -16,6 +16,10 @@ The requirements folder is a historical reference snapshot. The 207-requirement 
 
 The initial independent checkout passed Node 24.22.0 / npm 11.19.0 installation, typecheck and build (3.1.0+src.cf33c14d0859) and 75 tests in eight suites covering comparison, project context, output refresh, the revision ledger and retention, index schema and contract, and UI skip/output explanations. This is focused evidence. The full browser gate remains open.
 
+## First clean-checkout issue
+
+[GitHub Actions run 49508015981](https://github.com/priyanshusharmapc/CBM/actions/runs/49508015981) failed at commit 40960bc. The suite-b-extraction test imported scripts/suite-b-qualification.mjs, which read dist/chatgpt-backup-manager.user.js before it existed. The ci script runs tests before build. A local build before focused tests masked this prerequisite. Reproduce from a clean disposable checkout and inspect the import-time read. Prefer separating the testable extraction helper from the executable qualification entrypoint if practical. Verify clean test startup and the full CI chain. Do not commit dist or weaken verification. This is routine engineering. The older browser failures still need separate triage.
+
 ## Release sequence
 
 1. Check git status, HEAD, source tree, Node and npm versions, and the stamped build. Use Node 24.22.0 and npm 11.19.0 for comparability. Install from package-lock.json. Run typecheck, lint, build and focused tests against immutable inputs. Record exact results and any changed files.

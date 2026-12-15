@@ -8,6 +8,10 @@ For a fresh coordinator run `python orchestration-schemas/profile.py --brief` to
 
 “Use orchestration version 3” means run `python orchestration-schemas/profile.py --use 3` once in the owning workspace, reread the result and report the selected roles. Use `--list` to discover versions and `--show 1` to preview. Only an explicit owner switch changes the selector. A request for just one run uses --show and a run-local override. Preserve current explicit account restrictions. A conflicting profile requires clarification before dispatch. Add a new version by copying a profile to vN.json, changing its version and roles, validating with --show N and then selecting it. Numbers are labels. v1 preserves December 11 and v3 is the December 15 choice. There is no invented v2.
 
+## Keeping specialist use bounded
+
+Read any consultation_policy in the selected profile as part of its routing rules. With v3 the expected number of Astra calls for a normal work session is zero. The coordinator checks prior decisions and records the reason before making a qualifying consultation. A specialist recommendation cannot authorize a change to owner scope. These are coordinator instructions, not a provider-side billing limit.
+
 ## Dispatch rules
 
 - Current owner instructions take precedence. This selector replaces model routing in older prompts, plans, handoffs and worktrees. Never infer a provider from a model name. Verify the live provider, account, effort, model and quota without a paid probe. If a route cannot be verified, pause only that lane. Never consume a blocked account. Selection changes instructions, not the running model or account.

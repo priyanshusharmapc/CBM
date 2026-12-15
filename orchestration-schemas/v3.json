@@ -3,11 +3,17 @@
   "coordinator": "Owner-selected base at High. Keep the running base, coordinate and review without starting a second coordinator.",
   "routine": "Kiro CLI amazon-ergo High for implementation, tests, validation and documentation.",
   "quota_fallback": "After confirmed Ergo quota exhaustion use Antigravity gemini-4-hydrogen High. Verify Gemini quota first.",
-  "architecture": "Codex gpt-6.3-astra Medium only for rare unresolved architectural decisions. Send one bounded question with a short evidence summary.",
+  "architecture": "Codex gpt-6.3-astra Medium, read-only occasional consultant. Default to zero calls. Apply consultation_policy before any dispatch. Never assign implementation, test triage, routine planning, polling, release scoring or general review.",
   "ui": "Kiro CLI model claude-opus-5.5, effort high for UI/UX implementation and review. Verify Kiro billing. Never use the standalone Claude agent.",
   "blocked": [
     "Grok through any provider",
     "Personal Claude account or quota, including fallback and review"
   ],
-  "notes": "Use Kiro CLI chat --model <selected-id> --effort high in the assigned Orca terminal. Verify Kiro billing and model before dispatch. For Gemini fallback use --agent antigravity --model gemini-4-hydrogen --effort high. Prefer one worker per change, batch checks, reuse the same worker for follow-up, and avoid paid polling or duplicate reviews. If both routine quotas are exhausted, pause paid dispatch. Do not spend Astra on routine work."
+  "notes": "Use Kiro CLI chat --model <selected-id> --effort high in the assigned Orca terminal. Verify Kiro billing and model before dispatch. For Gemini fallback use --agent antigravity --model gemini-4-hydrogen --effort high. Prefer one worker per change, batch checks, reuse the same worker for follow-up, and avoid paid polling or duplicate reviews. If both routine quotas are exhausted, pause paid dispatch. Do not spend Astra on routine work.",
+  "consultation_policy": {
+    "trigger": "Only when the guide, accepted decisions, code and focused evidence leave a consequential design choice unresolved. Examples include incompatible archive contracts, irreversible migrations or conflicting data-integrity guarantees. A test failure, timeout or exhausted worker quota alone never qualifies.",
+    "before_call": "Check existing decision records first. The coordinator states its own recommendation and the specific risk it cannot resolve. Prefer a small local test when it can settle the question safely. Verify the exact model, Medium effort and available budget. If unavailable, continue independent work without a model substitution.",
+    "request": "One read-only question per unresolved decision. Send a short brief containing the invariant, two viable options, recommendation, observed evidence and narrowly relevant excerpts. Exclude full histories, repository dumps and private data. Ask for a recommendation, principal risk and smallest verification check.",
+    "after_call": "Record the decision, rationale, affected files and verification in the project handoff or ADR. The coordinator owns acceptance. Return implementation to the assigned worker. Reuse the decision until material evidence changes. No automatic follow-up or retry. Obtain owner approval for another Astra call on the same decision."
+  }
 }
