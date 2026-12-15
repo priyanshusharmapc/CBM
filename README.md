@@ -1,5 +1,7 @@
 # ChatGPT Backup Manager
 
+> **Development checkpoint** — Before planning or dispatch, run `python orchestration-schemas/profile.py --brief`. Read the [active selector](orchestration-schemas/active.json), its vN.json, [orchestration rules](orchestration-schemas/README.md) and [release guide](orchestration-schemas/RELEASE_GUIDE.md). This is a development checkpoint. Previous release approvals do not transfer.
+
 ChatGPT Backup Manager is a local archive tool for your own ChatGPT chats and
 Projects. It saves Raw JSON, normalized data, Markdown, DOCX, attachments,
 and a portable SQLite index in a folder you choose.

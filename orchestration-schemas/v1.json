@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "coordinator": "Luna 6 XHigh",
+  "routine": "Orca Grok CLI grok-4.7 High",
+  "quota_fallback": "Personal Claude Sonnet Medium only after confirmed Grok quota exhaustion",
+  "architecture": "Personal Claude Opus",
+  "ui": "Personal Claude Opus for consultation and Opus 5.5 XHigh for final UI review",
+  "blocked": [
+    "Kiro"
+  ],
+  "notes": "Archived December 11 owner policy. Reactivate only by explicit owner selection after any conflicting quota restrictions are lifted."
+}

@@ -1,5 +1,7 @@
 # AI Agent Operating Contract
 
+> **Development checkpoint** — Before planning or dispatch, run `python orchestration-schemas/profile.py --brief`. Read the [active selector](orchestration-schemas/active.json), its vN.json, [orchestration rules](orchestration-schemas/README.md) and [release guide](orchestration-schemas/RELEASE_GUIDE.md). This is a development checkpoint. Previous release approvals do not transfer.
+
 This file is the first repository document an AI coding agent should read.
 
 ## 1. Authority hierarchy

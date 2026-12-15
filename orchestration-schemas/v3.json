@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "coordinator": "Owner-selected base at High. Keep the running base, coordinate and review without starting a second coordinator.",
+  "routine": "Kiro CLI amazon-ergo High for implementation, tests, validation and documentation.",
+  "quota_fallback": "After confirmed Ergo quota exhaustion use Antigravity gemini-4-hydrogen High. Verify Gemini quota first.",
+  "architecture": "Codex gpt-6.3-astra Medium only for rare unresolved architectural decisions. Send one bounded question with a short evidence summary.",
+  "ui": "Kiro CLI model claude-opus-5.5, effort high for UI/UX implementation and review. Verify Kiro billing. Never use the standalone Claude agent.",
+  "blocked": [
+    "Grok through any provider",
+    "Personal Claude account or quota, including fallback and review"
+  ],
+  "notes": "Use Kiro CLI chat --model <selected-id> --effort high in the assigned Orca terminal. Verify Kiro billing and model before dispatch. For Gemini fallback use --agent antigravity --model gemini-4-hydrogen --effort high. Prefer one worker per change, batch checks, reuse the same worker for follow-up, and avoid paid polling or duplicate reviews. If both routine quotas are exhausted, pause paid dispatch. Do not spend Astra on routine work."
+}
