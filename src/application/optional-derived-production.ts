@@ -196,6 +196,9 @@ async function readBytes(
     chunks.push(copy);
     byteLength += copy.byteLength;
   }
+  if (chunks.length === 1) {
+    return chunks[0]!;
+  }
   const bytes =
     new Uint8Array(byteLength);
   let offset = 0;

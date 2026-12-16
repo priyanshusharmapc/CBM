@@ -4,7 +4,15 @@ This repository is the development starting point for ChatGPT Backup Manager 3.1
 
 ## First read
 
-Run `python orchestration-schemas/profile.py --brief` from this repository. Use the selected routes for subsequent work. Confirm real accounts and remaining quota before dispatch. The current owner instruction supersedes every older assignment. Keep one owner for overlapping files and one desktop operator. Use the same worker through implementation and focused verification whenever possible.
+Run `python orchestration-schemas/profile.py --brief` from this repository. Use the selected routes for subsequent work. Confirm real accounts and remaining quota before dispatch. The current owner instruction supersedes every older assignment. Keep one owner for overlapping files and one desktop operator. Keep one worker through the related implementation and focused verification. Start fresh at each independent objective as defined in v3. The active profile overrides historical provider assignments in run logs.
+
+## Existing Orca browser and native folder recovery
+
+The owner reports that Orca's Default browser profile already has a signed-in ChatGPT account and Violentmonkey installed. Reuse that profile for authorized live checks. First observe the active profile, origin, sign-in, enabled userscript, version and live CBM build marker. An existing installation may be older than the checkout. Do not reinstall, change profiles, clear session data or initiate login by default. Existing access is not authorization to scan, export, change the installation or inspect personal chats. Use disposable synthetic fixtures for routine tests.
+
+Keep one desktop operator. Use Orca browser controls for page actions and Windows UI Automation for the native folder chooser. The previous project verified WinApp CLI 0.8.0. Recheck the installed version and help before relying on old command forms. Prepare the exact approved disposable path before opening the chooser. Invoke Choose archive once, suspend browser input until the dialog closes, identify the dialog by owner and window handle, read back the exact folder field, then confirm once. Reinspect ambiguous results instead of reopening blindly.
+
+After attachment verify the displayed path and independently check the archive UUID, expected index state and SQLite quick_check read-only. On reload the native handle may be lost. Reattach the same folder under a user gesture, verify identity and unchanged state, observe that nothing starts automatically, then use explicit Resume only within authorized scope. Confirm the same run ID, durable commits, expected file hashes and absence of duplicate or partial outputs. Monitor durable transaction records for interruption timing rather than depending on text inside the manager's shadow DOM.
 
 ## What was consolidated on December 15, 2026
 
@@ -19,6 +27,8 @@ The initial independent checkout passed Node 24.22.0 / npm 11.19.0 installation,
 ## First clean-checkout issue
 
 [GitHub Actions run 49508015981](https://github.com/priyanshusharmapc/CBM/actions/runs/49508015981) failed at commit 40960bc. The suite-b-extraction test imported scripts/suite-b-qualification.mjs, which read dist/chatgpt-backup-manager.user.js before it existed. The ci script runs tests before build. A local build before focused tests masked this prerequisite. Reproduce from a clean disposable checkout and inspect the import-time read. Prefer separating the testable extraction helper from the executable qualification entrypoint if practical. Verify clean test startup and the full CI chain. Do not commit dist or weaken verification. This is routine engineering. The older browser failures still need separate triage.
+
+The coordinator subsequently recorded local remediation in ea517ff. Check whether that commit is included in the tested remote head before interpreting a red CI badge. Do not repeat the extraction fix if already present. Preserve the current coordinator's run log and verify the next clean hosted run.
 
 ## Release sequence
 

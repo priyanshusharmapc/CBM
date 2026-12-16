@@ -124,10 +124,20 @@ describe("outputs.offlineReader setting (spec 05 43.10, REQ-SET-001/002)", () =>
   });
 
   it("gates only automatic reader generation in the production entrypoint on the setting", () => {
-    const source = readFileSync(
-      new URL("../../src/bootstrap/production-entrypoint.ts", import.meta.url),
-      "utf8",
-    ).replace(/\s+/gu, " ");
+    const source = [
+        "../../src/bootstrap/entrypoint-run-controller.ts",
+        "../../src/bootstrap/entrypoint-archive-outputs.ts",
+      ]
+        .map((relativePath) =>
+          readFileSync(
+            new URL(relativePath, import.meta.url),
+            "utf8",
+          ),
+        )
+        .join("\n")
+        .replace(/__ctx: EntryPoint(?:ArchiveOutputs|LiveDiscovery|RunController)Context,?\s*/gu, "")
+        .replace(/__ctx\./gu, "")
+        .replace(/\s+/gu, " ");
     // Automatic generation after a run that changed the archive.
     expect(source).toContain(
       "archiveChangedByRun && !destroyed && settingsPanel.runtimeSettings() .outputs.offlineReader",

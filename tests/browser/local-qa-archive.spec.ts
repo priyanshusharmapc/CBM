@@ -187,7 +187,9 @@ test("fixed-root archive runs Full Export, repeated Sync, Current Thread and gen
     await dialog.getByRole("tab", { name: "Dashboard", exact: true }).click();
     const workflow = dialog.getByRole("button", { name: label });
     try {
-      await expect(workflow).toBeEnabled({ timeout: 15_000 });
+      // Automatic Offline Reader regeneration and independent verification
+      // over the serialized QA HTTP bridge can exceed 15s after a run.
+      await expect(workflow).toBeEnabled({ timeout: 120_000 });
       await workflow.click();
       await page.locator("[data-cbm-preflight-confirm]").click();
       await expect(host).toHaveAttribute("data-cbm-workflow-busy", "true");

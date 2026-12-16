@@ -58,12 +58,28 @@ Refresh, and LibreOffice exploration of layout and inline citations.
 At integration merge `9f96f79`, the 2,000-conversation synthetic Reader check
 returned GO. The maximum traced task was 972.587 ms against a 1,000 ms limit,
 observed JS heap was 371,334,760 bytes, visible rows took 2,780.7 ms, and search
-took 61.8 ms, with zero external requests or failures. G-OUT and G-READER-SCALE
-are dirty integration checkpoints. Both require reruns on the frozen 3.1.0
-candidate.
+took 61.8 ms, with zero external requests or failures. That was an integration checkpoint, not evidence for the current candidate.
+The P2-4 performance checkpoint subsequently recorded G-OUT
+`CHECKPOINT_VERIFIED` with 8/8 commands passing after setting
+`CBM_G_OUT_SAMPLES` to the consolidated checkout's supplied sample directory
+(`Z:\ORCA\Workspace\ChatGPTBackupManager\runtime\output-samples-final`).
+Without that override, the script resolves `Z:\ORCA\Workspace\runtime\output-samples-final`
+and fails before testing. This checkpoint does not replace the required
+frozen-candidate G-OUT rerun.
 
-- After reloading ChatGPT, reattach the archive with the native folder picker
-  before continuing. Persistent native folder reattachment remains Phase 2 work.
+G-READER-SCALE remains host-sensitive. Its initial P2-4 baseline passed with an
+884 ms longest task; optimized runs measured 1,309 ms and 1,499 ms, while a
+pristine same-HEAD control measured 1,450 ms against the 1,000 ms threshold.
+Functional Reader/verifier checks passed in all runs. The baseline control
+failure shows host/session variance, not a proven optimization regression;
+quiet-host acceptance on the frozen candidate remains required.
+
+- After reloading ChatGPT, use **Reconnect archive** when it is offered, or
+  choose the folder again with the native picker. Reconnect is an explicit
+  click, checks browser permission, and verifies the remembered archive UUID
+  against the existing Archive Index before opening the runtime. Startup does
+  not start a run; **Forget this folder** removes only the browser's remembered
+  handle record.
 - The available signed-in evidence did not prove a change involving attachments
   with the same provider basename. No separate Project Attachments surface was
   observed in that qualification. Backup coverage depends on what the signed-in
@@ -74,11 +90,40 @@ candidate.
 - Existing archives retain their allocated folder and attachment names.
 - Redacted share copies are derived, heuristic, and incomplete.
 
-Final G-OUT, G-READER-SCALE, LibreOffice G-VQA, T048, T049, T054 and T055 remain
-open, along with two-checkout reproduction, package assembly and
-canonical-lineage proof. Fresh signed-in qualification and ADR-0043 owner
-acceptance must bind to the exact build. Publication requires separate owner
-approval.
+Final frozen-candidate G-OUT, quiet-host G-READER-SCALE, LibreOffice G-VQA,
+T048, T049, T054 and T055 remain open, along with production-entrypoint/browser
+gates, independent exact-build Opus UI review, two-checkout reproduction,
+package assembly and canonical-lineage proof. Fresh owner-authorized signed-in
+qualification and ADR-0043 owner acceptance must bind to the exact build.
+Publication requires separate owner approval.
+
+### Phase 2 operational quality
+
+- Permission-aware persistent folder reconnect is implemented in the current
+  Phase 2 build. **Reconnect archive** requests browser access only from an
+  explicit click, verifies the existing Archive Index UUID read-only, and then
+  attaches the same archive without starting a run. **Forget this folder**
+  removes only the browser's IndexedDB handle record; archive files are not
+  touched. Startup performs a read-only permission query and does not open the
+  runtime or request access ([ADR-0047](docs/adr/0047-permission-aware-archive-reconnect.md)).
+- `logging.runLogRetention` defaults to **Keep all run logs**. Bounded choices
+  keep the newest 100, 30, or 7 finished runs, always preserve the seven-run
+  visibility floor, and exclude active, resumable, interrupted, failed,
+  problem-bearing, and non-HEALTHY logs from pruning. Cleanup runs only after
+  durable finalization; Archive Index run rows remain intact.
+- Settings changes and reset preserve keyboard focus, controls expose their
+  descriptions through `aria-describedby`, byte fields show binary-size hints,
+  and options use human-readable labels. Recent run logs use neutral
+  outcome-specific presentation rather than treating every run as a problem.
+- The production entrypoint is now a 2,285-line composition root with typed
+  `entrypoint-presenters`, `entrypoint-resume`, `entrypoint-archive-outputs`,
+  `entrypoint-live-discovery`, and `entrypoint-run-controller` modules. Public
+  re-exports and `data-cbm-*` contracts are retained.
+- P2-4 enables whitespace-only userscript minification while keeping Workers
+  readable, hashes full SHA-256 blocks in place, and avoids a second copy for
+  single-chunk optional-derived reads used by Reader generation. The userscript is
+  10,280,528 -> 8,695,362 bytes (-15.419%), with byte-identical SHA-256
+  digests and the exact five-output set preserved.
 
 ### Workflow and output fixes
 

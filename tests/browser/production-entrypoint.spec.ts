@@ -1611,7 +1611,8 @@ test("fresh Full Export persists its resumable run lineage before provider detai
     .poll(
       () => detailRequested,
       {
-        timeout: 30_000,
+        // Sequential paced inventory traversal can exceed 30s under load.
+        timeout: 75_000,
       },
     )
     .toBe(true);

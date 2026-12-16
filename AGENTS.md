@@ -2,6 +2,8 @@
 
 > **Development checkpoint** — Before planning or dispatch, run `python orchestration-schemas/profile.py --brief`. Read the [active selector](orchestration-schemas/active.json), its vN.json, [orchestration rules](orchestration-schemas/README.md) and [release guide](orchestration-schemas/RELEASE_GUIDE.md). This is a development checkpoint. Previous release approvals do not transfer.
 
+> **Coordinator reminders** — Use the [Kiro permission loop](orchestration-schemas/README.md#kiro-permission-loop) immediately after dispatch and verify every response on the originating terminal. For authorized live tests, [Orca Default already has a signed-in ChatGPT account and Violentmonkey according to the owner](orchestration-schemas/RELEASE_GUIDE.md#existing-orca-browser-and-native-folder-recovery). Verify the live profile and build before acting. Keep routine tests synthetic.
+
 This file is the first repository document an AI coding agent should read.
 
 ## 1. Authority hierarchy
