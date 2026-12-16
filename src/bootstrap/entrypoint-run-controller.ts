@@ -355,7 +355,7 @@ export interface EntryPointRunControllerContext {
   attachedIndexBlockedReason: string | null;
   claimActiveOperation: () => ActiveOperationClaim | null;
   clearPendingRunState: () => void;
-  collisionDecision: import("Z:/ORCA/Workspace/ChatGPTBackupManager/CBM/src/ui/production-collision-decision").ProductionCollisionDecisionUiController;
+  collisionDecision: import("../ui/production-collision-decision.js").ProductionCollisionDecisionUiController;
   dashboardAttention: string | null;
   destroyed: boolean;
   diskIndexValidForRuntime: (activeRuntime: ProductionArchiveRuntime) => Promise<boolean>;

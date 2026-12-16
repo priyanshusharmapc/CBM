@@ -7915,7 +7915,11 @@ test("U3 F2/F4: layout state follows the measured content width with hysteresis"
   });
   const settle = async (px: number, layout: "wide" | "narrow") => {
     await setContentWidth(px);
-    await expect.poll(async () => (await state()).layout).toBe(layout);
+    // A resize can keep the same layout. Wait for ResizeObserver to report the new width too.
+    await expect.poll(async () => {
+      const current = await state();
+      return current.layout === layout && Math.abs(current.width - current.content) <= U3_TOLERANCE_PX;
+    }).toBe(true);
     const measured = await state();
     // The attribute is the single measurement; it agrees with the real content box.
     expect(Math.abs(measured.width - measured.content)).toBeLessThanOrEqual(U3_TOLERANCE_PX);
