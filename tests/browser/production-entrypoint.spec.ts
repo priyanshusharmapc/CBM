@@ -8413,6 +8413,25 @@ test("U6-1/U6-3/U6-5: live run phase text, truthful Pause display, and cancelled
   expect(details.columns, JSON.stringify(details)).toBe(4);
   expect(details.kpisTop).toBeLessThan(details.viewport);
   expect(details.runIdLines).toBe(1);
+  // U6 regression: CI pushed .run-kpis below the fold (811px at 768) because the lane list
+  // inherited 16px body type, so three short fixture values wrapped under DejaVu Sans. The
+  // lane cells keep the fixture values on one line, and the type stays at or above the
+  // owner readability floor rather than shrinking to fit.
+  const laneType = await page.evaluate((hostId) => {
+    const lanes = document.getElementById(hostId)!.shadowRoot!.querySelector<HTMLElement>(".run-lanes")!;
+    const wrapped = Array.from(lanes.querySelectorAll<HTMLElement>("dt, dd"))
+      .filter((cell) => {
+        const style = getComputedStyle(cell);
+        // line-height: normal has no numeric computed value; approximate one line.
+        const declared = parseFloat(style.lineHeight);
+        const line = Number.isFinite(declared) ? declared : parseFloat(style.fontSize) * 1.25;
+        return cell.getBoundingClientRect().height > line * 1.5;
+      })
+      .map((cell) => cell.textContent);
+    return { fontSize: parseFloat(getComputedStyle(lanes).fontSize), wrapped };
+  }, CT_HOST);
+  expect(laneType.wrapped, JSON.stringify(laneType)).toEqual([]);
+  expect(laneType.fontSize).toBeGreaterThanOrEqual(11.5);
   // The Processing-now details are not trapped in a nested scroll box.
   const nested = await page.evaluate((hostId) => {
     const el = document.getElementById(hostId)!.shadowRoot!.querySelector<HTMLElement>(".run-lanes");
