@@ -1355,14 +1355,16 @@ function managerMarkup(): string {
     '.selection-toolbar.selection-toolbar-inline { position: static; z-index: auto; }',
     '.mode-slot { display: grid; gap: 4px; align-content: stretch; grid-template-rows: 1fr auto; min-width: 0; }',
     '.mode-slot > .mode-card { min-height: 98px; }',
-    '.run-focus { flex-wrap: wrap; container-type: inline-size; }',
+    // U6 pause state: the lanes row already carries an 8px top margin, so a 4px row gap keeps
+    // 12px above the lanes instead of a doubled 22px. The 14px column gap is unchanged.
+    '.run-focus { flex-wrap: wrap; container-type: inline-size; row-gap: 4px; }',
     // U6: the lane list is dense run metadata. It used to inherit the 16px body size with
     // line-height: normal, which on wider fonts (DejaVu Sans on hosted Linux) wrapped three
     // value cells and pushed .run-kpis below a 1024x768 viewport. Match the 13px run
     // telemetry value type, which keeps it inside the owner readability floor.
     '.run-lanes { display: grid; flex: 1 1 100%; font-size: 13px; gap: 2px 8px; grid-template-columns: max-content minmax(0,1fr); line-height: 1.4; margin: 8px 0 0; width: 100%; }',
     '.run-lanes > dt, .run-lanes > dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }',
-    '@container (min-width: 640px) { .run-lanes { grid-template-columns: max-content minmax(0,1fr) max-content minmax(0,1fr); } .run-lanes > dd[data-cbm-lane="run-id"] { grid-column: 2 / -1; } }',
+    '@container (min-width: 640px) { .run-lanes { grid-template-columns: max-content minmax(0,1fr) max-content minmax(0,1fr); } .run-lanes > dd[data-cbm-lane="run-id"], .run-lanes > dd[data-cbm-lane="acquisition-pause"] { grid-column: 2 / -1; } }',
     '.mode-reason { font-size: 12px; line-height: 1.4; margin: 0; }',
     '.mode-reason[hidden] { display: none; }',
     '.log-filters { align-items: end; display: grid; gap: 6px 10px; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); }',

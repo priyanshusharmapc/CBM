@@ -1,7 +1,7 @@
 // Run via npm run qualification:g-out from source/. The JSON receipt is content-free.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,8 +19,12 @@ if (args.length !== 0 && (!finalCandidate || args.length !== 3 ||
   process.exit(1);
 }
 const statusArgs = ["status", "--porcelain", ...(finalCandidate ? ["--untracked-files=all", "--ignore-submodules=none"] : [])];
-const samples = path.resolve(process.env.CBM_G_OUT_SAMPLES ??
-  path.join(cwd, "../../runtime/output-samples-final"));
+const checkout = path.resolve(cwd);
+const sampleRootOverridden = process.env.CBM_G_OUT_SAMPLES !== undefined;
+// The default sample root is repository-bound. An explicit CBM_G_OUT_SAMPLES
+// override may instead name any caller-supplied alternate sample root.
+const samples = path.resolve(checkout, process.env.CBM_G_OUT_SAMPLES ??
+  manifest.sampleRoot ?? "tests/fixtures/g-out-synthetic");
 const receiptPath = path.join(cwd, "test-results/g-out", finalCandidate ? "final-candidate-receipt.json" : "receipt.json");
 const workspace = mkdtempSync(path.join(tmpdir(), "cbm-g-out-"));
 const env = {
@@ -37,6 +41,18 @@ const digest = (bytes) => ({
   bytes: bytes.length,
   sha256: createHash("sha256").update(bytes).digest("hex"),
 });
+const isInside = (root, target) => {
+  const relative = path.relative(root, target);
+  return relative === "" || (relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative));
+};
+const realPath = (target, failure) => {
+  try {
+    return realpathSync(target);
+  } catch {
+    throw new Error(failure);
+  }
+};
+let checkoutReal = checkout;
 const receipt = {
   schemaVersion: 1,
   status: "INCOMPLETE",
@@ -65,7 +81,14 @@ function command(scope, executable, args) {
 
 function identify(input, root) {
   const source = path.resolve(root, input.path);
-  const entry = { path: source, ...digest(readFileSync(source)) };
+  if (!isInside(root, source)) {
+    throw new Error("FIXTURE_PATH_OUTSIDE_SAMPLE_ROOT");
+  }
+  const actualSource = realPath(source, "FIXTURE_UNAVAILABLE");
+  if (!isInside(root, actualSource)) {
+    throw new Error("FIXTURE_PATH_OUTSIDE_SAMPLE_ROOT");
+  }
+  const entry = { path: actualSource, ...digest(readFileSync(actualSource)) };
   receipt.inputs.push(entry);
   if (entry.bytes !== input.bytes || entry.sha256 !== input.sha256) {
     throw new Error("INPUT_IDENTITY_MISMATCH");
@@ -93,9 +116,20 @@ try {
       throw new Error("GIT_IDENTITY_UNAVAILABLE");
     }
   }
-  for (const input of manifest.samples) identify(input, samples);
-  identify(manifest.r8, cwd);
-  identify(manifest.r9, cwd);
+  checkoutReal = realPath(checkout, "CHECKOUT_UNAVAILABLE");
+  const sampleRoot = realPath(samples, "SAMPLE_ROOT_UNAVAILABLE");
+  if (!sampleRootOverridden && (!isInside(checkoutReal, samples) || !isInside(checkoutReal, sampleRoot))) {
+    throw new Error("SAMPLE_ROOT_OUTSIDE_CHECKOUT");
+  }
+  const sampleIds = manifest.samples.map((input) => input.id);
+  if (new Set(sampleIds).size !== sampleIds.length) throw new Error("INPUT_SET_INVALID");
+  if (Array.isArray(manifest.r8.gOutIds)) {
+    const inputIds = [...sampleIds, ...manifest.r8.gOutIds];
+    if (inputIds.length !== 8 || new Set(inputIds).size !== 8) throw new Error("INPUT_SET_INVALID");
+  }
+  for (const input of manifest.samples) identify(input, sampleRoot);
+  identify(manifest.r8, checkoutReal);
+  identify(manifest.r9, checkoutReal);
 
   const build = command("build", process.execPath, [npm, "run", "build"]);
   const vitest = [path.join(cwd, "node_modules/vitest/vitest.mjs"), "run", "--reporter=dot"];
@@ -147,6 +181,8 @@ try {
   }
 } catch (error) {
   const known = ["RUN_VIA_NPM", "INPUT_IDENTITY_MISMATCH", "TOOLCHAIN_MISMATCH", "GIT_IDENTITY_UNAVAILABLE",
+    "SAMPLE_ROOT_OUTSIDE_CHECKOUT", "SAMPLE_ROOT_UNAVAILABLE", "CHECKOUT_UNAVAILABLE",
+    "FIXTURE_PATH_OUTSIDE_SAMPLE_ROOT", "FIXTURE_UNAVAILABLE", "INPUT_SET_INVALID",
     "CANDIDATE_WORKTREE_MISMATCH", "CANDIDATE_BUILD_MISMATCH"];
   receipt.failure = known.includes(error.message) ? error.message : (error.code ?? "EXECUTION_ERROR");
 } finally {

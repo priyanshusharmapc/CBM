@@ -8390,6 +8390,21 @@ test("U6-1/U6-3/U6-5: live run phase text, truthful Pause display, and cancelled
   await expect(tile.locator("small")).toContainText("paused");
   const lane = dialog.locator('[data-cbm-lane="acquisition-pause"]');
   await expect(lane).toContainText("paused \u2014 local processing continues");
+  // U6 pause state: the bar's pause note and the longer lane value must not push the KPIs
+  // below the fold at 1024x768 while acquisition is paused. The value spans the empty
+  // trailing cells of its row instead of wrapping.
+  const paused = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const value = root.querySelector<HTMLElement>('[data-cbm-lane="acquisition-pause"]')!;
+    const lineHeight = parseFloat(getComputedStyle(value).lineHeight);
+    return {
+      kpisTop: root.querySelector<HTMLElement>(".run-kpis")!.getBoundingClientRect().top,
+      viewport: window.innerHeight,
+      pauseLines: Math.round(value.getBoundingClientRect().height / lineHeight),
+    };
+  }, CT_HOST);
+  expect(paused.kpisTop, JSON.stringify(paused)).toBeLessThan(paused.viewport);
+  expect(paused.pauseLines, JSON.stringify(paused)).toBe(1);
   await pause.click();
   await expect(tile.locator("strong")).not.toHaveText("Paused");
   // Run details: one full-width four-column grid, no nested scroll, KPIs stay above the fold at 1024.

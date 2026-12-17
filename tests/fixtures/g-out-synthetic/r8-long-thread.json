@@ -1,0 +1,2656 @@
+{
+  "id": "fake-conv-long-0003",
+  "conversation_id": "fake-conv-long-0003",
+  "title": "Fake Long Chat",
+  "create_time": 1760000000,
+  "update_time": 1760000120,
+  "current_node": "fake-conv-long-0003-n119",
+  "mapping": {
+    "root": {
+      "id": "root",
+      "parent": null,
+      "children": [
+        "fake-conv-long-0003-n0"
+      ],
+      "message": null
+    },
+    "fake-conv-long-0003-n0": {
+      "id": "fake-conv-long-0003-n0",
+      "parent": "root",
+      "children": [
+        "fake-conv-long-0003-n1"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m0",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000000,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 001."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n1": {
+      "id": "fake-conv-long-0003-n1",
+      "parent": "fake-conv-long-0003-n0",
+      "children": [
+        "fake-conv-long-0003-n2"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m1",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000001,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 002."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n2": {
+      "id": "fake-conv-long-0003-n2",
+      "parent": "fake-conv-long-0003-n1",
+      "children": [
+        "fake-conv-long-0003-n3"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m2",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000002,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 003."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n3": {
+      "id": "fake-conv-long-0003-n3",
+      "parent": "fake-conv-long-0003-n2",
+      "children": [
+        "fake-conv-long-0003-n4"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m3",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000003,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 004."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n4": {
+      "id": "fake-conv-long-0003-n4",
+      "parent": "fake-conv-long-0003-n3",
+      "children": [
+        "fake-conv-long-0003-n5"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m4",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000004,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 005."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n5": {
+      "id": "fake-conv-long-0003-n5",
+      "parent": "fake-conv-long-0003-n4",
+      "children": [
+        "fake-conv-long-0003-n6"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m5",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000005,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 006."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n6": {
+      "id": "fake-conv-long-0003-n6",
+      "parent": "fake-conv-long-0003-n5",
+      "children": [
+        "fake-conv-long-0003-n7"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m6",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000006,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 007."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n7": {
+      "id": "fake-conv-long-0003-n7",
+      "parent": "fake-conv-long-0003-n6",
+      "children": [
+        "fake-conv-long-0003-n8"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m7",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000007,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 008."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n8": {
+      "id": "fake-conv-long-0003-n8",
+      "parent": "fake-conv-long-0003-n7",
+      "children": [
+        "fake-conv-long-0003-n9"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m8",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000008,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 009."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n9": {
+      "id": "fake-conv-long-0003-n9",
+      "parent": "fake-conv-long-0003-n8",
+      "children": [
+        "fake-conv-long-0003-n10"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m9",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000009,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 010."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n10": {
+      "id": "fake-conv-long-0003-n10",
+      "parent": "fake-conv-long-0003-n9",
+      "children": [
+        "fake-conv-long-0003-n11"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m10",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000010,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 011."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n11": {
+      "id": "fake-conv-long-0003-n11",
+      "parent": "fake-conv-long-0003-n10",
+      "children": [
+        "fake-conv-long-0003-n12"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m11",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000011,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 012."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n12": {
+      "id": "fake-conv-long-0003-n12",
+      "parent": "fake-conv-long-0003-n11",
+      "children": [
+        "fake-conv-long-0003-n13"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m12",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000012,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 013."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n13": {
+      "id": "fake-conv-long-0003-n13",
+      "parent": "fake-conv-long-0003-n12",
+      "children": [
+        "fake-conv-long-0003-n14"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m13",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000013,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 014."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n14": {
+      "id": "fake-conv-long-0003-n14",
+      "parent": "fake-conv-long-0003-n13",
+      "children": [
+        "fake-conv-long-0003-n15"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m14",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000014,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 015."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n15": {
+      "id": "fake-conv-long-0003-n15",
+      "parent": "fake-conv-long-0003-n14",
+      "children": [
+        "fake-conv-long-0003-n16"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m15",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000015,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 016."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n16": {
+      "id": "fake-conv-long-0003-n16",
+      "parent": "fake-conv-long-0003-n15",
+      "children": [
+        "fake-conv-long-0003-n17"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m16",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000016,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 017."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n17": {
+      "id": "fake-conv-long-0003-n17",
+      "parent": "fake-conv-long-0003-n16",
+      "children": [
+        "fake-conv-long-0003-n18"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m17",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000017,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 018."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n18": {
+      "id": "fake-conv-long-0003-n18",
+      "parent": "fake-conv-long-0003-n17",
+      "children": [
+        "fake-conv-long-0003-n19"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m18",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000018,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 019."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n19": {
+      "id": "fake-conv-long-0003-n19",
+      "parent": "fake-conv-long-0003-n18",
+      "children": [
+        "fake-conv-long-0003-n20"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m19",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000019,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 020."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n20": {
+      "id": "fake-conv-long-0003-n20",
+      "parent": "fake-conv-long-0003-n19",
+      "children": [
+        "fake-conv-long-0003-n21"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m20",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000020,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 021."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n21": {
+      "id": "fake-conv-long-0003-n21",
+      "parent": "fake-conv-long-0003-n20",
+      "children": [
+        "fake-conv-long-0003-n22"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m21",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000021,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 022."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n22": {
+      "id": "fake-conv-long-0003-n22",
+      "parent": "fake-conv-long-0003-n21",
+      "children": [
+        "fake-conv-long-0003-n23"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m22",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000022,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 023."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n23": {
+      "id": "fake-conv-long-0003-n23",
+      "parent": "fake-conv-long-0003-n22",
+      "children": [
+        "fake-conv-long-0003-n24"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m23",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000023,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 024."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n24": {
+      "id": "fake-conv-long-0003-n24",
+      "parent": "fake-conv-long-0003-n23",
+      "children": [
+        "fake-conv-long-0003-n25"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m24",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000024,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 025."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n25": {
+      "id": "fake-conv-long-0003-n25",
+      "parent": "fake-conv-long-0003-n24",
+      "children": [
+        "fake-conv-long-0003-n26"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m25",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000025,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 026."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n26": {
+      "id": "fake-conv-long-0003-n26",
+      "parent": "fake-conv-long-0003-n25",
+      "children": [
+        "fake-conv-long-0003-n27"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m26",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000026,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 027."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n27": {
+      "id": "fake-conv-long-0003-n27",
+      "parent": "fake-conv-long-0003-n26",
+      "children": [
+        "fake-conv-long-0003-n28"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m27",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000027,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 028."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n28": {
+      "id": "fake-conv-long-0003-n28",
+      "parent": "fake-conv-long-0003-n27",
+      "children": [
+        "fake-conv-long-0003-n29"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m28",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000028,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 029."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n29": {
+      "id": "fake-conv-long-0003-n29",
+      "parent": "fake-conv-long-0003-n28",
+      "children": [
+        "fake-conv-long-0003-n30"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m29",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000029,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 030."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n30": {
+      "id": "fake-conv-long-0003-n30",
+      "parent": "fake-conv-long-0003-n29",
+      "children": [
+        "fake-conv-long-0003-n31"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m30",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000030,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 031."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n31": {
+      "id": "fake-conv-long-0003-n31",
+      "parent": "fake-conv-long-0003-n30",
+      "children": [
+        "fake-conv-long-0003-n32"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m31",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000031,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 032."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n32": {
+      "id": "fake-conv-long-0003-n32",
+      "parent": "fake-conv-long-0003-n31",
+      "children": [
+        "fake-conv-long-0003-n33"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m32",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000032,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 033."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n33": {
+      "id": "fake-conv-long-0003-n33",
+      "parent": "fake-conv-long-0003-n32",
+      "children": [
+        "fake-conv-long-0003-n34"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m33",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000033,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 034."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n34": {
+      "id": "fake-conv-long-0003-n34",
+      "parent": "fake-conv-long-0003-n33",
+      "children": [
+        "fake-conv-long-0003-n35"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m34",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000034,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 035."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n35": {
+      "id": "fake-conv-long-0003-n35",
+      "parent": "fake-conv-long-0003-n34",
+      "children": [
+        "fake-conv-long-0003-n36"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m35",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000035,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 036."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n36": {
+      "id": "fake-conv-long-0003-n36",
+      "parent": "fake-conv-long-0003-n35",
+      "children": [
+        "fake-conv-long-0003-n37"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m36",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000036,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 037."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n37": {
+      "id": "fake-conv-long-0003-n37",
+      "parent": "fake-conv-long-0003-n36",
+      "children": [
+        "fake-conv-long-0003-n38"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m37",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000037,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 038."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n38": {
+      "id": "fake-conv-long-0003-n38",
+      "parent": "fake-conv-long-0003-n37",
+      "children": [
+        "fake-conv-long-0003-n39"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m38",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000038,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 039."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n39": {
+      "id": "fake-conv-long-0003-n39",
+      "parent": "fake-conv-long-0003-n38",
+      "children": [
+        "fake-conv-long-0003-n40"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m39",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000039,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 040."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n40": {
+      "id": "fake-conv-long-0003-n40",
+      "parent": "fake-conv-long-0003-n39",
+      "children": [
+        "fake-conv-long-0003-n41"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m40",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000040,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 041."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n41": {
+      "id": "fake-conv-long-0003-n41",
+      "parent": "fake-conv-long-0003-n40",
+      "children": [
+        "fake-conv-long-0003-n42"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m41",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000041,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 042."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n42": {
+      "id": "fake-conv-long-0003-n42",
+      "parent": "fake-conv-long-0003-n41",
+      "children": [
+        "fake-conv-long-0003-n43"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m42",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000042,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 043."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n43": {
+      "id": "fake-conv-long-0003-n43",
+      "parent": "fake-conv-long-0003-n42",
+      "children": [
+        "fake-conv-long-0003-n44"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m43",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000043,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 044."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n44": {
+      "id": "fake-conv-long-0003-n44",
+      "parent": "fake-conv-long-0003-n43",
+      "children": [
+        "fake-conv-long-0003-n45"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m44",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000044,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 045."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n45": {
+      "id": "fake-conv-long-0003-n45",
+      "parent": "fake-conv-long-0003-n44",
+      "children": [
+        "fake-conv-long-0003-n46"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m45",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000045,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 046."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n46": {
+      "id": "fake-conv-long-0003-n46",
+      "parent": "fake-conv-long-0003-n45",
+      "children": [
+        "fake-conv-long-0003-n47"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m46",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000046,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 047."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n47": {
+      "id": "fake-conv-long-0003-n47",
+      "parent": "fake-conv-long-0003-n46",
+      "children": [
+        "fake-conv-long-0003-n48"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m47",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000047,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 048."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n48": {
+      "id": "fake-conv-long-0003-n48",
+      "parent": "fake-conv-long-0003-n47",
+      "children": [
+        "fake-conv-long-0003-n49"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m48",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000048,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 049."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n49": {
+      "id": "fake-conv-long-0003-n49",
+      "parent": "fake-conv-long-0003-n48",
+      "children": [
+        "fake-conv-long-0003-n50"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m49",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000049,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 050."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n50": {
+      "id": "fake-conv-long-0003-n50",
+      "parent": "fake-conv-long-0003-n49",
+      "children": [
+        "fake-conv-long-0003-n51"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m50",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000050,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 051."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n51": {
+      "id": "fake-conv-long-0003-n51",
+      "parent": "fake-conv-long-0003-n50",
+      "children": [
+        "fake-conv-long-0003-n52"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m51",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000051,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 052."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n52": {
+      "id": "fake-conv-long-0003-n52",
+      "parent": "fake-conv-long-0003-n51",
+      "children": [
+        "fake-conv-long-0003-n53"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m52",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000052,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 053."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n53": {
+      "id": "fake-conv-long-0003-n53",
+      "parent": "fake-conv-long-0003-n52",
+      "children": [
+        "fake-conv-long-0003-n54"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m53",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000053,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 054."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n54": {
+      "id": "fake-conv-long-0003-n54",
+      "parent": "fake-conv-long-0003-n53",
+      "children": [
+        "fake-conv-long-0003-n55"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m54",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000054,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 055."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n55": {
+      "id": "fake-conv-long-0003-n55",
+      "parent": "fake-conv-long-0003-n54",
+      "children": [
+        "fake-conv-long-0003-n56"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m55",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000055,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 056."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n56": {
+      "id": "fake-conv-long-0003-n56",
+      "parent": "fake-conv-long-0003-n55",
+      "children": [
+        "fake-conv-long-0003-n57"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m56",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000056,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 057."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n57": {
+      "id": "fake-conv-long-0003-n57",
+      "parent": "fake-conv-long-0003-n56",
+      "children": [
+        "fake-conv-long-0003-n58"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m57",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000057,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 058."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n58": {
+      "id": "fake-conv-long-0003-n58",
+      "parent": "fake-conv-long-0003-n57",
+      "children": [
+        "fake-conv-long-0003-n59"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m58",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000058,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 059."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n59": {
+      "id": "fake-conv-long-0003-n59",
+      "parent": "fake-conv-long-0003-n58",
+      "children": [
+        "fake-conv-long-0003-n60"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m59",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000059,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 060."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n60": {
+      "id": "fake-conv-long-0003-n60",
+      "parent": "fake-conv-long-0003-n59",
+      "children": [
+        "fake-conv-long-0003-n61"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m60",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000060,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 061."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n61": {
+      "id": "fake-conv-long-0003-n61",
+      "parent": "fake-conv-long-0003-n60",
+      "children": [
+        "fake-conv-long-0003-n62"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m61",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000061,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 062."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n62": {
+      "id": "fake-conv-long-0003-n62",
+      "parent": "fake-conv-long-0003-n61",
+      "children": [
+        "fake-conv-long-0003-n63"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m62",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000062,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 063."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n63": {
+      "id": "fake-conv-long-0003-n63",
+      "parent": "fake-conv-long-0003-n62",
+      "children": [
+        "fake-conv-long-0003-n64"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m63",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000063,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 064."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n64": {
+      "id": "fake-conv-long-0003-n64",
+      "parent": "fake-conv-long-0003-n63",
+      "children": [
+        "fake-conv-long-0003-n65"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m64",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000064,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 065."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n65": {
+      "id": "fake-conv-long-0003-n65",
+      "parent": "fake-conv-long-0003-n64",
+      "children": [
+        "fake-conv-long-0003-n66"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m65",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000065,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 066."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n66": {
+      "id": "fake-conv-long-0003-n66",
+      "parent": "fake-conv-long-0003-n65",
+      "children": [
+        "fake-conv-long-0003-n67"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m66",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000066,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 067."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n67": {
+      "id": "fake-conv-long-0003-n67",
+      "parent": "fake-conv-long-0003-n66",
+      "children": [
+        "fake-conv-long-0003-n68"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m67",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000067,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 068."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n68": {
+      "id": "fake-conv-long-0003-n68",
+      "parent": "fake-conv-long-0003-n67",
+      "children": [
+        "fake-conv-long-0003-n69"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m68",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000068,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 069."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n69": {
+      "id": "fake-conv-long-0003-n69",
+      "parent": "fake-conv-long-0003-n68",
+      "children": [
+        "fake-conv-long-0003-n70"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m69",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000069,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 070."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n70": {
+      "id": "fake-conv-long-0003-n70",
+      "parent": "fake-conv-long-0003-n69",
+      "children": [
+        "fake-conv-long-0003-n71"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m70",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000070,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 071."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n71": {
+      "id": "fake-conv-long-0003-n71",
+      "parent": "fake-conv-long-0003-n70",
+      "children": [
+        "fake-conv-long-0003-n72"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m71",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000071,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 072."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n72": {
+      "id": "fake-conv-long-0003-n72",
+      "parent": "fake-conv-long-0003-n71",
+      "children": [
+        "fake-conv-long-0003-n73"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m72",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000072,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 073."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n73": {
+      "id": "fake-conv-long-0003-n73",
+      "parent": "fake-conv-long-0003-n72",
+      "children": [
+        "fake-conv-long-0003-n74"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m73",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000073,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 074."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n74": {
+      "id": "fake-conv-long-0003-n74",
+      "parent": "fake-conv-long-0003-n73",
+      "children": [
+        "fake-conv-long-0003-n75"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m74",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000074,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 075."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n75": {
+      "id": "fake-conv-long-0003-n75",
+      "parent": "fake-conv-long-0003-n74",
+      "children": [
+        "fake-conv-long-0003-n76"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m75",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000075,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 076."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n76": {
+      "id": "fake-conv-long-0003-n76",
+      "parent": "fake-conv-long-0003-n75",
+      "children": [
+        "fake-conv-long-0003-n77"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m76",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000076,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 077."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n77": {
+      "id": "fake-conv-long-0003-n77",
+      "parent": "fake-conv-long-0003-n76",
+      "children": [
+        "fake-conv-long-0003-n78"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m77",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000077,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 078."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n78": {
+      "id": "fake-conv-long-0003-n78",
+      "parent": "fake-conv-long-0003-n77",
+      "children": [
+        "fake-conv-long-0003-n79"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m78",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000078,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 079."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n79": {
+      "id": "fake-conv-long-0003-n79",
+      "parent": "fake-conv-long-0003-n78",
+      "children": [
+        "fake-conv-long-0003-n80"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m79",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000079,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 080."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n80": {
+      "id": "fake-conv-long-0003-n80",
+      "parent": "fake-conv-long-0003-n79",
+      "children": [
+        "fake-conv-long-0003-n81"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m80",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000080,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 081."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n81": {
+      "id": "fake-conv-long-0003-n81",
+      "parent": "fake-conv-long-0003-n80",
+      "children": [
+        "fake-conv-long-0003-n82"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m81",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000081,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 082."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n82": {
+      "id": "fake-conv-long-0003-n82",
+      "parent": "fake-conv-long-0003-n81",
+      "children": [
+        "fake-conv-long-0003-n83"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m82",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000082,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 083."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n83": {
+      "id": "fake-conv-long-0003-n83",
+      "parent": "fake-conv-long-0003-n82",
+      "children": [
+        "fake-conv-long-0003-n84"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m83",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000083,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 084."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n84": {
+      "id": "fake-conv-long-0003-n84",
+      "parent": "fake-conv-long-0003-n83",
+      "children": [
+        "fake-conv-long-0003-n85"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m84",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000084,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 085."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n85": {
+      "id": "fake-conv-long-0003-n85",
+      "parent": "fake-conv-long-0003-n84",
+      "children": [
+        "fake-conv-long-0003-n86"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m85",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000085,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 086."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n86": {
+      "id": "fake-conv-long-0003-n86",
+      "parent": "fake-conv-long-0003-n85",
+      "children": [
+        "fake-conv-long-0003-n87"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m86",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000086,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 087."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n87": {
+      "id": "fake-conv-long-0003-n87",
+      "parent": "fake-conv-long-0003-n86",
+      "children": [
+        "fake-conv-long-0003-n88"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m87",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000087,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 088."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n88": {
+      "id": "fake-conv-long-0003-n88",
+      "parent": "fake-conv-long-0003-n87",
+      "children": [
+        "fake-conv-long-0003-n89"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m88",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000088,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 089."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n89": {
+      "id": "fake-conv-long-0003-n89",
+      "parent": "fake-conv-long-0003-n88",
+      "children": [
+        "fake-conv-long-0003-n90"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m89",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000089,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 090."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n90": {
+      "id": "fake-conv-long-0003-n90",
+      "parent": "fake-conv-long-0003-n89",
+      "children": [
+        "fake-conv-long-0003-n91"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m90",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000090,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 091."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n91": {
+      "id": "fake-conv-long-0003-n91",
+      "parent": "fake-conv-long-0003-n90",
+      "children": [
+        "fake-conv-long-0003-n92"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m91",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000091,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 092."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n92": {
+      "id": "fake-conv-long-0003-n92",
+      "parent": "fake-conv-long-0003-n91",
+      "children": [
+        "fake-conv-long-0003-n93"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m92",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000092,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 093."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n93": {
+      "id": "fake-conv-long-0003-n93",
+      "parent": "fake-conv-long-0003-n92",
+      "children": [
+        "fake-conv-long-0003-n94"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m93",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000093,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 094."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n94": {
+      "id": "fake-conv-long-0003-n94",
+      "parent": "fake-conv-long-0003-n93",
+      "children": [
+        "fake-conv-long-0003-n95"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m94",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000094,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 095."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n95": {
+      "id": "fake-conv-long-0003-n95",
+      "parent": "fake-conv-long-0003-n94",
+      "children": [
+        "fake-conv-long-0003-n96"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m95",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000095,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 096."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n96": {
+      "id": "fake-conv-long-0003-n96",
+      "parent": "fake-conv-long-0003-n95",
+      "children": [
+        "fake-conv-long-0003-n97"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m96",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000096,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 097."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n97": {
+      "id": "fake-conv-long-0003-n97",
+      "parent": "fake-conv-long-0003-n96",
+      "children": [
+        "fake-conv-long-0003-n98"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m97",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000097,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 098."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n98": {
+      "id": "fake-conv-long-0003-n98",
+      "parent": "fake-conv-long-0003-n97",
+      "children": [
+        "fake-conv-long-0003-n99"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m98",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000098,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 099."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n99": {
+      "id": "fake-conv-long-0003-n99",
+      "parent": "fake-conv-long-0003-n98",
+      "children": [
+        "fake-conv-long-0003-n100"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m99",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000099,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 100."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n100": {
+      "id": "fake-conv-long-0003-n100",
+      "parent": "fake-conv-long-0003-n99",
+      "children": [
+        "fake-conv-long-0003-n101"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m100",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000100,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 101."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n101": {
+      "id": "fake-conv-long-0003-n101",
+      "parent": "fake-conv-long-0003-n100",
+      "children": [
+        "fake-conv-long-0003-n102"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m101",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000101,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 102."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n102": {
+      "id": "fake-conv-long-0003-n102",
+      "parent": "fake-conv-long-0003-n101",
+      "children": [
+        "fake-conv-long-0003-n103"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m102",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000102,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 103."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n103": {
+      "id": "fake-conv-long-0003-n103",
+      "parent": "fake-conv-long-0003-n102",
+      "children": [
+        "fake-conv-long-0003-n104"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m103",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000103,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 104."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n104": {
+      "id": "fake-conv-long-0003-n104",
+      "parent": "fake-conv-long-0003-n103",
+      "children": [
+        "fake-conv-long-0003-n105"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m104",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000104,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 105."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n105": {
+      "id": "fake-conv-long-0003-n105",
+      "parent": "fake-conv-long-0003-n104",
+      "children": [
+        "fake-conv-long-0003-n106"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m105",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000105,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 106."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n106": {
+      "id": "fake-conv-long-0003-n106",
+      "parent": "fake-conv-long-0003-n105",
+      "children": [
+        "fake-conv-long-0003-n107"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m106",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000106,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 107."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n107": {
+      "id": "fake-conv-long-0003-n107",
+      "parent": "fake-conv-long-0003-n106",
+      "children": [
+        "fake-conv-long-0003-n108"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m107",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000107,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 108."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n108": {
+      "id": "fake-conv-long-0003-n108",
+      "parent": "fake-conv-long-0003-n107",
+      "children": [
+        "fake-conv-long-0003-n109"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m108",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000108,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 109."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n109": {
+      "id": "fake-conv-long-0003-n109",
+      "parent": "fake-conv-long-0003-n108",
+      "children": [
+        "fake-conv-long-0003-n110"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m109",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000109,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 110."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n110": {
+      "id": "fake-conv-long-0003-n110",
+      "parent": "fake-conv-long-0003-n109",
+      "children": [
+        "fake-conv-long-0003-n111"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m110",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000110,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 111."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n111": {
+      "id": "fake-conv-long-0003-n111",
+      "parent": "fake-conv-long-0003-n110",
+      "children": [
+        "fake-conv-long-0003-n112"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m111",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000111,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 112."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n112": {
+      "id": "fake-conv-long-0003-n112",
+      "parent": "fake-conv-long-0003-n111",
+      "children": [
+        "fake-conv-long-0003-n113"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m112",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000112,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 113."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n113": {
+      "id": "fake-conv-long-0003-n113",
+      "parent": "fake-conv-long-0003-n112",
+      "children": [
+        "fake-conv-long-0003-n114"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m113",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000113,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 114."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n114": {
+      "id": "fake-conv-long-0003-n114",
+      "parent": "fake-conv-long-0003-n113",
+      "children": [
+        "fake-conv-long-0003-n115"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m114",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000114,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 115."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n115": {
+      "id": "fake-conv-long-0003-n115",
+      "parent": "fake-conv-long-0003-n114",
+      "children": [
+        "fake-conv-long-0003-n116"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m115",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000115,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 116."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n116": {
+      "id": "fake-conv-long-0003-n116",
+      "parent": "fake-conv-long-0003-n115",
+      "children": [
+        "fake-conv-long-0003-n117"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m116",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000116,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 117."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n117": {
+      "id": "fake-conv-long-0003-n117",
+      "parent": "fake-conv-long-0003-n116",
+      "children": [
+        "fake-conv-long-0003-n118"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m117",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000117,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 118."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n118": {
+      "id": "fake-conv-long-0003-n118",
+      "parent": "fake-conv-long-0003-n117",
+      "children": [
+        "fake-conv-long-0003-n119"
+      ],
+      "message": {
+        "id": "fake-conv-long-0003-m118",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000118,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 119."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-long-0003-n119": {
+      "id": "fake-conv-long-0003-n119",
+      "parent": "fake-conv-long-0003-n118",
+      "children": [],
+      "message": {
+        "id": "fake-conv-long-0003-m119",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000119,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake turn 120."
+          ]
+        },
+        "metadata": {}
+      }
+    }
+  }
+}

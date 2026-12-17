@@ -1,6 +1,6 @@
 # Project Status
 
-Last reconciled: 2026-12-15
+Last reconciled: 2026-12-17
 
 ## Phase 2 closure reconciliation (2026-12-15)
 
@@ -50,6 +50,35 @@ Release remains blocked. The browser run passed 135/136 with one layout
 measurement failure that passed in isolation. Both reader-scale runs
 exceeded the 1,000 ms limit. Reproducibility, integrated release evidence
 and signed-in qualification remain open. No release has been authorized.
+
+## G-OUT portability checkpoint (2026-12-17)
+
+The isolated working tree based on
+`a2e502a9e7861de2592d7fd340cefbd941680b3d` now pins `.nvmrc` to Node
+`24.22.0`; CI installs and verifies npm `11.19.0` before `npm ci`, with the
+90-minute timeout and every gate/failure/artifact step unchanged. G-OUT now
+defaults to the tracked synthetic direct-Raw set under
+`tests/fixtures/g-out-synthetic`, with the explicit override and fixture
+provenance documented beside the files. No external runtime sample path is
+needed.
+
+A local pinned-toolchain `npm run qualification:g-out` exited 0 with
+`CHECKPOINT_VERIFIED`: five sample records plus the three existing R8 IDs
+formed eight unique inputs, the QA rerender and R8/R9 suites passed, and all
+inputs remained unchanged. This is checkpoint evidence on an uncommitted
+working tree, not final-candidate or release-ready evidence; the exact
+committed candidate still requires a clean-checkout rerun.
+
+## U6 paused-state follow-up (2026-12-17)
+
+The Run-panel pause lane now spans the unused trailing columns, and its row
+gap is 4px while preserving the 14px column gap. The regression checks that
+the paused KPI row remains above the viewport and the pause value stays on one
+line. On the synthetic 1024x768 fixture, paused KPI top moved from 783.2px to
+755.0px under DejaVu Sans and from 758.1px to 729.9px under Segoe UI. Focused
+U6/U3 tests passed 17/17 and T046 passed 13/13 on the UI worktree. The exact
+integrated candidate still needs hosted CI; reader-scale and release gates
+remain open, and no release readiness is claimed.
 
 ## Phase 1 status
 
