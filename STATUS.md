@@ -1,6 +1,84 @@
 # Project Status
 
-Last reconciled: 2026-12-04
+Last reconciled: 2026-12-17
+
+## Phase 2 closure reconciliation (2026-12-15)
+
+Phase 2 implementation and documentation closure is reconciled on `main`
+through `037f56d9f39c7370304e287f298f3dd5bd4459e1`. This is not a release-ready
+or final-gate claim. The verified commits on this baseline are:
+
+- `ea517ff` — Suite B clean-checkout extraction, so tests no longer require a
+  pre-existing `dist/chatgpt-backup-manager.user.js`.
+- `171e592` — orchestration v3 supervision and recovery documentation.
+- `18ac33b` — browser QA timing stabilization for paced inventory and
+  post-run Reader waits.
+- `0b8b084` — `P2-2` decomposition of the 13,279-line production entrypoint
+  into a 2,285-line composition root plus five typed bootstrap modules.
+- `7deef3e` — UI polish G1/G2/G3, `P2-6` permission-aware archive reconnect,
+  and `P2-3` bounded run-log retention (keep-all default, seven-run floor, and
+  protected run states).
+- `037f56d` — `P2-4` whitespace-only userscript minification, in-place SHA-256
+  block hashing, and single-copy reader reads. The userscript changed
+  from 10,280,528 to 8,695,362 bytes (-15.419%).
+
+The reconnect implementation, `ADR-0047`, Archive Contract 1.2.0 boundaries,
+five-file Output Set v2, Offline Reader, run-log retention, and entrypoint
+composition are documented without changing generated archive contract
+artifacts or product code.
+
+P2-7 verification on this documentation working tree used pinned Node
+`v24.22.0` / npm `11.19.1`:
+
+- `npm test`: 183 test files passed, 1 skipped (184 total); 1,550 tests passed,
+  1 skipped (1,551 total) in 105.07 s. This includes
+  `tests/contract/archive-system-contract.test.ts` and the reconnect/retention
+  unit suites.
+- `npm run lint`: exit 0 with `--max-warnings=0`.
+- `npm run typecheck`: exit 0.
+- `npm run verify:scaffold`: exit 0, `T001 scaffold verification passed.`
+- `git diff --check`: exit 0.
+
+## Qualification update (2026-12-16)
+
+The independent UI review approved build 3.1.0+src.b3ad5580231f after the
+reconnect badge fix. The synthetic harness passed 15/15 and G-OUT verified
+the frozen candidate with npm 11.19.0. The temporary performance checkout
+was retired after its outputs and test receipts were preserved.
+
+Release remains blocked. The browser run passed 135/136 with one layout
+measurement failure that passed in isolation. Both reader-scale runs
+exceeded the 1,000 ms limit. Reproducibility, integrated release evidence
+and signed-in qualification remain open. No release has been authorized.
+
+## G-OUT portability checkpoint (2026-12-17)
+
+The isolated working tree based on
+`a2e502a9e7861de2592d7fd340cefbd941680b3d` now pins `.nvmrc` to Node
+`24.22.0`; CI installs and verifies npm `11.19.0` before `npm ci`, with the
+90-minute timeout and every gate/failure/artifact step unchanged. G-OUT now
+defaults to the tracked synthetic direct-Raw set under
+`tests/fixtures/g-out-synthetic`, with the explicit override and fixture
+provenance documented beside the files. No external runtime sample path is
+needed.
+
+A local pinned-toolchain `npm run qualification:g-out` exited 0 with
+`CHECKPOINT_VERIFIED`: five sample records plus the three existing R8 IDs
+formed eight unique inputs, the QA rerender and R8/R9 suites passed, and all
+inputs remained unchanged. This is checkpoint evidence on an uncommitted
+working tree, not final-candidate or release-ready evidence; the exact
+committed candidate still requires a clean-checkout rerun.
+
+## U6 paused-state follow-up (2026-12-17)
+
+The Run-panel pause lane now spans the unused trailing columns, and its row
+gap is 4px while preserving the 14px column gap. The regression checks that
+the paused KPI row remains above the viewport and the pause value stays on one
+line. On the synthetic 1024x768 fixture, paused KPI top moved from 783.2px to
+755.0px under DejaVu Sans and from 758.1px to 729.9px under Segoe UI. Focused
+U6/U3 tests passed 17/17 and T046 passed 13/13 on the UI worktree. The exact
+integrated candidate still needs hosted CI; reader-scale and release gates
+remain open, and no release readiness is claimed.
 
 ## Phase 1 status
 

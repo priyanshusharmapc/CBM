@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   BlobWriter,
   TextReader,
@@ -158,6 +160,33 @@ describe("T016 bounded SHA-256", () => {
       );
     }
     expect(incremental.digestHex()).toBe(oneShot);
+  });
+
+  it("matches node crypto across large direct-block and split-buffer inputs", () => {
+    const bytes = new Uint8Array(2 * 1024 * 1024 + 17);
+    for (let index = 0; index < bytes.length; index += 1) {
+      bytes[index] = (index * 31 + 7) & 0xff;
+    }
+    const expected = createHash("sha256").update(bytes).digest("hex");
+    expect(sha256Bytes(bytes)).toBe(expected);
+
+    for (const chunkSize of [63, 64, 65, 4_093, 65_536, bytes.length]) {
+      const incremental = new IncrementalSha256();
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        incremental.update(bytes.subarray(offset, offset + chunkSize));
+      }
+      expect(incremental.digestHex()).toBe(expected);
+    }
+
+    const short = bytes.subarray(0, 257);
+    const shortExpected = createHash("sha256").update(short).digest("hex");
+    for (const chunkSize of [1, 7, 31, 127, 256]) {
+      const incremental = new IncrementalSha256();
+      for (let offset = 0; offset < short.length; offset += chunkSize) {
+        incremental.update(short.subarray(offset, offset + chunkSize));
+      }
+      expect(incremental.digestHex()).toBe(shortExpected);
+    }
   });
 });
 

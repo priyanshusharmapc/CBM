@@ -46,6 +46,14 @@ T002 does not create the executable SQLite schema. T011 owns SQLite schema/migra
 
 T002 does not enable provider acquisition or network behavior.
 
+### Boundary with Phase 2 browser/log helpers
+
+The Contract 1.2.0 guides and machine contract already establish the Phase 2 boundary: accepted archive files plus `Index/Archive Index.sqlite` are durable authority, while `Browser-private IndexedDB, OPFS, localStorage, cached directory handles, and UI state are convenience only`. They also describe the five-file Output Set v2, the archive-level derived Offline Reader, and three-accepted-Raw revision retention.
+
+[ADR-0047](adr/0047-permission-aware-archive-reconnect.md) browser handle caching stays outside durable archive schema mutation. It is a non-authoritative IndexedDB convenience pointer; reconnect verifies an existing `Index/Archive Index.sqlite` UUID read-only before runtime initialization and cannot create accepted archive state by itself.
+
+`logging.runLogRetention` (`src/logging/run-log-retention.ts`) is also outside the Archive System schema. Keep-all is the default; bounded post-finalization pruning has a seven-run floor and preserves active, resumable, failed/problem-bearing, and non-HEALTHY logs. Pruning `_logs/<run-id>/` does not change the three-accepted-Raw `Revisions/` contract or delete Archive Index SQLite run rows.
+
 ## Validation model
 
 `tests/contract/archive-system-contract.test.ts` simulates a fresh harness that receives only the generated artifact collection and verifies that it can discover:

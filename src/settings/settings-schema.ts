@@ -52,6 +52,7 @@ export const SETTING_IDS = Object.freeze([
   "logging.verbosity",
   "logging.liveFilters",
   "logging.privacyDiagnostics",
+  "logging.runLogRetention",
   "ui.density",
   "ui.logPanePercent",
   "ui.autoScroll",
@@ -119,6 +120,7 @@ export interface SettingDefinition {
   readonly persistence: "userscript-settings";
   readonly restoreOnReload: true;
   readonly resetBehavior: "restore-default";
+  readonly optionLabels?: Readonly<Record<string, string>>;
 }
 
 export interface SettingsValues {
@@ -591,6 +593,24 @@ export const SETTING_DEFINITIONS: readonly SettingDefinition[] =
       defaultValue: "content-free",
       options: ["content-free"],
       runtimeConsumer: "diagnostics.privacy-mode",
+    }),
+    enumDefinition({
+      id: "logging.runLogRetention",
+      group: "logging",
+      label: "Run log retention",
+      description:
+        "Finished run logs to keep in this archive’s _logs folder. Logs for active, interrupted, failed or problem runs are always kept, and so are the 7 newest runs.",
+      control: "select",
+      mutable: true,
+      defaultValue: "keep-all",
+      options: ["keep-all", "newest-100", "newest-30", "newest-7"],
+      optionLabels: {
+        "keep-all": "Keep all run logs",
+        "newest-100": "Keep newest 100",
+        "newest-30": "Keep newest 30",
+        "newest-7": "Keep newest 7",
+      },
+      runtimeConsumer: "logging.run-log-retention",
     }),
     enumDefinition({
       id: "ui.density",

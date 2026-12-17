@@ -10,6 +10,7 @@ import {
   type WebStorageLike,
 } from "../settings/settings-store.js";
 import {
+  SETTING_DEFINITIONS,
   SETTINGS_GROUPS,
   type SettingId,
   type SettingValue,
@@ -60,14 +61,177 @@ export function formatMillisecondHint(
     : "= " + String(hours) + " h " + String(minutes) + " min";
 }
 
-function fixedValueText(value: unknown): string {
+/**
+ * Human-readable hint for a byte setting, e.g. 67108864 -> "= 64 MiB".
+ * Binary units. Presentation only: the input value and unit are never changed.
+ */
+export function formatByteHint(
+  bytes: number,
+): string {
+  if (
+    !Number.isFinite(bytes) ||
+    bytes < 0
+  ) {
+    return "";
+  }
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"] as const;
+  let value = bytes;
+  let unit = 0;
+  while (
+    value >= 1024 &&
+    unit < units.length - 1
+  ) {
+    value /= 1024;
+    unit += 1;
+  }
+  const text =
+    unit === 0
+      ? String(Math.round(value))
+      : String(Number(value.toFixed(1)));
+  return "= " + text + " " + units[unit];
+}
+
+export type SettingOptionLabels =
+  Readonly<Record<string, string>>;
+
+function asOptionLabels(
+  value: unknown,
+): SettingOptionLabels | undefined {
+  return typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value)
+    ? (value as SettingOptionLabels)
+    : undefined;
+}
+
+/**
+ * Optional display labels for enum, multi-select and fixed values. They may
+ * be declared on the setting definition, its constraints, or the control
+ * descriptor. Presentation only: stored values are never changed.
+ */
+function optionLabelsFor(
+  descriptor: SettingsControlDescriptor,
+): SettingOptionLabels | undefined {
+  const definition =
+    SETTING_DEFINITIONS.find(
+      (candidate) =>
+        candidate.id === descriptor.id,
+    );
+  return (
+    asOptionLabels(
+      (descriptor as {
+        readonly optionLabels?: unknown;
+      }).optionLabels,
+    ) ??
+    asOptionLabels(
+      (descriptor.constraints as {
+        readonly optionLabels?: unknown;
+      }).optionLabels,
+    ) ??
+    asOptionLabels(
+      (definition as {
+        readonly optionLabels?: unknown;
+      } | undefined)?.optionLabels,
+    )
+  );
+}
+
+function labelFor(
+  value: string,
+  labels: SettingOptionLabels | undefined,
+): string | null {
+  if (
+    labels === undefined ||
+    !Object.prototype.hasOwnProperty.call(
+      labels,
+      value,
+    )
+  ) {
+    return null;
+  }
+  const label = labels[value];
+  return typeof label === "string" &&
+    label.trim().length > 0
+    ? label
+    : null;
+}
+
+function optionText(
+  value: string,
+  labels: SettingOptionLabels | undefined,
+): string {
+  return (
+    labelFor(value, labels) ??
+    value.replaceAll("-", " ")
+  );
+}
+
+export function fixedValueText(
+  value: unknown,
+  labels?: SettingOptionLabels,
+): string {
   if (value === true) {
     return "Required";
   }
+  const text = (item: unknown): string =>
+    labelFor(String(item), labels) ??
+    String(item);
   return (
     "Fixed: " +
-    (Array.isArray(value) ? value.join(", ") : String(value))
+    (Array.isArray(value)
+      ? value.map(text).join(", ")
+      : text(value))
   );
+}
+
+function hintFormatterFor(
+  id: string,
+): ((value: number) => string) | null {
+  if (id.endsWith("Ms")) {
+    return formatMillisecondHint;
+  }
+  if (id.endsWith("Bytes")) {
+    return formatByteHint;
+  }
+  return null;
+}
+
+function unitFor(id: string): string | null {
+  if (id.endsWith("Ms")) {
+    return "ms";
+  }
+  if (id.endsWith("Bytes")) {
+    return "bytes";
+  }
+  return id === "ui.logPanePercent"
+    ? "%"
+    : null;
+}
+
+/** Focus keys are stable across re-renders: `<setting id>:<role>`. */
+type FocusRegistry = Map<string, HTMLElement>;
+
+const RESET_ALL_FOCUS_KEY = "settings:reset-all";
+
+function registerFocus(
+  registry: FocusRegistry,
+  key: string,
+  element: HTMLElement,
+): void {
+  element.setAttribute(
+    "data-cbm-focus-key",
+    key,
+  );
+  registry.set(key, element);
+}
+
+function settingIdOfFocusKey(
+  key: string,
+): string {
+  const separator = key.indexOf(":");
+  return separator < 0
+    ? key
+    : key.slice(0, separator);
 }
 
 const GROUP_LABELS: Readonly<
@@ -320,6 +484,7 @@ function controlValue(
 function createControl(
   documentValue: Document,
   descriptor: SettingsControlDescriptor,
+  focusRegistry: FocusRegistry,
   onChange: (
     descriptor: SettingsControlDescriptor,
     value: unknown,
@@ -335,6 +500,18 @@ function createControl(
   row.dataset.settingId =
     descriptor.id;
 
+  const labels =
+    optionLabelsFor(descriptor);
+  const primaryKey =
+    descriptor.id + ":primary";
+  const registerPrimary = (
+    element: HTMLElement,
+  ): void => {
+    if (!focusRegistry.has(primaryKey)) {
+      focusRegistry.set(primaryKey, element);
+    }
+  };
+
   const copy =
     documentValue.createElement("div");
   copy.className =
@@ -345,6 +522,12 @@ function createControl(
     descriptor.label;
   const description =
     documentValue.createElement("span");
+  const descriptionId =
+    "cbm-setting-desc-" + descriptor.id;
+  description.setAttribute(
+    "id",
+    descriptionId,
+  );
   description.textContent =
     descriptor.description;
   copy.append(title, description);
@@ -354,7 +537,22 @@ function createControl(
   actions.className =
     "setting-control-actions";
 
-  let millisecondHint:
+  const unit =
+    descriptor.mutable &&
+    descriptor.control === "number"
+      ? unitFor(descriptor.id)
+      : null;
+  const unitId =
+    "cbm-unit-" + descriptor.id;
+  const hintFormatter =
+    descriptor.mutable &&
+    descriptor.control === "number"
+      ? hintFormatterFor(descriptor.id)
+      : null;
+  const hintId =
+    "cbm-hint-" + descriptor.id;
+
+  let valueHint:
     HTMLElement | null = null;
   let input:
     HTMLInputElement |
@@ -391,6 +589,10 @@ function createControl(
       "aria-label",
       descriptor.label,
     );
+    group.setAttribute(
+      "aria-describedby",
+      descriptionId,
+    );
     const checkboxes:
       HTMLInputElement[] = [];
     for (
@@ -408,13 +610,16 @@ function createControl(
       checkbox.checked =
         selected.has(optionValue);
       checkboxes.push(checkbox);
+      registerFocus(
+        focusRegistry,
+        descriptor.id + ":checkbox:" + optionValue,
+        checkbox,
+      );
+      registerPrimary(checkbox);
       const text =
         documentValue.createElement("span");
       text.textContent =
-        optionValue.replaceAll(
-          "-",
-          " ",
-        );
+        optionText(optionValue, labels);
       label.append(
         checkbox,
         text,
@@ -456,6 +661,7 @@ function createControl(
     output.textContent =
       fixedValueText(
         descriptor.currentValue,
+        labels,
       );
     input = output;
   } else if (
@@ -471,6 +677,10 @@ function createControl(
     checkbox.setAttribute(
       "aria-label",
       descriptor.label,
+    );
+    checkbox.setAttribute(
+      "aria-describedby",
+      descriptionId,
     );
     input = checkbox;
   } else if (
@@ -506,33 +716,53 @@ function createControl(
       "aria-label",
       descriptor.label,
     );
-    if (descriptor.id.endsWith("Ms")) {
+    if (hintFormatter !== null) {
       const hint =
         documentValue.createElement("span");
       hint.className = "setting-hint";
-      const hintId =
-        "cbm-hint-" + descriptor.id;
       hint.setAttribute("id", hintId);
       hint.textContent =
-        formatMillisecondHint(
+        hintFormatter(
           numberValue(
             descriptor.currentValue,
           ),
         );
-      number.setAttribute(
-        "aria-describedby",
-        hintId,
-      );
       number.addEventListener(
         "input",
         () => {
           hint.textContent =
-            formatMillisecondHint(
+            hintFormatter(
               Number(number.value),
             );
         },
       );
-      millisecondHint = hint;
+      valueHint = hint;
+    }
+    if (valueHint === null) {
+      number.setAttribute(
+        "aria-describedby",
+        [
+          unit === null ? null : unitId,
+          descriptionId,
+        ]
+          .filter(
+            (value): value is string =>
+              value !== null,
+          )
+          .join(" "),
+      );
+    } else {
+      // Fields with a value hint keep a single-ID aria-describedby pointing
+      // at the hint (an established contract). The setting description is
+      // still announced through aria-description.
+      number.setAttribute(
+        "aria-describedby",
+        hintId,
+      );
+      number.setAttribute(
+        "aria-description",
+        descriptor.description,
+      );
     }
     input = number;
   } else if (
@@ -554,10 +784,7 @@ function createControl(
           );
         option.value = optionValue;
         option.textContent =
-          optionValue.replaceAll(
-            "-",
-            " ",
-          );
+          optionText(optionValue, labels);
         select.append(option);
       }
     }
@@ -568,6 +795,10 @@ function createControl(
     select.setAttribute(
       "aria-label",
       descriptor.label,
+    );
+    select.setAttribute(
+      "aria-describedby",
+      descriptionId,
     );
     input = select;
   } else {
@@ -594,6 +825,12 @@ function createControl(
       input as
         HTMLInputElement |
         HTMLSelectElement;
+    registerFocus(
+      focusRegistry,
+      descriptor.id + ":input",
+      interactive,
+    );
+    registerPrimary(interactive);
     interactive.addEventListener(
       "change",
       () =>
@@ -610,23 +847,17 @@ function createControl(
   if (input !== null) {
     actions.append(input);
   }
-  const unit =
-    descriptor.id.endsWith("Ms")
-      ? "ms"
-      : descriptor.id ===
-          "ui.logPanePercent"
-        ? "%"
-        : null;
   if (unit !== null) {
     const unitLabel =
       documentValue.createElement("span");
     unitLabel.className =
       "setting-unit";
+    unitLabel.setAttribute("id", unitId);
     unitLabel.textContent = unit;
     actions.append(unitLabel);
   }
-  if (millisecondHint !== null) {
-    actions.append(millisecondHint);
+  if (valueHint !== null) {
+    actions.append(valueHint);
   }
   if (
     descriptor.mutable &&
@@ -641,6 +872,17 @@ function createControl(
     reset.className =
       "control setting-reset";
     reset.textContent = "Reset";
+    // No aria-label naming the setting: it would make getByLabel(<setting
+    // label>) ambiguous. The description gives screen readers the context.
+    reset.setAttribute(
+      "aria-describedby",
+      descriptionId,
+    );
+    registerFocus(
+      focusRegistry,
+      descriptor.id + ":reset",
+      reset,
+    );
     reset.addEventListener(
       "click",
       () =>
@@ -757,10 +999,55 @@ export function mountSettingsPanel(
     );
   }
 
+  // G1: render() replaces every control. Remember which registered control
+  // had focus (by stable focus key) and move focus to its replacement, so a
+  // keyboard user who changed a value or tabbed onward keeps their place.
+  let focusRegistry: FocusRegistry =
+    new Map();
+
+  function focusedKey(): string | null {
+    const root =
+      input.manager.host.shadowRoot as
+        | { readonly activeElement?: Element | null }
+        | null
+        | undefined;
+    const active =
+      root?.activeElement ?? null;
+    if (active === null) {
+      return null;
+    }
+    for (const [key, element] of focusRegistry) {
+      if (
+        element === active &&
+        !key.endsWith(":primary")
+      ) {
+        return key;
+      }
+    }
+    return null;
+  }
+
+  function restoreFocus(key: string): void {
+    const target =
+      focusRegistry.get(key) ??
+      focusRegistry.get(
+        settingIdOfFocusKey(key) + ":primary",
+      );
+    if (
+      target !== undefined &&
+      typeof target.focus === "function"
+    ) {
+      target.focus({ preventScroll: true });
+    }
+  }
+
   function render(
     message: string | null = null,
   ): void {
     if (destroyed) return;
+    const restoreKey =
+      focusedKey();
+    focusRegistry = new Map();
     const controls =
       surface.model();
 
@@ -787,6 +1074,11 @@ export function mountSettingsPanel(
       "Reset active settings";
     resetAll.disabled =
       input.isBusy();
+    registerFocus(
+      focusRegistry,
+      RESET_ALL_FOCUS_KEY,
+      resetAll,
+    );
     resetAll.addEventListener(
       "click",
       () => {
@@ -881,6 +1173,7 @@ export function mountSettingsPanel(
           createControl(
             documentValue,
             descriptor,
+            focusRegistry,
             (control, value) => {
               if (input.isBusy()) {
                 render(
@@ -977,6 +1270,9 @@ export function mountSettingsPanel(
       groups,
       status,
     );
+    if (restoreKey !== null) {
+      restoreFocus(restoreKey);
+    }
   }
 
   applyUiRuntime(

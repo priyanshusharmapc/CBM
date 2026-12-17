@@ -35,7 +35,8 @@ describe("R8K governance source scans (exact inventories)", () => {
     expect(hits(/\bXMLHttpRequest\b|\bnew WebSocket\b|\bEventSource\b|sendBeacon|importScripts\(/)).toEqual([]);
     expect(hits(/globalThis\.fetch|window\.fetch|windowValue\.fetch/)).toEqual([
       "src/acquisition/chatgpt-live-client.ts",
-      "src/bootstrap/production-entrypoint.ts",
+      "src/bootstrap/entrypoint-archive-outputs.ts",
+      "src/bootstrap/entrypoint-live-discovery.ts",
       "src/filesystem/local-qa-archive.ts",
     ]);
     const qaArchive = code("src/filesystem/local-qa-archive.ts");
@@ -72,11 +73,15 @@ describe("R8K governance source scans (exact inventories)", () => {
     expect(hits(/setInterval\(/)).toEqual([
       "src/application/inventory-watch.ts",
       "src/archive/run-lease.ts",
-      "src/bootstrap/production-entrypoint.ts",
+      "src/bootstrap/entrypoint-live-discovery.ts",
+      "src/bootstrap/entrypoint-run-controller.ts",
       "src/ui/production-collision-decision.ts",
     ]);
     expect(hits(/chrome\.alarms|navigator\.serviceWorker|registerPeriodicSync|periodicSync/)).toEqual([]);
-    expect(hits(/\bGM_\w+\b/)).toEqual(["src/bootstrap/production-entrypoint.ts"]);
+    expect(hits(/\bGM_\w+\b/)).toEqual([
+      "src/bootstrap/entrypoint-archive-outputs.ts",
+      "src/bootstrap/production-entrypoint.ts",
+    ]);
     expect([...new Set(code("src/bootstrap/production-entrypoint.ts").match(/\bGM_\w+\b/g))]).toEqual(["GM_xmlhttpRequest"]);
     const banner = readFileSync("esbuild.config.mjs", "utf8");
     expect(banner.match(/^\/\/ @(match|grant|connect|run-at|require)\b.*$/gm)).toEqual([

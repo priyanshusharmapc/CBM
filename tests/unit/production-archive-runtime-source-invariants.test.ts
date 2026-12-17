@@ -17,6 +17,26 @@ import {
   MemoryFileSystemAccess,
 } from "../helpers/memory-file-system-access.js";
 
+function readBootstrapSource(): string {
+  return [
+    "../../src/bootstrap/entrypoint-presenters.ts",
+    "../../src/bootstrap/entrypoint-resume.ts",
+    "../../src/bootstrap/entrypoint-archive-outputs.ts",
+    "../../src/bootstrap/entrypoint-live-discovery.ts",
+    "../../src/bootstrap/entrypoint-run-controller.ts",
+    "../../src/bootstrap/production-entrypoint.ts",
+  ]
+    .map((relativePath) =>
+      readFileSync(
+        new URL(relativePath, import.meta.url),
+        "utf8",
+      ),
+    )
+    .join("\n")
+    .replace(/__ctx: EntryPoint(?:ArchiveOutputs|LiveDiscovery|RunController)Context,?\s*/gu, "")
+    .replace(/__ctx\./gu, "");
+}
+
 describe("production archive runtime source invariants", () => {
   it("qualifies the configured portable path budget against the actual selected root and removes the probe", async () => {
     const memory =
@@ -185,13 +205,7 @@ describe("production archive runtime source invariants", () => {
       "await runtime.currentIndexSha256()",
     );
 
-    const entrypointSource = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const entrypointSource = readBootstrapSource();
     const explicitRecoveryStart =
       entrypointSource.indexOf(
         'mode === "recovery" &&',
@@ -213,13 +227,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("keeps ordinary workflows disabled while local Recovery is actionable", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     const start = source.indexOf(
       "const ordinaryWorkflowEnabled =",
     );
@@ -237,13 +245,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("uses an explicit replacement path when the operator attaches a new archive destination", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     const attachHandlerStart =
       source.lastIndexOf(
         '"attach-archive"',
@@ -269,13 +271,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("serializes archive destination attachment through one in-flight promise", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     expect(source).toContain(
       "let archiveAttachmentPromise:",
     );
@@ -301,13 +297,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("awaits activity sink detachment before closing a destroyed archive runtime", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     expect(source).toContain(
       "destroy(): Promise<void>",
     );
@@ -332,13 +322,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("pins prepared fallback state for an active run and waits for active work before controller teardown", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
 
     expect(source).toContain(
       "const runPreparedSource =\n      preparedSource;",
@@ -651,13 +635,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("persists a fresh durable run before provider acquisition and refines that same scope after resolution", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     const executeStart = source.indexOf(
       "async function executeMode(",
     );
@@ -703,13 +681,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("durably opens each non-preserved T021 attempt before engine execution and settles non-success outcomes", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     expect(source).toContain(
       ".startProductionRunItemAttempt(",
     );
@@ -724,13 +696,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("publishes terminal truth after T030 and never lets later projection errors overwrite it", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
 
     const t021 = source.indexOf(
       "const workflowEndedAt =",
@@ -844,14 +810,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("uses a narrowed Resume compatibility fingerprint and durably preserves the original runtime settings evidence", () => {
-    const entrypointSource =
-      readFileSync(
-        new URL(
-          "../../src/bootstrap/production-entrypoint.ts",
-          import.meta.url,
-        ),
-        "utf8",
-      );
+    const entrypointSource = readBootstrapSource();
     const settingsRuntimeSource =
       readFileSync(
         new URL(
@@ -932,13 +891,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("does not pre-filter inherited live attachments before conversation detail discovery", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     const progressiveStart = source.indexOf(
       "createProgressiveProductionLiveSource({",
     );
@@ -959,13 +912,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("never claims a durable terminal run when setup failed before lineage creation", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     const executeStart = source.indexOf(
       "async function executeMode(",
     );
@@ -1018,13 +965,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("wires the qualified T045 Archive Visibility projection into production refresh", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     const refreshStart =
       source.indexOf(
         "async function refreshArchiveVisibility()",
@@ -1062,13 +1003,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("catches Refresh Archive failures and blocks stale ordinary actionability with explicit evidence", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
 
     expect(source).toContain(
       "async function handleArchiveRefreshFailure(",
@@ -1182,13 +1117,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("gates only the optional archive-level post-run audit behind verifyAfterRun", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     const mandatoryCompletion =
       source.indexOf(
         "await finalizeProductionCompletion({",
@@ -1224,13 +1153,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("keeps Resume progress monotonic and distinguishes preserved terminal objects", () => {
-    const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     const progressStart =
       source.indexOf(
         "const runStartedAtMs =",
@@ -1261,13 +1184,7 @@ describe("production archive runtime source invariants", () => {
 
   it("binds durable Problem occurrences to the run-item attempt count instead of hardcoding attempt one", () => {
     const entrypointSource =
-      readFileSync(
-        new URL(
-          "../../src/bootstrap/production-entrypoint.ts",
-          import.meta.url,
-        ),
-        "utf8",
-      );
+      readBootstrapSource();
     const problemSource =
       readFileSync(
         new URL(
@@ -1295,13 +1212,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("wires browser-wide provider coordination into every production scheduler instance", () => {
-    const entrypointSource = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const entrypointSource = readBootstrapSource();
     const schedulerSource = readFileSync(
       new URL(
         "../../src/scheduler/request-scheduler.ts",
@@ -1350,13 +1261,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("fences ordinary run creation through the archive-wide cross-tab index CAS", () => {
-    const entrypointSource = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const entrypointSource = readBootstrapSource();
     const startRun = entrypointSource.indexOf(
       ".startProductionRun(",
     );
@@ -1503,26 +1408,14 @@ describe("production archive runtime source invariants", () => {
       "verifyProductionIntegrityArtifacts(",
     );
 
-    const entrypointSource = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const entrypointSource = readBootstrapSource();
     expect(entrypointSource).toContain(
       "persistBackupCompleteMarker(",
     );
   });
 
   it("exposes a supported operator Stop control and terminalizes the same run lineage as CANCELLED", () => {
-    const entrypointSource = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const entrypointSource = readBootstrapSource();
     const managerSource = readFileSync(
       new URL(
         "../../src/ui/operational-manager.ts",
@@ -1567,13 +1460,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("wires governed optional Reader and Share generation through the shipped Archive surface", () => {
-    const entrypointSource = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+    const entrypointSource = readBootstrapSource();
     const managerSource = readFileSync(
       new URL(
         "../../src/ui/operational-manager.ts",
@@ -1622,10 +1509,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("never reports a healthy archive after a failed refresh in the Recovery done path", () => {
-    const entrypointSource = readFileSync(
-      new URL("../../src/bootstrap/production-entrypoint.ts", import.meta.url),
-      "utf8",
-    );
+    const entrypointSource = readBootstrapSource();
     const doneStart = entrypointSource.indexOf("const recoveryDoneMessage =");
     const statusWrite = entrypointSource.indexOf("recoveryDoneMessage;", doneStart);
     expect(doneStart).toBeGreaterThanOrEqual(0);
@@ -1639,10 +1523,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("claims the single active operation in the Recovery prelude before its lease wait and hands the same claim to the run phase", () => {
-    const entrypointSource = readFileSync(
-      new URL("../../src/bootstrap/production-entrypoint.ts", import.meta.url),
-      "utf8",
-    );
+    const entrypointSource = readBootstrapSource();
     const preludeStart = entrypointSource.indexOf('mode === "recovery" &&\n      resumeContext === null');
     const preludeClaim = entrypointSource.indexOf("= claimActiveOperation();", preludeStart);
     const preludeLease = entrypointSource.indexOf('"recovery",', preludeStart);
@@ -1662,10 +1543,7 @@ describe("production archive runtime source invariants", () => {
   });
 
   it("clears the Recovery-preparation control reason in the executeMode exception cleanup", () => {
-    const source = readFileSync(
-      new URL("../../src/bootstrap/production-entrypoint.ts", import.meta.url),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     const wrapperStart = source.indexOf("await executeModeBody(mode, resumeContext);");
     const wrapperEnd = source.indexOf("async function executeModeBody(", wrapperStart);
     expect(wrapperStart).toBeGreaterThanOrEqual(0);

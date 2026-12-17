@@ -39,6 +39,22 @@ A change to an archive-critical dependency/version later activates the project's
 dependency revalidation rule and invalidates affected qualification evidence
 until the applicable gates are rerun.
 
+## P2-4 optimization decision (2026-12-15)
+
+The main userscript may use esbuild whitespace-only minification. Identifier
+and syntax minification stay disabled so build-id extraction, diagnostics and
+review remain stable. The SQLite and local-processing Worker bundles remain
+`minify: false`; their readable source strings stay embedded in the main
+bundle and `verify:readable-workers` remains mandatory.
+
+Local hot-loop optimizations must preserve deterministic bytes. The shared
+incremental SHA-256 hashes full input blocks in place while retaining the same
+chunk boundaries and digest, and the optional-derived reader read path keeps a
+single owned copy of a single-chunk file instead of copying it twice. Reader
+output, T041 verification and the three-revision Raw retention policy are not
+changed. Before/after measurements are recorded in
+`.development-observer/logs/p2-4-perf-report.md`.
+
 ## Validation
 
 T001 passes only when typecheck, unit tests, deterministic bundle generation and

@@ -31,11 +31,11 @@ Detailed operational activity always remains local in the selected archive throu
 with `Run Summary.md`, `run-manifest.json`, `execution-report.json`, and
 one or more `events-NNNN.ndjson` segments.
 
-No automatic run-log pruning is performed by the logger. The product contract
-sets a minimum recent-run visibility floor of seven runs. The Activity UI
-queries and displays the seven most recent indexed runs and their summary and
-manifest paths. Older run evidence remains local unless explicitly removed by
-the owner or a future documented retention policy supersedes this behavior.
+Run-log pruning is off by default and controlled by the Run log retention
+setting. The product contract sets a minimum recent-run visibility floor of
+seven runs. The Activity UI queries and displays the seven most recent indexed
+runs and their summary and manifest paths. Older run evidence remains local
+unless the owner selects a bounded retention option or explicitly removes it.
 
 ## Coverage
 
@@ -109,12 +109,20 @@ authorization, bypass pacing, mutate the archive, or elevate completion state.
 
 ## Retention
 
-`MIN_RETAINED_FORENSIC_RUNS` is seven. The current policy is
-`retain-all-no-automatic-pruning-with-seven-run-ui-floor`.
+`MIN_RETAINED_FORENSIC_RUNS` is seven. The keep-all policy is
+`retain-all-no-automatic-pruning-with-seven-run-ui-floor`. Bounded settings use
+`retain-newest-{N}-finished-with-seven-run-floor`.
 
-This means seven is a guaranteed visibility floor, not a maximum. The active
-run is never pruned by this implementation, and the logger contains no
-automatic deletion path for completed run directories.
+Seven is a guaranteed visibility floor, not a maximum. The active run is never
+pruned. Keep-all performs no automatic deletion. When the owner selects a
+bounded option, cleanup runs only after the current run has durably finalized
+its logger and terminal index state. It considers only old, clean, finalized
+runs beyond the selected bound; active, resumable, interrupted, failed,
+partial, problem-bearing, and non-HEALTHY logs are always kept. Index run rows
+remain intact, and the Recent run logs view marks pruned folders as
+`log removed by retention setting`.
+
+Cleanup failures are non-fatal warnings and do not change run completion.
 
 ## Activity segment schema 2 (Round 9, BUG-R9-06)
 

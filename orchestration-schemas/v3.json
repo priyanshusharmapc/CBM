@@ -4,16 +4,24 @@
   "routine": "Kiro CLI amazon-ergo High for implementation, tests, validation and documentation.",
   "quota_fallback": "After confirmed Ergo quota exhaustion use Antigravity gemini-4-hydrogen High. Verify Gemini quota first.",
   "architecture": "Codex gpt-6.3-astra Medium, read-only occasional consultant. Default to zero calls. Apply consultation_policy before any dispatch. Never assign implementation, test triage, routine planning, polling, release scoring or general review.",
-  "ui": "Kiro CLI model claude-opus-5.5, effort high for UI/UX implementation and review. Verify Kiro billing. Never use the standalone Claude agent.",
+  "ui": "Anthropic directly via the Claude agent, Claude Opus 5.5 High, for UI/UX implementation and independent UI review only. Verify provider, account, exact model and effort before dispatch. Do not route new Opus work through Kiro. If unavailable, pause this lane rather than substituting another provider.",
   "blocked": [
     "Grok through any provider",
-    "Personal Claude account or quota, including fallback and review"
+    "Direct Anthropic / personal Claude quota outside the approved Opus 5.5 High UI/UX role"
   ],
-  "notes": "Use Kiro CLI chat --model <selected-id> --effort high in the assigned Orca terminal. Verify Kiro billing and model before dispatch. For Gemini fallback use --agent antigravity --model gemini-4-hydrogen --effort high. Prefer one worker per change, batch checks, reuse the same worker for follow-up, and avoid paid polling or duplicate reviews. If both routine quotas are exhausted, pause paid dispatch. Do not spend Astra on routine work.",
+  "notes": "Use Kiro CLI chat --model <selected-id> --effort high in the assigned Orca terminal. Verify Kiro billing and model before dispatch. For Gemini fallback use --agent antigravity --model gemini-4-hydrogen --effort high. Batch checks within each workstream. Follow workstream_policy. Avoid paid polling and duplicate reviews. If both routine quotas are exhausted, pause paid dispatch. Do not spend Astra on routine work.",
   "consultation_policy": {
     "trigger": "Only when the guide, accepted decisions, code and focused evidence leave a consequential design choice unresolved. Examples include incompatible archive contracts, irreversible migrations or conflicting data-integrity guarantees. A test failure, timeout or exhausted worker quota alone never qualifies.",
     "before_call": "Check existing decision records first. The coordinator states its own recommendation and the specific risk it cannot resolve. Prefer a small local test when it can settle the question safely. Verify the exact model, Medium effort and available budget. If unavailable, continue independent work without a model substitution.",
     "request": "One read-only question per unresolved decision. Send a short brief containing the invariant, two viable options, recommendation, observed evidence and narrowly relevant excerpts. Exclude full histories, repository dumps and private data. Ask for a recommendation, principal risk and smallest verification check.",
     "after_call": "Record the decision, rationale, affected files and verification in the project handoff or ADR. The coordinator owns acceptance. Return implementation to the assigned worker. Reuse the decision until material evidence changes. No automatic follow-up or retry. Obtain owner approval for another Astra call on the same decision."
+  },
+  "kiro_supervision": "Immediately inspect the originating terminal after dispatch and after each permission response. Follow the Kiro permission loop in orchestration-schemas/README.md. Never schedule a long sleep across a possible permission boundary.",
+  "workstream_policy": {
+    "boundary": "A new independently deliverable objective with its own acceptance checks starts a fresh worker conversation. Group related edits, debugging, tests and retries under that objective. Do not restart per file, command, ticket substep or test.",
+    "routine": "Start a new Kiro Amazon Ergo High conversation for each independent routine workstream. A new task ID on a reused chat is insufficient. Verify a fresh conversation and record its ID. Keep a single active writer for shared files. The established quota fallback inherits the same session boundaries.",
+    "ui": "Treat UI/UX implementation as one independent Anthropic Opus workstream across related screens. Do not start a parallel Ergo implementation. Use a separate fresh Anthropic Opus High conversation for independent final review.",
+    "loop": "Pass a compact written brief with baseline, objective, constraints, owned files, acceptance checks and prior evidence. Inspect, implement, verify and record the result. Iterate within that scope only. Stop at acceptance, a real blocker or repeated failure without new evidence. No unbounded retries. Close out with a durable handoff before the next independent objective. Never carry the entire previous transcript forward.",
+    "transition": "Preserve work already running when the policy changed. Apply new routing before the next independent dispatch. Do not extend an existing Kiro Opus assignment into another task."
   }
 }

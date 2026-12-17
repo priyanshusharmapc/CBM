@@ -1,0 +1,62 @@
+{
+  "id": "fake-conv-project-0005",
+  "conversation_id": "fake-conv-project-0005",
+  "title": "Fake Project Chat",
+  "create_time": 1760000000,
+  "update_time": 1760000002,
+  "current_node": "fake-conv-project-0005-n1",
+  "mapping": {
+    "root": {
+      "id": "root",
+      "parent": null,
+      "children": [
+        "fake-conv-project-0005-n0"
+      ],
+      "message": null
+    },
+    "fake-conv-project-0005-n0": {
+      "id": "fake-conv-project-0005-n0",
+      "parent": "root",
+      "children": [
+        "fake-conv-project-0005-n1"
+      ],
+      "message": {
+        "id": "fake-conv-project-0005-m0",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000000,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake project question."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-project-0005-n1": {
+      "id": "fake-conv-project-0005-n1",
+      "parent": "fake-conv-project-0005-n0",
+      "children": [],
+      "message": {
+        "id": "fake-conv-project-0005-m1",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000001,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake project answer."
+          ]
+        },
+        "metadata": {}
+      }
+    }
+  },
+  "project_id": "g-p-fakeproject0001",
+  "project_name": "Fake Research Project"
+}
