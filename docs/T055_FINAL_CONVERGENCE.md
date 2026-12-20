@@ -89,6 +89,8 @@ npm run convergence:t055 -- --verify-final-candidate <root-commit> --blocker-obs
 
 Both commands check the exact root commit, its `HEAD:./` package tree (nested or flattened checkout), and worktree cleanliness at the start and end. The observation must be at or after the commit's committer time, at most 24 hours old, and no later than the current time. The final report stores the SHA-256 of the entire external JSON file and the separate SHA-256 of its structured response payload. The verifier revalidates the observation, rehashes its bytes, and checks the report and its sidecar. Preserve all three files with release evidence. Refresh the observation and rerun convergence and verification if the 24-hour window lapses. If the candidate changes, rerun the prerequisite qualification against the new candidate.
 
+T055 also requires the T054 release report's `requiredGates` and `freshPassedGates` to include `G-OUT` and `G-READER-SCALE`, and requires `receiptBindings.gOutSha256` and `receiptBindings.readerScaleSha256` to be valid SHA-256 values carried unchanged by T049. Both T055 generation and final verification rehash `test-results/g-out/final-candidate-receipt.json` and `test-results/g-reader-scale/receipt.json` and fail when a receipt is missing, unreadable, or differs from the T054 binding. The final report stores the T054 bindings and the observed receipt hashes so the verifier can reject a receipt replaced after T054.
+
 ## Output
 
 Integration mode writes:

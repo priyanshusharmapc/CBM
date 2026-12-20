@@ -53,6 +53,10 @@ describe("T049 release evidence verification", () => {
         dependencyRevalidation: {
           state: string;
           fingerprint: string;
+          receiptBindings: {
+            gOutSha256: string;
+            readerScaleSha256: string;
+          };
         };
         productionEntrypoint: {
           gate: string;
@@ -148,6 +152,12 @@ describe("T049 release evidence verification", () => {
     expect(
       qualification.dependencyRevalidation.fingerprint,
     ).toMatch(/^[a-f0-9]{64}$/);
+    expect(
+      qualification.dependencyRevalidation.receiptBindings,
+    ).toEqual({
+      gOutSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      readerScaleSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
     expect(
       qualification.productionEntrypoint,
     ).toMatchObject({

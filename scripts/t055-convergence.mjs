@@ -25,6 +25,11 @@ const finalReportName = "final-candidate-convergence";
 const blockerPolicyPath = "qualification/t055-release-blockers.json";
 const observationRole = "github-blocker-observation";
 const ownerLiveEvidenceRole = "owner-live-qualification";
+const releaseReceiptPaths = {
+  "G-OUT": "test-results/g-out/final-candidate-receipt.json",
+  "G-READER-SCALE": "test-results/g-reader-scale/receipt.json",
+};
+const releaseReceiptGates = ["G-OUT", "G-READER-SCALE"];
 const gitObjectId = /^[a-f0-9]{40}$/u;
 const maxObservationAgeMs = 24 * 60 * 60 * 1000;
 const expectedRequirementCount = 207;
@@ -141,6 +146,60 @@ function hasExactKeys(value, required, optional = []) {
   const keys = Object.keys(value);
   return required.every((key) => Object.prototype.hasOwnProperty.call(value, key)) &&
     keys.every((key) => allowed.has(key));
+}
+
+function normalizedReceiptBindings(value) {
+  if (!isPlainObject(value)) return null;
+  const gOutSha256 = normalizeSha256(value.gOutSha256);
+  const readerScaleSha256 = normalizeSha256(value.readerScaleSha256);
+  if (gOutSha256 === null || readerScaleSha256 === null) return null;
+  return { gOutSha256, readerScaleSha256 };
+}
+
+function sameReceiptBindings(left, right) {
+  return left !== null && right !== null &&
+    left.gOutSha256 === right.gOutSha256 &&
+    left.readerScaleSha256 === right.readerScaleSha256;
+}
+
+function t054ReleaseReceiptInputsFailure(releaseFreshness, releaseEvidence) {
+  const requiredGates = releaseFreshness?.requiredGates;
+  if (!Array.isArray(requiredGates) ||
+      !releaseReceiptGates.every((gate) => requiredGates.includes(gate))) {
+    return "T054 release requiredGates must include G-OUT and G-READER-SCALE";
+  }
+  const freshPassedGates = releaseFreshness?.freshPassedGates;
+  if (!Array.isArray(freshPassedGates) ||
+      !releaseReceiptGates.every((gate) => freshPassedGates.includes(gate))) {
+    return "T054 release freshPassedGates must include G-OUT and G-READER-SCALE";
+  }
+  const t054Bindings = normalizedReceiptBindings(releaseFreshness?.receiptBindings);
+  if (t054Bindings === null) {
+    return "T054 release report is missing valid G-OUT and G-READER-SCALE receiptBindings";
+  }
+  const t049Bindings = normalizedReceiptBindings(
+    releaseEvidence?.qualification?.dependencyRevalidation?.receiptBindings,
+  );
+  if (!sameReceiptBindings(t054Bindings, t049Bindings)) {
+    return "T049 release evidence does not carry the T054 receipt bindings";
+  }
+  return null;
+}
+
+async function readReleaseReceiptHashes() {
+  const hashes = {};
+  for (const [gate, relativePath] of Object.entries(releaseReceiptPaths)) {
+    try {
+      hashes[gate === "G-OUT" ? "gOutSha256" : "readerScaleSha256"] =
+        sha256(await readFile(path.join(root, relativePath)));
+    } catch {
+      return {
+        hashes: null,
+        error: `T055 cannot read the ${gate} release receipt`,
+      };
+    }
+  }
+  return { hashes, error: null };
 }
 
 const ownerLiveRequiredKeys = [
@@ -367,11 +426,24 @@ async function readOwnerLiveEvidence(evidencePath, head, userscriptSha256) {
   } catch {
     throw new Error("T055 owner live evidence must be a readable file outside the checkout");
   }
-  if (!isOutside(checkout, suppliedPath) || !isOutside(checkout, resolvedPath) ||
-      !(await stat(resolvedPath)).isFile()) {
+  if (!isOutside(checkout, suppliedPath) || !isOutside(checkout, resolvedPath)) {
     throw new Error("T055 owner live evidence must be a file outside the checkout");
   }
-  const bytes = await readFile(resolvedPath);
+  let fileStat;
+  try {
+    fileStat = await stat(resolvedPath);
+  } catch {
+    throw new Error("T055 owner live evidence must be a readable file outside the checkout");
+  }
+  if (!fileStat.isFile()) {
+    throw new Error("T055 owner live evidence must be a file outside the checkout");
+  }
+  let bytes;
+  try {
+    bytes = await readFile(resolvedPath);
+  } catch {
+    throw new Error("T055 owner live evidence must be a readable file outside the checkout");
+  }
   let record;
   try {
     record = JSON.parse(bytes.toString("utf8"));
@@ -465,6 +537,24 @@ async function verifyFinalCandidate({
   }
   const blockers = await readJson(blockerPolicyPath);
   const candidate = await readCandidateObservation(expectedHead, observationPath, blockers);
+  const releaseFreshness = await readJson("test-results/revalidation/t054-release-status.json");
+  const releaseEvidence = await readJson("test-results/release/t049/release-evidence.json");
+  const releaseReceiptInputsFailure = t054ReleaseReceiptInputsFailure(releaseFreshness, releaseEvidence);
+  if (releaseReceiptInputsFailure !== null) {
+    throw new Error(`T055 ${releaseReceiptInputsFailure}`);
+  }
+  const t054ReceiptBindings = normalizedReceiptBindings(releaseFreshness.receiptBindings);
+  const reportReceiptBindings = normalizedReceiptBindings(report.t054ReceiptBindings);
+  const reportReceiptHashes = normalizedReceiptBindings(report.releaseReceiptSha256);
+  if (!sameReceiptBindings(reportReceiptBindings, t054ReceiptBindings) ||
+      !sameReceiptBindings(reportReceiptHashes, t054ReceiptBindings)) {
+    throw new Error("T055 final report does not carry the T054 receipt bindings and observed receipt hashes");
+  }
+  const releaseReceiptObservation = await readReleaseReceiptHashes();
+  if (releaseReceiptObservation.error !== null ||
+      !sameReceiptBindings(releaseReceiptObservation.hashes, t054ReceiptBindings)) {
+    throw new Error("T055 final G-OUT and G-READER-SCALE receipts do not match the T054 receipt bindings");
+  }
   const sidecar = await readFile(path.join(root, reportDirectory, finalReportName + ".sha256"), "utf8");
   const externalEvidence = Array.isArray(report.externalEvidence) ? report.externalEvidence : [];
   const [evidence] = externalEvidence;
@@ -516,6 +606,11 @@ async function verifyFinalCandidate({
     if (endOwnerLive.evidence.sha256 !== ownerLive.evidence.sha256) {
       throw new Error("T055 owner live evidence changed during verification");
     }
+  }
+  const endReleaseReceipts = await readReleaseReceiptHashes();
+  if (endReleaseReceipts.error !== null ||
+      !sameReceiptBindings(endReleaseReceipts.hashes, releaseReceiptObservation.hashes)) {
+    throw new Error("T055 release receipts changed during verification");
   }
   requireCleanCandidate(expectedHead);
   console.log(`T055 FINAL_CANDIDATE evidence verified for ${candidate.head}`);
@@ -702,6 +797,21 @@ async function main({
           ?.fingerprint,
       fingerprintError,
     });
+
+  const t054ReceiptBindings = normalizedReceiptBindings(
+    releaseFreshness.receiptBindings,
+  );
+  const releaseReceiptInputsFailure = t054ReleaseReceiptInputsFailure(
+    releaseFreshness,
+    releaseEvidence,
+  );
+  const releaseReceiptObservation = await readReleaseReceiptHashes();
+  const releaseReceiptsCurrent =
+    releaseReceiptObservation.error === null &&
+    sameReceiptBindings(
+      releaseReceiptObservation.hashes,
+      t054ReceiptBindings,
+    );
 
   let ownerLiveEvidence = null;
   let ownerLiveEvidenceError = null;
@@ -962,11 +1072,23 @@ async function main({
       releaseFreshness.requiredGates.includes(
         "PRODUCTION_ENTRYPOINT",
       ) &&
+      releaseFreshness.requiredGates.includes(
+        "G-OUT",
+      ) &&
+      releaseFreshness.requiredGates.includes(
+        "G-READER-SCALE",
+      ) &&
       Array.isArray(
         releaseFreshness.freshPassedGates,
       ) &&
       releaseFreshness.freshPassedGates.includes(
         "PRODUCTION_ENTRYPOINT",
+      ) &&
+      releaseFreshness.freshPassedGates.includes(
+        "G-OUT",
+      ) &&
+      releaseFreshness.freshPassedGates.includes(
+        "G-READER-SCALE",
       ) &&
       releaseEvidence.qualification
         ?.dependencyRevalidation
@@ -978,7 +1100,22 @@ async function main({
           entry.id ===
             "t054-fingerprint-recomputed",
       ),
-    `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)} productionEntrypointFresh=${String(releaseFreshness.freshPassedGates?.includes?.("PRODUCTION_ENTRYPOINT") ?? false)} fingerprintRecomputed=${String(!hashGateFailures.some((entry) => entry.id === "t054-fingerprint-recomputed"))}`,
+    `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)} productionEntrypointFresh=${String(releaseFreshness.freshPassedGates?.includes?.("PRODUCTION_ENTRYPOINT") ?? false)} gOutFresh=${String(releaseFreshness.freshPassedGates?.includes?.("G-OUT") ?? false)} readerScaleFresh=${String(releaseFreshness.freshPassedGates?.includes?.("G-READER-SCALE") ?? false)} fingerprintRecomputed=${String(!hashGateFailures.some((entry) => entry.id === "t054-fingerprint-recomputed"))}`,
+  );
+
+  check(
+    "t054-release-receipts-bound",
+    releaseReceiptInputsFailure === null,
+    releaseReceiptInputsFailure ??
+      "T054 receiptBindings are valid and carried by T049 release evidence",
+  );
+  check(
+    "t054-release-receipts-current",
+    releaseReceiptsCurrent,
+    releaseReceiptObservation.error ??
+      (releaseReceiptsCurrent
+        ? "current final G-OUT and G-READER-SCALE receipt bytes match T054 receiptBindings"
+        : "current final G-OUT and G-READER-SCALE receipt bytes do not match T054 receiptBindings"),
   );
 
   const productionEntrypointAccepted =
@@ -1343,7 +1480,9 @@ async function main({
     ownerLiveEvidencePath === null ||
       ownerLiveEvidence !== null,
     ownerLiveEvidenceError ??
-      "no external owner live evidence supplied",
+      (ownerLiveEvidence !== null
+        ? "external owner live evidence verified and bound to the exact candidate and userscript"
+        : "no external owner live evidence supplied"),
   );
 
   const ownerLiveQualificationPassed =
@@ -1422,12 +1561,25 @@ async function main({
     check("blocker-observation", true, "NOT_PROVIDED");
   }
 
+  if (releaseReceiptObservation.error === null) {
+    const endReleaseReceipts = await readReleaseReceiptHashes();
+    if (endReleaseReceipts.error !== null ||
+        !sameReceiptBindings(endReleaseReceipts.hashes, releaseReceiptObservation.hashes)) {
+      throw new Error("T055 release receipts changed during convergence");
+    }
+  }
+
   const failed = checks.filter((entry) => !entry.pass);
   const report = {
     schemaVersion: 1,
     task: "T055",
     evidenceMode,
     blockerObservation: candidate ? "VERIFIED" : "NOT_PROVIDED",
+    t054ReceiptBindings,
+    releaseReceiptSha256:
+      releaseReceiptObservation.error === null
+        ? releaseReceiptObservation.hashes
+        : null,
     externalEvidence: [
       ...(candidate ? [candidate.evidence] : []),
       ...(ownerLiveEvidence ? [ownerLiveEvidence.evidence] : []),

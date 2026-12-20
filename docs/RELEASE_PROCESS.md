@@ -68,7 +68,7 @@ Mandatory T049 evidence includes:
 - archive/settings schema versions;
 - Suite A, Suite B, visual and cross-reader qualification;
 - built-userscript `PRODUCTION_ENTRYPOINT` qualification, hash-bound to the exact userscript artifact, proving the shipped composition reaches T043/T044/T045, exercises expected mocked signed-in ChatGPT session/inventory/detail/asset traffic, rejects unrelated network traffic, and executes all four T021 workflow modes through the canonical engine against a local archive;
-- T054 **release-mode** FRESH state including `PRODUCTION_ENTRYPOINT`;
+- T054 **release-mode** FRESH state including `PRODUCTION_ENTRYPOINT`, `G-OUT`, and `G-READER-SCALE`, with T054 `receiptBindings` carried unchanged in T049;
 - dependency/license inventory;
 - logger/privacy/compliance status;
 - known limitations.

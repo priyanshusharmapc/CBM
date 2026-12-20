@@ -324,6 +324,22 @@ async function main() {
       "T054 release freshness is not FRESH",
     );
   }
+  const receiptBindings = {
+    gOutSha256: normalizeSha256(
+      releaseFreshness.receiptBindings?.gOutSha256,
+    ),
+    readerScaleSha256: normalizeSha256(
+      releaseFreshness.receiptBindings?.readerScaleSha256,
+    ),
+  };
+  if (
+    receiptBindings.gOutSha256 === null ||
+    receiptBindings.readerScaleSha256 === null
+  ) {
+    throw new Error(
+      "T054 release freshness is missing valid receipt bindings",
+    );
+  }
   if (
     crossReader.crossReaderQualification
       .status !== "pass"
@@ -536,6 +552,7 @@ async function main() {
         fingerprint:
           releaseFreshness
             .currentFingerprintDigest,
+        receiptBindings,
       },
       productionEntrypoint: {
         report:

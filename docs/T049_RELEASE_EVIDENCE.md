@@ -53,7 +53,7 @@ Google Docs compatibility is recorded as **not executed / not claimed**. No comp
 
 ## Dependency/license evidence
 
-Every archive-critical dependency listed by T054 is recorded with exact installed version, package-lock integrity, and package-declared license where available. The release evidence also records the T054 release fingerprint.
+Every archive-critical dependency listed by T054 is recorded with exact installed version, package-lock integrity, and package-declared license where available. The release evidence also records the T054 release fingerprint, `receiptBindings.gOutSha256`, and `receiptBindings.readerScaleSha256` under `qualification.dependencyRevalidation`.
 
 ## Release decision
 
