@@ -16,6 +16,8 @@ import {
 } from "./t049-release-evidence.mjs";
 import {
   computeQualificationFingerprint,
+  gOutFinalReceiptFailure,
+  readerScaleReceiptFailure,
   stableJson,
 } from "./qualification-revalidation-core.mjs";
 
@@ -162,6 +164,33 @@ function sameReceiptBindings(left, right) {
     left.readerScaleSha256 === right.readerScaleSha256;
 }
 
+const t054ReleaseGates = ["PRODUCTION_ENTRYPOINT", ...releaseReceiptGates];
+const userscriptAssetPath = "dist/chatgpt-backup-manager.user.js";
+
+function t054ReleaseStateFailure(releaseFreshness, releaseEvidence) {
+  if (releaseFreshness?.claim !== "release" ||
+      releaseFreshness.state !== "FRESH" ||
+      releaseFreshness.releaseOrSupportClaimAllowed !== true) {
+    return "T054 release state is not a FRESH release claim";
+  }
+  const requiredGates = releaseFreshness.requiredGates;
+  if (!Array.isArray(requiredGates) ||
+      !t054ReleaseGates.every((gate) => requiredGates.includes(gate))) {
+    return "T054 release requiredGates must include PRODUCTION_ENTRYPOINT, G-OUT and G-READER-SCALE";
+  }
+  const freshPassedGates = releaseFreshness.freshPassedGates;
+  if (!Array.isArray(freshPassedGates) ||
+      !t054ReleaseGates.every((gate) => freshPassedGates.includes(gate))) {
+    return "T054 release freshPassedGates must include PRODUCTION_ENTRYPOINT, G-OUT and G-READER-SCALE";
+  }
+  if (typeof releaseFreshness.currentFingerprintDigest !== "string" ||
+      releaseEvidence?.qualification?.dependencyRevalidation?.fingerprint !==
+        releaseFreshness.currentFingerprintDigest) {
+    return "T049 release evidence does not carry the T054 fingerprint";
+  }
+  return null;
+}
+
 function t054ReleaseReceiptInputsFailure(releaseFreshness, releaseEvidence) {
   const requiredGates = releaseFreshness?.requiredGates;
   if (!Array.isArray(requiredGates) ||
@@ -186,20 +215,54 @@ function t054ReleaseReceiptInputsFailure(releaseFreshness, releaseEvidence) {
   return null;
 }
 
-async function readReleaseReceiptHashes() {
+function releaseReceiptCandidateFailure(receipts, candidate) {
+  if (receipts === null || candidate === null) {
+    return "T055 cannot validate release receipts against the current candidate";
+  }
+  return gOutFinalReceiptFailure(receipts["G-OUT"], candidate) ??
+    readerScaleReceiptFailure(receipts["G-READER-SCALE"], candidate);
+}
+
+async function readCurrentReleaseCandidate() {
+  const head = git(["rev-parse", "HEAD"]);
+  const sourceTree = git(["rev-parse", "HEAD:./"]);
+  if (!gitObjectId.test(head) || !gitObjectId.test(sourceTree)) {
+    throw new Error("T055 cannot resolve candidate Git identity");
+  }
+  let userscriptBytes;
+  try {
+    userscriptBytes = await readFile(path.join(root, userscriptAssetPath));
+  } catch {
+    throw new Error("T055 cannot read the current userscript");
+  }
+  const buildId = /\bPRODUCT_BUILD_ID\s*=\s*(?:true\s*\?\s*)?["']([^"']+)["']/u
+    .exec(userscriptBytes.toString())?.[1];
+  if (!buildId) throw new Error("T055 cannot resolve candidate userscript build id");
+  return {
+    head,
+    sourceTree,
+    buildId,
+    userscriptSha256: sha256(userscriptBytes),
+  };
+}
+
+async function readReleaseReceipts() {
   const hashes = {};
+  const receipts = {};
   for (const [gate, relativePath] of Object.entries(releaseReceiptPaths)) {
     try {
-      hashes[gate === "G-OUT" ? "gOutSha256" : "readerScaleSha256"] =
-        sha256(await readFile(path.join(root, relativePath)));
+      const bytes = await readFile(path.join(root, relativePath));
+      hashes[gate === "G-OUT" ? "gOutSha256" : "readerScaleSha256"] = sha256(bytes);
+      receipts[gate] = JSON.parse(bytes.toString("utf8"));
     } catch {
       return {
         hashes: null,
+        receipts: null,
         error: `T055 cannot read the ${gate} release receipt`,
       };
     }
   }
-  return { hashes, error: null };
+  return { hashes, receipts, error: null };
 }
 
 const ownerLiveRequiredKeys = [
@@ -539,6 +602,10 @@ async function verifyFinalCandidate({
   const candidate = await readCandidateObservation(expectedHead, observationPath, blockers);
   const releaseFreshness = await readJson("test-results/revalidation/t054-release-status.json");
   const releaseEvidence = await readJson("test-results/release/t049/release-evidence.json");
+  const releaseStateFailure = t054ReleaseStateFailure(releaseFreshness, releaseEvidence);
+  if (releaseStateFailure !== null) {
+    throw new Error(`T055 ${releaseStateFailure}`);
+  }
   const releaseReceiptInputsFailure = t054ReleaseReceiptInputsFailure(releaseFreshness, releaseEvidence);
   if (releaseReceiptInputsFailure !== null) {
     throw new Error(`T055 ${releaseReceiptInputsFailure}`);
@@ -550,10 +617,23 @@ async function verifyFinalCandidate({
       !sameReceiptBindings(reportReceiptHashes, t054ReceiptBindings)) {
     throw new Error("T055 final report does not carry the T054 receipt bindings and observed receipt hashes");
   }
-  const releaseReceiptObservation = await readReleaseReceiptHashes();
+  const releaseReceiptObservation = await readReleaseReceipts();
   if (releaseReceiptObservation.error !== null ||
       !sameReceiptBindings(releaseReceiptObservation.hashes, t054ReceiptBindings)) {
     throw new Error("T055 final G-OUT and G-READER-SCALE receipts do not match the T054 receipt bindings");
+  }
+  let releaseCandidate;
+  try {
+    releaseCandidate = await readCurrentReleaseCandidate();
+  } catch (error) {
+    throw new Error(error instanceof Error ? error.message : String(error));
+  }
+  const releaseCandidateFailure = releaseReceiptCandidateFailure(
+    releaseReceiptObservation.receipts,
+    releaseCandidate,
+  );
+  if (releaseCandidateFailure !== null) {
+    throw new Error(`T055 ${releaseCandidateFailure}`);
   }
   const sidecar = await readFile(path.join(root, reportDirectory, finalReportName + ".sha256"), "utf8");
   const externalEvidence = Array.isArray(report.externalEvidence) ? report.externalEvidence : [];
@@ -607,7 +687,7 @@ async function verifyFinalCandidate({
       throw new Error("T055 owner live evidence changed during verification");
     }
   }
-  const endReleaseReceipts = await readReleaseReceiptHashes();
+  const endReleaseReceipts = await readReleaseReceipts();
   if (endReleaseReceipts.error !== null ||
       !sameReceiptBindings(endReleaseReceipts.hashes, releaseReceiptObservation.hashes)) {
     throw new Error("T055 release receipts changed during verification");
@@ -805,13 +885,33 @@ async function main({
     releaseFreshness,
     releaseEvidence,
   );
-  const releaseReceiptObservation = await readReleaseReceiptHashes();
+  const releaseReceiptObservation = await readReleaseReceipts();
   const releaseReceiptsCurrent =
     releaseReceiptObservation.error === null &&
     sameReceiptBindings(
       releaseReceiptObservation.hashes,
       t054ReceiptBindings,
     );
+  const releaseStateFailure = t054ReleaseStateFailure(
+    releaseFreshness,
+    releaseEvidence,
+  );
+  let releaseCandidate = null;
+  let releaseCandidateError = null;
+  try {
+    releaseCandidate = await readCurrentReleaseCandidate();
+  } catch (error) {
+    releaseCandidateError =
+      error instanceof Error ? error.message : String(error);
+  }
+  const releaseCandidateFailure =
+    releaseReceiptObservation.error !== null
+      ? releaseReceiptObservation.error
+      : releaseCandidateError ??
+        releaseReceiptCandidateFailure(
+          releaseReceiptObservation.receipts,
+          releaseCandidate,
+        );
 
   let ownerLiveEvidence = null;
   let ownerLiveEvidenceError = null;
@@ -1059,48 +1159,14 @@ async function main({
   );
   check(
     "t054-release-freshness",
-    releaseFreshness.claim ===
-        "release" &&
-      releaseFreshness.state ===
-        "FRESH" &&
-      releaseFreshness
-        .releaseOrSupportClaimAllowed ===
-        true &&
-      Array.isArray(
-        releaseFreshness.requiredGates,
-      ) &&
-      releaseFreshness.requiredGates.includes(
-        "PRODUCTION_ENTRYPOINT",
-      ) &&
-      releaseFreshness.requiredGates.includes(
-        "G-OUT",
-      ) &&
-      releaseFreshness.requiredGates.includes(
-        "G-READER-SCALE",
-      ) &&
-      Array.isArray(
-        releaseFreshness.freshPassedGates,
-      ) &&
-      releaseFreshness.freshPassedGates.includes(
-        "PRODUCTION_ENTRYPOINT",
-      ) &&
-      releaseFreshness.freshPassedGates.includes(
-        "G-OUT",
-      ) &&
-      releaseFreshness.freshPassedGates.includes(
-        "G-READER-SCALE",
-      ) &&
-      releaseEvidence.qualification
-        ?.dependencyRevalidation
-        ?.fingerprint ===
-        releaseFreshness
-          .currentFingerprintDigest &&
+    releaseStateFailure === null &&
       !hashGateFailures.some(
         (entry) =>
           entry.id ===
             "t054-fingerprint-recomputed",
       ),
-    `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)} productionEntrypointFresh=${String(releaseFreshness.freshPassedGates?.includes?.("PRODUCTION_ENTRYPOINT") ?? false)} gOutFresh=${String(releaseFreshness.freshPassedGates?.includes?.("G-OUT") ?? false)} readerScaleFresh=${String(releaseFreshness.freshPassedGates?.includes?.("G-READER-SCALE") ?? false)} fingerprintRecomputed=${String(!hashGateFailures.some((entry) => entry.id === "t054-fingerprint-recomputed"))}`,
+    releaseStateFailure ??
+      `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)} productionEntrypointFresh=${String(releaseFreshness.freshPassedGates?.includes?.("PRODUCTION_ENTRYPOINT") ?? false)} gOutFresh=${String(releaseFreshness.freshPassedGates?.includes?.("G-OUT") ?? false)} readerScaleFresh=${String(releaseFreshness.freshPassedGates?.includes?.("G-READER-SCALE") ?? false)} fingerprintRecomputed=${String(!hashGateFailures.some((entry) => entry.id === "t054-fingerprint-recomputed"))}`,
   );
 
   check(
@@ -1116,6 +1182,12 @@ async function main({
       (releaseReceiptsCurrent
         ? "current final G-OUT and G-READER-SCALE receipt bytes match T054 receiptBindings"
         : "current final G-OUT and G-READER-SCALE receipt bytes do not match T054 receiptBindings"),
+  );
+  check(
+    "t054-release-receipts-candidate",
+    releaseCandidateFailure === null,
+    releaseCandidateFailure ??
+      "current final G-OUT and G-READER-SCALE receipts are bound to the current candidate HEAD, source tree, build id, and userscript",
   );
 
   const productionEntrypointAccepted =
@@ -1562,7 +1634,7 @@ async function main({
   }
 
   if (releaseReceiptObservation.error === null) {
-    const endReleaseReceipts = await readReleaseReceiptHashes();
+    const endReleaseReceipts = await readReleaseReceipts();
     if (endReleaseReceipts.error !== null ||
         !sameReceiptBindings(endReleaseReceipts.hashes, releaseReceiptObservation.hashes)) {
       throw new Error("T055 release receipts changed during convergence");
