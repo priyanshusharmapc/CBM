@@ -1,7 +1,8 @@
-// Run via npm run qualification:g-out from source/. The JSON receipt is content-free.
+// Run via npm from the package root. On priyanshusharmapc/CBM that is the
+// repository root. The JSON receipt is content-free.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,12 +12,32 @@ const manifestPath = path.join(cwd, "qualification/g-out-manifest.json");
 const manifestBytes = readFileSync(manifestPath);
 const manifest = JSON.parse(manifestBytes);
 const args = process.argv.slice(2);
-const [mode, expectedCommit, expectedBuildId] = args;
+const [mode, expectedCommitArg, expectedBuildIdArg] = args;
 const finalCandidate = mode === "--final-candidate";
-if (args.length !== 0 && (!finalCandidate || args.length !== 3 ||
-    !/^[0-9a-f]{40}$/u.test(expectedCommit) || !expectedBuildId)) {
-  console.error("Usage: npm run qualification:g-out -- [--final-candidate <commit> <build-id>]");
+if (args.length > 3 || (args.length !== 0 && !finalCandidate) ||
+    (args.length >= 2 && !/^[0-9a-f]{40}$/u.test(expectedCommitArg ?? "")) ||
+    (args.length === 3 && !expectedBuildIdArg)) {
+  console.error("Usage: npm run qualification:g-out -- [--final-candidate <commit> [build-id]]\n       npm run qualification:g-out:final");
   process.exit(1);
+}
+let expectedCommit = expectedCommitArg ?? null;
+let expectedBuildId = expectedBuildIdArg ?? null;
+
+function computeProductBuildId() {
+  const packageJson = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8"));
+  const sourceRoot = path.join(cwd, "src") + path.sep;
+  const entries = readdirSync(sourceRoot, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => `${entry.parentPath ?? entry.path}/${entry.name}`.slice(sourceRoot.length).replaceAll("\\", "/"))
+    .sort();
+  const hash = createHash("sha256");
+  for (const relative of entries) {
+    hash.update(relative);
+    hash.update("\0");
+    hash.update(readFileSync(path.join(sourceRoot, relative)));
+    hash.update("\0");
+  }
+  return `${packageJson.version}+src.${hash.digest("hex").slice(0, 12)}`;
 }
 const statusArgs = ["status", "--porcelain", ...(finalCandidate ? ["--untracked-files=all", "--ignore-submodules=none"] : [])];
 const checkout = path.resolve(cwd);
@@ -102,6 +123,12 @@ try {
   if (receipt.toolchain.node !== manifest.toolchain.node || receipt.toolchain.npm !== manifest.toolchain.npm) {
     throw new Error("TOOLCHAIN_MISMATCH");
   }
+  if (finalCandidate) {
+    const computedBuildId = computeProductBuildId();
+    if (expectedBuildId === null) expectedBuildId = computedBuildId;
+    else if (expectedBuildId !== computedBuildId) throw new Error("CANDIDATE_BUILD_MISMATCH");
+    receipt.expectedCandidate = { commit: expectedCommit, buildId: expectedBuildId };
+  }
   receipt.commit = command("commit", "git", ["rev-parse", "HEAD"]).stdout?.trim();
   const status = command("worktree", "git", statusArgs);
   if (!/^[0-9a-f]{40}$/u.test(receipt.commit ?? "") || status.status !== 0) {
@@ -109,6 +136,8 @@ try {
   }
   receipt.worktreeDirty = status.stdout.trim().length !== 0;
   if (finalCandidate) {
+    if (expectedCommit === null) expectedCommit = receipt.commit;
+    receipt.expectedCandidate = { commit: expectedCommit, buildId: expectedBuildId };
     if (receipt.worktreeDirty || receipt.commit !== expectedCommit) throw new Error("CANDIDATE_WORKTREE_MISMATCH");
     const sourceTree = command("source-tree", "git", ["rev-parse", "HEAD:./"]);
     receipt.sourceTree = sourceTree.stdout?.trim();

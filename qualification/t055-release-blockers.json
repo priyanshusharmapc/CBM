@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "task": "T055",
-  "repository": "priyanshusharmapc/ChatGPT-Backup-Manager-Script",
+  "repository": "priyanshusharmapc/CBM",
   "openP0P1Issues": [],
   "openCorrectnessBlockers": [],
   "disposition": "no-known-release-blocking-correctness-issue",

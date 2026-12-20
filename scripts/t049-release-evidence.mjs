@@ -454,7 +454,7 @@ async function main() {
     "Identical-filename behavior and the distinct Project Attachments surface still require signed-in verification.",
     "Full Fidelity DOCX is retired. Cross-reader qualification covers Conversation.docx.",
     "Google Docs cross-reader compatibility was not executed and is not claimed.",
-    "The product remains private/internal; no public release number is asserted.",
+    "No public release number is asserted. publicReleaseAuthorized stays false until a separate maintainer decision. Repository visibility is not that decision.",
   ];
 
   const releaseEvidence = {

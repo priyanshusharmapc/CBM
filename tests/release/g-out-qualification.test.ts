@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,7 +42,9 @@ it("preserves checkpoint receipts and only promotes successful exact-candidate r
     writeFileSync(target, content);
   };
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  const buildId = "3.1.0+src.0123456789ab";
+  const sourceBytes = Buffer.from("export const synthetic = true;\n");
+  const sourceRoot = path.join(root, "src") + path.sep;
+  let buildId = "";
   const checkpointPath = path.join(root, "test-results/g-out/receipt.json");
   const finalPath = path.join(root, "test-results/g-out/final-candidate-receipt.json");
   try {
@@ -51,6 +53,20 @@ it("preserves checkpoint receipts and only promotes successful exact-candidate r
     copyFileSync(new URL("../../scripts/g-out-qualification.mjs", import.meta.url), path.join(root, "scripts/g-out-qualification.mjs"));
     const fixture = { path: "fixture.json", ...digest(Buffer.from("{}")), suite: "fixture.test.ts" };
     write(fixture.path, "{}");
+    write("package.json", JSON.stringify({ version: "3.1.0" }));
+    write("src/index.ts", sourceBytes.toString("utf8"));
+    const sourceEntries = readdirSync(sourceRoot, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => `${entry.parentPath}/${entry.name}`.slice(sourceRoot.length).replaceAll("\\", "/"))
+      .sort();
+    const sourceFingerprint = createHash("sha256");
+    for (const relative of sourceEntries) {
+      sourceFingerprint.update(relative);
+      sourceFingerprint.update("\0");
+      sourceFingerprint.update(readFileSync(path.join(sourceRoot, relative)));
+      sourceFingerprint.update("\0");
+    }
+    buildId = `3.1.0+src.${sourceFingerprint.digest("hex").slice(0, 12)}`;
     write("qualification/g-out-manifest.json", JSON.stringify({
       ...manifest, samples: [fixture], r8: fixture, r9: fixture,
       toolchain: { node: process.versions.node, npm: manifest.toolchain.npm },
@@ -125,6 +141,11 @@ it("preserves checkpoint receipts and only promotes successful exact-candidate r
     expect(run(candidate)).toMatchObject({ status: 0, receipt: {
       status: "FINAL_CANDIDATE_VERIFIED", evidenceClass: "final-candidate", finalCandidateRerunRequired: false,
       commit, buildId, sourceTree: git("rev-parse", "HEAD^{tree}"), worktreeDirty: false, disposableArchiveRemoved: true,
+    } });
+    expect(run(["--final-candidate", commit])).toMatchObject({ status: 0, receipt: {
+      status: "FINAL_CANDIDATE_VERIFIED",
+      expectedCandidate: { commit, buildId },
+      buildId,
     } });
     expect(readFileSync(checkpointPath, "utf8")).toBe(checkpoint);
   } finally {

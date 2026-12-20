@@ -207,6 +207,41 @@ export function diffQualificationFingerprints(
   return Object.freeze(changed);
 }
 
+export function gOutFinalReceiptFailure(receipt, candidate) {
+  if (receipt?.status !== "FINAL_CANDIDATE_VERIFIED" ||
+      receipt.evidenceClass !== "final-candidate" ||
+      receipt.finalCandidateRerunRequired !== false ||
+      receipt.worktreeDirty !== false ||
+      receipt.commit !== candidate?.head ||
+      receipt.sourceTree !== candidate?.sourceTree ||
+      receipt.buildId !== candidate?.buildId ||
+      receipt.expectedCandidate?.commit !== candidate?.head ||
+      receipt.expectedCandidate?.buildId !== candidate?.buildId) {
+    return "G-OUT final-candidate receipt is not bound to this clean package tree and build";
+  }
+  const userscript = Array.isArray(receipt.build)
+    ? receipt.build.find((entry) => entry?.path === "dist/chatgpt-backup-manager.user.js")
+    : null;
+  if (!userscript || userscript.sha256 !== candidate?.userscriptSha256) {
+    return "G-OUT final-candidate receipt is not bound to the current userscript hash";
+  }
+  return null;
+}
+
+export function readerScaleReceiptFailure(receipt, candidate) {
+  if (receipt?.gate !== "G-READER-SCALE" ||
+      receipt.status !== "GO" ||
+      receipt.evidenceClass !== "acceptance" ||
+      receipt.worktreeDirty !== false ||
+      receipt.commit !== candidate?.head ||
+      receipt.sourceTree !== candidate?.sourceTree ||
+      receipt.buildId !== candidate?.buildId ||
+      receipt.userscriptSha256 !== candidate?.userscriptSha256) {
+    return "G-READER-SCALE receipt is not bound to this clean package tree and build";
+  }
+  return null;
+}
+
 export function evaluateRevalidation({
   previousFingerprint,
   currentFingerprint,

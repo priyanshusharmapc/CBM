@@ -1,5 +1,6 @@
 // Run with npm run qualification:g-reader-scale on a quiet desktop Chrome host.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -25,6 +26,9 @@ const receipt = {
   reader: null,
   generationErrors: { pageErrors: 0, crashes: 0 },
   failures: [],
+  sourceTree: null,
+  buildId: null,
+  userscriptSha256: null,
 };
 let workspace;
 let generationContext;
@@ -326,6 +330,16 @@ try {
   );
   receipt.commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   receipt.worktreeDirty = execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim() !== "";
+  receipt.sourceTree = execFileSync("git", ["rev-parse", "HEAD:./"], { encoding: "utf8" }).trim();
+  try {
+    const userscript = await readFile("dist/chatgpt-backup-manager.user.js");
+    receipt.userscriptSha256 = createHash("sha256").update(userscript).digest("hex");
+    receipt.buildId = /\bPRODUCT_BUILD_ID\s*=\s*(?:true\s*\?\s*)?["']([^"']+)["']/u
+      .exec(userscript.toString())?.[1] ?? null;
+  } catch {
+    receipt.userscriptSha256 = null;
+    receipt.buildId = null;
+  }
   receipt.headed = process.env.CBM_READER_SCALE_HEADED === "1";
   await context.route(/.*/u, (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const page = await context.newPage();

@@ -14,6 +14,8 @@ import {
   computeQualificationFingerprint,
   diffQualificationFingerprints,
   evaluateRevalidation,
+  gOutFinalReceiptFailure,
+  readerScaleReceiptFailure,
 } from "../../scripts/qualification-revalidation-core.mjs";
 
 function fingerprint(
@@ -412,7 +414,10 @@ describe("T054 dependency-change revalidation gate", () => {
       await readFile(path.join(process.cwd(), "package.json"), "utf8"),
     ) as { scripts: Record<string, string> };
     expect(packageJson.scripts.ci).toContain(
-      "npm run qualification:g-out && npm run test:revalidation:release:t054",
+      "npm run qualification:g-out:final && npm run test:revalidation:release:t054",
+    );
+    expect(packageJson.scripts["qualification:g-out:final"]).toBe(
+      "node scripts/g-out-qualification.mjs --final-candidate",
     );
     expect(packageJson.scripts["test:revalidation:release:t054"]).toContain(
       "--fresh-gate G-OUT",
@@ -596,6 +601,90 @@ describe("T054 dependency-change revalidation gate", () => {
 
     expect(controlPaths.length).toBeGreaterThan(0);
     expect(missing).toEqual([]);
+  });
+
+  it("binds release T054 to actual final G-OUT and G-READER-SCALE receipt files", async () => {
+    const source = await readFile(
+      path.join(process.cwd(), "scripts/qualification-revalidation.mjs"),
+      "utf8",
+    );
+    expect(source).toContain("test-results/g-out/final-candidate-receipt.json");
+    expect(source).toContain("test-results/g-reader-scale/receipt.json");
+    expect(source).toContain("gOutFinalReceiptFailure");
+    expect(source).toContain("readerScaleReceiptFailure");
+  });
+
+  it("accepts only final G-OUT receipts bound to the clean candidate tree, build, and userscript", () => {
+    const candidate = {
+      head: "a".repeat(40),
+      sourceTree: "b".repeat(40),
+      buildId: "3.1.0+src.0123456789ab",
+      userscriptSha256: "c".repeat(64),
+    };
+    const valid = {
+      status: "FINAL_CANDIDATE_VERIFIED",
+      evidenceClass: "final-candidate",
+      finalCandidateRerunRequired: false,
+      worktreeDirty: false,
+      commit: candidate.head,
+      sourceTree: candidate.sourceTree,
+      buildId: candidate.buildId,
+      expectedCandidate: { commit: candidate.head, buildId: candidate.buildId },
+      build: [{
+        path: "dist/chatgpt-backup-manager.user.js",
+        sha256: candidate.userscriptSha256,
+        bytes: 123,
+      }],
+    };
+    expect(gOutFinalReceiptFailure(valid, candidate)).toBeNull();
+    const invalid = [
+      ["checkpoint status", { ...valid, status: "CHECKPOINT_VERIFIED" }],
+      ["checkpoint class", { ...valid, evidenceClass: "integration-checkpoint" }],
+      ["rerun required", { ...valid, finalCandidateRerunRequired: true }],
+      ["dirty worktree", { ...valid, worktreeDirty: true }],
+      ["wrong commit", { ...valid, commit: "d".repeat(40) }],
+      ["wrong tree", { ...valid, sourceTree: "d".repeat(40) }],
+      ["wrong build", { ...valid, buildId: "3.1.0+src.ffffffffffff" }],
+      ["wrong expected candidate", { ...valid, expectedCandidate: { commit: "d".repeat(40), buildId: candidate.buildId } }],
+      ["missing userscript", { ...valid, build: [] }],
+      ["wrong userscript hash", { ...valid, build: [{ ...valid.build[0], sha256: "d".repeat(64) }] }],
+    ] as const;
+    for (const [name, receipt] of invalid) {
+      expect(gOutFinalReceiptFailure(receipt, candidate), name).toEqual(expect.any(String));
+    }
+  });
+
+  it("accepts only final G-READER-SCALE receipts bound to the same candidate", () => {
+    const candidate = {
+      head: "a".repeat(40),
+      sourceTree: "b".repeat(40),
+      buildId: "3.1.0+src.0123456789ab",
+      userscriptSha256: "c".repeat(64),
+    };
+    const valid = {
+      gate: "G-READER-SCALE",
+      status: "GO",
+      evidenceClass: "acceptance",
+      worktreeDirty: false,
+      commit: candidate.head,
+      sourceTree: candidate.sourceTree,
+      buildId: candidate.buildId,
+      userscriptSha256: candidate.userscriptSha256,
+    };
+    expect(readerScaleReceiptFailure(valid, candidate)).toBeNull();
+    const invalid = [
+      ["diagnostic class", { ...valid, evidenceClass: "diagnostic" }],
+      ["NO-GO", { ...valid, status: "NO-GO" }],
+      ["dirty worktree", { ...valid, worktreeDirty: true }],
+      ["wrong commit", { ...valid, commit: "d".repeat(40) }],
+      ["wrong tree", { ...valid, sourceTree: "d".repeat(40) }],
+      ["wrong build", { ...valid, buildId: "3.1.0+src.ffffffffffff" }],
+      ["wrong userscript hash", { ...valid, userscriptSha256: "d".repeat(64) }],
+      ["missing userscript hash", { ...valid, userscriptSha256: null }],
+    ] as const;
+    for (const [name, receipt] of invalid) {
+      expect(readerScaleReceiptFailure(receipt, candidate), name).toEqual(expect.any(String));
+    }
   });
 
 });

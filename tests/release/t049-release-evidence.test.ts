@@ -297,6 +297,15 @@ describe("T049 release evidence verification", () => {
     );
   });
 
+  it("does not infer repository visibility from release authorization", async () => {
+    const source = await readFile(
+      path.join(root, "scripts/t049-release-evidence.mjs"),
+      "utf8",
+    );
+    expect(source).not.toContain("The product remains private/internal");
+    expect(source).toContain("Repository visibility is not that decision");
+  });
+
   it("publishes a deterministic SHA-256 sidecar for the release evidence document", async () => {
     const evidenceBytes =
       await readFile(

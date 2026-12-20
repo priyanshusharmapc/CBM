@@ -24,6 +24,7 @@ const reportDirectory = "test-results/convergence/t055";
 const finalReportName = "final-candidate-convergence";
 const blockerPolicyPath = "qualification/t055-release-blockers.json";
 const observationRole = "github-blocker-observation";
+const ownerLiveEvidenceRole = "owner-live-qualification";
 const gitObjectId = /^[a-f0-9]{40}$/u;
 const maxObservationAgeMs = 24 * 60 * 60 * 1000;
 const expectedRequirementCount = 207;
@@ -128,6 +129,120 @@ export function fingerprintDigestMatches(
   return storedDigests.every(
     (digest) => digest === recomputedDigest,
   );
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasExactKeys(value, required, optional = []) {
+  if (!isPlainObject(value)) return false;
+  const allowed = new Set([...required, ...optional]);
+  const keys = Object.keys(value);
+  return required.every((key) => Object.prototype.hasOwnProperty.call(value, key)) &&
+    keys.every((key) => allowed.has(key));
+}
+
+const ownerLiveRequiredKeys = [
+  "schemaVersion",
+  "gate",
+  "status",
+  "exactSource",
+  "runModes",
+  "credentialsPersisted",
+  "conversationBodiesPersistedInEvidence",
+  "protectiveMeasureBypass",
+];
+const ownerLiveOptionalKeys = [
+  "successState",
+  "canonicalCounts",
+  "archiveVerification",
+  "httpStatusClassSummary",
+  "notes",
+];
+
+export function trackedOwnerLiveIsSentinel(record) {
+  return hasExactKeys(record, ownerLiveRequiredKeys, ownerLiveOptionalKeys) &&
+    record.schemaVersion === 1 &&
+    record.gate === "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP" &&
+    record.status === "PENDING_OWNER_QUALIFICATION" &&
+    hasExactKeys(record.exactSource, ["gitRevision", "userscriptSha256"]) &&
+    record.exactSource.gitRevision === null &&
+    record.exactSource.userscriptSha256 === null &&
+    hasExactKeys(record.runModes, ["currentThread", "incrementalSync", "fullExport"]) &&
+    record.runModes.currentThread === "PENDING" &&
+    record.runModes.incrementalSync === "PENDING" &&
+    record.runModes.fullExport === "PENDING" &&
+    record.successState === null &&
+    record.canonicalCounts === null &&
+    record.archiveVerification === null &&
+    record.httpStatusClassSummary === null &&
+    record.credentialsPersisted === false &&
+    record.conversationBodiesPersistedInEvidence === false &&
+    record.protectiveMeasureBypass === false;
+}
+
+export function ownerLiveEvidenceFailure(record, candidate) {
+  if (!hasExactKeys(record, ownerLiveRequiredKeys, ownerLiveOptionalKeys)) {
+    return "owner live evidence has missing or unsupported fields";
+  }
+  if (record.schemaVersion !== 1 ||
+      record.gate !== "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP" ||
+      record.status !== "PASS") {
+    return "owner live evidence schema, gate, or status is not a PASS record";
+  }
+  if (!hasExactKeys(record.exactSource, ["gitRevision", "userscriptSha256"]) ||
+      record.exactSource.gitRevision !== candidate.head ||
+      record.exactSource.userscriptSha256 !== candidate.userscriptSha256) {
+    return "owner live evidence is not bound to the exact candidate and userscript";
+  }
+  if (!hasExactKeys(record.runModes, ["currentThread", "incrementalSync", "fullExport"]) ||
+      record.runModes.currentThread !== "PASS" ||
+      record.runModes.incrementalSync !== "PASS" ||
+      record.runModes.fullExport !== "PASS") {
+    return "owner live evidence does not pass all three run modes";
+  }
+  if (record.successState !== "PASS") {
+    return "owner live evidence success state is not PASS";
+  }
+  if (record.credentialsPersisted !== false ||
+      record.conversationBodiesPersistedInEvidence !== false ||
+      record.protectiveMeasureBypass !== false) {
+    return "owner live evidence is not sanitized and bypass-free";
+  }
+  if (record.notes !== undefined && typeof record.notes !== "string") {
+    return "owner live evidence notes are invalid";
+  }
+  const canonicalCounts = record.canonicalCounts;
+  if (!isPlainObject(canonicalCounts)) {
+    return "owner live evidence is missing canonicalCounts";
+  }
+  const countKeys = ["selected", "completed", "committed", "unchanged", "failed"];
+  if (!countKeys.every((key) => Number.isSafeInteger(canonicalCounts[key]) && canonicalCounts[key] >= 0)) {
+    return "owner live canonicalCounts are invalid";
+  }
+  if (canonicalCounts.selected < 1 ||
+      canonicalCounts.completed !== canonicalCounts.selected ||
+      canonicalCounts.failed !== 0 ||
+      canonicalCounts.committed + canonicalCounts.unchanged !== canonicalCounts.completed) {
+    return "owner live canonicalCounts are inconsistent with the owner runbook";
+  }
+  if (!isPlainObject(record.archiveVerification) ||
+      record.archiveVerification.status !== "PASS") {
+    return "owner live archive verification is not PASS";
+  }
+  if (!isPlainObject(record.httpStatusClassSummary) ||
+      Object.keys(record.httpStatusClassSummary).length === 0) {
+    return "owner live evidence is missing httpStatusClassSummary";
+  }
+  const httpStatusClasses = new Set(["1xx", "2xx", "3xx", "4xx", "5xx"]);
+  if (Object.keys(record.httpStatusClassSummary).some((key) => !httpStatusClasses.has(key)) ||
+      Object.values(record.httpStatusClassSummary).some(
+        (value) => !Number.isSafeInteger(value) || value < 0,
+      )) {
+    return "owner live HTTP status-class summary is invalid";
+  }
+  return null;
 }
 
 export function blockerObservationFailure(observation, candidate, now = Date.now()) {
@@ -240,6 +355,42 @@ async function readCandidateObservation(expectedHead, observationPath, blockers)
   };
 }
 
+async function readOwnerLiveEvidence(evidencePath, head, userscriptSha256) {
+  if (typeof evidencePath !== "string" || !path.isAbsolute(evidencePath)) {
+    throw new Error("T055 owner live evidence path must be absolute");
+  }
+  const checkout = await realpath(git(["rev-parse", "--show-toplevel"]));
+  const suppliedPath = path.resolve(evidencePath);
+  let resolvedPath;
+  try {
+    resolvedPath = await realpath(suppliedPath);
+  } catch {
+    throw new Error("T055 owner live evidence must be a readable file outside the checkout");
+  }
+  if (!isOutside(checkout, suppliedPath) || !isOutside(checkout, resolvedPath) ||
+      !(await stat(resolvedPath)).isFile()) {
+    throw new Error("T055 owner live evidence must be a file outside the checkout");
+  }
+  const bytes = await readFile(resolvedPath);
+  let record;
+  try {
+    record = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new Error("T055 owner live evidence is not valid JSON");
+  }
+  const failure = ownerLiveEvidenceFailure(record, { head, userscriptSha256 });
+  if (failure) throw new Error(`T055 ${failure}`);
+  return {
+    record,
+    evidence: {
+      role: ownerLiveEvidenceRole,
+      sha256: sha256(bytes),
+      gitRevision: record.exactSource.gitRevision,
+      userscriptSha256: record.exactSource.userscriptSha256,
+    },
+  };
+}
+
 function blockerPolicyPasses(blockers) {
   return blockers?.schemaVersion === 1 &&
     blockers.task === "T055" &&
@@ -249,16 +400,63 @@ function blockerPolicyPasses(blockers) {
 }
 
 function parseMode(args) {
-  if (args.length === 0) return { evidenceMode: "INTEGRATION" };
-  const [mode, expectedHead, flag, observationPath] = args;
-  if (args.length !== 4 || !["--final-candidate", "--verify-final-candidate"].includes(mode) ||
-      !gitObjectId.test(expectedHead) || flag !== "--blocker-observation" || !path.isAbsolute(observationPath)) {
-    throw new Error("Usage: node scripts/t055-convergence.mjs [--final-candidate|--verify-final-candidate <commit> --blocker-observation <absolute path>]");
+  const usage = "Usage: node scripts/t055-convergence.mjs [--final-candidate|--verify-final-candidate <commit> --blocker-observation <absolute path>] [--owner-live-evidence <absolute path>]";
+  if (args.length === 0) {
+    return {
+      evidenceMode: "INTEGRATION",
+      expectedHead: null,
+      observationPath: null,
+      ownerLiveEvidencePath: null,
+      verify: false,
+    };
   }
-  return { evidenceMode: "FINAL_CANDIDATE", expectedHead, observationPath, verify: mode === "--verify-final-candidate" };
+  let evidenceMode = "INTEGRATION";
+  let expectedHead = null;
+  let observationPath = null;
+  let ownerLiveEvidencePath = null;
+  let verify = false;
+  let index = 0;
+  if (args[0] === "--final-candidate" || args[0] === "--verify-final-candidate") {
+    verify = args[0] === "--verify-final-candidate";
+    evidenceMode = "FINAL_CANDIDATE";
+    expectedHead = args[1];
+    if (!gitObjectId.test(expectedHead ?? "")) throw new Error(usage);
+    index = 2;
+  }
+  while (index < args.length) {
+    const flag = args[index];
+    const value = args[index + 1];
+    if (flag === "--blocker-observation" && observationPath === null &&
+        typeof value === "string" && path.isAbsolute(value)) {
+      observationPath = value;
+      index += 2;
+    } else if (flag === "--owner-live-evidence" && ownerLiveEvidencePath === null &&
+        typeof value === "string" && path.isAbsolute(value)) {
+      ownerLiveEvidencePath = value;
+      index += 2;
+    } else {
+      throw new Error(usage);
+    }
+  }
+  if (evidenceMode === "FINAL_CANDIDATE") {
+    if (observationPath === null) throw new Error(usage);
+  } else if (observationPath !== null) {
+    throw new Error(usage);
+  }
+  return {
+    evidenceMode,
+    expectedHead,
+    observationPath,
+    ownerLiveEvidencePath,
+    verify,
+  };
 }
 
-async function verifyFinalCandidate({ expectedHead, observationPath }) {
+async function verifyFinalCandidate({
+  expectedHead,
+  observationPath,
+  ownerLiveEvidencePath,
+}) {
   requireCleanCandidate(expectedHead);
   const bytes = await readFile(path.join(root, reportDirectory, finalReportName + ".json"));
   const report = JSON.parse(bytes.toString("utf8"));
@@ -268,16 +466,56 @@ async function verifyFinalCandidate({ expectedHead, observationPath }) {
   const blockers = await readJson(blockerPolicyPath);
   const candidate = await readCandidateObservation(expectedHead, observationPath, blockers);
   const sidecar = await readFile(path.join(root, reportDirectory, finalReportName + ".sha256"), "utf8");
-  const [evidence] = Array.isArray(report.externalEvidence) ? report.externalEvidence : [];
+  const externalEvidence = Array.isArray(report.externalEvidence) ? report.externalEvidence : [];
+  const [evidence] = externalEvidence;
+  const ownerEntries = externalEvidence.filter((entry) => entry?.role === ownerLiveEvidenceRole);
+  const ready = report.releaseDecision === "PRIVATE_INTERNAL_RELEASE_READY";
+  const pending = report.releaseDecision === "LIVE_BACKUP_RESTORATION_IN_PROGRESS";
+  let ownerLive = null;
+  if (ready) {
+    if (ownerLiveEvidencePath === null) {
+      throw new Error("T055 release-ready verification requires --owner-live-evidence");
+    }
+    const userscriptSha256 = sha256(await readFile(path.join(root, "dist/chatgpt-backup-manager.user.js")));
+    ownerLive = await readOwnerLiveEvidence(ownerLiveEvidencePath, candidate.head, userscriptSha256);
+    const [ownerEntry] = ownerEntries;
+    if (ownerEntries.length !== 1 ||
+        ownerEntry.sha256 !== ownerLive.evidence.sha256 ||
+        ownerEntry.gitRevision !== candidate.head ||
+        ownerEntry.userscriptSha256 !== userscriptSha256 ||
+        report.ownerLiveQualification?.readinessGateSatisfied !== true) {
+      throw new Error("T055 owner live evidence does not match the release-ready report");
+    }
+  } else if (pending) {
+    if (ownerLiveEvidencePath !== null || ownerEntries.length !== 0 ||
+        report.ownerLiveQualification?.readinessGateSatisfied !== false) {
+      throw new Error("T055 pending owner qualification must not carry owner live evidence");
+    }
+  } else {
+    throw new Error("T055 final report has an invalid release decision");
+  }
   if (!blockerPolicyPasses(blockers) || report.task !== "T055" || report.schemaVersion !== 1 ||
       report.status !== "PASS" || !Array.isArray(report.failedCheckIds) || report.failedCheckIds.length !== 0 ||
       report.exactGitRevision !== candidate.head || report.exactSourceTree !== candidate.sourceTree ||
-      report.blockerObservation !== "VERIFIED" || report.externalEvidence?.length !== 1 ||
+      report.blockerObservation !== "VERIFIED" ||
+      externalEvidence.length !== 1 + ownerEntries.length ||
       evidence?.role !== candidate.evidence.role || evidence.sha256 !== candidate.evidence.sha256 ||
       evidence.observedAtUtc !== candidate.evidence.observedAtUtc ||
       evidence.responseSha256 !== candidate.evidence.responseSha256 ||
       sidecar.trim() !== sha256(bytes) + `  ${finalReportName}.json`) {
     throw new Error("T055 final report, sidecar, or blocker observation does not match candidate evidence");
+  }
+  const endCandidate = await readCandidateObservation(expectedHead, observationPath, blockers);
+  if (endCandidate.evidence.path !== candidate.evidence.path ||
+      endCandidate.evidence.sha256 !== candidate.evidence.sha256) {
+    throw new Error("T055 blocker observation changed during verification");
+  }
+  if (ownerLive) {
+    const userscriptSha256 = sha256(await readFile(path.join(root, "dist/chatgpt-backup-manager.user.js")));
+    const endOwnerLive = await readOwnerLiveEvidence(ownerLiveEvidencePath, candidate.head, userscriptSha256);
+    if (endOwnerLive.evidence.sha256 !== ownerLive.evidence.sha256) {
+      throw new Error("T055 owner live evidence changed during verification");
+    }
   }
   requireCleanCandidate(expectedHead);
   console.log(`T055 FINAL_CANDIDATE evidence verified for ${candidate.head}`);
@@ -358,7 +596,12 @@ function check(id, condition, detail) {
   });
 }
 
-async function main({ evidenceMode, expectedHead, observationPath }) {
+async function main({
+  evidenceMode,
+  expectedHead,
+  observationPath,
+  ownerLiveEvidencePath,
+}) {
   const finalCandidate = evidenceMode === "FINAL_CANDIDATE";
   const head = finalCandidate ? requireCleanCandidate(expectedHead) : git(["rev-parse", "HEAD"]);
   const blockers = await readJson(blockerPolicyPath);
@@ -459,6 +702,21 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
           ?.fingerprint,
       fingerprintError,
     });
+
+  let ownerLiveEvidence = null;
+  let ownerLiveEvidenceError = null;
+  if (ownerLiveEvidencePath !== null) {
+    try {
+      ownerLiveEvidence = await readOwnerLiveEvidence(
+        ownerLiveEvidencePath,
+        head,
+        currentUserscriptSha256,
+      );
+    } catch (error) {
+      ownerLiveEvidenceError =
+        error instanceof Error ? error.message : String(error);
+    }
+  }
 
   const requirementIds =
     closure.requirements.map(
@@ -1071,49 +1329,32 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
   );
 
   const ownerLiveQualificationRecordSafe =
-    ownerLiveQualification.schemaVersion === 1 &&
-    ownerLiveQualification.gate ===
-      "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP" &&
-    [
-      "PENDING_OWNER_QUALIFICATION",
-      "PASS",
-      "FAIL",
-    ].includes(
-      ownerLiveQualification.status,
-    ) &&
-    ownerLiveQualification.credentialsPersisted ===
-      false &&
-    ownerLiveQualification
-      .conversationBodiesPersistedInEvidence ===
-      false &&
-    ownerLiveQualification
-      .protectiveMeasureBypass ===
-      false;
+    trackedOwnerLiveIsSentinel(
+      ownerLiveQualification,
+    );
 
   check(
     "owner-live-qualification-record-safe",
     ownerLiveQualificationRecordSafe,
-    "owner live qualification record must be sanitized, bypass-free, and explicitly statused",
+    "tracked owner live qualification must remain the pending sentinel; PASS evidence is external",
+  );
+  check(
+    "owner-live-evidence-valid",
+    ownerLiveEvidencePath === null ||
+      ownerLiveEvidence !== null,
+    ownerLiveEvidenceError ??
+      "no external owner live evidence supplied",
   );
 
   const ownerLiveQualificationPassed =
     ownerLiveQualificationRecordSafe &&
-    ownerLiveQualification.status ===
-      "PASS" &&
-    ownerLiveQualification.exactSource
-      ?.gitRevision === head &&
-    ownerLiveQualification.exactSource
-      ?.userscriptSha256 ===
+    ownerLiveEvidence !== null &&
+    ownerLiveEvidence.record.exactSource
+      .userscriptSha256 ===
       releaseEvidence.exactSource
-        ?.userscript?.sha256 &&
-    ownerLiveQualification.runModes
-      ?.currentThread === "PASS" &&
-    ownerLiveQualification.runModes
-      ?.incrementalSync === "PASS" &&
-    ownerLiveQualification.runModes
-      ?.fullExport === "PASS" &&
-    ownerLiveQualification.successState ===
-      "PASS";
+        ?.userscript?.sha256;
+  const ownerLiveReleaseReady =
+    finalCandidate && ownerLiveQualificationPassed;
 
   check(
     "release-process-t055-authority",
@@ -1165,6 +1406,16 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
         endCandidate.evidence.sha256 !== candidate.evidence.sha256) {
       throw new Error("T055 blocker observation changed during convergence");
     }
+    if (ownerLiveEvidence) {
+      const endOwnerLive = await readOwnerLiveEvidence(
+        ownerLiveEvidencePath,
+        head,
+        currentUserscriptSha256,
+      );
+      if (endOwnerLive.evidence.sha256 !== ownerLiveEvidence.evidence.sha256) {
+        throw new Error("T055 owner live evidence changed during convergence");
+      }
+    }
     requireCleanCandidate(expectedHead);
     check("blocker-observation", true, "fresh external observation bound to the clean candidate commit and source tree");
   } else {
@@ -1177,7 +1428,10 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
     task: "T055",
     evidenceMode,
     blockerObservation: candidate ? "VERIFIED" : "NOT_PROVIDED",
-    externalEvidence: candidate ? [candidate.evidence] : [],
+    externalEvidence: [
+      ...(candidate ? [candidate.evidence] : []),
+      ...(ownerLiveEvidence ? [ownerLiveEvidence.evidence] : []),
+    ],
     ...(candidate && { exactSourceTree: candidate.sourceTree }),
     status:
       failed.length === 0
@@ -1186,7 +1440,7 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
     releaseDecision:
       failed.length !== 0
         ? "NOT_RELEASE_READY"
-        : ownerLiveQualificationPassed
+        : ownerLiveReleaseReady
           ? "PRIVATE_INTERNAL_RELEASE_READY"
           : "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
     publicReleaseAuthorized: false,
@@ -1216,9 +1470,11 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
       exactSourceMatched:
         ownerLiveQualificationPassed,
       readinessGateSatisfied:
-        ownerLiveQualificationPassed,
+        ownerLiveReleaseReady,
       evidencePath:
         "qualification/owner-live-qualification.json",
+      externalEvidenceSha256:
+        ownerLiveEvidence?.evidence.sha256 ?? null,
     },
     canonicalSources:
       closure.canonicalSources,

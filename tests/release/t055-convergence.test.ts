@@ -26,6 +26,8 @@ import {
 import {
   collectConvergenceHashGateFailures,
   blockerObservationFailure,
+  trackedOwnerLiveIsSentinel,
+  ownerLiveEvidenceFailure,
 } from "../../scripts/t055-convergence.mjs";
 import { computeQualificationFingerprint, stableJson } from "../../scripts/qualification-revalidation-core.mjs";
 
@@ -318,6 +320,7 @@ describe("T055 final convergence report", () => {
       readinessGateSatisfied: accepted,
       evidencePath:
         "qualification/owner-live-qualification.json",
+      externalEvidenceSha256: null,
     });
     expect(
       report.releaseDecision,
@@ -363,7 +366,7 @@ describe("T055 final convergence report", () => {
           /Google Docs.*not executed.*not claimed/i,
         ),
         expect.stringMatching(
-          /private\/internal/i,
+          /public release number.*publicReleaseAuthorized/i,
         ),
       ]),
     );
@@ -516,7 +519,7 @@ describe("T055 hash-bound convergence predicates", () => {
 });
 
 const blockerPolicyPath = "qualification/t055-release-blockers.json";
-const repository = "priyanshusharmapc/ChatGPT-Backup-Manager-Script";
+const repository = "priyanshusharmapc/CBM";
 const observationTime = Date.parse("2026-12-02T15:00:00Z");
 const observationCandidate = {
   head: "a".repeat(40),
@@ -557,6 +560,11 @@ function observation(
 }
 
 describe("T055 blocker observation", () => {
+  it("uses the public repository identity from the tracked blocker policy", async () => {
+    const policy = await readJson(blockerPolicyPath);
+    expect(policy.repository).toBe(repository);
+  });
+
   it("permits unrelated open issues and accepts the 24-hour boundary", () => {
     expect(blockerObservationFailure(observation(), observationCandidate, observationTime)).toBeNull();
     expect(blockerObservationFailure(observation(), observationCandidate, observationTime + 86_400_000)).toBeNull();
@@ -584,6 +592,84 @@ describe("T055 blocker observation", () => {
       const record = observation(observationCandidate, undefined, [{ ...issue, labels: [label] }]);
       expect(blockerObservationFailure(record, observationCandidate, observationTime)).toMatch(/blocker: #42/);
     }
+  });
+});
+
+function ownerLiveFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    gate: "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP",
+    status: "PASS",
+    exactSource: {
+      gitRevision: "a".repeat(40),
+      userscriptSha256: "b".repeat(64),
+    },
+    runModes: {
+      currentThread: "PASS",
+      incrementalSync: "PASS",
+      fullExport: "PASS",
+    },
+    successState: "PASS",
+    canonicalCounts: { selected: 3, completed: 3, committed: 1, unchanged: 2, failed: 0 },
+    archiveVerification: { status: "PASS" },
+    httpStatusClassSummary: { "2xx": 3 },
+    credentialsPersisted: false,
+    conversationBodiesPersistedInEvidence: false,
+    protectiveMeasureBypass: false,
+    notes: "Sanitized synthetic owner-live fixture.",
+    ...overrides,
+  };
+}
+
+describe("T055 owner-live evidence", () => {
+  const candidate = {
+    head: "a".repeat(40),
+    userscriptSha256: "b".repeat(64),
+  };
+
+  it("accepts only the tracked pending sentinel as the in-checkout record", async () => {
+    const sentinel = await readJson("qualification/owner-live-qualification.json");
+    expect(trackedOwnerLiveIsSentinel(sentinel)).toBe(true);
+    expect(trackedOwnerLiveIsSentinel({
+      ...sentinel,
+      status: "PASS",
+      exactSource: { gitRevision: candidate.head, userscriptSha256: candidate.userscriptSha256 },
+    })).toBe(false);
+    expect(trackedOwnerLiveIsSentinel({
+      ...sentinel,
+      exactSource: { gitRevision: candidate.head, userscriptSha256: null },
+    })).toBe(false);
+  });
+
+  it("accepts a complete sanitized external PASS bound to the candidate and userscript", () => {
+    expect(ownerLiveEvidenceFailure(ownerLiveFixture(), candidate)).toBeNull();
+  });
+
+  it.each([
+    ["wrong candidate", { exactSource: { gitRevision: "c".repeat(40), userscriptSha256: candidate.userscriptSha256 } }],
+    ["wrong userscript hash", { exactSource: { gitRevision: candidate.head, userscriptSha256: "c".repeat(64) } }],
+    ["pending status", { status: "PENDING_OWNER_QUALIFICATION" }],
+    ["partial modes", { runModes: { currentThread: "PASS", incrementalSync: "PENDING", fullExport: "PASS" } }],
+    ["missing success", { successState: null }],
+    ["persisted credentials", { credentialsPersisted: true }],
+    ["persisted bodies", { conversationBodiesPersistedInEvidence: true }],
+    ["bypass", { protectiveMeasureBypass: true }],
+    ["missing canonical counts", { canonicalCounts: null }],
+    ["invalid canonical counts", { canonicalCounts: { selected: 3, completed: 3, committed: 1, unchanged: 1, failed: 0 } }],
+    ["failed canonical run", { canonicalCounts: { selected: 3, completed: 3, committed: 1, unchanged: 2, failed: 1 } }],
+    ["non-integer canonical counts", { canonicalCounts: { selected: 3, completed: 3, committed: 1.5, unchanged: 1.5, failed: 0 } }],
+    ["missing archive verification", { archiveVerification: null }],
+    ["failed archive verification", { archiveVerification: { status: "FAIL" } }],
+    ["unlabelled archive verification", { archiveVerification: { result: "PASS" } }],
+    ["missing HTTP evidence", { httpStatusClassSummary: null }],
+    ["malformed HTTP status class", { httpStatusClassSummary: { "2xx": 3, "6xx": 1 } }],
+    ["numeric HTTP status class", { httpStatusClassSummary: { "200": 3 } }],
+    ["non-integer HTTP count", { httpStatusClassSummary: { "2xx": 3.5 } }],
+    ["string HTTP count", { httpStatusClassSummary: { "2xx": "3" } }],
+    ["negative HTTP count", { httpStatusClassSummary: { "2xx": -1 } }],
+    ["unsupported field", { conversationBody: "must not be accepted" }],
+  ] as const)("rejects %s", (_case, overrides) => {
+    expect(ownerLiveEvidenceFailure(ownerLiveFixture(overrides), candidate)).toEqual(expect.any(String));
   });
 });
 
@@ -671,6 +757,106 @@ describe("T055 qualification modes", () => {
       expect(git("status", "--porcelain", "--untracked-files=all")).toBe("");
       expect(digest(await readFile(path.join(source, blockerPolicyPath)))).toBe(ledgerHash);
       expect((await computeQualificationFingerprint(source, policy)).digest).toBe(fingerprint.digest);
+
+      const ownerSentinelPath = path.join(source, "qualification/owner-live-qualification.json");
+      const ownerSentinelBytes = await readFile(ownerSentinelPath);
+      const ownerLivePath = path.join(temporary, "owner-live-evidence.json");
+      const userscriptSha256 = digest(await readFile(path.join(source, "dist/chatgpt-backup-manager.user.js")));
+      await writeFile(ownerLivePath, JSON.stringify(ownerLiveFixture({
+        exactSource: { gitRevision: head, userscriptSha256 },
+      })));
+      const ownerLiveSha256 = digest(await readFile(ownerLivePath));
+      const readyArgs = [...finalArgs, "--owner-live-evidence", ownerLivePath];
+      expect(run(readyArgs)).toMatchObject({
+        exit: 0, output: expect.stringContaining("PRIVATE_INTERNAL_RELEASE_READY"),
+      });
+      const readyReport = JSON.parse(await readFile(finalPath, "utf8"));
+      expect(readyReport).toMatchObject({
+        status: "PASS",
+        releaseDecision: "PRIVATE_INTERNAL_RELEASE_READY",
+        ownerLiveQualification: {
+          exactSourceMatched: true,
+          readinessGateSatisfied: true,
+          externalEvidenceSha256: ownerLiveSha256,
+        },
+        externalEvidence: [
+          { role: "github-blocker-observation" },
+          {
+            role: "owner-live-qualification",
+            sha256: ownerLiveSha256,
+            gitRevision: head,
+            userscriptSha256,
+          },
+        ],
+      });
+      const ownerEntry = readyReport.externalEvidence.find(
+        (entry: { role?: string }) => entry.role === "owner-live-qualification",
+      );
+      expect(ownerEntry).not.toHaveProperty("path");
+      expect(JSON.stringify(ownerEntry)).not.toContain(temporary);
+      expect(readyReport.ownerLiveQualification).not.toHaveProperty("externalEvidencePath");
+      expect(JSON.stringify(readyReport)).not.toContain(ownerLivePath);
+      expect(JSON.stringify(readyReport)).not.toContain(ownerLivePath.replaceAll("\\", "\\\\"));
+      expect(JSON.stringify(readyReport)).not.toContain("externalEvidencePath");
+      expect(run([...verifyArgs, "--owner-live-evidence", ownerLivePath]).exit).toBe(0);
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1, output: expect.stringContaining("requires --owner-live-evidence"),
+      });
+      expect(git("status", "--porcelain", "--untracked-files=all")).toBe("");
+      expect(await readFile(ownerSentinelPath)).toEqual(ownerSentinelBytes);
+      expect((await computeQualificationFingerprint(source, policy)).digest).toBe(fingerprint.digest);
+
+      // External owner evidence may be inspected in integration mode, but it cannot
+      // produce release readiness outside FINAL_CANDIDATE mode.
+      expect(run(["--owner-live-evidence", ownerLivePath])).toMatchObject({ exit: 0 });
+      const integrationOwnerReport = JSON.parse(await readFile(integrationPath, "utf8"));
+      expect(integrationOwnerReport).toMatchObject({
+        evidenceMode: "INTEGRATION",
+        releaseDecision: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+        ownerLiveQualification: {
+          exactSourceMatched: true,
+          readinessGateSatisfied: false,
+        },
+      });
+      expect(run([])).toMatchObject({ exit: 0 });
+      expect(await readFile(integrationPath, "utf8")).toBe(integrationReport);
+
+      // Restore the pending final report before the remaining negative cases.
+      expect(run(finalArgs)).toMatchObject({ exit: 0 });
+      expect(run(verifyArgs)).toMatchObject({ exit: 0 });
+      expect(await readFile(finalPath, "utf8")).toBe(finalReport);
+
+      const trackedPass = {
+        ...JSON.parse(ownerSentinelBytes.toString("utf8")),
+        status: "PASS",
+        exactSource: { gitRevision: head, userscriptSha256 },
+        runModes: { currentThread: "PASS", incrementalSync: "PASS", fullExport: "PASS" },
+        successState: "PASS",
+        canonicalCounts: { selected: 3, completed: 3, committed: 1, unchanged: 2, failed: 0 },
+        archiveVerification: { status: "PASS" },
+        httpStatusClassSummary: { "2xx": 3 },
+      };
+      await writeFile(ownerSentinelPath, JSON.stringify(trackedPass));
+      expect(run([])).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("owner-live-qualification-record-safe"),
+      });
+      await writeFile(ownerSentinelPath, ownerSentinelBytes);
+      expect(run([])).toMatchObject({ exit: 0 });
+      expect(await readFile(integrationPath, "utf8")).toBe(integrationReport);
+      expect((await computeQualificationFingerprint(source, policy)).digest).toBe(fingerprint.digest);
+
+      const missingOwnerPath = path.join(temporary, "missing-owner-live.json");
+      expect(run([...finalArgs, "--owner-live-evidence", missingOwnerPath])).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("readable file outside the checkout"),
+      });
+      const insideOwnerPath = path.join(source, "test-results/owner-live.json");
+      await copyFile(ownerLivePath, insideOwnerPath);
+      expect(run([...finalArgs, "--owner-live-evidence", insideOwnerPath])).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("outside the checkout"),
+      });
 
       const statusPath = "test-results/revalidation/t054-release-status.json";
       const freshStatus = await readFile(path.join(source, statusPath), "utf8");

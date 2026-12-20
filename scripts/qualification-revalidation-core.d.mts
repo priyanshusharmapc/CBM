@@ -90,3 +90,20 @@ export function evaluateRevalidation(input: {
   readonly policy: QualificationPolicy;
   readonly freshPassedGates: readonly string[];
 }): RevalidationResult;
+
+export interface CandidateReceiptBinding {
+  readonly head: string;
+  readonly sourceTree: string;
+  readonly buildId: string;
+  readonly userscriptSha256: string;
+}
+
+export function gOutFinalReceiptFailure(
+  receipt: unknown,
+  candidate: CandidateReceiptBinding,
+): string | null;
+
+export function readerScaleReceiptFailure(
+  receipt: unknown,
+  candidate: CandidateReceiptBinding,
+): string | null;
