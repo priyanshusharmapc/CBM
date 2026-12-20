@@ -20,6 +20,7 @@ import { buildArchiveSystemArtifacts } from "../../src/interop/archive-system/in
 import { buildRawNormalizedBaseline } from "../../src/render/raw-normalized-baseline.js";
 import { offlineReaderConversationDataPath } from "../../src/render/offline-reader.js";
 import { exportConversations } from "../fixtures/round8/fake-account.js";
+import { bumpPatch, hostPins, writePinSources } from "../helpers/toolchain-fixture.js";
 import { hostHtml, installMockArchiveFileSystem } from "../helpers/production-entrypoint-harness.js";
 
 const workspace = process.env.CBM_G_OUT_WORKSPACE;
@@ -49,11 +50,15 @@ it("preserves checkpoint receipts and only promotes successful exact-candidate r
   const finalPath = path.join(root, "test-results/g-out/final-candidate-receipt.json");
   try {
     // Exercise the real CLI and Git checks with disposable stand-ins for the costly qualification suites.
+    const pins = hostPins();
     mkdirSync(path.join(root, "scripts"));
-    copyFileSync(new URL("../../scripts/g-out-qualification.mjs", import.meta.url), path.join(root, "scripts/g-out-qualification.mjs"));
+    for (const script of ["g-out-qualification.mjs", "toolchain-preflight.mjs"]) {
+      copyFileSync(new URL(`../../scripts/${script}`, import.meta.url), path.join(root, "scripts", script));
+    }
     const fixture = { path: "fixture.json", ...digest(Buffer.from("{}")), suite: "fixture.test.ts" };
     write(fixture.path, "{}");
-    write("package.json", JSON.stringify({ version: "3.1.0" }));
+    // The shared preflight reads the pins from these synthetic sources, pinned to this host.
+    writePinSources(root, pins);
     write("src/index.ts", sourceBytes.toString("utf8"));
     const sourceEntries = readdirSync(sourceRoot, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
@@ -69,12 +74,12 @@ it("preserves checkpoint receipts and only promotes successful exact-candidate r
     buildId = `3.1.0+src.${sourceFingerprint.digest("hex").slice(0, 12)}`;
     write("qualification/g-out-manifest.json", JSON.stringify({
       ...manifest, samples: [fixture], r8: fixture, r9: fixture,
-      toolchain: { node: process.versions.node, npm: manifest.toolchain.npm },
+      toolchain: { node: pins.node, npm: pins.npm },
     }));
     write(".gitignore", "/dist/\n/node_modules/\n/test-results/\n");
     write("npm.mjs", `
       import { mkdirSync, writeFileSync } from "node:fs";
-      if (process.argv.includes("--version")) console.log(${JSON.stringify(manifest.toolchain.npm)});
+      if (process.argv.includes("--version")) console.log(process.env.STUB_NPM_VERSION ?? ${JSON.stringify(pins.npm)});
       else {
         mkdirSync("dist", { recursive: true });
         for (const name of ["chatgpt-backup-manager.user.js", "local-processing-worker.js", "sqlite-index-worker.js", "sqlite3.wasm"]) {
@@ -148,6 +153,14 @@ it("preserves checkpoint receipts and only promotes successful exact-candidate r
       buildId,
     } });
     expect(readFileSync(checkpointPath, "utf8")).toBe(checkpoint);
+    // A patch-only npm mismatch stops the gate before Git, build or any input sampling.
+    const wrongNpm = run([], { STUB_NPM_VERSION: bumpPatch(pins.npm) });
+    expectIncomplete(wrongNpm, "TOOLCHAIN_MISMATCH");
+    expect(wrongNpm.receipt).toMatchObject({
+      inputs: [], commands: [],
+      toolchain: { node: pins.node, npm: bumpPatch(pins.npm), expected: pins,
+        failures: [{ code: "NPM_MISMATCH", expected: pins.npm, actual: bumpPatch(pins.npm) }] },
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

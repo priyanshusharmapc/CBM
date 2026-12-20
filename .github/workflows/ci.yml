@@ -29,9 +29,11 @@ jobs:
 
       - name: Install and verify pinned npm
         run: |
-          npm install --global npm@11.19.0 --no-audit --no-fund
-          test "$(node --version)" = "v24.22.0"
-          test "$(npm --version)" = "11.19.0"
+          # Node comes from .nvmrc through setup-node; npm comes from package.json packageManager.
+          # The dependency-free preflight validates the pins first, then the installed pair, before npm ci.
+          NPM_PIN="$(node scripts/toolchain-preflight.mjs --print-npm-pin)"
+          npm install --global "npm@${NPM_PIN}" --no-audit --no-fund
+          node scripts/toolchain-preflight.mjs
 
       - name: Install pinned dependencies
         run: npm ci

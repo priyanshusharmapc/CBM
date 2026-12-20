@@ -145,12 +145,32 @@ action.
 
 ## Maintainer documentation
 
+### Development toolchain
+
+Node and npm are development and CI tooling only. Users install the userscript
+and need no Node runtime. Maintainers use exactly Node `26.15.1` (LTS, pinned in
+`.nvmrc` and mirrored in `.node-version`) and npm `12.2.3` (`packageManager` in
+`package.json`). `engines` allow `node >=26.15.1 <27` and `npm >=12.2.3 <13`.
+Check the pair, including what `node`, `npm`, and `npx` resolve to on `PATH`,
+before installing dependencies:
+
+```
+node scripts/toolchain-preflight.mjs
+npm ci
+```
+
+The check has no dependencies, prints expected and actual versions, and exits
+non-zero on a mismatch. `npm run ci` runs it first, and the hosted workflow runs
+it before `npm ci`. See [ADR-0048](docs/adr/0048-node-26-npm-12-toolchain.md).
+Earlier release receipts that name Node 24 or npm 11 are history.
+
+### Development harness
+
 For local development, `npm run test:harness` runs typecheck, lint, the
 unit/contract/Suite A tests, separate single-worker stages for the loopback
 filesystem tests and raw SQLite-WASM fixtures, a userscript build, and synthetic
 Playwright workflow and output checks. The 10k-request stress case and PowerShell `Expand-Archive` integration run
-separately. Node >=24.21 is required
-and checked at startup. Its physical archive test gets a unique
+separately. The exact toolchain pins above are checked at startup. Its physical archive test gets a unique
 `scratch/runs/harness-<id>` root, which the harness removes only after the
 Playwright process and its cache handles have exited; failed run data is retained.
 The browser harness connects to the workspace-local

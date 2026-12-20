@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { inspectToolchain } from "./toolchain-preflight.mjs";
 const cwd = fileURLToPath(new URL("../", import.meta.url));
 const manifestPath = path.join(cwd, "qualification/g-out-manifest.json");
 const manifestBytes = readFileSync(manifestPath);
@@ -119,8 +120,13 @@ function identify(input, root) {
 try {
   const npm = process.env.npm_execpath;
   if (!npm) throw new Error("RUN_VIA_NPM");
-  receipt.toolchain.npm = command("npm-version", process.execPath, [npm, "--version"]).stdout?.trim();
-  if (receipt.toolchain.node !== manifest.toolchain.node || receipt.toolchain.npm !== manifest.toolchain.npm) {
+  // Shared exact check: pins from .nvmrc/packageManager, engines, lock, this
+  // manifest as an independent cross-check, and node/npm/npx on the child PATH.
+  const toolchain = inspectToolchain({ root: cwd, env: process.env });
+  receipt.toolchain.npm = toolchain.actual.npm;
+  receipt.toolchain.expected = toolchain.pins;
+  if (receipt.toolchain.node !== manifest.toolchain.node || receipt.toolchain.npm !== manifest.toolchain.npm || !toolchain.ok) {
+    receipt.toolchain.failures = toolchain.failures.map(({ code, expected, actual }) => ({ code, expected, actual }));
     throw new Error("TOOLCHAIN_MISMATCH");
   }
   if (finalCandidate) {

@@ -8,10 +8,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
 import { build } from "esbuild";
 
+import { inspectToolchain } from "./toolchain-preflight.mjs";
+
+const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const directory = "Derived/Offline Reader";
 const diagnosticProfile = process.env.CBM_READER_SCALE_PROFILE === "1";
 const receipt = {
@@ -308,10 +311,11 @@ async function measureReader(query) {
 }
 
 try {
-  if (process.env.npm_execpath) {
-    receipt.toolchain.npm = execFileSync(process.execPath, [process.env.npm_execpath, "--version"], { encoding: "utf8" }).trim();
-  }
-  if (receipt.toolchain.node !== "24.22.0" || receipt.toolchain.npm !== "11.19.0") {
+  const toolchain = inspectToolchain({ root: repositoryRoot, env: process.env });
+  receipt.toolchain.npm = toolchain.actual.npm;
+  receipt.toolchain.expected = toolchain.pins;
+  if (!toolchain.ok) {
+    receipt.toolchain.failures = toolchain.failures.map(({ code, expected, actual }) => ({ code, expected, actual }));
     throw new ScaleFailure("TOOLCHAIN_MISMATCH");
   }
   const executablePath = process.env.CBM_PLAYWRIGHT_EXECUTABLE_PATH;

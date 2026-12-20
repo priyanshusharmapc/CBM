@@ -20,7 +20,7 @@ The prior numeric review on build `3.1.0+src.21ed334b08c1` is not a score for th
 | Code commit under test | `3ce3b9909d1647b77d78ef62c42f952eae2e971d` |
 | HEAD:src | `4c3c673055a1b7315c1c867984dd4f759c7b99c6` |
 | Build | `3.1.0+src.86a6e9f900fc` |
-| Node / npm | v24.22.0 / 11.19.0 |
+| Node / npm | v24.22.0 / 11.19.0 (historical receipt for this 2026-12-11 build; current pins since 2026-12-21 are Node 26.15.1 / npm 12.2.3) |
 | Chrome | 158.0.8127.108, system install, synthetic Playwright only |
 | Worktree at the gates | clean |
 

@@ -44,6 +44,7 @@ function fingerprint(
       "t054-archive-critical-revalidation",
     policyDigest: "f".repeat(64),
     runtime: {
+      // Historical synthetic fixture: a prior toolchain generation, not the current pin.
       nodeEngine: ">=24 <25",
       npmEngine: ">=11 <12",
       packageManager: "npm@11.19.0",
@@ -746,6 +747,7 @@ describe("T054 release receipt CLI", () => {
         JSON.stringify({
           name: "synthetic-t054-candidate",
           version: "3.1.0",
+          // Historical synthetic fixture values; deliberately not the current toolchain pin.
           engines: { node: ">=24 <25", npm: ">=11 <12" },
           packageManager: "npm@11.19.0",
         }),

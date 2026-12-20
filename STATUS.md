@@ -1,6 +1,12 @@
 # Project Status
 
-Last reconciled: 2026-12-17
+Last reconciled: 2026-12-21
+
+## P23 toolchain modernization (2026-12-21)
+
+The build and qualification toolchain moves to Node `26.15.1` LTS (`.nvmrc`, mirrored in `.node-version`) and npm `12.2.3` (`packageManager`), with `engines` `>=26.15.1 <27` and `>=12.2.3 <13`. Node is development and CI tooling, not a user runtime requirement. A dependency-free `scripts/toolchain-preflight.mjs` compares the pins, `package.json` engines, lock root metadata, the G-OUT manifest, the running Node/npm, and `node`/`npm`/`npx` on the child `PATH`. It runs first in `npm run ci` and before `npm ci` in the hosted workflow. G-OUT, reader scale, and `test:harness` use the same check. See `docs/adr/0048-node-26-npm-12-toolchain.md`.
+
+This supersedes the Node 24.22.0 / npm 11.19.0 statements below, which remain as history. No product code, archive format, or dependency version changed. The change is not release evidence: P24 must qualify the frozen commit with `npm run ci` on the pinned pair. PR #1 remains draft at `61e30d3`, and release remains NO-GO.
 
 ## Phase 2 closure reconciliation (2026-12-15)
 
