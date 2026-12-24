@@ -23,9 +23,65 @@ const session = createLocalProcessingWorkerSession();
 
 scope.onmessage = (event): void => {
   void session.handle(event.data).then((dispatch) => {
-    scope.postMessage(
-      dispatch.response,
-      dispatch.transfer,
-    );
+    try {
+      scope.postMessage(
+        dispatch.response,
+        dispatch.transfer,
+      );
+    } catch (error) {
+      const name =
+        error instanceof Error
+          ? error.name
+          : "Error";
+      const message =
+        error instanceof Error
+          ? error.message
+          : String(error);
+      const code =
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        typeof (
+          error as {
+            readonly code?: unknown;
+          }
+        ).code === "string"
+          ? (
+              error as {
+                readonly code: string;
+              }
+            ).code
+          : undefined;
+      try {
+        scope.postMessage({
+          protocolVersion:
+            event.data.protocolVersion,
+          id: event.data.id,
+          ok: false,
+          type: event.data.type,
+          error: {
+            name,
+            message,
+            ...(code === undefined
+              ? {}
+              : { code }),
+          },
+        });
+      } catch (surfaceError) {
+        console.error(
+          "Local processing worker failed to post its response",
+          surfaceError,
+        );
+        const surfaced =
+          surfaceError instanceof Error
+            ? surfaceError
+            : new Error(
+                String(surfaceError),
+              );
+        globalThis.reportError?.(
+          surfaced,
+        );
+      }
+    }
   });
 };

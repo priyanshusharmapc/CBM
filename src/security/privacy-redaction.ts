@@ -77,7 +77,7 @@ const STRICT_USER_AGENT_KEY =
   /^(useragent|rawuseragent|fulluseragent)$/i;
 
 const TOKEN_KEY_IN_URL =
-  /^(token|access_token|refresh_token|id_token|auth|authorization|api[_-]?key|key|signature|sig|credential|credentials|secret|session|sessionid|jwt|code|x-amz-.+|x-goog-(?:signature|credential)|x-ms-.+|se|sp|sv|sr)$/i;
+  /^(token|access_token|refresh_token|id_token|auth|authorization|api[_-]?key|key|signature|sig|credential|credentials|secret|session|sessionid|jwt|code|id|conversation_id|gizmo_id|x-amz-.+|x-goog-(?:signature|credential)|x-ms-.+|se|sp|sv|sr)$/i;
 
 const BEARER_PATTERN =
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;

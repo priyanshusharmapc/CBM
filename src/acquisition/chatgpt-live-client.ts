@@ -38,6 +38,7 @@ import {
   SYSTEM_REQUEST_TIMING_PORT,
   type RequestTimingPort,
 } from "../scheduler/request-timing.js";
+import { sha256Text } from "../shared/sha256.js";
 
 export const CHATGPT_LIVE_CLIENT_VERSION =
   "chatgpt-live-client-1" as const;
@@ -45,6 +46,10 @@ export const CHATGPT_LIVE_CLIENT_VERSION =
 const DEFAULT_PAGE_SIZE = 50;
 const DEFAULT_MAX_PAGES = 10_000;
 const DEFAULT_MAX_JSON_BYTES = 256 * 1024 * 1024;
+
+function remoteWorkId(label: string, value: string): string {
+  return label + ":" + sha256Text(value).slice(0, 16);
+}
 
 type JsonRecord = Record<string, unknown>;
 
@@ -1676,7 +1681,7 @@ export class ChatGptLiveClient {
       // through endpoint retry rounds.
       await this.#session(false);
       return this.#retryRemote(
-        "listing:" + path,
+        remoteWorkId("listing", path),
         load,
       );
     }
@@ -2739,7 +2744,7 @@ export class ChatGptLiveClient {
       try {
         const response =
           await this.#retryRemote(
-            "file:" + path,
+            remoteWorkId("file-download", path),
             () =>
               this.#request(
                 path,
@@ -2783,7 +2788,7 @@ export class ChatGptLiveClient {
             if (sameOriginPath !== null) {
               const sessionResponse =
                 await this.#retryRemote(
-                  "signed-file:" + sameOriginPath,
+                  remoteWorkId("signed-file-same-origin", sameOriginPath),
                   () =>
                     this.#request(
                       sameOriginPath,
@@ -2807,7 +2812,7 @@ export class ChatGptLiveClient {
             }
             const signed =
               await this.#retryRemote(
-                "signed-file:" + url,
+                remoteWorkId("signed-file-remote", url),
                 async () => {
                   const response =
                     await this.#scheduledFetch(

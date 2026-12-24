@@ -553,6 +553,209 @@ describe("T018 deterministic candidate comparison", () => {
     });
   });
 
+  it("treats is_pinned, pinned_time, and gizmo_id flips and drops as volatile", () => {
+    const messages = [
+      {
+        id: "u1",
+        role: "user",
+        content: [
+          {
+            type: "text" as const,
+            text: "prompt",
+          },
+        ],
+      },
+    ];
+    const extras = (
+      top: Record<string, NormalizedJsonValue>,
+    ) => ({
+      sourceFormat: "openai-official-export",
+      sourcePath: "conversations.json",
+      updateTime: 20,
+      mappingNodeCount: 1,
+      topLevelExtras: {
+        stable_provider_fact: "preserve-me",
+        ...top,
+      },
+    });
+    const accepted = makeCandidate({
+      title: "Pinned chat",
+      messages,
+      sourceExtras: extras({
+        is_pinned: true,
+        pinned_time: 1_700_000_000,
+        gizmo_id: "gizmo-a",
+      }),
+    });
+    const flipped = makeCandidate({
+      title: "Pinned chat",
+      messages,
+      sourceExtras: extras({
+        is_pinned: false,
+        pinned_time: null,
+        gizmo_id: "gizmo-b",
+      }),
+    });
+    const dropped = makeCandidate({
+      title: "Pinned chat",
+      messages,
+      sourceExtras: extras({}),
+    });
+    const discovery = {
+      inventoryComplete: true,
+      paginationComplete: true,
+      detailTerminationProven: true,
+    };
+    for (const candidate of [flipped, dropped]) {
+      const comparison = compareCanonicalCandidates({
+        accepted,
+        acceptedSource: acceptedComplete,
+        candidate,
+        candidateSource: completeSource(candidate),
+        discovery,
+      });
+      expect(comparison.evidence.fullAcceptedNormalizedEvidencePreserved).toBe(
+        true,
+      );
+      expect(comparison.disposition).not.toBe("HOLD_UNCERTAIN");
+      expect(["SKIP_IDENTICAL", "PROCEED_INCREMENT"]).toContain(
+        comparison.disposition,
+      );
+    }
+  });
+
+  it("still increments when a message is appended even if pin and gizmo fields change", () => {
+    const acceptedMessages = [
+      {
+        id: "u1",
+        role: "user",
+        content: [
+          {
+            type: "text" as const,
+            text: "prompt",
+          },
+        ],
+      },
+    ];
+    const appendedMessages = [
+      ...acceptedMessages,
+      {
+        id: "m2",
+        role: "assistant",
+        content: [
+          {
+            type: "text" as const,
+            text: "appended",
+          },
+        ],
+      },
+    ];
+    const accepted = makeCandidate({
+      title: "Pinned chat",
+      messages: acceptedMessages,
+      sourceExtras: {
+        sourceFormat: "openai-official-export",
+        sourcePath: "conversations.json",
+        updateTime: 20,
+        mappingNodeCount: 1,
+        topLevelExtras: {
+          is_pinned: false,
+          pinned_time: null,
+          gizmo_id: null,
+          stable_provider_fact: "preserve-me",
+        },
+      },
+    });
+    const candidate = makeCandidate({
+      title: "Pinned chat",
+      messages: appendedMessages,
+      sourceExtras: {
+        sourceFormat: "openai-official-export",
+        sourcePath: "conversations.json",
+        updateTime: 30,
+        mappingNodeCount: 2,
+        topLevelExtras: {
+          is_pinned: true,
+          pinned_time: 1_700_000_100,
+          gizmo_id: "gizmo-b",
+          stable_provider_fact: "preserve-me",
+        },
+      },
+    });
+    const comparison = compareCanonicalCandidates({
+      accepted,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: completeSource(candidate),
+      discovery: {
+        inventoryComplete: true,
+        paginationComplete: true,
+        detailTerminationProven: true,
+      },
+    });
+    expect(comparison).toMatchObject({
+      classification: "strict-continuation",
+      disposition: "PROCEED_INCREMENT",
+      ledgerKind: "increment",
+      evidence: {
+        fullAcceptedNormalizedEvidencePreserved: true,
+        addedMessageIds: ["m2"],
+        missingAcceptedMessageIds: [],
+      },
+    });
+    expect(comparison.disposition).not.toBe("HOLD_UNCERTAIN");
+  });
+
+  it("still rejects a dropped message when is_pinned and gizmo_id also change", () => {
+    const accepted = makeCandidate({
+      title: "Pinned chat",
+      messages: baseMessages,
+      sourceExtras: {
+        sourceFormat: "openai-official-export",
+        sourcePath: "conversations.json",
+        updateTime: 20,
+        mappingNodeCount: 2,
+        topLevelExtras: {
+          is_pinned: true,
+          pinned_time: 1_700_000_000,
+          gizmo_id: "gizmo-a",
+          stable_provider_fact: "preserve-me",
+        },
+      },
+    });
+    const candidate = makeCandidate({
+      title: "Pinned chat",
+      messages: [baseMessages[0]!],
+      sourceExtras: {
+        sourceFormat: "openai-official-export",
+        sourcePath: "conversations.json",
+        updateTime: 30,
+        mappingNodeCount: 2,
+        topLevelExtras: {
+          is_pinned: false,
+          pinned_time: null,
+          gizmo_id: "gizmo-b",
+          stable_provider_fact: "preserve-me",
+        },
+      },
+    });
+    const comparison = compareCanonicalCandidates({
+      accepted,
+      acceptedSource: acceptedComplete,
+      candidate,
+      candidateSource: completeSource(candidate),
+      discovery: {
+        inventoryComplete: true,
+        paginationComplete: true,
+        detailTerminationProven: true,
+      },
+    });
+    expect(comparison.classification).toBe("stale-truncated");
+    expect(comparison.disposition).toBe("REJECT_PRESERVE_ACCEPTED");
+    expect(comparison.evidence.missingAcceptedMessageIds).toContain("a1");
+    expect(comparison.safeForReplacement).toBe(false);
+  });
+
   it("classifies a deterministic partial-to-complete unknown-content repair as valid repair", () => {
     const accepted = makeCandidate({
       messages: [

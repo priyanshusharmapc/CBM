@@ -1364,7 +1364,7 @@ function managerMarkup(): string {
     // telemetry value type, which keeps it inside the owner readability floor.
     '.run-lanes { display: grid; flex: 1 1 100%; font-size: 13px; gap: 2px 8px; grid-template-columns: max-content minmax(0,1fr); line-height: 1.4; margin: 8px 0 0; width: 100%; }',
     '.run-lanes > dt, .run-lanes > dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }',
-    '@container (min-width: 640px) { .run-lanes { grid-template-columns: max-content minmax(0,1fr) max-content minmax(0,1fr); } .run-lanes > dd[data-cbm-lane="run-id"], .run-lanes > dd[data-cbm-lane="acquisition-pause"] { grid-column: 2 / -1; } }',
+    '@container (min-width: 640px) { .run-lanes { grid-template-columns: max-content minmax(0,1fr) max-content minmax(0,1fr); } .run-lanes > dd[data-cbm-lane="run-id"], .run-lanes > dd[data-cbm-lane="acquisition-pause"] { grid-column: 2 / -1; min-width: 0; overflow-wrap: anywhere; } .run-lanes > dt:has(+ dd[data-cbm-lane="run-id"]), .run-lanes > dt:has(+ dd[data-cbm-lane="acquisition-pause"]) { grid-column: 1; min-width: 0; overflow-wrap: anywhere; } .run-lanes > dd[data-cbm-lane="conversation"] { min-width: 0; overflow-wrap: anywhere; } }',
     '.mode-reason { font-size: 12px; line-height: 1.4; margin: 0; }',
     '.mode-reason[hidden] { display: none; }',
     '.log-filters { align-items: end; display: grid; gap: 6px 10px; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); }',

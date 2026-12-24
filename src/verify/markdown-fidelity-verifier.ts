@@ -745,6 +745,12 @@ function hiddenActivityTokens(messages: readonly NormalizedMessage[]): string[] 
   return tokens.filter((token) => token.length > 0);
 }
 
+const FIXED_READER_CHROME_COMPACT = new Set(["ChatGPT", "GeneratedbyChatGPT", "Generated"]);
+
+function isFixedReaderChrome(token: string): boolean {
+  return FIXED_READER_CHROME_COMPACT.has(token.replace(/\s+/g, ""));
+}
+
 /**
  * Spec 05 43.5 N1: hidden-by-default activity must not reach the reading copy.
  * A token of MIN_LEAK_TOKEN_LENGTH compact characters or more is a leak
@@ -783,6 +789,9 @@ function hiddenTokenLeaks(
       const compactToken = token.replace(/\s+/g, "");
       if (compactToken.length < MIN_SHORT_LEAK_TOKEN_LENGTH || !/\p{L}/u.test(compactToken)) {
         // A bare "1" of execution output occurs in "1 turn"; it proves nothing.
+        continue;
+      }
+      if (isFixedReaderChrome(token)) {
         continue;
       }
       if (compactToken.length >= MIN_LEAK_TOKEN_LENGTH) {
@@ -1152,6 +1161,7 @@ function checkTurnContent(
     }
   }
   const sectionTexts = new Map<number | null, { readonly plain: string; readonly letters: string }>();
+  const sectionCodes = new Map<number | null, readonly string[]>();
   const textOf = (turn: number | null): { readonly plain: string; readonly letters: string } => {
     const cached = sectionTexts.get(turn);
     if (cached !== undefined) {
@@ -1163,6 +1173,7 @@ function checkTurnContent(
     // Prompt lines are compared on the paragraph text; replies on every word of the turn (headings included).
     const value = { plain: inspect(tree).text.replaceAll(" ", " "), letters: lettersOnly(plain(tree)) };
     sectionTexts.set(turn, value);
+    sectionCodes.set(turn, fencedCodeValues(tree));
     return value;
   };
 
@@ -1186,16 +1197,112 @@ function checkTurnContent(
       } else if (block.kind === "text" || block.kind === "code") {
         const body =
           block.kind === "text" ? expectedReplyText(block.text) : expectedCanvasContent(entry.message, block) ?? "";
-        for (const paragraph of proseParagraphs(parseMarkdown(body))) {
-          const letters = lettersOnly(paragraph);
-          if (letters.length > 0 && !section.letters.includes(letters)) {
-            problems.push(`reply text ${JSON.stringify(paragraph.slice(0, 60))} is not ${where}`);
+        if (block.kind === "code" && canvasCodeIsFenced(entry.message, block)) {
+          const expected = expectedCodeValue(body);
+          const codes = sectionCodes.get(entry.turnNumber) ?? [];
+          if (expected.length > 0 && !codes.some((value) => value === expected)) {
+            problems.push(`reply text ${JSON.stringify(body.slice(0, 60))} is not ${where}`);
+          }
+        } else {
+          for (const paragraph of proseParagraphs(parseMarkdown(body))) {
+            const letters = lettersOnly(paragraph);
+            if (letters.length > 0 && !section.letters.includes(letters)) {
+              problems.push(`reply text ${JSON.stringify(paragraph.slice(0, 60))} is not ${where}`);
+            }
           }
         }
       }
     }
   }
   pushGroup(checks, "turn-content:standard", problems, "every visible prompt and reply sits in its own turn");
+}
+
+function canvasRecord(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+}
+
+function canvasString(record: Record<string, unknown>, key: string): string | null {
+  const value = record[key];
+  return typeof value === "string" ? value : null;
+}
+
+function canvasBodyLanguage(object: Record<string, unknown>): string | null | undefined {
+  const nested = object.document;
+  if (nested !== undefined) {
+    const nestedObject = canvasRecord(nested);
+    if (nestedObject !== null) {
+      const nestedLanguage = canvasBodyLanguage(nestedObject);
+      if (nestedLanguage !== undefined) {
+        return nestedLanguage;
+      }
+    }
+  }
+  const content = ["content", "body", "markdown", "text", "code"]
+    .map((key) => canvasString(object, key))
+    .find((value) => value !== null);
+  if (content === undefined || content === null) {
+    return undefined;
+  }
+  const type = canvasString(object, "type")?.toLowerCase();
+  return canvasString(object, "language") ?? canvasString(object, "lang") ?? (type === "code" ? "text" : null);
+}
+
+function canvasFenceLanguage(object: Record<string, unknown>, fallback: string | null): string | null {
+  const type = canvasString(object, "type")?.trim().toLowerCase() ?? "";
+  if (type === "document" || type === "text" || type === "markdown") {
+    return null;
+  }
+  if (type === "code" || type.startsWith("code/")) {
+    const explicit = canvasString(object, "language") ?? canvasString(object, "lang");
+    if (explicit !== null && explicit.trim().length > 0) {
+      return explicit;
+    }
+    const suffix = type.startsWith("code/") ? type.slice("code/".length) : "";
+    if (suffix.length > 0) {
+      return suffix;
+    }
+    return fallback ?? "text";
+  }
+  const nested = canvasRecord(object.document);
+  if (nested !== null) {
+    return canvasFenceLanguage(nested, fallback);
+  }
+  return fallback;
+}
+
+function canvasCodeIsFenced(message: NormalizedMessage, block: NormalizedContentBlock): boolean {
+  if (block.kind !== "code") {
+    return false;
+  }
+  const recipient = message.sourceExtras === null ? null : optionalString(message.sourceExtras.recipient);
+  if (recipient !== "canmore.create_textdoc" && recipient !== "canmore.update_textdoc") {
+    return false;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(block.code);
+  } catch {
+    return false;
+  }
+  const object = canvasRecord(parsed);
+  if (object === null) {
+    return false;
+  }
+  const fallback = canvasBodyLanguage(object);
+  if (fallback === undefined) {
+    return false;
+  }
+  return canvasFenceLanguage(object, fallback) !== null;
+}
+
+function fencedCodeValues(node: MdNode): string[] {
+  if (node.type === "code") {
+    return [node.value ?? ""];
+  }
+  return (node.children ?? []).flatMap((child) => fencedCodeValues(child));
 }
 
 /** Paragraph, heading and list-item texts of a Markdown tree; code and tables have their own checks. */

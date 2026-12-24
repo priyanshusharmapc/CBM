@@ -12,7 +12,7 @@
 //   node scripts/toolchain-preflight.mjs [--npm-cli <path>] [--json]
 //   node scripts/toolchain-preflight.mjs --print-npm-pin
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -129,10 +129,26 @@ export function resolveOnPath(name, env = process.env, platform = process.platfo
   for (const directory of (env[pathKey] ?? "").split(path.delimiter).filter(Boolean)) {
     for (const extension of extensions) {
       const candidate = path.join(directory, name + extension);
-      if (existsSync(candidate)) return candidate;
+      if (!isPathExecutable(candidate, platform)) continue;
+      return candidate;
     }
   }
   return null;
+}
+
+function isPathExecutable(candidate, platform) {
+  try {
+    if (!statSync(candidate).isFile()) return false;
+  } catch {
+    return false;
+  }
+  if (platform === "win32") return true;
+  try {
+    accessSync(candidate, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Locates the npm package behind an npm or npx launcher found on PATH. */

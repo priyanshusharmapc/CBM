@@ -686,3 +686,267 @@ describe("R8 revision-ledger archive generation", () => {
     }
   });
 });
+
+describe("archive flags and unchanged location", () => {
+  function flagRow(database: SqliteDatabasePort, conversationId: string) {
+    return queryRows<{
+      is_starred: number | null;
+      is_archived: number | null;
+      is_pinned: number | null;
+    }>(
+      database,
+      `SELECT is_starred, is_archived, is_pinned
+       FROM conversations
+       WHERE conversation_id = ?1`,
+      [conversationId],
+    );
+  }
+
+  it("keeps seeded flags when null or undefined is passed and writes 0 for explicit false", async () => {
+    const runtime = await sqlite();
+    const database = await seededDatabase(runtime);
+    try {
+      execute(
+        database,
+        `UPDATE conversations
+         SET is_starred = 1, is_archived = 1, is_pinned = 1
+         WHERE conversation_id = 'conversation-1'`,
+      );
+      recordUnchangedConversationCheck(database, {
+        conversationId: "conversation-1",
+        runId: "run-unchanged",
+        checkedAt: "2026-10-04T00:01:00.000Z",
+        classification: "identical",
+        candidateRawSha256: RAW_1,
+        isStarred: null,
+        isPinned: null,
+      });
+      expect(flagRow(database, "conversation-1")).toEqual([
+        { is_starred: 1, is_archived: 1, is_pinned: 1 },
+      ]);
+      expect(
+        queryRows<{ count: number }>(
+          database,
+          `SELECT COUNT(*) AS count
+           FROM conversation_revisions
+           WHERE conversation_id = 'conversation-1'`,
+        )[0]?.count,
+      ).toBe(1);
+
+      recordUnchangedConversationCheck(database, {
+        conversationId: "conversation-1",
+        runId: "run-unchanged",
+        checkedAt: "2026-10-04T00:01:30.000Z",
+        classification: "identical",
+        candidateRawSha256: RAW_1,
+        isStarred: false,
+        isArchived: false,
+        isPinned: false,
+      });
+      expect(flagRow(database, "conversation-1")).toEqual([
+        { is_starred: 0, is_archived: 0, is_pinned: 0 },
+      ]);
+
+      execute(
+        database,
+        `UPDATE conversations
+         SET is_starred = 1, is_archived = 1, is_pinned = 1
+         WHERE conversation_id = 'conversation-1'`,
+      );
+      recordAcceptedRevisionLedger(database, {
+        changeId: "change-flags",
+        commitId: "commit-flags",
+        conversationId: "conversation-1",
+        runId: "run-increment",
+        kind: "increment",
+        classification: "strict continuation",
+        acceptanceReason: "later exchange appended",
+        acceptedAt: "2026-10-04T00:02:00.000Z",
+        observedAt: "2026-10-04T00:01:30.000Z",
+        transactionStartedAt: "2026-10-04T00:01:35.000Z",
+        rawRelpath: "General/Ledger Test/Raw Conversation.json",
+        currentRawSha256: RAW_2,
+        sourceFingerprint: "fingerprint-2",
+        sourceClass: "STRUCTURED_COMPLETE",
+        completenessState: "COMPLETE",
+        isStarred: null,
+        isPinned: null,
+        counts: {
+          messageCount: 6,
+          exchangeCount: 3,
+          assetCount: 1,
+        },
+        baseIndexSha256: INDEX_1,
+      });
+      expect(flagRow(database, "conversation-1")).toEqual([
+        { is_starred: 1, is_archived: 1, is_pinned: 1 },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("stores SQL NULL when an initial insert passes null archive flags", async () => {
+    const runtime = await sqlite();
+    const database = openTransientSqliteDatabase(runtime);
+    try {
+      initializeArchiveIndex(database, {
+        archiveUuid: "archive-null-flag-test",
+        now: "2026-10-05T05:10:00.000Z",
+      });
+      execute(
+        database,
+        `INSERT INTO runs(
+           run_id, mode, started_at, ended_at, status,
+           scope_json, settings_fingerprint,
+           archive_base_generation, archive_final_generation,
+           summary_relpath, forensic_manifest_relpath
+         ) VALUES(
+           'run-null-flags', 'full-export',
+           '2026-10-05T05:10:00.000Z', NULL, 'RUNNING',
+           '{}', 'settings-null-flags', 0, NULL, NULL, NULL
+         )`,
+      );
+      recordInitialAcceptedRevisionLedger(database, {
+        changeId: "change-null-flags",
+        commitId: "commit-null-flags",
+        conversationId: "conversation-null-flags",
+        runId: "run-null-flags",
+        displayTitle: "Null Flags",
+        canonicalRelpath: "General/Null Flags/",
+        sourceScope: "general",
+        projectId: null,
+        projectDisplayName: null,
+        projectCanonicalRelpath: null,
+        acceptedAt: "2026-10-05T05:11:00.000Z",
+        observedAt: "2026-10-05T05:10:30.000Z",
+        transactionStartedAt: "2026-10-05T05:10:45.000Z",
+        rawRelpath: "General/Null Flags/Raw Conversation.json",
+        currentRawSha256: RAW_1,
+        sourceFingerprint: RAW_1,
+        sourceClass: "structured-complete",
+        completenessState: "COMPLETE",
+        isStarred: null,
+        isArchived: null,
+        isPinned: null,
+        counts: {
+          messageCount: 1,
+          exchangeCount: 1,
+          assetCount: 0,
+        },
+        baseIndexSha256: INDEX_1,
+      });
+      expect(flagRow(database, "conversation-null-flags")).toEqual([
+        { is_starred: null, is_archived: null, is_pinned: null },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
+  it("moves an unchanged conversation's index location without a new revision", async () => {
+    const runtime = await sqlite();
+    const database = await seededDatabase(runtime);
+    try {
+      const revisionCount = () =>
+        queryRows<{ count: number }>(
+          database,
+          `SELECT COUNT(*) AS count
+           FROM conversation_revisions
+           WHERE conversation_id = 'conversation-1'`,
+        )[0]?.count;
+      const ledgerCount = () =>
+        queryRows<{ count: number }>(
+          database,
+          "SELECT COUNT(*) AS count FROM change_ledger",
+        )[0]?.count;
+      const transactionCount = () =>
+        queryRows<{ count: number }>(
+          database,
+          "SELECT COUNT(*) AS count FROM transactions",
+        )[0]?.count;
+      expect(revisionCount()).toBe(1);
+
+      recordUnchangedConversationCheck(database, {
+        conversationId: "conversation-1",
+        runId: "run-unchanged",
+        checkedAt: "2026-10-04T00:01:00.000Z",
+        classification: "identical",
+        candidateRawSha256: RAW_1,
+        projectId: null,
+        projectDisplayName: null,
+        projectCanonicalRelpath: null,
+        canonicalRelpath: "General/Ledger Test/",
+        sourceScope: "general",
+        displayTitle: "Ledger Test",
+      });
+      expect(
+        queryRows<{ count: number }>(
+          database,
+          "SELECT COUNT(*) AS count FROM projects",
+        )[0]?.count,
+      ).toBe(0);
+      expect(revisionCount()).toBe(1);
+
+      recordUnchangedConversationCheck(database, {
+        conversationId: "conversation-1",
+        runId: "run-unchanged",
+        checkedAt: "2026-10-04T00:02:00.000Z",
+        classification: "identical",
+        candidateRawSha256: RAW_1,
+        projectId: "project-moved",
+        projectDisplayName: "Moved Project",
+        projectCanonicalRelpath: "Projects/Moved Project/",
+        canonicalRelpath: "Projects/Moved Project/Conversations/Ledger Test/",
+        sourceScope: "projects",
+        displayTitle: "Ledger Test Moved",
+      });
+      expect(
+        queryRows<{
+          project_id: string | null;
+          display_title: string;
+          canonical_relpath: string;
+          source_scope: string;
+          current_raw_sha256: string;
+          current_revision: number;
+        }>(
+          database,
+          `SELECT project_id, display_title, canonical_relpath, source_scope,
+                  current_raw_sha256, current_revision
+           FROM conversations
+           WHERE conversation_id = 'conversation-1'`,
+        ),
+      ).toEqual([
+        {
+          project_id: "project-moved",
+          display_title: "Ledger Test Moved",
+          canonical_relpath: "Projects/Moved Project/Conversations/Ledger Test/",
+          source_scope: "projects",
+          current_raw_sha256: RAW_1,
+          current_revision: 1,
+        },
+      ]);
+      expect(
+        queryRows<{
+          display_name: string;
+          canonical_relpath: string;
+        }>(
+          database,
+          `SELECT display_name, canonical_relpath
+           FROM projects
+           WHERE project_id = 'project-moved'`,
+        ),
+      ).toEqual([
+        {
+          display_name: "Moved Project",
+          canonical_relpath: "Projects/Moved Project/",
+        },
+      ]);
+      expect(revisionCount()).toBe(1);
+      expect(ledgerCount()).toBe(0);
+      expect(transactionCount()).toBe(0);
+    } finally {
+      database.close();
+    }
+  });
+});

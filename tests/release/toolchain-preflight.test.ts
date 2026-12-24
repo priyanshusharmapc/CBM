@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,7 +63,11 @@ function fakeNpmDirectory(version: string, tools: ("npm" | "npx")[]): string {
     writeFileSync(path.join(directory, `node_modules/npm/bin/${tool}-cli.js`), `console.log(${JSON.stringify(version)});\n`);
   }
   for (const tool of tools) {
-    for (const name of [tool, `${tool}.cmd`]) writeFileSync(path.join(directory, name), "");
+    for (const name of [tool, `${tool}.cmd`]) {
+      const launcher = path.join(directory, name);
+      writeFileSync(launcher, "");
+      chmodSync(launcher, 0o755);
+    }
   }
   return directory;
 }
@@ -193,6 +197,32 @@ describe("child PATH resolution", () => {
     const fake = fakeNpmDirectory(pins.npm, ["npm"]);
     expect(locateNpmPackage(path.join(fake, "npm"))).toMatchObject({ root: path.join(fake, "node_modules/npm") });
     expect(locateNpmPackage(path.join(tmpdir(), "no-such-launcher"))).toBeNull();
+  });
+
+  it("locates npm from the Unix prefix bin and lib/node_modules layout", () => {
+    const prefix = mkdtempSync(path.join(tmpdir(), "cbm-unix-npm-"));
+    roots.push(prefix);
+    const pkg = path.join(prefix, "lib", "node_modules", "npm");
+    mkdirSync(path.join(pkg, "bin"), { recursive: true });
+    mkdirSync(path.join(prefix, "bin"), { recursive: true });
+    writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ name: "npm", version: pins.npm }));
+    writeFileSync(path.join(pkg, "bin", "npm-cli.js"), `console.log(${JSON.stringify(pins.npm)});\n`);
+    writeFileSync(path.join(pkg, "bin", "npx-cli.js"), `console.log(${JSON.stringify(pins.npm)});\n`);
+    const launcher = path.join(prefix, "bin", "npm");
+    writeFileSync(launcher, "#!/bin/sh\n");
+    expect(locateNpmPackage(launcher)).toMatchObject({
+      root: pkg,
+      cli: path.join(pkg, "bin", "npm-cli.js"),
+      npxCli: path.join(pkg, "bin", "npx-cli.js"),
+    });
+  });
+
+  it("skips a directory named npm when resolving from PATH", () => {
+    const shadow = mkdtempSync(path.join(tmpdir(), "cbm-npm-dir-"));
+    roots.push(shadow);
+    mkdirSync(path.join(shadow, "npm"));
+    expect(resolveOnPath("npm", { PATH: shadow }, "linux")).toBeNull();
+    expect(resolveOnPath("npm", { PATH: shadow }, "win32")).toBeNull();
   });
 });
 

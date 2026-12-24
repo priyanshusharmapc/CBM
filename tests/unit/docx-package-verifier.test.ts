@@ -368,6 +368,9 @@ describe("T040 independent DOCX package verifier", () => {
     });
     expect(result.disposition).toBe("fail");
     expect(failed("package:standard", result)).toBe(true);
+    expect(result.checks.find((item) => item.id === "package:standard")?.detail).toContain(
+      "DOCX bytes are not a readable OPC/ZIP package",
+    );
     expect(result.cleanFidelityAllowed).toBe(false);
   });
 
@@ -406,6 +409,9 @@ describe("T040 independent DOCX package verifier", () => {
     });
 
     expect(failed("package:standard", result)).toBe(true);
+    const packageCheck = result.checks.find((item) => item.id === "package:standard");
+    expect(packageCheck?.detail).toContain("word/styles.xml exceeded verifier byte limit");
+    expect(packageCheck?.detail).not.toContain("not a readable OPC/ZIP package");
     expect(result.cleanFidelityAllowed).toBe(false);
   });
 

@@ -1381,17 +1381,16 @@ function contentToBlocks(
     // BUG-R8-12: a thoughts message whose items expose no summary is
     // withheld private reasoning (REQ-INGEST-006), recorded above as a
     // PRIVATE_REASONING_OMITTED diagnostic. It is a declared omission, not
-    // unsupported material. Only a malformed `thoughts` field stays unknown.
-    if (
-      blocks.length === 0 &&
-      !Array.isArray(content.thoughts)
-    ) {
-      return [
-        unknownBlock(
-          contentType,
-          content,
-        ),
-      ];
+    // unsupported material. A non-array `thoughts` field is the same omission.
+    if (!Array.isArray(content.thoughts)) {
+      diagnostics.push({
+        code: "PRIVATE_REASONING_OMITTED",
+        severity: "warning",
+        detail:
+          "provider thoughts item did not expose a safe summary and was omitted",
+        sourcePath: null,
+      });
+      return [];
     }
     return blocks;
   }
@@ -1412,27 +1411,30 @@ function contentToBlocks(
       optionalString(
         content.text,
       );
-    return summary === null
-      ? [
-          unknownBlock(
-            contentType,
-            content,
-          ),
-        ]
-      : [
-          {
-            type:
-              "reasoning-summary",
-            exposure:
-              "provider-exposed",
-            summary,
-            metadata:
-              asJsonValue({
-                sourceType:
-                  contentType,
-              }),
-          },
-        ];
+    if (summary === null) {
+      diagnostics.push({
+        code: "PRIVATE_REASONING_OMITTED",
+        severity: "warning",
+        detail:
+          "provider reasoning_recap item did not expose a safe summary and was omitted",
+        sourcePath: null,
+      });
+      return [];
+    }
+    return [
+      {
+        type:
+          "reasoning-summary",
+        exposure:
+          "provider-exposed",
+        summary,
+        metadata:
+          asJsonValue({
+            sourceType:
+              contentType,
+          }),
+      },
+    ];
   }
 
   if (

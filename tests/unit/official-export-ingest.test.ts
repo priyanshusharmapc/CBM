@@ -479,6 +479,121 @@ describe("T016 official OpenAI export ingestion", () => {
     await source.close();
   });
 
+  it("omits malformed non-array thoughts instead of leaking them as unknown content", async () => {
+    const secret = "private-malformed-thoughts-secret";
+    const conversation = conversationFixture({
+      id: "conversation-malformed-thoughts",
+      title: "Malformed Thoughts",
+      userText: "question",
+      assistantText: "placeholder",
+    });
+    const assistantNode =
+      conversation.mapping["conversation-malformed-thoughts-assistant"] as {
+        message: {
+          content: unknown;
+        };
+      };
+    assistantNode.message.content = {
+      content_type: "thoughts",
+      thoughts: {
+        content: secret,
+        summary: "not-an-array-summary",
+      },
+    };
+
+    const source = createOfficialExportFileMapSource({
+      "conversations.json": JSON.stringify([conversation]),
+    });
+    const result = await ingestOfficialOpenAiExport(source);
+    const candidate = result.candidates[0];
+    expect(candidate).toBeDefined();
+
+    const assistant = candidate!.normalized.messages.find(
+      (message) => message.messageId === "msg-conversation-malformed-thoughts-assistant",
+    );
+    expect(assistant?.content.map((block) => block.kind)).toEqual([]);
+    expect(assistant?.content.some((block) => block.kind === "unknown")).toBe(false);
+    expect(JSON.stringify(candidate!.normalized)).not.toContain(secret);
+    expect(JSON.stringify(candidate!.normalized)).not.toContain("not-an-array-summary");
+    expect(candidate!.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "PRIVATE_REASONING_OMITTED",
+        severity: "warning",
+      }),
+    );
+
+    await source.close();
+  });
+
+  it("omits malformed reasoning_recap without a summary string and keeps a summary string", async () => {
+    const secret = "private-malformed-recap-secret";
+    const visible = "Provider-visible recap summary";
+    const malformed = conversationFixture({
+      id: "conversation-malformed-recap",
+      title: "Malformed Recap",
+      userText: "question",
+      assistantText: "placeholder",
+    });
+    const malformedNode =
+      malformed.mapping["conversation-malformed-recap-assistant"] as {
+        message: { content: unknown };
+      };
+    malformedNode.message.content = {
+      content_type: "reasoning_recap",
+      content: { text: secret },
+    };
+    const summarized = conversationFixture({
+      id: "conversation-recap-summary",
+      title: "Recap Summary",
+      userText: "question",
+      assistantText: "placeholder",
+    });
+    const summarizedNode =
+      summarized.mapping["conversation-recap-summary-assistant"] as {
+        message: { content: unknown };
+      };
+    summarizedNode.message.content = {
+      content_type: "reasoning_recap",
+      content: visible,
+      hidden_detail: secret,
+    };
+
+    const source = createOfficialExportFileMapSource({
+      "conversations.json": JSON.stringify([malformed, summarized]),
+    });
+    const result = await ingestOfficialOpenAiExport(source);
+    const malformedCandidate = result.candidates.find((item) => item.identity.id === "conversation-malformed-recap");
+    const summarizedCandidate = result.candidates.find((item) => item.identity.id === "conversation-recap-summary");
+    expect(malformedCandidate).toBeDefined();
+    expect(summarizedCandidate).toBeDefined();
+
+    const omitted = malformedCandidate!.normalized.messages.find(
+      (message) => message.messageId === "msg-conversation-malformed-recap-assistant",
+    );
+    expect(omitted?.content.map((block) => block.kind)).toEqual([]);
+    expect(omitted?.content.some((block) => block.kind === "unknown")).toBe(false);
+    expect(JSON.stringify(malformedCandidate!.normalized)).not.toContain(secret);
+    expect(malformedCandidate!.diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "PRIVATE_REASONING_OMITTED",
+        severity: "warning",
+      }),
+    );
+
+    const kept = summarizedCandidate!.normalized.messages.find(
+      (message) => message.messageId === "msg-conversation-recap-summary-assistant",
+    );
+    expect(kept?.content.map((block) => block.kind)).toEqual(["reasoning-summary"]);
+    expect(kept?.content[0]).toMatchObject({
+      kind: "reasoning-summary",
+      summary: visible,
+    });
+    expect(JSON.stringify(summarizedCandidate!.normalized)).toContain(visible);
+    expect(JSON.stringify(summarizedCandidate!.normalized)).not.toContain(secret);
+
+    await source.close();
+  });
+
   it("supports numbered conversation shards and deduplicates identical canonical records", async () => {
     const first = conversationFixture({
       id: "conversation-a",
