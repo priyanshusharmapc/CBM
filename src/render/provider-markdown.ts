@@ -341,6 +341,120 @@ function transformProse(text: string, options: PrepareOptions): string {
   return output;
 }
 
+interface ProseSubChunk {
+  readonly kind: "prose" | "indented-code";
+  readonly lines: string[];
+}
+
+function leadingColumns(line: string): number {
+  let columns = 0;
+  for (const ch of line) {
+    if (ch === " ") {
+      columns += 1;
+    } else if (ch === "\t") {
+      columns += 4 - (columns % 4);
+    } else {
+      break;
+    }
+  }
+  return columns;
+}
+
+function listMarkerContentColumn(line: string): number | null {
+  const match = /^( {0,3})([-+*]|\d{1,9}[.)])([ \t]+|$)(.*)$/.exec(line);
+  if (match === null) {
+    return null;
+  }
+  const lead = leadingColumns(match[1] ?? "");
+  const markerWidth = (match[2] ?? "").length;
+  const gapRaw = match[3] ?? "";
+  if (gapRaw.length === 0) {
+    return lead + markerWidth + 1;
+  }
+  // CommonMark: a gap of 5+ columns starts an indented code block inside the item.
+  const gapWidth = leadingColumns((match[1] ?? "") + (match[2] ?? "") + gapRaw) - (lead + markerWidth);
+  return gapWidth >= 5 ? lead + markerWidth + 1 : lead + markerWidth + gapWidth;
+}
+
+/**
+ * Splits a non-fenced chunk into ordinary prose and CommonMark top-level
+ * indented code blocks (4+ columns after a blank line or chunk start, outside
+ * any enclosing list item). Indented code blocks must remain untouched so
+ * `<tag>`, `</tag>`, `$`, and `#` survive round-trip verification verbatim.
+ */
+function splitIndentedCode(lines: readonly string[]): ProseSubChunk[] {
+  const chunks: ProseSubChunk[] = [];
+  const listStack: number[] = [];
+  let current: ProseSubChunk | null = null;
+  let previousBlank = true;
+
+  const pushProse = (line: string): void => {
+    if (current === null || current.kind !== "prose") {
+      current = { kind: "prose", lines: [] };
+      chunks.push(current);
+    }
+    current.lines.push(line);
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    const blank = line.trim().length === 0;
+
+    if (blank) {
+      pushProse(line);
+      previousBlank = true;
+      continue;
+    }
+
+    const columns = leadingColumns(line);
+    while (listStack.length > 0 && columns < listStack[listStack.length - 1]!) {
+      listStack.pop();
+    }
+
+    if (listStack.length === 0 && previousBlank && columns >= 4) {
+      const codeLines: string[] = [line];
+      const pendingBlanks: string[] = [];
+      let cursor = index + 1;
+      while (cursor < lines.length) {
+        const next = lines[cursor] ?? "";
+        if (next.trim().length === 0) {
+          pendingBlanks.push(next);
+          cursor += 1;
+          continue;
+        }
+        if (leadingColumns(next) >= 4) {
+          codeLines.push(...pendingBlanks, next);
+          pendingBlanks.length = 0;
+          cursor += 1;
+          continue;
+        }
+        break;
+      }
+      chunks.push({ kind: "indented-code", lines: codeLines });
+      current = null;
+      if (pendingBlanks.length > 0) {
+        for (const trailingBlank of pendingBlanks) {
+          pushProse(trailingBlank);
+        }
+        previousBlank = true;
+      } else {
+        previousBlank = false;
+      }
+      index = cursor - 1;
+      continue;
+    }
+
+    const markerContent = listMarkerContentColumn(line);
+    if (markerContent !== null) {
+      listStack.push(markerContent);
+    }
+    pushProse(line);
+    previousBlank = false;
+  }
+
+  return chunks;
+}
+
 /** Faithful assistant Markdown with document containment. Code is untouched. */
 export function prepareProviderMarkdown(
   text: string,
@@ -366,18 +480,24 @@ export function prepareProviderMarkdown(
       pieces.push(lines.join("\n"));
       continue;
     }
-    const prose = demoteHeadings(
-      chunk.lines,
-      options.headingOffset ?? HEADING_LEVEL_OFFSET,
-    ).join("\n");
-    pieces.push(
-      transformProse(
-        options.footnoteScope === undefined
-          ? prose
-          : scopeFootnotes(prose, options.footnoteScope),
-        options,
-      ),
-    );
+    for (const sub of splitIndentedCode(chunk.lines)) {
+      if (sub.kind === "indented-code") {
+        pieces.push(sub.lines.join("\n"));
+        continue;
+      }
+      const prose = demoteHeadings(
+        sub.lines,
+        options.headingOffset ?? HEADING_LEVEL_OFFSET,
+      ).join("\n");
+      pieces.push(
+        transformProse(
+          options.footnoteScope === undefined
+            ? prose
+            : scopeFootnotes(prose, options.footnoteScope),
+          options,
+        ),
+      );
+    }
   }
   return pieces.join("\n");
 }
@@ -539,45 +659,51 @@ export function maskMath(
       pieces.push(chunk.lines.join("\n"));
       continue;
     }
-    const text = chunk.lines.join("\n");
-    let output = "";
-    let index = 0;
-    while (index < text.length) {
-      const character = text[index] ?? "";
-      if (character === "`") {
-        const run = backtickRun(text, index);
-        const close = findClosingBackticks(text, index + run, run);
-        const end = close === -1 ? index + run : close + run;
-        output += text.slice(index, end);
-        index = end;
+    for (const sub of splitIndentedCode(chunk.lines)) {
+      if (sub.kind === "indented-code") {
+        pieces.push(sub.lines.join("\n"));
         continue;
       }
-      if (character === "\\") {
-        output += text.slice(index, index + 2);
-        index += 2;
-        continue;
-      }
-      if (character === "$") {
-        if (text[index + 1] === "$") {
-          const close = text.indexOf("$$", index + 2);
-          if (close !== -1 && close > index + 2) {
-            output += mathToken(text.slice(index + 2, close), true);
-            index = close + 2;
-            continue;
-          }
-        } else {
-          const end = inlineDollarMathEnd(text, index);
-          if (end !== -1) {
-            output += mathToken(text.slice(index + 1, end), false);
-            index = end + 1;
-            continue;
+      const text = sub.lines.join("\n");
+      let output = "";
+      let index = 0;
+      while (index < text.length) {
+        const character = text[index] ?? "";
+        if (character === "`") {
+          const run = backtickRun(text, index);
+          const close = findClosingBackticks(text, index + run, run);
+          const end = close === -1 ? index + run : close + run;
+          output += text.slice(index, end);
+          index = end;
+          continue;
+        }
+        if (character === "\\") {
+          output += text.slice(index, index + 2);
+          index += 2;
+          continue;
+        }
+        if (character === "$") {
+          if (text[index + 1] === "$") {
+            const close = text.indexOf("$$", index + 2);
+            if (close !== -1 && close > index + 2) {
+              output += mathToken(text.slice(index + 2, close), true);
+              index = close + 2;
+              continue;
+            }
+          } else {
+            const end = inlineDollarMathEnd(text, index);
+            if (end !== -1) {
+              output += mathToken(text.slice(index + 1, end), false);
+              index = end + 1;
+              continue;
+            }
           }
         }
+        output += character;
+        index += 1;
       }
-      output += character;
-      index += 1;
+      pieces.push(output);
     }
-    pieces.push(output);
   }
   return pieces.join("\n");
 }
