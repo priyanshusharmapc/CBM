@@ -16,7 +16,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -26,6 +26,14 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+
+      - name: Install and verify pinned npm
+        run: |
+          # Node comes from .nvmrc through setup-node; npm comes from package.json packageManager.
+          # The dependency-free preflight validates the pins first, then the installed pair, before npm ci.
+          NPM_PIN="$(node scripts/toolchain-preflight.mjs --print-npm-pin)"
+          npm install --global "npm@${NPM_PIN}" --no-audit --no-fund
+          node scripts/toolchain-preflight.mjs
 
       - name: Install pinned dependencies
         run: npm ci

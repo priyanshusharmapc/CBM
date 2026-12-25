@@ -277,7 +277,20 @@ async function verifyDocument(
   bytes: Uint8Array,
   checks: DocxPackageCheck[],
 ): Promise<void> {
-  const opened = await openPackage(bytes);
+  let opened: OpenPackage | null;
+  try {
+    opened = await openPackage(bytes);
+  } catch (error) {
+    if (error instanceof VerifierXmlByteLimitError) {
+      checks.push(check(
+        `package:${profile}`,
+        "fail",
+        error.message,
+      ));
+      return;
+    }
+    throw error;
+  }
   if (opened === null) {
     checks.push(check(
       `package:${profile}`,
@@ -477,15 +490,38 @@ function packagePartName(filename: string): string | null {
   return segments.join("/");
 }
 
+class VerifierXmlByteLimitError extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = "VerifierXmlByteLimitError";
+  }
+}
+
+function verifierByteLimitDetail(error: unknown): string | null {
+  if (error instanceof VerifierXmlByteLimitError) {
+    return error.message;
+  }
+  if (error instanceof Error) {
+    if (error.message.includes("exceeded verifier byte limit")) {
+      return error.message;
+    }
+    if (error.cause !== undefined) {
+      return verifierByteLimitDetail(error.cause);
+    }
+  }
+  return null;
+}
+
 async function readBoundedEntryText(
   entry: FileEntry,
   maxBytes: number,
+  limitDetail: string,
 ): Promise<{ readonly text: string; readonly byteLength: number }> {
   if (
     typeof entry.uncompressedSize === "number" &&
     entry.uncompressedSize > maxBytes
   ) {
-    throw new Error("DOCX XML/RELS part exceeds verifier decompression bound");
+    throw new VerifierXmlByteLimitError(limitDetail);
   }
 
   const chunks: Uint8Array[] = [];
@@ -495,7 +531,7 @@ async function readBoundedEntryText(
       const copy = new Uint8Array(chunk);
       byteLength += copy.byteLength;
       if (byteLength > maxBytes) {
-        throw new Error("DOCX XML/RELS part exceeds verifier decompression bound");
+        throw new VerifierXmlByteLimitError(limitDetail);
       }
       chunks.push(copy);
     },
@@ -556,11 +592,15 @@ async function openPackage(bytes: Uint8Array): Promise<OpenPackage | null> {
         const remaining =
           MAX_VERIFIER_XML_AGGREGATE_BYTES - aggregateXmlBytes;
         if (remaining <= 0) {
-          return null;
+          throw new VerifierXmlByteLimitError("XML+rels exceeded verifier byte limit");
         }
+        const cap = Math.min(MAX_VERIFIER_XML_ENTRY_BYTES, remaining);
         const value = await readBoundedEntryText(
           entry,
-          Math.min(MAX_VERIFIER_XML_ENTRY_BYTES, remaining),
+          cap,
+          cap < MAX_VERIFIER_XML_ENTRY_BYTES
+            ? "XML+rels exceeded verifier byte limit"
+            : `${name} exceeded verifier byte limit`,
         );
         aggregateXmlBytes += value.byteLength;
         text.set(name, value.text);
@@ -571,7 +611,13 @@ async function openPackage(bytes: Uint8Array): Promise<OpenPackage | null> {
       return null;
     }
     return { names, text };
-  } catch {
+  } catch (error) {
+    const detail = verifierByteLimitDetail(error);
+    if (detail !== null) {
+      throw error instanceof VerifierXmlByteLimitError
+        ? error
+        : new VerifierXmlByteLimitError(detail);
+    }
     return null;
   } finally {
     await reader.close().catch(() => undefined);

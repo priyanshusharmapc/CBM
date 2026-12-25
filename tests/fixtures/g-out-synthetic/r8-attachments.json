@@ -1,0 +1,73 @@
+{
+  "id": "fake-conv-attach-0004",
+  "conversation_id": "fake-conv-attach-0004",
+  "title": "Fake Attachment Chat",
+  "create_time": 1760000000,
+  "update_time": 1760000001,
+  "current_node": "a",
+  "mapping": {
+    "root": {
+      "id": "root",
+      "parent": null,
+      "children": [
+        "u"
+      ],
+      "message": null
+    },
+    "u": {
+      "id": "u",
+      "parent": "root",
+      "children": [
+        "a"
+      ],
+      "message": {
+        "id": "m-u",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000000,
+        "content": {
+          "content_type": "multimodal_text",
+          "parts": [
+            "Fake request with a PDF and an image.",
+            {
+              "content_type": "file_attachment",
+              "asset_pointer": "file-service://file-fakeattach-pdf",
+              "name": "fake-invoice.pdf",
+              "mime_type": "application/pdf"
+            },
+            {
+              "content_type": "image_asset_pointer",
+              "asset_pointer": "file-service://file-fakeattach-png",
+              "size_bytes": 8,
+              "width": 2,
+              "height": 2
+            }
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "a": {
+      "id": "a",
+      "parent": "u",
+      "children": [],
+      "message": {
+        "id": "m-a",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000001,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake reply about the files."
+          ]
+        },
+        "metadata": {}
+      }
+    }
+  }
+}

@@ -52,10 +52,12 @@ describe("BUG-R8-12 thoughts without an exposed summary are a declared omission"
     const c = normalizeProviderConversationRecord(rec, opts as never);
     expect(c.normalized.messages.flatMap((m) => m.content.map((b) => b.kind))).toContain("unknown");
   });
-  it("a malformed thoughts field (not an array) stays unknown", () => {
+  it("a malformed thoughts field (not an array) is omitted instead of leaking raw text", () => {
     const rec = chat([]);
     (rec.mapping as Record<string, { message: { content: Record<string, unknown> } }>).th!.message.content = { content_type: "thoughts", thoughts: "fake-not-a-list" };
     const c = normalizeProviderConversationRecord(rec, opts as never);
-    expect(c.normalized.messages.flatMap((m) => m.content.map((b) => b.kind))).toEqual(["text", "unknown", "text"]);
+    expect(c.normalized.messages.flatMap((m) => m.content.map((b) => b.kind))).toEqual(["text", "text"]);
+    expect(JSON.stringify(c.normalized)).not.toContain("fake-not-a-list");
+    expect(c.diagnostics).toContainEqual(expect.objectContaining({ code: "PRIVATE_REASONING_OMITTED", severity: "warning" }));
   });
 });

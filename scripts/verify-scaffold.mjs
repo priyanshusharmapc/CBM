@@ -1,4 +1,7 @@
 import { access, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
+import { readPins } from "./toolchain-preflight.mjs";
 
 const requiredPaths = [
   "package.json",
@@ -36,8 +39,17 @@ for (const [sectionName, section] of Object.entries({
   }
 }
 
-if (typeof packageJson.packageManager !== "string" || !/^npm@\d/.test(packageJson.packageManager)) {
-  throw new Error("packageManager must pin the npm version used to create the lockfile");
+if (typeof packageJson.packageManager !== "string" || !/^npm@\d+\.\d+\.\d+$/.test(packageJson.packageManager)) {
+  throw new Error("packageManager must pin the exact npm version used to create the lockfile");
+}
+
+// The shared preflight owns the static pin cross-checks: .nvmrc, .node-version,
+// packageManager, engines, lock root metadata and the G-OUT manifest.
+const pinCheck = readPins(fileURLToPath(new URL("../", import.meta.url)));
+if (pinCheck.failures.length > 0) {
+  throw new Error(
+    `Toolchain pins are inconsistent: ${pinCheck.failures.map((item) => item.code + " " + item.message).join("; ")}`,
+  );
 }
 
 const sourceConstants = await readFile(

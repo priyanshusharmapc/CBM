@@ -2,17 +2,25 @@
 
 > **Development checkpoint** — Before planning or dispatch, run `python orchestration-schemas/profile.py --brief`. Read the [active selector](orchestration-schemas/active.json), its vN.json, [orchestration rules](orchestration-schemas/README.md) and [release guide](orchestration-schemas/RELEASE_GUIDE.md). This is a development checkpoint. Previous release approvals do not transfer.
 
+> **Coordinator reminders** — Use the [Kiro permission loop](orchestration-schemas/README.md#kiro-permission-loop) immediately after dispatch and verify every response on the originating terminal. For authorized live tests, [Orca Default already has a signed-in ChatGPT account and Violentmonkey according to the owner](orchestration-schemas/RELEASE_GUIDE.md#existing-orca-browser-and-native-folder-recovery). Verify the live profile and build before acting. Keep routine tests synthetic.
+
 ChatGPT Backup Manager is a local archive tool for your own ChatGPT chats and
 Projects. It saves Raw JSON, normalized data, Markdown, DOCX, attachments,
 and a portable SQLite index in a folder you choose.
 
 ## Current status
 
-Version 3.1.0 is in Phase 1 qualification. Integrated synthetic checks cover
-archive workflows, independent output verification, local refresh and Offline
-Reader behavior. Final exact-build qualification and signed-in owner
-acceptance are pending. See the [3.1.0 release notes](CHANGELOG.md#310--qualification-pending)
-for the test scope and [status](STATUS.md) for the remaining gates.
+Version 3.1.0 Phase 2 implementation closure is on `main` at `037f56d`:
+G1/G2/G3 settings and run-log UI polish, the decomposed production entrypoint,
+bounded run-log retention, performance/bundle optimizations, permission-aware
+archive reconnect, and the matching documentation reconciliation. Integrated
+synthetic checks cover archive workflows, independent output verification,
+local refresh and Offline Reader behavior. Final frozen-candidate
+qualification, independent exact-build UI review, and owner-authorized
+signed-in acceptance are still pending. See the
+[3.1.0 release notes](CHANGELOG.md#310--qualification-pending) for the test
+scope and [status](STATUS.md) for the remaining gates. No final PASS or release
+readiness is claimed.
 
 ## Supported environment
 
@@ -84,6 +92,20 @@ Full Export, Incremental Sync, and Current Thread use the same local archive
 engine. An official export or other recovery input can be supplied through
 the import workflow when the signed-in page cannot provide a needed source.
 
+### Archive reconnect and run-log retention
+
+- After a successful folder attach, the browser keeps a non-authoritative
+  handle and archive UUID. After reload, **Reconnect archive** appears when
+  that record is usable. Startup only reads the record and queries permission;
+  it does not request access, open the archive, write archive files, or start a
+  run. A Reconnect click requests permission if needed and verifies the
+  existing Archive Index UUID before attaching. Empty, unreadable, or different
+  folders fail closed. **Forget this folder** clears only the browser record.
+- **Run log retention** defaults to **Keep all run logs**. Optional bounds keep
+  the newest 100, 30, or 7 finished runs while preserving the seven-run floor
+  and active, resumable, failed, problem-bearing, and non-HEALTHY logs. Bounded
+  cleanup runs only after durable finalization; Archive Index run rows remain.
+
 ## Privacy and safety
 
 The manager reads your own ChatGPT data through your signed-in chatgpt.com
@@ -107,8 +129,10 @@ action.
 
 ## Known limits
 
-- After reloading ChatGPT, reattach the archive with the native folder picker
-  before continuing. Persistent native folder reattachment remains Phase 2 work.
+- After reloading ChatGPT, use **Reconnect archive** when it is offered, or
+  choose the folder again with the native picker. Reconnect availability
+  depends on browser handle persistence and permission; the remembered handle
+  is convenience state, not archive authority.
 - The available signed-in evidence did not prove a change involving attachments
   with the same provider basename. No separate Project Attachments surface was
   observed in that qualification. Backup coverage depends on what the signed-in
@@ -121,12 +145,32 @@ action.
 
 ## Maintainer documentation
 
+### Development toolchain
+
+Node and npm are development and CI tooling only. Users install the userscript
+and need no Node runtime. Maintainers use exactly Node `26.15.1` (LTS, pinned in
+`.nvmrc` and mirrored in `.node-version`) and npm `12.2.3` (`packageManager` in
+`package.json`). `engines` allow `node >=26.15.1 <27` and `npm >=12.2.3 <13`.
+Check the pair, including what `node`, `npm`, and `npx` resolve to on `PATH`,
+before installing dependencies:
+
+```
+node scripts/toolchain-preflight.mjs
+npm ci
+```
+
+The check has no dependencies, prints expected and actual versions, and exits
+non-zero on a mismatch. `npm run ci` runs it first, and the hosted workflow runs
+it before `npm ci`. See [ADR-0048](docs/adr/0048-node-26-npm-12-toolchain.md).
+Earlier release receipts that name Node 24 or npm 11 are history.
+
+### Development harness
+
 For local development, `npm run test:harness` runs typecheck, lint, the
 unit/contract/Suite A tests, separate single-worker stages for the loopback
 filesystem tests and raw SQLite-WASM fixtures, a userscript build, and synthetic
 Playwright workflow and output checks. The 10k-request stress case and PowerShell `Expand-Archive` integration run
-separately. Node >=24.21 is required
-and checked at startup. Its physical archive test gets a unique
+separately. The exact toolchain pins above are checked at startup. Its physical archive test gets a unique
 `scratch/runs/harness-<id>` root, which the harness removes only after the
 Playwright process and its cache handles have exited; failed run data is retained.
 The browser harness connects to the workspace-local

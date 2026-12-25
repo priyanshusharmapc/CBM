@@ -1,0 +1,60 @@
+{
+  "id": "fake-conv-starred-0007",
+  "conversation_id": "fake-conv-starred-0007",
+  "title": "Fake Project Chat",
+  "create_time": 1760000000,
+  "update_time": 1760000002,
+  "current_node": "fake-conv-starred-0007-n1",
+  "mapping": {
+    "root": {
+      "id": "root",
+      "parent": null,
+      "children": [
+        "fake-conv-starred-0007-n0"
+      ],
+      "message": null
+    },
+    "fake-conv-starred-0007-n0": {
+      "id": "fake-conv-starred-0007-n0",
+      "parent": "root",
+      "children": [
+        "fake-conv-starred-0007-n1"
+      ],
+      "message": {
+        "id": "fake-conv-starred-0007-m0",
+        "author": {
+          "role": "user",
+          "metadata": {}
+        },
+        "create_time": 1760000000,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake important."
+          ]
+        },
+        "metadata": {}
+      }
+    },
+    "fake-conv-starred-0007-n1": {
+      "id": "fake-conv-starred-0007-n1",
+      "parent": "fake-conv-starred-0007-n0",
+      "children": [],
+      "message": {
+        "id": "fake-conv-starred-0007-m1",
+        "author": {
+          "role": "assistant",
+          "metadata": {}
+        },
+        "create_time": 1760000001,
+        "content": {
+          "content_type": "text",
+          "parts": [
+            "Fake noted."
+          ]
+        },
+        "metadata": {}
+      }
+    }
+  }
+}

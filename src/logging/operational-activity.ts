@@ -126,6 +126,9 @@ export class OperationalActivityJournal {
   readonly #archiveCoalesceMs: number;
   #archiveDurableThroughActivitySequence = 0;
   #archivePersistenceFailures = 0;
+  // Counted into archivePersistenceFailures. No new stats field.
+  #archiveEventsDropped = 0;
+  #archiveWriteInFlight = false;
   readonly #privacyTransform =
     createForensicPrivacyTransform();
 
@@ -167,7 +170,8 @@ export class OperationalActivityJournal {
       archiveDurableThroughActivitySequence:
         this.#archiveDurableThroughActivitySequence,
       archivePersistenceFailures:
-        this.#archivePersistenceFailures,
+        this.#archivePersistenceFailures +
+        this.#archiveEventsDropped,
       archiveSinkAttached:
         this.#archiveSink !== null,
     });
@@ -491,6 +495,61 @@ export class OperationalActivityJournal {
     });
   }
 
+  #boundArchivePending(): void {
+    if (this.#archivePersistenceFailures === 0) {
+      return;
+    }
+    const limit = MAX_OPERATIONAL_ACTIVITY_EVENTS;
+    if (this.#archivePending.length <= limit) {
+      return;
+    }
+    // Keep the batch currently passed to the sink at the front so a
+    // later splice still removes the entries that were written.
+    const start = this.#archiveWriteInFlight
+      ? Math.min(
+          OPERATIONAL_ACTIVITY_ARCHIVE_BATCH_SIZE,
+          this.#archivePending.length,
+        )
+      : 0;
+    let excess =
+      this.#archivePending.length - limit;
+    let dropped = 0;
+    for (
+      let index = start;
+      index < this.#archivePending.length &&
+      excess > 0;
+    ) {
+      if (
+        this.#archivePending[index]!.severity ===
+        "debug"
+      ) {
+        this.#archivePending.splice(index, 1);
+        excess -= 1;
+        dropped += 1;
+      } else {
+        index += 1;
+      }
+    }
+    if (excess > 0) {
+      const available =
+        this.#archivePending.length - start;
+      const dropCount = Math.min(
+        excess,
+        available,
+      );
+      if (dropCount > 0) {
+        this.#archivePending.splice(
+          start,
+          dropCount,
+        );
+        dropped += dropCount;
+      }
+    }
+    if (dropped > 0) {
+      this.#archiveEventsDropped += dropped;
+    }
+  }
+
   #enqueueArchivePersistence(
     sink: OperationalActivityArchiveSink,
     event: OperationalActivityEvent,
@@ -498,6 +557,7 @@ export class OperationalActivityJournal {
     this.#archivePending.push(
       this.#archiveSafeEvent(event),
     );
+    this.#boundArchivePending();
     if (
       this.#archiveCoalesceMs === 0 ||
       this.#archivePending.length >=
@@ -547,6 +607,7 @@ export class OperationalActivityJournal {
                   OPERATIONAL_ACTIVITY_ARCHIVE_BATCH_SIZE)
             ) {
               first = false;
+              this.#boundArchivePending();
               const batch = Object.freeze(
                 this.#archivePending.slice(
                   0,
@@ -554,6 +615,7 @@ export class OperationalActivityJournal {
                 ),
               );
               try {
+                this.#archiveWriteInFlight = true;
                 await sink(batch);
                 this.#archivePending.splice(
                   0,
@@ -569,7 +631,10 @@ export class OperationalActivityJournal {
               } catch {
                 this.#archivePersistenceFailures += 1;
                 persistenceFailed = true;
+                this.#boundArchivePending();
                 break;
+              } finally {
+                this.#archiveWriteInFlight = false;
               }
             }
           } finally {

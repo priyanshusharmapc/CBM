@@ -78,14 +78,18 @@ After freezing the clean candidate and generating its prerequisite receipts, que
 
 Confirm that the connector returned the full issue inventory before recording the result. Either nonempty blocker classification fails convergence, and labels identifying P0, P1, or correctness also fail. Unrelated open issues are permissible.
 
-From `source/`, generate and verify the report against the same observation:
+From the package root, generate and verify the report against the same observation. On `priyanshusharmapc/CBM` the package root is the repository root. A nested checkout whose package root is `<repo>/source` remains valid; `HEAD:./` is then that subtree. Do not `cd source` on the flattened public tree.
 
 ```sh
-npm run convergence:t055 -- --final-candidate <root-commit> --blocker-observation <absolute-path>
-npm run convergence:t055 -- --verify-final-candidate <root-commit> --blocker-observation <absolute-path>
+npm run convergence:t055 -- --final-candidate <root-commit> --blocker-observation <absolute-path> [--owner-live-evidence <absolute-path>]
+npm run convergence:t055 -- --verify-final-candidate <root-commit> --blocker-observation <absolute-path> [--owner-live-evidence <absolute-path>]
 ```
 
+`--owner-live-evidence` is required only for a release-ready report. It must name a sanitized owner-live PASS file outside the checkout. Verification of a report that remains `LIVE_BACKUP_RESTORATION_IN_PROGRESS` rejects owner-live evidence.
+
 Both commands check the exact root commit, its `HEAD:./` package tree (nested or flattened checkout), and worktree cleanliness at the start and end. The observation must be at or after the commit's committer time, at most 24 hours old, and no later than the current time. The final report stores the SHA-256 of the entire external JSON file and the separate SHA-256 of its structured response payload. The verifier revalidates the observation, rehashes its bytes, and checks the report and its sidecar. Preserve all three files with release evidence. Refresh the observation and rerun convergence and verification if the 24-hour window lapses. If the candidate changes, rerun the prerequisite qualification against the new candidate.
+
+T055 also requires the T054 release report's `requiredGates` and `freshPassedGates` to include `G-OUT` and `G-READER-SCALE`, and requires `receiptBindings.gOutSha256` and `receiptBindings.readerScaleSha256` to be valid SHA-256 values carried unchanged by T049. Both T055 generation and final verification rehash `test-results/g-out/final-candidate-receipt.json` and `test-results/g-reader-scale/receipt.json` and fail when a receipt is missing, unreadable, or differs from the T054 binding. The final report stores the T054 bindings and the observed receipt hashes so the verifier can reject a receipt replaced after T054.
 
 ## Output
 
@@ -96,7 +100,9 @@ Integration mode writes:
 
 Final-candidate mode writes `final-candidate-convergence.json` and `final-candidate-convergence.sha256` in the same directory, preserving the integration pair. If a final-candidate run builds a report with failed checks, it writes a uniquely named `final-candidate-convergence-failed-*.json` and matching sidecar. The release verifier reads the successful final-candidate receipt path.
 
-A passing automated-convergence report states `LIVE_BACKUP_RESTORATION_IN_PROGRESS` while `qualification/owner-live-qualification.json` is pending or failed. Only sanitized `PASS` evidence bound to the exact Git revision and exact built userscript SHA-256, with Current Thread, Incremental Sync, and Full Export all passing, may permit T055 to emit `PRIVATE_INTERNAL_RELEASE_READY`.
+A passing automated-convergence report states `LIVE_BACKUP_RESTORATION_IN_PROGRESS` while `qualification/owner-live-qualification.json` remains the tracked pending sentinel and no external owner-live PASS file is supplied. The tracked sentinel is never replaced with PASS. PASS evidence is a second external JSON file outside the checkout, passed with `--owner-live-evidence`. It uses the existing owner-live schema and must be sanitized, pass all three run modes, and bind `exactSource.gitRevision` to the candidate commit and `exactSource.userscriptSha256` to the built userscript. `archiveVerification.status` must be `PASS`. `canonicalCounts` must contain non-negative integer `selected`, `completed`, `committed`, `unchanged`, and `failed` counts consistent with the owner runbook: at least one selected, every selected conversation completed, zero failed, and `committed + unchanged = completed`. `httpStatusClassSummary` must be present, with only `1xx`, `2xx`, `3xx`, `4xx`, and `5xx` keys and non-negative integer counts.
+
+The report retains the owner-live evidence role, SHA-256, candidate commit, and userscript hash. It does not persist the absolute external path, which can contain a local account name. Verification re-reads the supplied external file and requires its hash to match the report. A tracked PASS fails `owner-live-qualification-record-safe`, including in integration mode, so it cannot create a self-referential HEAD binding. Only a valid external PASS file in `FINAL_CANDIDATE` mode may permit T055 to emit `PRIVATE_INTERNAL_RELEASE_READY`; integration mode remains non-ready even when the external file is valid.
 
 It may **not** authorize a public release or invent a public version number.
 

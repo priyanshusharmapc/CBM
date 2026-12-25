@@ -246,6 +246,9 @@ const VOLATILE_PROVIDER_TOP_LEVEL_KEYS =
     "project_name",
     "is_archived",
     "is_starred",
+    "is_pinned",
+    "pinned_time",
+    "gizmo_id",
   ]);
 
 function jsonRecord(

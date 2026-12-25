@@ -1024,6 +1024,8 @@ export function renderWorkflowRunState(
         detail.dataset.cbmLane = "acquisition-pause";
       } else if (label === "Attempt") {
         detail.dataset.cbmLane = "attempt";
+      } else if (label === "Conversation") {
+        detail.dataset.cbmLane = "conversation";
       } else if (label === "Conversation elapsed") {
         detail.dataset.cbmLane = "conversation-elapsed";
       }

@@ -57,22 +57,34 @@ export class IncrementalSha256 {
     let offset = 0;
     this.#bytesHashed += input.byteLength;
 
-    while (offset < input.byteLength) {
+    // Fill a partial block first, then hash full blocks in place. Only the
+    // final short block needs copying into the reusable 64-byte buffer.
+    if (this.#bufferLength > 0) {
       const take = Math.min(
         64 - this.#bufferLength,
-        input.byteLength - offset,
+        input.byteLength,
       );
       this.#buffer.set(
-        input.subarray(offset, offset + take),
+        input.subarray(0, take),
         this.#bufferLength,
       );
       this.#bufferLength += take;
-      offset += take;
-
+      offset = take;
       if (this.#bufferLength === 64) {
         this.#compress(this.#buffer);
         this.#bufferLength = 0;
       }
+    }
+
+    while (offset + 64 <= input.byteLength) {
+      this.#compress(input, offset);
+      offset += 64;
+    }
+
+    if (offset < input.byteLength) {
+      const rest = input.subarray(offset);
+      this.#buffer.set(rest, 0);
+      this.#bufferLength = rest.byteLength;
     }
 
     return this;
@@ -108,16 +120,19 @@ export class IncrementalSha256 {
     this.#finished = true;
   }
 
-  #compress(block: Uint8Array): void {
+  #compress(
+    block: Uint8Array,
+    offset = 0,
+  ): void {
     const words = this.#words;
 
     for (let index = 0; index < 16; index += 1) {
-      const offset = index * 4;
+      const position = offset + index * 4;
       words[index] =
-        ((block[offset] ?? 0) << 24) |
-        ((block[offset + 1] ?? 0) << 16) |
-        ((block[offset + 2] ?? 0) << 8) |
-        (block[offset + 3] ?? 0);
+        ((block[position] ?? 0) << 24) |
+        ((block[position + 1] ?? 0) << 16) |
+        ((block[position + 2] ?? 0) << 8) |
+        (block[position + 3] ?? 0);
     }
 
     for (let index = 16; index < 64; index += 1) {

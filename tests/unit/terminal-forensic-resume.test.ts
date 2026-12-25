@@ -201,6 +201,26 @@ async function itemStatuses(
   }
 }
 
+function readBootstrapSource(): string {
+  return [
+    "../../src/bootstrap/entrypoint-presenters.ts",
+    "../../src/bootstrap/entrypoint-resume.ts",
+    "../../src/bootstrap/entrypoint-archive-outputs.ts",
+    "../../src/bootstrap/entrypoint-live-discovery.ts",
+    "../../src/bootstrap/entrypoint-run-controller.ts",
+    "../../src/bootstrap/production-entrypoint.ts",
+  ]
+    .map((relativePath) =>
+      readFileSync(
+        new URL(relativePath, import.meta.url),
+        "utf8",
+      ),
+    )
+    .join("\n")
+    .replace(/__ctx: EntryPoint(?:ArchiveOutputs|LiveDiscovery|RunController)Context,?\s*/gu, "")
+    .replace(/__ctx\./gu, "");
+}
+
 describe("terminal forensic closure through the archive worker", () => {
   it("refuses to treat an uncertain summary as a successful close", () => {
     expect(terminalIndexFinishForForensicClosure("FINALIZED", null)).toBe(
@@ -229,10 +249,7 @@ describe("terminal forensic closure through the archive worker", () => {
   });
 
   it("archive refresh and Resume share the worker persistIndexMutation settlement", async () => {
-    const source = readFileSync(
-      new URL("../../src/bootstrap/production-entrypoint.ts", import.meta.url),
-      "utf8",
-    );
+    const source = readBootstrapSource();
     expect(source).toContain(
       "settleResumableRunsClosedByTerminalForensicHistory(",
     );

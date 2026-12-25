@@ -179,6 +179,18 @@ export interface RecordUnchangedConversationCheckInput {
   readonly isStarred?: boolean | null;
   readonly isArchived?: boolean | null;
   readonly isPinned?: boolean | null;
+  /**
+   * Present together only. When they differ from the current row, the
+   * check updates conversations and upserts projects. It does not insert
+   * a revision, change-ledger, or transaction row, and it does not change
+   * current_raw_sha256 or current_revision.
+   */
+  readonly projectId?: string | null;
+  readonly projectDisplayName?: string | null;
+  readonly projectCanonicalRelpath?: string | null;
+  readonly canonicalRelpath?: string;
+  readonly sourceScope?: string;
+  readonly displayTitle?: string;
 }
 
 export interface RecordRejectedCandidateInput {
@@ -576,6 +588,163 @@ export function readConversationLedgerMetrics(
   );
 }
 
+function unchangedLocationInput(
+  input: RecordUnchangedConversationCheckInput,
+): AcceptedRevisionLocation | null {
+  const projectId = input.projectId;
+  const projectDisplayName = input.projectDisplayName;
+  const projectCanonicalRelpath = input.projectCanonicalRelpath;
+  const canonicalRelpath = input.canonicalRelpath;
+  const sourceScope = input.sourceScope;
+  const displayTitle = input.displayTitle;
+  if (
+    projectId === undefined &&
+    projectDisplayName === undefined &&
+    projectCanonicalRelpath === undefined &&
+    canonicalRelpath === undefined &&
+    sourceScope === undefined &&
+    displayTitle === undefined
+  ) {
+    return null;
+  }
+  if (
+    projectId === undefined ||
+    projectDisplayName === undefined ||
+    projectCanonicalRelpath === undefined ||
+    canonicalRelpath === undefined ||
+    sourceScope === undefined ||
+    displayTitle === undefined
+  ) {
+    throw new RevisionLedgerError(
+      "INVALID_INPUT",
+      "unchanged location update requires project, path, scope, and title together",
+    );
+  }
+  const location: AcceptedRevisionLocation = {
+    displayTitle,
+    canonicalRelpath,
+    sourceScope,
+    projectId,
+    projectDisplayName,
+    projectCanonicalRelpath,
+  };
+  assertAcceptedRevisionLocation(location);
+  return location;
+}
+
+function applyUnchangedConversationLocation(
+  database: SqliteDatabasePort,
+  conversationId: string,
+  location: AcceptedRevisionLocation,
+  checkedAt: string,
+): void {
+  const row = queryRows<{
+    project_id: string | null;
+    display_title: string;
+    canonical_relpath: string;
+    source_scope: string;
+  }>(
+    database,
+    `SELECT project_id, display_title, canonical_relpath, source_scope
+     FROM conversations
+     WHERE conversation_id = ?1`,
+    [conversationId],
+  )[0];
+  if (row === undefined) {
+    throw new RevisionLedgerError(
+      "CONVERSATION_NOT_FOUND",
+      "conversation does not exist: " + conversationId,
+    );
+  }
+
+  const conversationDiffers =
+    row.project_id !== location.projectId ||
+    row.display_title !== location.displayTitle ||
+    row.canonical_relpath !== location.canonicalRelpath ||
+    row.source_scope !== location.sourceScope;
+
+  let projectDiffers = false;
+  if (location.projectId !== null) {
+    const project = queryRows<{
+      display_name: string;
+      canonical_relpath: string;
+    }>(
+      database,
+      `SELECT display_name, canonical_relpath
+       FROM projects
+       WHERE project_id = ?1`,
+      [location.projectId],
+    )[0];
+    projectDiffers =
+      project === undefined ||
+      project.display_name !== location.projectDisplayName ||
+      project.canonical_relpath !== location.projectCanonicalRelpath;
+  }
+
+  if (!conversationDiffers && !projectDiffers) {
+    return;
+  }
+
+  if (location.projectId !== null) {
+    const projectDisplayName = location.projectDisplayName;
+    const projectCanonicalRelpath = location.projectCanonicalRelpath;
+    if (
+      projectDisplayName === null ||
+      projectCanonicalRelpath === null
+    ) {
+      throw new RevisionLedgerError(
+        "INVALID_INPUT",
+        "projectId requires project display name and canonical path",
+      );
+    }
+    execute(
+      database,
+      `INSERT INTO projects(
+         project_id,
+         display_name,
+         canonical_relpath,
+         source_scope,
+         source_fingerprint,
+         first_seen_at,
+         last_seen_at,
+         status
+       ) VALUES(
+         ?1, ?2, ?3, 'projects', NULL,
+         ?4, ?4, 'ACTIVE'
+       )
+       ON CONFLICT(project_id) DO UPDATE SET
+         display_name = excluded.display_name,
+         last_seen_at = excluded.last_seen_at,
+         status = 'ACTIVE'`,
+      [
+        location.projectId,
+        projectDisplayName,
+        projectCanonicalRelpath,
+        checkedAt,
+      ],
+    );
+  }
+
+  if (conversationDiffers) {
+    execute(
+      database,
+      `UPDATE conversations
+       SET project_id = ?1,
+           display_title = ?2,
+           canonical_relpath = ?3,
+           source_scope = ?4
+       WHERE conversation_id = ?5`,
+      [
+        location.projectId,
+        location.displayTitle,
+        location.canonicalRelpath,
+        location.sourceScope,
+        conversationId,
+      ],
+    );
+  }
+}
+
 export function recordUnchangedConversationCheck(
   database: SqliteDatabasePort,
   input: RecordUnchangedConversationCheckInput,
@@ -604,7 +773,17 @@ export function recordUnchangedConversationCheck(
     );
   }
 
+  const location = unchangedLocationInput(input);
+
   return withImmediateTransaction(database, () => {
+    if (location !== null) {
+      applyUnchangedConversationLocation(
+        database,
+        input.conversationId,
+        location,
+        input.checkedAt,
+      );
+    }
     const assignments = [
       "last_checked_at = ?1",
       "sync_check_count = sync_check_count + 1",
@@ -617,13 +796,11 @@ export function recordUnchangedConversationCheck(
       ["is_archived", input.isArchived],
       ["is_pinned", input.isPinned],
     ] as const) {
-      if (value === undefined) {
+      if (value === undefined || value === null) {
         continue;
       }
       assignments.push(`${column} = ?${bindings.length + 1}`);
-      bindings.push(
-        value === null ? null : value ? 1 : 0,
-      );
+      bindings.push(value ? 1 : 0);
     }
     assignments.push(
       `WHERE conversation_id = ?${bindings.length + 1}`,
@@ -1232,13 +1409,11 @@ export function recordAcceptedRevisionLedger(
       ["is_archived", input.isArchived],
       ["is_pinned", input.isPinned],
     ] as const) {
-      if (value === undefined) {
+      if (value === undefined || value === null) {
         continue;
       }
       assignments.push(`${column} = ?${bindings.length + 1}`);
-      bindings.push(
-        value === null ? null : value ? 1 : 0,
-      );
+      bindings.push(value ? 1 : 0);
     }
     assignments.push(
       `WHERE conversation_id = ?${bindings.length + 1}`,

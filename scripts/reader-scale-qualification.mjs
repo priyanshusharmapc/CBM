@@ -1,5 +1,6 @@
 // Run with npm run qualification:g-reader-scale on a quiet desktop Chrome host.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -7,10 +8,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
 import { build } from "esbuild";
 
+import { inspectToolchain } from "./toolchain-preflight.mjs";
+
+const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const directory = "Derived/Offline Reader";
 const diagnosticProfile = process.env.CBM_READER_SCALE_PROFILE === "1";
 const receipt = {
@@ -25,6 +29,9 @@ const receipt = {
   reader: null,
   generationErrors: { pageErrors: 0, crashes: 0 },
   failures: [],
+  sourceTree: null,
+  buildId: null,
+  userscriptSha256: null,
 };
 let workspace;
 let generationContext;
@@ -304,10 +311,11 @@ async function measureReader(query) {
 }
 
 try {
-  if (process.env.npm_execpath) {
-    receipt.toolchain.npm = execFileSync(process.execPath, [process.env.npm_execpath, "--version"], { encoding: "utf8" }).trim();
-  }
-  if (receipt.toolchain.node !== "24.22.0" || receipt.toolchain.npm !== "11.19.0") {
+  const toolchain = inspectToolchain({ root: repositoryRoot, env: process.env });
+  receipt.toolchain.npm = toolchain.actual.npm;
+  receipt.toolchain.expected = toolchain.pins;
+  if (!toolchain.ok) {
+    receipt.toolchain.failures = toolchain.failures.map(({ code, expected, actual }) => ({ code, expected, actual }));
     throw new ScaleFailure("TOOLCHAIN_MISMATCH");
   }
   const executablePath = process.env.CBM_PLAYWRIGHT_EXECUTABLE_PATH;
@@ -326,6 +334,16 @@ try {
   );
   receipt.commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   receipt.worktreeDirty = execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim() !== "";
+  receipt.sourceTree = execFileSync("git", ["rev-parse", "HEAD:./"], { encoding: "utf8" }).trim();
+  try {
+    const userscript = await readFile("dist/chatgpt-backup-manager.user.js");
+    receipt.userscriptSha256 = createHash("sha256").update(userscript).digest("hex");
+    receipt.buildId = /\bPRODUCT_BUILD_ID\s*=\s*(?:true\s*\?\s*)?["']([^"']+)["']/u
+      .exec(userscript.toString())?.[1] ?? null;
+  } catch {
+    receipt.userscriptSha256 = null;
+    receipt.buildId = null;
+  }
   receipt.headed = process.env.CBM_READER_SCALE_HEADED === "1";
   await context.route(/.*/u, (route) => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const page = await context.newPage();

@@ -1109,12 +1109,14 @@ describe("T022 manual Resume and startup remote gate", () => {
 
   it("binds entrypoint continuation to the post-lease live projection", () => {
     const source = readFileSync(
-      new URL(
-        "../../src/bootstrap/production-entrypoint.ts",
-        import.meta.url,
-      ),
-      "utf8",
-    );
+        new URL(
+          "../../src/bootstrap/entrypoint-run-controller.ts",
+          import.meta.url,
+        ),
+        "utf8",
+      )
+      .replace(/__ctx: EntryPoint(?:ArchiveOutputs|LiveDiscovery|RunController)Context,?\s*/gu, "")
+      .replace(/__ctx\./gu, "");
     const decisionAt = source.indexOf(
       "resumeContinuationFromLiveProjection(\n            liveResume,",
     );

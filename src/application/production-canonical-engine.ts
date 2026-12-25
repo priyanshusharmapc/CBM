@@ -436,32 +436,54 @@ function optionalSourceBoolean(
 function candidateArchiveFlags(
   candidate: CanonicalIngestionCandidate,
 ): {
-  readonly isStarred: boolean | null;
-  readonly isArchived: boolean | null;
-  readonly isPinned: boolean | null;
+  readonly isStarred?: boolean | null;
+  readonly isArchived?: boolean | null;
+  readonly isPinned?: boolean | null;
 } {
   const raw = rawRecord(candidate);
-  const pinned =
+  const flags: {
+    isStarred?: boolean | null;
+    isArchived?: boolean | null;
+    isPinned?: boolean | null;
+  } = {};
+  if (
+    Object.prototype.hasOwnProperty.call(
+      raw,
+      "is_starred",
+    )
+  ) {
+    flags.isStarred = optionalSourceBoolean(
+      raw.is_starred,
+    );
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(
+      raw,
+      "is_archived",
+    )
+  ) {
+    flags.isArchived = optionalSourceBoolean(
+      raw.is_archived,
+    );
+  }
+  if (
     Object.prototype.hasOwnProperty.call(
       raw,
       "is_pinned",
     )
-      ? optionalSourceBoolean(raw.is_pinned)
-      : Object.prototype.hasOwnProperty.call(
-            raw,
-            "pinned_time",
-          )
-        ? raw.pinned_time !== null
-        : null;
-  return Object.freeze({
-    isStarred: Object.prototype.hasOwnProperty.call(raw, "is_starred")
-      ? optionalSourceBoolean(raw.is_starred)
-      : null,
-    isArchived: Object.prototype.hasOwnProperty.call(raw, "is_archived")
-      ? optionalSourceBoolean(raw.is_archived)
-      : null,
-    isPinned: pinned,
-  });
+  ) {
+    flags.isPinned = optionalSourceBoolean(
+      raw.is_pinned,
+    );
+  } else if (
+    Object.prototype.hasOwnProperty.call(
+      raw,
+      "pinned_time",
+    )
+  ) {
+    flags.isPinned = raw.pinned_time !== null;
+  }
+  return Object.freeze(flags);
 }
 
 function candidateProject(
@@ -2245,6 +2267,67 @@ async function assertNewLocationSafeUnderLease(
   }
 }
 
+async function noteUnchangedLocationLeftInPlace(input: {
+  readonly runtime: ProductionArchiveRuntime;
+  readonly candidate: CanonicalIngestionCandidate;
+  readonly location: CandidateLocation;
+  readonly current: {
+    readonly canonicalRelpath: string;
+    readonly projectId: string | null;
+    readonly sourceScope: string;
+  };
+  readonly runId: string;
+}): Promise<void> {
+  const currentRoot = input.current.canonicalRelpath.replace(
+    /\/+$/,
+    "",
+  );
+  const plannedRoot = input.location.conversationRoot.replace(
+    /\/+$/,
+    "",
+  );
+  const samePlace =
+    archivePathEquivalenceKey(currentRoot) ===
+      archivePathEquivalenceKey(plannedRoot) &&
+    (input.current.projectId ?? null) ===
+      input.location.projectId &&
+    input.current.sourceScope === input.location.sourceScope;
+  if (samePlace) {
+    return;
+  }
+
+  // Archive filesystem has no directory-move method. Do not copy+delete.
+  // Leave the existing folder and index path untouched.
+  let reasonCode = "DIRECTORY_MOVE_UNAVAILABLE";
+  try {
+    await assertNewLocationSafeUnderLease({
+      runtime: input.runtime,
+      candidate: input.candidate,
+      location: input.location,
+    });
+  } catch (error) {
+    if (error instanceof ProductionCanonicalEngineError) {
+      reasonCode = error.code;
+    } else {
+      throw error;
+    }
+  }
+  recordOperationalActivity({
+    category: "filesystem",
+    eventType: "conversation.unchanged-location-move-skipped",
+    severity: "warn",
+    message:
+      "Identical Raw bytes changed conversation location, but the archive filesystem has no directory-move primitive. The existing folder and index path were left unchanged.",
+    data: Object.freeze({
+      runId: input.runId,
+      conversationId: String(input.candidate.identity.id),
+      reasonCode,
+      currentRelativeLength: currentRoot.length,
+      plannedRelativeLength: plannedRoot.length,
+    }),
+  });
+}
+
 async function observedBase(
   runtime: ProductionArchiveRuntime,
   state: Awaited<
@@ -3797,21 +3880,59 @@ async function preserveRejectedConversationBody(input: {
     REJECTED_CANDIDATES_DIRECTORY +
     "/" +
     rawSha256;
-  await input.runtime.filesystem.writeBytes(
-    directory + "/" + RAW_CONVERSATION_FILENAME,
-    input.bytes,
-  );
-  await input.runtime.filesystem.writeBytes(
-    directory + "/candidate-manifest.json",
-    rejectedCandidateManifestBytes({
-      conversationId: input.conversationId,
-      reasonCode: input.reasonCode,
-      reason: input.reason,
-      rawSha256,
-      observedAt: input.now(),
-      byteLength: input.bytes.byteLength,
-    }),
-  );
+  const rawRelativePath =
+    directory + "/" + RAW_CONVERSATION_FILENAME;
+  const manifestRelativePath =
+    directory + "/candidate-manifest.json";
+  let pathsFit = true;
+  try {
+    assertArchiveRelativePathFits(
+      rawRelativePath,
+      input.runtime.pathBudget,
+    );
+    assertArchiveRelativePathFits(
+      manifestRelativePath,
+      input.runtime.pathBudget,
+    );
+  } catch (error) {
+    if (
+      !(error instanceof ArchivePathPlanningError) ||
+      error.code !== "PATH_BUDGET_EXHAUSTED"
+    ) {
+      throw error;
+    }
+    pathsFit = false;
+    recordOperationalActivity({
+      category: "filesystem",
+      eventType: "rejected-candidate.path-budget-exhausted",
+      severity: "warn",
+      message:
+        "Rejected candidate files were not written because an archive-relative path exceeds the portable path budget.",
+      data: Object.freeze({
+        conversationId: input.conversationId,
+        reasonCode: "PATH_BUDGET_EXHAUSTED",
+        rawRelativeLength: rawRelativePath.length,
+        manifestRelativeLength: manifestRelativePath.length,
+      }),
+    });
+  }
+  if (pathsFit) {
+    await input.runtime.filesystem.writeBytes(
+      rawRelativePath,
+      input.bytes,
+    );
+    await input.runtime.filesystem.writeBytes(
+      manifestRelativePath,
+      rejectedCandidateManifestBytes({
+        conversationId: input.conversationId,
+        reasonCode: input.reasonCode,
+        reason: input.reason,
+        rawSha256,
+        observedAt: input.now(),
+        byteLength: input.bytes.byteLength,
+      }),
+    );
+  }
   if (
     state !== null &&
     state.currentRawSha256 !== null &&
@@ -4573,6 +4694,13 @@ export function createProductionCanonicalEngine(
           if (refreshed !== null) {
             return refreshed;
           }
+          await noteUnchangedLocationLeftInPlace({
+            runtime: options.runtime,
+            candidate,
+            location,
+            current,
+            runId: request.runId,
+          });
           const indexSha =
             await options.runtime
               .currentIndexSha256();

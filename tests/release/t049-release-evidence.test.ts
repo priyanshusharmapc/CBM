@@ -53,6 +53,10 @@ describe("T049 release evidence verification", () => {
         dependencyRevalidation: {
           state: string;
           fingerprint: string;
+          receiptBindings: {
+            gOutSha256: string;
+            readerScaleSha256: string;
+          };
         };
         productionEntrypoint: {
           gate: string;
@@ -148,6 +152,12 @@ describe("T049 release evidence verification", () => {
     expect(
       qualification.dependencyRevalidation.fingerprint,
     ).toMatch(/^[a-f0-9]{64}$/);
+    expect(
+      qualification.dependencyRevalidation.receiptBindings,
+    ).toEqual({
+      gOutSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      readerScaleSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
     expect(
       qualification.productionEntrypoint,
     ).toMatchObject({
@@ -295,6 +305,15 @@ describe("T049 release evidence verification", () => {
         expect.stringMatching(/Full Fidelity DOCX is retired\. Cross-reader qualification covers Conversation\.docx\./),
       ]),
     );
+  });
+
+  it("does not infer repository visibility from release authorization", async () => {
+    const source = await readFile(
+      path.join(root, "scripts/t049-release-evidence.mjs"),
+      "utf8",
+    );
+    expect(source).not.toContain("The product remains private/internal");
+    expect(source).toContain("Repository visibility is not that decision");
   });
 
   it("publishes a deterministic SHA-256 sidecar for the release evidence document", async () => {

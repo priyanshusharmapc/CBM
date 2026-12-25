@@ -57,12 +57,19 @@ approval.
 
 ### Phase 2 — product and operational quality
 
-Proceed after the verified Phase 1 checkpoint (CP1). Reconcile specifications
-with the implementation and address gaps. Improve UI and wording, log
-retention, runtime performance and bundle size, source structure including
-the production entrypoint, persistent archive-folder reconnection and the
-generated Archive System documentation. Run the Phase 2 checks and
-requalification at CP2.
+Implementation and documentation closure are complete for the Phase 2 baseline
+on `main`: UI/UX G1/G2/G3 polish, `P2-2` production-entrypoint decomposition,
+`P2-3` bounded run-log retention, `P2-4` performance/bundle optimization,
+`P2-6` permission-aware archive reconnect, and this `P2-7` documentation
+reconciliation. The source baseline is `037f56d`; the reconnect and retention
+implementation is `7deef3e`, the decomposition is `0b8b084`, and the
+performance checkpoint is `037f56d`.
+
+Final CP2 integrated qualification remains pending, including quiet-host
+`G-READER-SCALE` acceptance, fresh frozen-candidate G-OUT, LibreOffice G-VQA,
+T048/T049/T054/T055, package assembly, and exact-build evidence. Independent
+fresh-context Opus UI/UX review and owner-authorized signed-in qualification
+also remain pending. Phase 2 closure is not a release-ready claim.
 
 ## Historical implementation checkpoints
 

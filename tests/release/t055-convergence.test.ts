@@ -11,6 +11,7 @@ import {
   mkdir,
   mkdtemp,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
@@ -26,6 +27,8 @@ import {
 import {
   collectConvergenceHashGateFailures,
   blockerObservationFailure,
+  trackedOwnerLiveIsSentinel,
+  ownerLiveEvidenceFailure,
 } from "../../scripts/t055-convergence.mjs";
 import { computeQualificationFingerprint, stableJson } from "../../scripts/qualification-revalidation-core.mjs";
 
@@ -67,51 +70,15 @@ async function exactCandidateBindings(): Promise<{
   };
 }
 
-function ownerAcceptanceSatisfied(
-  owner: Record<string, unknown>,
-  head: string,
-  userscriptSha256: string,
-): boolean {
-  const exactSource =
-    owner.exactSource as
-      | {
-          gitRevision?: string | null;
-          userscriptSha256?: string | null;
-        }
-      | undefined;
-  const runModes =
-    owner.runModes as
-      | {
-          currentThread?: string;
-          incrementalSync?: string;
-          fullExport?: string;
-        }
-      | undefined;
-  return (
-    owner.schemaVersion === 1 &&
-    owner.gate ===
-      "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP" &&
-    owner.status === "PASS" &&
-    owner.credentialsPersisted === false &&
-    owner.conversationBodiesPersistedInEvidence ===
-      false &&
-    owner.protectiveMeasureBypass === false &&
-    exactSource?.gitRevision === head &&
-    exactSource?.userscriptSha256 ===
-      userscriptSha256 &&
-    runModes?.currentThread === "PASS" &&
-    runModes?.incrementalSync === "PASS" &&
-    runModes?.fullExport === "PASS" &&
-    owner.successState === "PASS"
-  );
-}
-
-function releaseDecisionForOwnerAcceptance(
-  accepted: boolean,
-): string {
-  return accepted
-    ? "PRIVATE_INTERNAL_RELEASE_READY"
-    : "LIVE_BACKUP_RESTORATION_IN_PROGRESS";
+function ownerLiveEntry(
+  report: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const entries = Array.isArray(report.externalEvidence)
+    ? (report.externalEvidence as Record<string, unknown>[])
+    : [];
+  return entries.find(
+    (entry) => entry?.role === "owner-live-qualification",
+  ) ?? null;
 }
 
 const expectedSources = {
@@ -176,29 +143,24 @@ describe("T055 source governance metadata", () => {
 
 describe("T055 final convergence report", () => {
   it("closes all 207 requirements against 57 tasks with no failed convergence check", async () => {
-    const [report, owner, bindings, closure] =
+    const [report, bindings, closure] =
       await Promise.all([
         readJson(
           "test-results/convergence/t055/t055-convergence.json",
         ),
-        readJson(
-          "qualification/owner-live-qualification.json",
-        ),
         exactCandidateBindings(),
         readJson("qualification/t055-requirement-closure-snapshot.json"),
       ]);
-    const accepted =
-      ownerAcceptanceSatisfied(
-        owner,
-        bindings.head,
-        bindings.userscriptSha256,
-      );
+    const ownerEntry = ownerLiveEntry(report);
+    const ownerReady =
+      report.evidenceMode === "FINAL_CANDIDATE" &&
+      ownerEntry !== null;
 
     expect(report.status).toBe("PASS");
     expect(report.releaseDecision).toBe(
-      releaseDecisionForOwnerAcceptance(
-        accepted,
-      ),
+      ownerReady
+        ? "PRIVATE_INTERNAL_RELEASE_READY"
+        : "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
     );
     expect(report.exactGitRevision).toBe(
       bindings.head,
@@ -224,6 +186,18 @@ describe("T055 final convergence report", () => {
     expect(report.exactGitRevision).toMatch(
       /^[a-f0-9]{40}$/,
     );
+    if (ownerEntry !== null) {
+      expect(ownerEntry).toMatchObject({
+        role: "owner-live-qualification",
+        gitRevision: bindings.head,
+        userscriptSha256: bindings.userscriptSha256,
+      });
+      expect(ownerEntry.sha256).toMatch(
+        /^[a-f0-9]{64}$/,
+      );
+    } else {
+      expect(ownerEntry).toBeNull();
+    }
   });
 
   it("does not use STATUS prose as convergence evidence and requires the production entrypoint gate", async () => {
@@ -300,12 +274,11 @@ describe("T055 final convergence report", () => {
         ),
         exactCandidateBindings(),
       ]);
-    const accepted =
-      ownerAcceptanceSatisfied(
-        owner,
-        bindings.head,
-        bindings.userscriptSha256,
-      );
+    const ownerEntry = ownerLiveEntry(report);
+    const ownerMatched = ownerEntry !== null;
+    const ownerReady =
+      report.evidenceMode === "FINAL_CANDIDATE" &&
+      ownerMatched;
 
     expect(
       report.publicReleaseAuthorized,
@@ -314,24 +287,48 @@ describe("T055 final convergence report", () => {
       report.ownerLiveQualification,
     ).toEqual({
       status: owner.status,
-      exactSourceMatched: accepted,
-      readinessGateSatisfied: accepted,
+      exactSourceMatched: ownerMatched,
+      readinessGateSatisfied: ownerReady,
       evidencePath:
         "qualification/owner-live-qualification.json",
+      externalEvidenceSha256: ownerEntry?.sha256 ?? null,
     });
     expect(
       report.releaseDecision,
     ).toBe(
-      releaseDecisionForOwnerAcceptance(
-        accepted,
-      ),
+      ownerReady
+        ? "PRIVATE_INTERNAL_RELEASE_READY"
+        : "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
     );
-    if (owner.status === "PENDING_OWNER_QUALIFICATION") {
+    if (ownerEntry !== null) {
+      expect(ownerEntry).toMatchObject({
+        role: "owner-live-qualification",
+        gitRevision: bindings.head,
+        userscriptSha256: bindings.userscriptSha256,
+      });
+      expect(ownerEntry.sha256).toMatch(
+        /^[a-f0-9]{64}$/,
+      );
+    } else {
+      expect(ownerMatched).toBe(false);
+    }
+    if (ownerReady) {
+      expect(
+        report.ownerLiveQualification,
+      ).toMatchObject({
+        exactSourceMatched: true,
+        readinessGateSatisfied: true,
+        externalEvidenceSha256: ownerEntry?.sha256,
+      });
+    } else {
       expect(report.status).toBe("PASS");
-      expect(report.releaseDecision).toBe("LIVE_BACKUP_RESTORATION_IN_PROGRESS");
-      expect(report.ownerLiveQualification).toMatchObject({
+      expect(report.releaseDecision).toBe(
+        "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+      );
+      expect(
+        report.ownerLiveQualification,
+      ).toMatchObject({
         status: "PENDING_OWNER_QUALIFICATION",
-        exactSourceMatched: false,
         readinessGateSatisfied: false,
       });
     }
@@ -363,7 +360,7 @@ describe("T055 final convergence report", () => {
           /Google Docs.*not executed.*not claimed/i,
         ),
         expect.stringMatching(
-          /private\/internal/i,
+          /public release number.*publicReleaseAuthorized/i,
         ),
       ]),
     );
@@ -516,7 +513,7 @@ describe("T055 hash-bound convergence predicates", () => {
 });
 
 const blockerPolicyPath = "qualification/t055-release-blockers.json";
-const repository = "priyanshusharmapc/ChatGPT-Backup-Manager-Script";
+const repository = "priyanshusharmapc/CBM";
 const observationTime = Date.parse("2026-12-02T15:00:00Z");
 const observationCandidate = {
   head: "a".repeat(40),
@@ -557,6 +554,11 @@ function observation(
 }
 
 describe("T055 blocker observation", () => {
+  it("uses the public repository identity from the tracked blocker policy", async () => {
+    const policy = await readJson(blockerPolicyPath);
+    expect(policy.repository).toBe(repository);
+  });
+
   it("permits unrelated open issues and accepts the 24-hour boundary", () => {
     expect(blockerObservationFailure(observation(), observationCandidate, observationTime)).toBeNull();
     expect(blockerObservationFailure(observation(), observationCandidate, observationTime + 86_400_000)).toBeNull();
@@ -587,6 +589,84 @@ describe("T055 blocker observation", () => {
   });
 });
 
+function ownerLiveFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1,
+    gate: "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP",
+    status: "PASS",
+    exactSource: {
+      gitRevision: "a".repeat(40),
+      userscriptSha256: "b".repeat(64),
+    },
+    runModes: {
+      currentThread: "PASS",
+      incrementalSync: "PASS",
+      fullExport: "PASS",
+    },
+    successState: "PASS",
+    canonicalCounts: { selected: 3, completed: 3, committed: 1, unchanged: 2, failed: 0 },
+    archiveVerification: { status: "PASS" },
+    httpStatusClassSummary: { "2xx": 3 },
+    credentialsPersisted: false,
+    conversationBodiesPersistedInEvidence: false,
+    protectiveMeasureBypass: false,
+    notes: "Sanitized synthetic owner-live fixture.",
+    ...overrides,
+  };
+}
+
+describe("T055 owner-live evidence", () => {
+  const candidate = {
+    head: "a".repeat(40),
+    userscriptSha256: "b".repeat(64),
+  };
+
+  it("accepts only the tracked pending sentinel as the in-checkout record", async () => {
+    const sentinel = await readJson("qualification/owner-live-qualification.json");
+    expect(trackedOwnerLiveIsSentinel(sentinel)).toBe(true);
+    expect(trackedOwnerLiveIsSentinel({
+      ...sentinel,
+      status: "PASS",
+      exactSource: { gitRevision: candidate.head, userscriptSha256: candidate.userscriptSha256 },
+    })).toBe(false);
+    expect(trackedOwnerLiveIsSentinel({
+      ...sentinel,
+      exactSource: { gitRevision: candidate.head, userscriptSha256: null },
+    })).toBe(false);
+  });
+
+  it("accepts a complete sanitized external PASS bound to the candidate and userscript", () => {
+    expect(ownerLiveEvidenceFailure(ownerLiveFixture(), candidate)).toBeNull();
+  });
+
+  it.each([
+    ["wrong candidate", { exactSource: { gitRevision: "c".repeat(40), userscriptSha256: candidate.userscriptSha256 } }],
+    ["wrong userscript hash", { exactSource: { gitRevision: candidate.head, userscriptSha256: "c".repeat(64) } }],
+    ["pending status", { status: "PENDING_OWNER_QUALIFICATION" }],
+    ["partial modes", { runModes: { currentThread: "PASS", incrementalSync: "PENDING", fullExport: "PASS" } }],
+    ["missing success", { successState: null }],
+    ["persisted credentials", { credentialsPersisted: true }],
+    ["persisted bodies", { conversationBodiesPersistedInEvidence: true }],
+    ["bypass", { protectiveMeasureBypass: true }],
+    ["missing canonical counts", { canonicalCounts: null }],
+    ["invalid canonical counts", { canonicalCounts: { selected: 3, completed: 3, committed: 1, unchanged: 1, failed: 0 } }],
+    ["failed canonical run", { canonicalCounts: { selected: 3, completed: 3, committed: 1, unchanged: 2, failed: 1 } }],
+    ["non-integer canonical counts", { canonicalCounts: { selected: 3, completed: 3, committed: 1.5, unchanged: 1.5, failed: 0 } }],
+    ["missing archive verification", { archiveVerification: null }],
+    ["failed archive verification", { archiveVerification: { status: "FAIL" } }],
+    ["unlabelled archive verification", { archiveVerification: { result: "PASS" } }],
+    ["missing HTTP evidence", { httpStatusClassSummary: null }],
+    ["malformed HTTP status class", { httpStatusClassSummary: { "2xx": 3, "6xx": 1 } }],
+    ["numeric HTTP status class", { httpStatusClassSummary: { "200": 3 } }],
+    ["non-integer HTTP count", { httpStatusClassSummary: { "2xx": 3.5 } }],
+    ["string HTTP count", { httpStatusClassSummary: { "2xx": "3" } }],
+    ["negative HTTP count", { httpStatusClassSummary: { "2xx": -1 } }],
+    ["unsupported field", { conversationBody: "must not be accepted" }],
+  ] as const)("rejects %s", (_case, overrides) => {
+    expect(ownerLiveEvidenceFailure(ownerLiveFixture(overrides), candidate)).toEqual(expect.any(String));
+  });
+});
+
 describe("T055 qualification modes", () => {
   it.each(["nested", "flattened"] as const)("binds an external observation and refuses an integration report or a changed checkout (%s checkout layout)", async (layout) => {
     const temporary = await mkdtemp(path.join(tmpdir(), "t055-modes-"));
@@ -603,10 +683,10 @@ describe("T055 qualification modes", () => {
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, JSON.stringify(data));
     };
-    const run = (args: string[], nodeOptions: string[] = []) => {
+    const run = (args: string[], nodeOptions: string[] = [], env: NodeJS.ProcessEnv = {}) => {
       const result = spawnSync(process.execPath, [
         ...nodeOptions, path.join(root, "scripts/t055-convergence.mjs"), ...args,
-      ], { cwd: source, encoding: "utf8", timeout: 15_000 });
+      ], { cwd: source, encoding: "utf8", timeout: 15_000, env: { ...process.env, ...env } });
       expect(result.error).toBeUndefined();
       return { exit: result.status, output: result.stdout + result.stderr };
     };
@@ -630,7 +710,7 @@ describe("T055 qualification modes", () => {
       expect(actualPolicy.criticalAssets).toContain(blockerPolicyPath);
       const policy = {
         schemaVersion: 1, policyId: "synthetic-t054-policy",
-        supportClaimRequiredGates: [], releaseClaimRequiredGates: ["PRODUCTION_ENTRYPOINT"],
+        supportClaimRequiredGates: [], releaseClaimRequiredGates: ["PRODUCTION_ENTRYPOINT", "G-OUT", "G-READER-SCALE"],
         criticalAssets: [blockerPolicyPath], criticalDependencies: [],
       };
       await save("qualification/revalidation-policy.json", policy);
@@ -672,14 +752,401 @@ describe("T055 qualification modes", () => {
       expect(digest(await readFile(path.join(source, blockerPolicyPath)))).toBe(ledgerHash);
       expect((await computeQualificationFingerprint(source, policy)).digest).toBe(fingerprint.digest);
 
+      const ownerSentinelPath = path.join(source, "qualification/owner-live-qualification.json");
+      const ownerSentinelBytes = await readFile(ownerSentinelPath);
+      const ownerLivePath = path.join(temporary, "owner-live-evidence.json");
+      const userscriptSha256 = digest(await readFile(path.join(source, "dist/chatgpt-backup-manager.user.js")));
+      await writeFile(ownerLivePath, JSON.stringify(ownerLiveFixture({
+        exactSource: { gitRevision: head, userscriptSha256 },
+      })));
+      const ownerLiveSha256 = digest(await readFile(ownerLivePath));
+      const readyArgs = [...finalArgs, "--owner-live-evidence", ownerLivePath];
+      expect(run(readyArgs)).toMatchObject({
+        exit: 0, output: expect.stringContaining("PRIVATE_INTERNAL_RELEASE_READY"),
+      });
+      const readyReport = JSON.parse(await readFile(finalPath, "utf8"));
+      expect(readyReport).toMatchObject({
+        status: "PASS",
+        releaseDecision: "PRIVATE_INTERNAL_RELEASE_READY",
+        ownerLiveQualification: {
+          exactSourceMatched: true,
+          readinessGateSatisfied: true,
+          externalEvidenceSha256: ownerLiveSha256,
+        },
+        externalEvidence: [
+          { role: "github-blocker-observation" },
+          {
+            role: "owner-live-qualification",
+            sha256: ownerLiveSha256,
+            gitRevision: head,
+            userscriptSha256,
+          },
+        ],
+      });
+      const ownerEntry = readyReport.externalEvidence.find(
+        (entry: { role?: string }) => entry.role === "owner-live-qualification",
+      );
+      expect(ownerEntry).not.toHaveProperty("path");
+      expect(JSON.stringify(ownerEntry)).not.toContain(temporary);
+      expect(readyReport.ownerLiveQualification).not.toHaveProperty("externalEvidencePath");
+      expect(JSON.stringify(readyReport)).not.toContain(ownerLivePath);
+      expect(JSON.stringify(readyReport)).not.toContain(ownerLivePath.replaceAll("\\", "\\\\"));
+      expect(JSON.stringify(readyReport)).not.toContain("externalEvidencePath");
+      const ownerEvidenceCheck = readyReport.checks.find(
+        (entry: { id?: string }) => entry.id === "owner-live-evidence-valid",
+      );
+      expect(ownerEvidenceCheck).toMatchObject({
+        pass: true,
+        detail: "external owner live evidence verified and bound to the exact candidate and userscript",
+      });
+      expect(run([...verifyArgs, "--owner-live-evidence", ownerLivePath]).exit).toBe(0);
+
+      const ownerLiveBytes = await readFile(ownerLivePath);
+      await writeFile(ownerLivePath, JSON.stringify({
+        ...JSON.parse(ownerLiveBytes.toString("utf8")),
+        notes: "changed after the release-ready report",
+      }));
+      expect(run([...verifyArgs, "--owner-live-evidence", ownerLivePath])).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("does not match the release-ready report"),
+      });
+      await writeFile(ownerLivePath, ownerLiveBytes);
+      expect(run([...verifyArgs, "--owner-live-evidence", ownerLivePath]).exit).toBe(0);
+
+      for (const [name, exactSource, message] of [
+        ["wrong revision", { gitRevision: "c".repeat(40), userscriptSha256 }, "not bound to the exact candidate and userscript"],
+        ["wrong userscript", { gitRevision: head, userscriptSha256: "c".repeat(64) }, "not bound to the exact candidate and userscript"],
+      ] as const) {
+        await writeFile(ownerLivePath, JSON.stringify(ownerLiveFixture({ exactSource })));
+        expect(run(readyArgs), name).toMatchObject({
+          exit: 1,
+          output: expect.stringContaining(message),
+        });
+      }
+      await writeFile(ownerLivePath, ownerLiveBytes);
+      expect(run([...verifyArgs, "--owner-live-evidence", ownerLivePath]).exit).toBe(0);
+
+      // A supported symlink is only an alias: the real target and the supplied
+      // path must both stay outside the checkout.
+      const ownerAliasPath = path.join(temporary, "owner-live-alias.json");
+      let symlinkSupported = true;
+      try {
+        await symlink(ownerLivePath, ownerAliasPath);
+      } catch {
+        symlinkSupported = false;
+      }
+      if (symlinkSupported) {
+        expect(run([...verifyArgs, "--owner-live-evidence", ownerAliasPath]).exit).toBe(0);
+        const insideAlias = path.join(source, "test-results/owner-live-alias.json");
+        await symlink(ownerLivePath, insideAlias);
+        expect(run([...finalArgs, "--owner-live-evidence", insideAlias])).toMatchObject({
+          exit: 1, output: expect.stringContaining("outside the checkout"),
+        });
+        const insideTarget = path.join(source, "test-results/owner-live-target.json");
+        await copyFile(ownerLivePath, insideTarget);
+        const outsideAlias = path.join(temporary, "owner-live-to-inside.json");
+        await symlink(insideTarget, outsideAlias);
+        expect(run([...finalArgs, "--owner-live-evidence", outsideAlias])).toMatchObject({
+          exit: 1, output: expect.stringContaining("outside the checkout"),
+        });
+      }
+
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1, output: expect.stringContaining("requires --owner-live-evidence"),
+      });
+      expect(git("status", "--porcelain", "--untracked-files=all")).toBe("");
+      expect(await readFile(ownerSentinelPath)).toEqual(ownerSentinelBytes);
+      expect((await computeQualificationFingerprint(source, policy)).digest).toBe(fingerprint.digest);
+
+      // External owner evidence may be inspected in integration mode, but it cannot
+      // produce release readiness outside FINAL_CANDIDATE mode.
+      expect(run(["--owner-live-evidence", ownerLivePath])).toMatchObject({ exit: 0 });
+      const integrationOwnerReport = JSON.parse(await readFile(integrationPath, "utf8"));
+      expect(integrationOwnerReport).toMatchObject({
+        evidenceMode: "INTEGRATION",
+        releaseDecision: "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
+        ownerLiveQualification: {
+          exactSourceMatched: true,
+          readinessGateSatisfied: false,
+        },
+      });
+      expect(run([])).toMatchObject({ exit: 0 });
+      expect(await readFile(integrationPath, "utf8")).toBe(integrationReport);
+
+      // Restore the pending final report before the remaining negative cases.
+      expect(run(finalArgs)).toMatchObject({ exit: 0 });
+      expect(run(verifyArgs)).toMatchObject({ exit: 0 });
+      expect(await readFile(finalPath, "utf8")).toBe(finalReport);
+
+      const trackedPass = {
+        ...JSON.parse(ownerSentinelBytes.toString("utf8")),
+        status: "PASS",
+        exactSource: { gitRevision: head, userscriptSha256 },
+        runModes: { currentThread: "PASS", incrementalSync: "PASS", fullExport: "PASS" },
+        successState: "PASS",
+        canonicalCounts: { selected: 3, completed: 3, committed: 1, unchanged: 2, failed: 0 },
+        archiveVerification: { status: "PASS" },
+        httpStatusClassSummary: { "2xx": 3 },
+      };
+      await writeFile(ownerSentinelPath, JSON.stringify(trackedPass));
+      expect(run([])).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("owner-live-qualification-record-safe"),
+      });
+      await writeFile(ownerSentinelPath, ownerSentinelBytes);
+      expect(run([])).toMatchObject({ exit: 0 });
+      expect(await readFile(integrationPath, "utf8")).toBe(integrationReport);
+      expect((await computeQualificationFingerprint(source, policy)).digest).toBe(fingerprint.digest);
+
+      const missingOwnerPath = path.join(temporary, "missing-owner-live.json");
+      expect(run([...finalArgs, "--owner-live-evidence", missingOwnerPath])).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("readable file outside the checkout"),
+      });
+      const insideOwnerPath = path.join(source, "test-results/owner-live.json");
+      await copyFile(ownerLivePath, insideOwnerPath);
+      expect(run([...finalArgs, "--owner-live-evidence", insideOwnerPath])).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("outside the checkout"),
+      });
+
+      const ownerFaultPreload = path.join(temporary, "owner-fault.mjs");
+      await writeFile(ownerFaultPreload, `
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        const stat = fs.promises.stat;
+        const readFile = fs.promises.readFile;
+        const fault = process.env.T055_OWNER_FAULT;
+        const ownerPath = (value) => String(value).endsWith("owner-live-evidence.json");
+        fs.promises.stat = (...args) => {
+          if (fault === "stat" && ownerPath(args[0])) {
+            const error = new Error("EACCES: permission denied, stat '" + String(args[0]) + "'");
+            error.code = "EACCES";
+            return Promise.reject(error);
+          }
+          return stat(...args);
+        };
+        fs.promises.readFile = (...args) => {
+          if (fault === "readFile" && ownerPath(args[0])) {
+            const error = new Error("EACCES: permission denied, open '" + String(args[0]) + "'");
+            error.code = "EACCES";
+            return Promise.reject(error);
+          }
+          return readFile(...args);
+        };
+        syncBuiltinESMExports();
+      `);
+      for (const fault of ["stat", "readFile"]) {
+        const failedRun = run(
+          [...finalArgs, "--owner-live-evidence", ownerLivePath],
+          ["--import", pathToFileURL(ownerFaultPreload).href],
+          { T055_OWNER_FAULT: fault },
+        );
+        expect(failedRun, fault).toMatchObject({
+          exit: 1,
+          output: expect.stringContaining("readable file outside the checkout"),
+        });
+        const reportMatch = /T055 failed check report: (.+)/u.exec(failedRun.output);
+        expect(reportMatch, fault).not.toBeNull();
+        const failedReportPath = reportMatch?.[1]?.trim();
+        expect(failedReportPath, fault).toBeTruthy();
+        const failedReport = await readFile(failedReportPath!, "utf8");
+        expect(failedReport, fault).not.toContain(ownerLivePath);
+        expect(failedReport, fault).not.toContain(ownerLivePath.replaceAll("\\", "\\\\"));
+        expect(failedReport, fault).toContain("readable file outside the checkout");
+      }
+
       const statusPath = "test-results/revalidation/t054-release-status.json";
       const freshStatus = await readFile(path.join(source, statusPath), "utf8");
+      const freshT054 = JSON.parse(freshStatus);
       await save(statusPath, { state: "STALE" });
       expect(run(finalArgs)).toMatchObject({
         exit: 1, output: expect.stringMatching(/final-candidate-convergence-failed-[\da-f-]+\.json/u),
       });
       expect(await readFile(finalPath, "utf8")).toBe(finalReport);
       await writeFile(path.join(source, statusPath), freshStatus);
+
+      // Verification re-applies the shared T054 release-state predicate even
+      // when the receipt bindings themselves remain intact.
+      await save(statusPath, {
+        ...freshT054,
+        state: "STALE",
+        releaseOrSupportClaimAllowed: false,
+      });
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("T054 release state is not a FRESH release claim"),
+      });
+      await writeFile(path.join(source, statusPath), freshStatus);
+      expect(run(verifyArgs).exit).toBe(0);
+
+      await save(statusPath, {
+        ...freshT054,
+        currentFingerprintDigest: "0".repeat(64),
+      });
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("T049 release evidence does not carry the T054 fingerprint"),
+      });
+      await writeFile(path.join(source, statusPath), freshStatus);
+      expect(run(verifyArgs).exit).toBe(0);
+
+      const gOutReceiptPath = path.join(source, "test-results/g-out/final-candidate-receipt.json");
+      const readerScaleReceiptPath = path.join(source, "test-results/g-reader-scale/receipt.json");
+      const t049Path = path.join(source, "test-results/release/t049/release-evidence.json");
+      const gOutReceiptBytes = await readFile(gOutReceiptPath);
+      const readerScaleReceiptBytes = await readFile(readerScaleReceiptPath);
+      const t049Bytes = await readFile(t049Path);
+      const expectFailedReceiptCheck = async (id: string) => {
+        expect(run(finalArgs)).toMatchObject({
+          exit: 1,
+          output: expect.stringContaining(id),
+        });
+        expect(await readFile(finalPath, "utf8")).toBe(finalReport);
+      };
+
+      // Verification rehashes the receipts and rejects replacement after T054.
+      await writeFile(gOutReceiptPath, JSON.stringify({ synthetic: "replaced G-OUT" }) + "\n");
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("do not match the T054 receipt bindings"),
+      });
+      await writeFile(gOutReceiptPath, gOutReceiptBytes);
+      expect(run(verifyArgs).exit).toBe(0);
+
+      await rm(gOutReceiptPath);
+      await expectFailedReceiptCheck("t054-release-receipts-current");
+      await writeFile(gOutReceiptPath, gOutReceiptBytes);
+
+      await writeFile(readerScaleReceiptPath, JSON.stringify({ synthetic: "replaced reader scale" }) + "\n");
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("do not match the T054 receipt bindings"),
+      });
+      await writeFile(readerScaleReceiptPath, readerScaleReceiptBytes);
+      expect(run(verifyArgs).exit).toBe(0);
+      await writeFile(readerScaleReceiptPath, JSON.stringify({ synthetic: "replaced reader scale" }) + "\n");
+      await expectFailedReceiptCheck("t054-release-receipts-current");
+      await writeFile(readerScaleReceiptPath, readerScaleReceiptBytes);
+
+      // L1: receipt bytes can still match T054 bindings after dist is rebuilt.
+      // T055 must validate the receipts against the current candidate build.
+      const userscriptPath = path.join(source, "dist/chatgpt-backup-manager.user.js");
+      const userscriptBytes = await readFile(userscriptPath);
+      const differentUserscript = Buffer.from(
+        userscriptBytes.toString("utf8").replace(
+          "synthetic userscript bytes",
+          "different synthetic userscript bytes",
+        ),
+      );
+      await writeFile(userscriptPath, differentUserscript);
+      const staleDist = run(finalArgs);
+      expect(staleDist.exit).toBe(1);
+      expect(staleDist.output).toContain("t054-release-receipts-candidate");
+      expect(staleDist.output).toContain("not bound to the current userscript hash");
+      expect(await readFile(finalPath, "utf8")).toBe(finalReport);
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("not bound to the current userscript hash"),
+      });
+      await writeFile(userscriptPath, userscriptBytes);
+      expect(run(verifyArgs).exit).toBe(0);
+
+      await save(statusPath, { ...freshT054, receiptBindings: undefined });
+      await expectFailedReceiptCheck("t054-release-receipts-bound");
+      await save(statusPath, {
+        ...freshT054,
+        receiptBindings: { gOutSha256: freshT054.receiptBindings.gOutSha256 },
+      });
+      await expectFailedReceiptCheck("t054-release-receipts-bound");
+      await save(statusPath, {
+        ...freshT054,
+        receiptBindings: {
+          gOutSha256: "not-a-sha256",
+          readerScaleSha256: freshT054.receiptBindings.readerScaleSha256,
+        },
+      });
+      await expectFailedReceiptCheck("t054-release-receipts-bound");
+      await save(statusPath, {
+        ...freshT054,
+        requiredGates: ["PRODUCTION_ENTRYPOINT"],
+      });
+      await expectFailedReceiptCheck("t054-release-freshness");
+      await save(statusPath, {
+        ...freshT054,
+        freshPassedGates: ["PRODUCTION_ENTRYPOINT"],
+      });
+      await expectFailedReceiptCheck("t054-release-freshness");
+      await writeFile(path.join(source, statusPath), freshStatus);
+
+      const t049 = JSON.parse(t049Bytes.toString("utf8"));
+      await save("test-results/release/t049/release-evidence.json", {
+        ...t049,
+        qualification: {
+          ...t049.qualification,
+          dependencyRevalidation: {
+            fingerprint: t049.qualification.dependencyRevalidation.fingerprint,
+          },
+        },
+      });
+      await expectFailedReceiptCheck("t054-release-receipts-bound");
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("T049 release evidence does not carry the T054 receipt bindings"),
+      });
+      await save("test-results/release/t049/release-evidence.json", {
+        ...t049,
+        qualification: {
+          ...t049.qualification,
+          dependencyRevalidation: {
+            fingerprint: t049.qualification.dependencyRevalidation.fingerprint,
+            receiptBindings: {
+              gOutSha256: "0".repeat(64),
+              readerScaleSha256: freshT054.receiptBindings.readerScaleSha256,
+            },
+          },
+        },
+      });
+      await expectFailedReceiptCheck("t054-release-receipts-bound");
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("T049 release evidence does not carry the T054 receipt bindings"),
+      });
+      await writeFile(t049Path, t049Bytes);
+      expect(run(verifyArgs).exit).toBe(0);
+
+      expect(run(finalArgs)).toMatchObject({ exit: 0 });
+      expect(run(verifyArgs)).toMatchObject({ exit: 0 });
+      expect(await readFile(finalPath, "utf8")).toBe(finalReport);
+
+      const parsedFinalReport = JSON.parse(finalReport);
+      await save("test-results/convergence/t055/final-candidate-convergence.json", {
+        ...parsedFinalReport,
+        t054ReceiptBindings: {
+          gOutSha256: "0".repeat(64),
+          readerScaleSha256: parsedFinalReport.t054ReceiptBindings.readerScaleSha256,
+        },
+      });
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("does not carry the T054 receipt bindings and observed receipt hashes"),
+      });
+      await writeFile(finalPath, finalReport);
+      expect(run(verifyArgs).exit).toBe(0);
+
+      await save("test-results/convergence/t055/final-candidate-convergence.json", {
+        ...parsedFinalReport,
+        releaseReceiptSha256: {
+          gOutSha256: parsedFinalReport.releaseReceiptSha256.gOutSha256,
+          readerScaleSha256: "0".repeat(64),
+        },
+      });
+      expect(run(verifyArgs)).toMatchObject({
+        exit: 1,
+        output: expect.stringContaining("does not carry the T054 receipt bindings and observed receipt hashes"),
+      });
+      await writeFile(finalPath, finalReport);
+      expect(run(verifyArgs).exit).toBe(0);
 
       await writeFile(observationPath, JSON.stringify(external) + "\n");
       expect(run(verifyArgs)).toMatchObject({ exit: 1, output: expect.stringContaining("does not match candidate evidence") });
@@ -725,7 +1192,7 @@ describe("T055 qualification modes", () => {
     } finally {
       await rm(temporary, { recursive: true, force: true, maxRetries: 3 });
     }
-  }, 60_000);
+  }, 120_000);
 });
 
 async function seedConvergencePrerequisites(
@@ -734,12 +1201,43 @@ async function seedConvergencePrerequisites(
   fingerprint: string,
   save: (name: string, data: unknown) => Promise<void>,
 ) {
-  const artifact = "synthetic userscript bytes";
+  const artifact = "synthetic userscript bytes\nPRODUCT_BUILD_ID = \"synthetic-build-id\";\n";
   const hash = digest(artifact);
+  const sourceTree = execFileSync("git", ["rev-parse", "HEAD:./"], {
+    cwd: source, encoding: "utf8",
+  }).trim();
+  const buildId = "synthetic-build-id";
   await mkdir(path.join(source, "dist"));
   await writeFile(path.join(source, "dist/chatgpt-backup-manager.user.js"), artifact);
   const liveAcquisitionStatus = "LIVE_BACKUP_RESTORATION_IN_PROGRESS";
   const claimedCombinations = ["chromium+violentmonkey"];
+  const gOutReceipt = {
+    status: "FINAL_CANDIDATE_VERIFIED",
+    evidenceClass: "final-candidate",
+    finalCandidateRerunRequired: false,
+    worktreeDirty: false,
+    commit: head,
+    sourceTree,
+    buildId,
+    expectedCandidate: { commit: head, buildId },
+    build: [{ path: "dist/chatgpt-backup-manager.user.js", sha256: hash }],
+  };
+  const readerScaleReceipt = {
+    gate: "G-READER-SCALE",
+    status: "GO",
+    evidenceClass: "acceptance",
+    worktreeDirty: false,
+    commit: head,
+    sourceTree,
+    buildId,
+    userscriptSha256: hash,
+  };
+  await save("test-results/g-out/final-candidate-receipt.json", gOutReceipt);
+  await save("test-results/g-reader-scale/receipt.json", readerScaleReceipt);
+  const receiptBindings = {
+    gOutSha256: digest(JSON.stringify(gOutReceipt)),
+    readerScaleSha256: digest(JSON.stringify(readerScaleReceipt)),
+  };
   const productionEntrypoint = {
     gate: "PRODUCTION_ENTRYPOINT", status: "pass", userscriptSha256: hash,
     productionComposition: "production-entrypoint-1", liveAcquisitionStatus,
@@ -763,7 +1261,7 @@ async function seedConvergencePrerequisites(
     exactSource: { gitRevision: head, userscript: { sha256: hash } },
     qualification: {
       suiteB: { claimedCombinations }, suiteA: { largestQualifiedTier: 10_000 },
-      crossReader: { status: "pass" }, dependencyRevalidation: { fingerprint }, productionEntrypoint,
+      crossReader: { status: "pass" }, dependencyRevalidation: { fingerprint, receiptBindings }, productionEntrypoint,
       testInventory: {
         count: 60,
         files: ["tests/release/t049-release-evidence.test.ts", "tests/release/t055-convergence.test.ts", "tests/browser/production-entrypoint.spec.ts"],
@@ -780,7 +1278,9 @@ async function seedConvergencePrerequisites(
   });
   await save("test-results/revalidation/t054-release-status.json", {
     claim: "release", state: "FRESH", releaseOrSupportClaimAllowed: true, currentFingerprintDigest: fingerprint,
-    requiredGates: ["PRODUCTION_ENTRYPOINT"], freshPassedGates: ["PRODUCTION_ENTRYPOINT"],
+    requiredGates: ["PRODUCTION_ENTRYPOINT", "G-OUT", "G-READER-SCALE"],
+    freshPassedGates: ["PRODUCTION_ENTRYPOINT", "G-OUT", "G-READER-SCALE"],
+    receiptBindings,
   });
   await save("test-results/suite-b/t048-suite-b-matrix.json", {
     supportClaimAllowed: true, candidateSha256: hash,

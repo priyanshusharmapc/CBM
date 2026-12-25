@@ -19,6 +19,18 @@ export declare function blockerObservationFailure(
   now?: number,
 ): string | null;
 
+export declare function trackedOwnerLiveIsSentinel(
+  record: unknown,
+): boolean;
+
+export declare function ownerLiveEvidenceFailure(
+  record: unknown,
+  candidate: {
+    head: string;
+    userscriptSha256: string | null;
+  },
+): string | null;
+
 export declare function collectConvergenceHashGateFailures(
   input: Record<string, unknown>,
 ): readonly {

@@ -65,6 +65,11 @@ export interface LoggingRuntimeSettings {
   readonly verbosity: "baseline" | "verbose";
   readonly liveFilters: readonly string[];
   readonly privacyDiagnostics: "content-free";
+  readonly runLogRetention:
+    | "keep-all"
+    | "newest-100"
+    | "newest-30"
+    | "newest-7";
 }
 
 export interface UiRuntimeSettings {
@@ -333,6 +338,14 @@ export function buildRuntimeSettings(
         ["content-free"],
         "logging.privacyDiagnostics",
       ),
+      runLogRetention: literal(
+        stringFor(
+          snapshot,
+          "logging.runLogRetention",
+        ),
+        ["keep-all", "newest-100", "newest-30", "newest-7"],
+        "logging.runLogRetention",
+      ),
     }),
     ui: Object.freeze({
       density: literal(
@@ -445,6 +458,8 @@ export function runtimeValueForSetting(
       return runtime.logging.liveFilters;
     case "logging.privacyDiagnostics":
       return runtime.logging.privacyDiagnostics;
+    case "logging.runLogRetention":
+      return runtime.logging.runLogRetention;
     case "ui.density":
       return runtime.ui.density;
     case "ui.logPanePercent":

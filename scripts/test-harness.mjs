@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { assertToolchain } from "./toolchain-preflight.mjs";
 async function run(script, args, env = process.env) {
   console.log(`\nHarness: ${script} ${args.join(" ")}`);
   await new Promise((resolve, reject) => {
@@ -21,8 +22,8 @@ if (process.platform === "win32" && !harnessEnv.CBM_PLAYWRIGHT_EXECUTABLE_PATH &
 }
 
 try {
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major < 24 || (major === 24 && minor < 21)) throw new Error(`test:harness requires Node >=24.21.0; running ${process.version}`);
+  // Same exact pins as CI and the qualification gates; no separate floor here.
+  assertToolchain({ root: fileURLToPath(new URL("../", import.meta.url)), env: process.env });
   console.log(`Harness runtime: ${process.version}`);
   await run("node_modules/typescript/bin/tsc", ["--noEmit"]);
   await run("node_modules/eslint/bin/eslint.js", [".", "--max-warnings=0"]);

@@ -199,7 +199,10 @@ const { outputFiles: [userscript] } = await build({
   charset: "utf8",
   legalComments: "none",
   sourcemap: false,
-  minify: false,
+  // Keep the production bootstrap compact without obscuring the embedded
+  // worker source strings. Worker bundles themselves are always built with
+  // minify: false so verify:readable-workers can audit them directly.
+  minifyWhitespace: true,
   treeShaking: true,
   banner: { js: userscriptBanner },
   define: {

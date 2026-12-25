@@ -324,6 +324,22 @@ async function main() {
       "T054 release freshness is not FRESH",
     );
   }
+  const receiptBindings = {
+    gOutSha256: normalizeSha256(
+      releaseFreshness.receiptBindings?.gOutSha256,
+    ),
+    readerScaleSha256: normalizeSha256(
+      releaseFreshness.receiptBindings?.readerScaleSha256,
+    ),
+  };
+  if (
+    receiptBindings.gOutSha256 === null ||
+    receiptBindings.readerScaleSha256 === null
+  ) {
+    throw new Error(
+      "T054 release freshness is missing valid receipt bindings",
+    );
+  }
   if (
     crossReader.crossReaderQualification
       .status !== "pass"
@@ -454,7 +470,7 @@ async function main() {
     "Identical-filename behavior and the distinct Project Attachments surface still require signed-in verification.",
     "Full Fidelity DOCX is retired. Cross-reader qualification covers Conversation.docx.",
     "Google Docs cross-reader compatibility was not executed and is not claimed.",
-    "The product remains private/internal; no public release number is asserted.",
+    "No public release number is asserted. publicReleaseAuthorized stays false until a separate maintainer decision. Repository visibility is not that decision.",
   ];
 
   const releaseEvidence = {
@@ -536,6 +552,7 @@ async function main() {
         fingerprint:
           releaseFreshness
             .currentFingerprintDigest,
+        receiptBindings,
       },
       productionEntrypoint: {
         report:

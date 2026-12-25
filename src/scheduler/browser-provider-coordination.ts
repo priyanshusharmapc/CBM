@@ -104,11 +104,18 @@ function parseState(
 function persistState(
   storage: StorageLike,
   state: ProviderCoordinationState,
-): void {
-  storage.setItem(
-    BROWSER_PROVIDER_COORDINATION_STORAGE_KEY,
-    JSON.stringify(state),
-  );
+): boolean {
+  try {
+    storage.setItem(
+      BROWSER_PROVIDER_COORDINATION_STORAGE_KEY,
+      JSON.stringify(state),
+    );
+    return true;
+  } catch {
+    // QuotaExceededError when origin localStorage is full, and any
+    // other storage failure, must not reject ChatGPT request admission.
+    return false;
+  }
 }
 
 function defaultWait(
@@ -180,6 +187,40 @@ export function createBrowserProviderAdmissionCoordinationPort(
   }
   const nowMs = options.nowMs ?? Date.now;
   const wait = options.wait ?? defaultWait;
+  let memoryState: ProviderCoordinationState | null =
+    null;
+  let memoryOnly = false;
+
+  function loadCoordinationState(
+    policy: RequestTimingPolicy,
+  ): ProviderCoordinationState {
+    if (memoryOnly && memoryState !== null) {
+      return memoryState;
+    }
+    return parseState(
+      options.storage.getItem(
+        BROWSER_PROVIDER_COORDINATION_STORAGE_KEY,
+      ),
+      policy,
+    );
+  }
+
+  function saveCoordinationState(
+    state: ProviderCoordinationState,
+  ): void {
+    memoryState = state;
+    if (memoryOnly) {
+      return;
+    }
+    if (
+      !persistState(
+        options.storage,
+        state,
+      )
+    ) {
+      memoryOnly = true;
+    }
+  }
 
   return Object.freeze({
     async acquire(
@@ -207,10 +248,7 @@ export function createBrowserProviderAdmissionCoordinationPort(
           signal: input.signal,
         },
         async () => {
-          const state = parseState(
-            options.storage.getItem(
-              BROWSER_PROVIDER_COORDINATION_STORAGE_KEY,
-            ),
+          const state = loadCoordinationState(
             input.timingPolicy,
           );
           let planningNow = nowMs();
@@ -266,8 +304,7 @@ export function createBrowserProviderAdmissionCoordinationPort(
               cooldownUntilMs:
                 state.cooldownUntilMs,
             });
-          persistState(
-            options.storage,
+          saveCoordinationState(
             admittedState,
           );
 
@@ -329,8 +366,7 @@ export function createBrowserProviderAdmissionCoordinationPort(
                     outcome.cooldownUntilMs ?? 0,
                   ) || null,
               });
-            persistState(
-              options.storage,
+            saveCoordinationState(
               nextState,
             );
             releaseCompletionResolve();

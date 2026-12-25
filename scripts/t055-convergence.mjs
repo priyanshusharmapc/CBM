@@ -16,6 +16,8 @@ import {
 } from "./t049-release-evidence.mjs";
 import {
   computeQualificationFingerprint,
+  gOutFinalReceiptFailure,
+  readerScaleReceiptFailure,
   stableJson,
 } from "./qualification-revalidation-core.mjs";
 
@@ -24,6 +26,12 @@ const reportDirectory = "test-results/convergence/t055";
 const finalReportName = "final-candidate-convergence";
 const blockerPolicyPath = "qualification/t055-release-blockers.json";
 const observationRole = "github-blocker-observation";
+const ownerLiveEvidenceRole = "owner-live-qualification";
+const releaseReceiptPaths = {
+  "G-OUT": "test-results/g-out/final-candidate-receipt.json",
+  "G-READER-SCALE": "test-results/g-reader-scale/receipt.json",
+};
+const releaseReceiptGates = ["G-OUT", "G-READER-SCALE"];
 const gitObjectId = /^[a-f0-9]{40}$/u;
 const maxObservationAgeMs = 24 * 60 * 60 * 1000;
 const expectedRequirementCount = 207;
@@ -128,6 +136,235 @@ export function fingerprintDigestMatches(
   return storedDigests.every(
     (digest) => digest === recomputedDigest,
   );
+}
+
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasExactKeys(value, required, optional = []) {
+  if (!isPlainObject(value)) return false;
+  const allowed = new Set([...required, ...optional]);
+  const keys = Object.keys(value);
+  return required.every((key) => Object.prototype.hasOwnProperty.call(value, key)) &&
+    keys.every((key) => allowed.has(key));
+}
+
+function normalizedReceiptBindings(value) {
+  if (!isPlainObject(value)) return null;
+  const gOutSha256 = normalizeSha256(value.gOutSha256);
+  const readerScaleSha256 = normalizeSha256(value.readerScaleSha256);
+  if (gOutSha256 === null || readerScaleSha256 === null) return null;
+  return { gOutSha256, readerScaleSha256 };
+}
+
+function sameReceiptBindings(left, right) {
+  return left !== null && right !== null &&
+    left.gOutSha256 === right.gOutSha256 &&
+    left.readerScaleSha256 === right.readerScaleSha256;
+}
+
+const t054ReleaseGates = ["PRODUCTION_ENTRYPOINT", ...releaseReceiptGates];
+const userscriptAssetPath = "dist/chatgpt-backup-manager.user.js";
+
+function t054ReleaseStateFailure(releaseFreshness, releaseEvidence) {
+  if (releaseFreshness?.claim !== "release" ||
+      releaseFreshness.state !== "FRESH" ||
+      releaseFreshness.releaseOrSupportClaimAllowed !== true) {
+    return "T054 release state is not a FRESH release claim";
+  }
+  const requiredGates = releaseFreshness.requiredGates;
+  if (!Array.isArray(requiredGates) ||
+      !t054ReleaseGates.every((gate) => requiredGates.includes(gate))) {
+    return "T054 release requiredGates must include PRODUCTION_ENTRYPOINT, G-OUT and G-READER-SCALE";
+  }
+  const freshPassedGates = releaseFreshness.freshPassedGates;
+  if (!Array.isArray(freshPassedGates) ||
+      !t054ReleaseGates.every((gate) => freshPassedGates.includes(gate))) {
+    return "T054 release freshPassedGates must include PRODUCTION_ENTRYPOINT, G-OUT and G-READER-SCALE";
+  }
+  if (typeof releaseFreshness.currentFingerprintDigest !== "string" ||
+      releaseEvidence?.qualification?.dependencyRevalidation?.fingerprint !==
+        releaseFreshness.currentFingerprintDigest) {
+    return "T049 release evidence does not carry the T054 fingerprint";
+  }
+  return null;
+}
+
+function t054ReleaseReceiptInputsFailure(releaseFreshness, releaseEvidence) {
+  const requiredGates = releaseFreshness?.requiredGates;
+  if (!Array.isArray(requiredGates) ||
+      !releaseReceiptGates.every((gate) => requiredGates.includes(gate))) {
+    return "T054 release requiredGates must include G-OUT and G-READER-SCALE";
+  }
+  const freshPassedGates = releaseFreshness?.freshPassedGates;
+  if (!Array.isArray(freshPassedGates) ||
+      !releaseReceiptGates.every((gate) => freshPassedGates.includes(gate))) {
+    return "T054 release freshPassedGates must include G-OUT and G-READER-SCALE";
+  }
+  const t054Bindings = normalizedReceiptBindings(releaseFreshness?.receiptBindings);
+  if (t054Bindings === null) {
+    return "T054 release report is missing valid G-OUT and G-READER-SCALE receiptBindings";
+  }
+  const t049Bindings = normalizedReceiptBindings(
+    releaseEvidence?.qualification?.dependencyRevalidation?.receiptBindings,
+  );
+  if (!sameReceiptBindings(t054Bindings, t049Bindings)) {
+    return "T049 release evidence does not carry the T054 receipt bindings";
+  }
+  return null;
+}
+
+function releaseReceiptCandidateFailure(receipts, candidate) {
+  if (receipts === null || candidate === null) {
+    return "T055 cannot validate release receipts against the current candidate";
+  }
+  return gOutFinalReceiptFailure(receipts["G-OUT"], candidate) ??
+    readerScaleReceiptFailure(receipts["G-READER-SCALE"], candidate);
+}
+
+async function readCurrentReleaseCandidate() {
+  const head = git(["rev-parse", "HEAD"]);
+  const sourceTree = git(["rev-parse", "HEAD:./"]);
+  if (!gitObjectId.test(head) || !gitObjectId.test(sourceTree)) {
+    throw new Error("T055 cannot resolve candidate Git identity");
+  }
+  let userscriptBytes;
+  try {
+    userscriptBytes = await readFile(path.join(root, userscriptAssetPath));
+  } catch {
+    throw new Error("T055 cannot read the current userscript");
+  }
+  const buildId = /\bPRODUCT_BUILD_ID\s*=\s*(?:true\s*\?\s*)?["']([^"']+)["']/u
+    .exec(userscriptBytes.toString())?.[1];
+  if (!buildId) throw new Error("T055 cannot resolve candidate userscript build id");
+  return {
+    head,
+    sourceTree,
+    buildId,
+    userscriptSha256: sha256(userscriptBytes),
+  };
+}
+
+async function readReleaseReceipts() {
+  const hashes = {};
+  const receipts = {};
+  for (const [gate, relativePath] of Object.entries(releaseReceiptPaths)) {
+    try {
+      const bytes = await readFile(path.join(root, relativePath));
+      hashes[gate === "G-OUT" ? "gOutSha256" : "readerScaleSha256"] = sha256(bytes);
+      receipts[gate] = JSON.parse(bytes.toString("utf8"));
+    } catch {
+      return {
+        hashes: null,
+        receipts: null,
+        error: `T055 cannot read the ${gate} release receipt`,
+      };
+    }
+  }
+  return { hashes, receipts, error: null };
+}
+
+const ownerLiveRequiredKeys = [
+  "schemaVersion",
+  "gate",
+  "status",
+  "exactSource",
+  "runModes",
+  "credentialsPersisted",
+  "conversationBodiesPersistedInEvidence",
+  "protectiveMeasureBypass",
+];
+const ownerLiveOptionalKeys = [
+  "successState",
+  "canonicalCounts",
+  "archiveVerification",
+  "httpStatusClassSummary",
+  "notes",
+];
+
+export function trackedOwnerLiveIsSentinel(record) {
+  return hasExactKeys(record, ownerLiveRequiredKeys, ownerLiveOptionalKeys) &&
+    record.schemaVersion === 1 &&
+    record.gate === "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP" &&
+    record.status === "PENDING_OWNER_QUALIFICATION" &&
+    hasExactKeys(record.exactSource, ["gitRevision", "userscriptSha256"]) &&
+    record.exactSource.gitRevision === null &&
+    record.exactSource.userscriptSha256 === null &&
+    hasExactKeys(record.runModes, ["currentThread", "incrementalSync", "fullExport"]) &&
+    record.runModes.currentThread === "PENDING" &&
+    record.runModes.incrementalSync === "PENDING" &&
+    record.runModes.fullExport === "PENDING" &&
+    record.successState === null &&
+    record.canonicalCounts === null &&
+    record.archiveVerification === null &&
+    record.httpStatusClassSummary === null &&
+    record.credentialsPersisted === false &&
+    record.conversationBodiesPersistedInEvidence === false &&
+    record.protectiveMeasureBypass === false;
+}
+
+export function ownerLiveEvidenceFailure(record, candidate) {
+  if (!hasExactKeys(record, ownerLiveRequiredKeys, ownerLiveOptionalKeys)) {
+    return "owner live evidence has missing or unsupported fields";
+  }
+  if (record.schemaVersion !== 1 ||
+      record.gate !== "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP" ||
+      record.status !== "PASS") {
+    return "owner live evidence schema, gate, or status is not a PASS record";
+  }
+  if (!hasExactKeys(record.exactSource, ["gitRevision", "userscriptSha256"]) ||
+      record.exactSource.gitRevision !== candidate.head ||
+      record.exactSource.userscriptSha256 !== candidate.userscriptSha256) {
+    return "owner live evidence is not bound to the exact candidate and userscript";
+  }
+  if (!hasExactKeys(record.runModes, ["currentThread", "incrementalSync", "fullExport"]) ||
+      record.runModes.currentThread !== "PASS" ||
+      record.runModes.incrementalSync !== "PASS" ||
+      record.runModes.fullExport !== "PASS") {
+    return "owner live evidence does not pass all three run modes";
+  }
+  if (record.successState !== "PASS") {
+    return "owner live evidence success state is not PASS";
+  }
+  if (record.credentialsPersisted !== false ||
+      record.conversationBodiesPersistedInEvidence !== false ||
+      record.protectiveMeasureBypass !== false) {
+    return "owner live evidence is not sanitized and bypass-free";
+  }
+  if (record.notes !== undefined && typeof record.notes !== "string") {
+    return "owner live evidence notes are invalid";
+  }
+  const canonicalCounts = record.canonicalCounts;
+  if (!isPlainObject(canonicalCounts)) {
+    return "owner live evidence is missing canonicalCounts";
+  }
+  const countKeys = ["selected", "completed", "committed", "unchanged", "failed"];
+  if (!countKeys.every((key) => Number.isSafeInteger(canonicalCounts[key]) && canonicalCounts[key] >= 0)) {
+    return "owner live canonicalCounts are invalid";
+  }
+  if (canonicalCounts.selected < 1 ||
+      canonicalCounts.completed !== canonicalCounts.selected ||
+      canonicalCounts.failed !== 0 ||
+      canonicalCounts.committed + canonicalCounts.unchanged !== canonicalCounts.completed) {
+    return "owner live canonicalCounts are inconsistent with the owner runbook";
+  }
+  if (!isPlainObject(record.archiveVerification) ||
+      record.archiveVerification.status !== "PASS") {
+    return "owner live archive verification is not PASS";
+  }
+  if (!isPlainObject(record.httpStatusClassSummary) ||
+      Object.keys(record.httpStatusClassSummary).length === 0) {
+    return "owner live evidence is missing httpStatusClassSummary";
+  }
+  const httpStatusClasses = new Set(["1xx", "2xx", "3xx", "4xx", "5xx"]);
+  if (Object.keys(record.httpStatusClassSummary).some((key) => !httpStatusClasses.has(key)) ||
+      Object.values(record.httpStatusClassSummary).some(
+        (value) => !Number.isSafeInteger(value) || value < 0,
+      )) {
+    return "owner live HTTP status-class summary is invalid";
+  }
+  return null;
 }
 
 export function blockerObservationFailure(observation, candidate, now = Date.now()) {
@@ -240,6 +477,55 @@ async function readCandidateObservation(expectedHead, observationPath, blockers)
   };
 }
 
+async function readOwnerLiveEvidence(evidencePath, head, userscriptSha256) {
+  if (typeof evidencePath !== "string" || !path.isAbsolute(evidencePath)) {
+    throw new Error("T055 owner live evidence path must be absolute");
+  }
+  const checkout = await realpath(git(["rev-parse", "--show-toplevel"]));
+  const suppliedPath = path.resolve(evidencePath);
+  let resolvedPath;
+  try {
+    resolvedPath = await realpath(suppliedPath);
+  } catch {
+    throw new Error("T055 owner live evidence must be a readable file outside the checkout");
+  }
+  if (!isOutside(checkout, suppliedPath) || !isOutside(checkout, resolvedPath)) {
+    throw new Error("T055 owner live evidence must be a file outside the checkout");
+  }
+  let fileStat;
+  try {
+    fileStat = await stat(resolvedPath);
+  } catch {
+    throw new Error("T055 owner live evidence must be a readable file outside the checkout");
+  }
+  if (!fileStat.isFile()) {
+    throw new Error("T055 owner live evidence must be a file outside the checkout");
+  }
+  let bytes;
+  try {
+    bytes = await readFile(resolvedPath);
+  } catch {
+    throw new Error("T055 owner live evidence must be a readable file outside the checkout");
+  }
+  let record;
+  try {
+    record = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new Error("T055 owner live evidence is not valid JSON");
+  }
+  const failure = ownerLiveEvidenceFailure(record, { head, userscriptSha256 });
+  if (failure) throw new Error(`T055 ${failure}`);
+  return {
+    record,
+    evidence: {
+      role: ownerLiveEvidenceRole,
+      sha256: sha256(bytes),
+      gitRevision: record.exactSource.gitRevision,
+      userscriptSha256: record.exactSource.userscriptSha256,
+    },
+  };
+}
+
 function blockerPolicyPasses(blockers) {
   return blockers?.schemaVersion === 1 &&
     blockers.task === "T055" &&
@@ -249,16 +535,63 @@ function blockerPolicyPasses(blockers) {
 }
 
 function parseMode(args) {
-  if (args.length === 0) return { evidenceMode: "INTEGRATION" };
-  const [mode, expectedHead, flag, observationPath] = args;
-  if (args.length !== 4 || !["--final-candidate", "--verify-final-candidate"].includes(mode) ||
-      !gitObjectId.test(expectedHead) || flag !== "--blocker-observation" || !path.isAbsolute(observationPath)) {
-    throw new Error("Usage: node scripts/t055-convergence.mjs [--final-candidate|--verify-final-candidate <commit> --blocker-observation <absolute path>]");
+  const usage = "Usage: node scripts/t055-convergence.mjs [--final-candidate|--verify-final-candidate <commit> --blocker-observation <absolute path>] [--owner-live-evidence <absolute path>]";
+  if (args.length === 0) {
+    return {
+      evidenceMode: "INTEGRATION",
+      expectedHead: null,
+      observationPath: null,
+      ownerLiveEvidencePath: null,
+      verify: false,
+    };
   }
-  return { evidenceMode: "FINAL_CANDIDATE", expectedHead, observationPath, verify: mode === "--verify-final-candidate" };
+  let evidenceMode = "INTEGRATION";
+  let expectedHead = null;
+  let observationPath = null;
+  let ownerLiveEvidencePath = null;
+  let verify = false;
+  let index = 0;
+  if (args[0] === "--final-candidate" || args[0] === "--verify-final-candidate") {
+    verify = args[0] === "--verify-final-candidate";
+    evidenceMode = "FINAL_CANDIDATE";
+    expectedHead = args[1];
+    if (!gitObjectId.test(expectedHead ?? "")) throw new Error(usage);
+    index = 2;
+  }
+  while (index < args.length) {
+    const flag = args[index];
+    const value = args[index + 1];
+    if (flag === "--blocker-observation" && observationPath === null &&
+        typeof value === "string" && path.isAbsolute(value)) {
+      observationPath = value;
+      index += 2;
+    } else if (flag === "--owner-live-evidence" && ownerLiveEvidencePath === null &&
+        typeof value === "string" && path.isAbsolute(value)) {
+      ownerLiveEvidencePath = value;
+      index += 2;
+    } else {
+      throw new Error(usage);
+    }
+  }
+  if (evidenceMode === "FINAL_CANDIDATE") {
+    if (observationPath === null) throw new Error(usage);
+  } else if (observationPath !== null) {
+    throw new Error(usage);
+  }
+  return {
+    evidenceMode,
+    expectedHead,
+    observationPath,
+    ownerLiveEvidencePath,
+    verify,
+  };
 }
 
-async function verifyFinalCandidate({ expectedHead, observationPath }) {
+async function verifyFinalCandidate({
+  expectedHead,
+  observationPath,
+  ownerLiveEvidencePath,
+}) {
   requireCleanCandidate(expectedHead);
   const bytes = await readFile(path.join(root, reportDirectory, finalReportName + ".json"));
   const report = JSON.parse(bytes.toString("utf8"));
@@ -267,17 +600,97 @@ async function verifyFinalCandidate({ expectedHead, observationPath }) {
   }
   const blockers = await readJson(blockerPolicyPath);
   const candidate = await readCandidateObservation(expectedHead, observationPath, blockers);
+  const releaseFreshness = await readJson("test-results/revalidation/t054-release-status.json");
+  const releaseEvidence = await readJson("test-results/release/t049/release-evidence.json");
+  const releaseStateFailure = t054ReleaseStateFailure(releaseFreshness, releaseEvidence);
+  if (releaseStateFailure !== null) {
+    throw new Error(`T055 ${releaseStateFailure}`);
+  }
+  const releaseReceiptInputsFailure = t054ReleaseReceiptInputsFailure(releaseFreshness, releaseEvidence);
+  if (releaseReceiptInputsFailure !== null) {
+    throw new Error(`T055 ${releaseReceiptInputsFailure}`);
+  }
+  const t054ReceiptBindings = normalizedReceiptBindings(releaseFreshness.receiptBindings);
+  const reportReceiptBindings = normalizedReceiptBindings(report.t054ReceiptBindings);
+  const reportReceiptHashes = normalizedReceiptBindings(report.releaseReceiptSha256);
+  if (!sameReceiptBindings(reportReceiptBindings, t054ReceiptBindings) ||
+      !sameReceiptBindings(reportReceiptHashes, t054ReceiptBindings)) {
+    throw new Error("T055 final report does not carry the T054 receipt bindings and observed receipt hashes");
+  }
+  const releaseReceiptObservation = await readReleaseReceipts();
+  if (releaseReceiptObservation.error !== null ||
+      !sameReceiptBindings(releaseReceiptObservation.hashes, t054ReceiptBindings)) {
+    throw new Error("T055 final G-OUT and G-READER-SCALE receipts do not match the T054 receipt bindings");
+  }
+  let releaseCandidate;
+  try {
+    releaseCandidate = await readCurrentReleaseCandidate();
+  } catch (error) {
+    throw new Error(error instanceof Error ? error.message : String(error));
+  }
+  const releaseCandidateFailure = releaseReceiptCandidateFailure(
+    releaseReceiptObservation.receipts,
+    releaseCandidate,
+  );
+  if (releaseCandidateFailure !== null) {
+    throw new Error(`T055 ${releaseCandidateFailure}`);
+  }
   const sidecar = await readFile(path.join(root, reportDirectory, finalReportName + ".sha256"), "utf8");
-  const [evidence] = Array.isArray(report.externalEvidence) ? report.externalEvidence : [];
+  const externalEvidence = Array.isArray(report.externalEvidence) ? report.externalEvidence : [];
+  const [evidence] = externalEvidence;
+  const ownerEntries = externalEvidence.filter((entry) => entry?.role === ownerLiveEvidenceRole);
+  const ready = report.releaseDecision === "PRIVATE_INTERNAL_RELEASE_READY";
+  const pending = report.releaseDecision === "LIVE_BACKUP_RESTORATION_IN_PROGRESS";
+  let ownerLive = null;
+  if (ready) {
+    if (ownerLiveEvidencePath === null) {
+      throw new Error("T055 release-ready verification requires --owner-live-evidence");
+    }
+    const userscriptSha256 = sha256(await readFile(path.join(root, "dist/chatgpt-backup-manager.user.js")));
+    ownerLive = await readOwnerLiveEvidence(ownerLiveEvidencePath, candidate.head, userscriptSha256);
+    const [ownerEntry] = ownerEntries;
+    if (ownerEntries.length !== 1 ||
+        ownerEntry.sha256 !== ownerLive.evidence.sha256 ||
+        ownerEntry.gitRevision !== candidate.head ||
+        ownerEntry.userscriptSha256 !== userscriptSha256 ||
+        report.ownerLiveQualification?.readinessGateSatisfied !== true) {
+      throw new Error("T055 owner live evidence does not match the release-ready report");
+    }
+  } else if (pending) {
+    if (ownerLiveEvidencePath !== null || ownerEntries.length !== 0 ||
+        report.ownerLiveQualification?.readinessGateSatisfied !== false) {
+      throw new Error("T055 pending owner qualification must not carry owner live evidence");
+    }
+  } else {
+    throw new Error("T055 final report has an invalid release decision");
+  }
   if (!blockerPolicyPasses(blockers) || report.task !== "T055" || report.schemaVersion !== 1 ||
       report.status !== "PASS" || !Array.isArray(report.failedCheckIds) || report.failedCheckIds.length !== 0 ||
       report.exactGitRevision !== candidate.head || report.exactSourceTree !== candidate.sourceTree ||
-      report.blockerObservation !== "VERIFIED" || report.externalEvidence?.length !== 1 ||
+      report.blockerObservation !== "VERIFIED" ||
+      externalEvidence.length !== 1 + ownerEntries.length ||
       evidence?.role !== candidate.evidence.role || evidence.sha256 !== candidate.evidence.sha256 ||
       evidence.observedAtUtc !== candidate.evidence.observedAtUtc ||
       evidence.responseSha256 !== candidate.evidence.responseSha256 ||
       sidecar.trim() !== sha256(bytes) + `  ${finalReportName}.json`) {
     throw new Error("T055 final report, sidecar, or blocker observation does not match candidate evidence");
+  }
+  const endCandidate = await readCandidateObservation(expectedHead, observationPath, blockers);
+  if (endCandidate.evidence.path !== candidate.evidence.path ||
+      endCandidate.evidence.sha256 !== candidate.evidence.sha256) {
+    throw new Error("T055 blocker observation changed during verification");
+  }
+  if (ownerLive) {
+    const userscriptSha256 = sha256(await readFile(path.join(root, "dist/chatgpt-backup-manager.user.js")));
+    const endOwnerLive = await readOwnerLiveEvidence(ownerLiveEvidencePath, candidate.head, userscriptSha256);
+    if (endOwnerLive.evidence.sha256 !== ownerLive.evidence.sha256) {
+      throw new Error("T055 owner live evidence changed during verification");
+    }
+  }
+  const endReleaseReceipts = await readReleaseReceipts();
+  if (endReleaseReceipts.error !== null ||
+      !sameReceiptBindings(endReleaseReceipts.hashes, releaseReceiptObservation.hashes)) {
+    throw new Error("T055 release receipts changed during verification");
   }
   requireCleanCandidate(expectedHead);
   console.log(`T055 FINAL_CANDIDATE evidence verified for ${candidate.head}`);
@@ -358,7 +771,12 @@ function check(id, condition, detail) {
   });
 }
 
-async function main({ evidenceMode, expectedHead, observationPath }) {
+async function main({
+  evidenceMode,
+  expectedHead,
+  observationPath,
+  ownerLiveEvidencePath,
+}) {
   const finalCandidate = evidenceMode === "FINAL_CANDIDATE";
   const head = finalCandidate ? requireCleanCandidate(expectedHead) : git(["rev-parse", "HEAD"]);
   const blockers = await readJson(blockerPolicyPath);
@@ -459,6 +877,56 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
           ?.fingerprint,
       fingerprintError,
     });
+
+  const t054ReceiptBindings = normalizedReceiptBindings(
+    releaseFreshness.receiptBindings,
+  );
+  const releaseReceiptInputsFailure = t054ReleaseReceiptInputsFailure(
+    releaseFreshness,
+    releaseEvidence,
+  );
+  const releaseReceiptObservation = await readReleaseReceipts();
+  const releaseReceiptsCurrent =
+    releaseReceiptObservation.error === null &&
+    sameReceiptBindings(
+      releaseReceiptObservation.hashes,
+      t054ReceiptBindings,
+    );
+  const releaseStateFailure = t054ReleaseStateFailure(
+    releaseFreshness,
+    releaseEvidence,
+  );
+  let releaseCandidate = null;
+  let releaseCandidateError = null;
+  try {
+    releaseCandidate = await readCurrentReleaseCandidate();
+  } catch (error) {
+    releaseCandidateError =
+      error instanceof Error ? error.message : String(error);
+  }
+  const releaseCandidateFailure =
+    releaseReceiptObservation.error !== null
+      ? releaseReceiptObservation.error
+      : releaseCandidateError ??
+        releaseReceiptCandidateFailure(
+          releaseReceiptObservation.receipts,
+          releaseCandidate,
+        );
+
+  let ownerLiveEvidence = null;
+  let ownerLiveEvidenceError = null;
+  if (ownerLiveEvidencePath !== null) {
+    try {
+      ownerLiveEvidence = await readOwnerLiveEvidence(
+        ownerLiveEvidencePath,
+        head,
+        currentUserscriptSha256,
+      );
+    } catch (error) {
+      ownerLiveEvidenceError =
+        error instanceof Error ? error.message : String(error);
+    }
+  }
 
   const requirementIds =
     closure.requirements.map(
@@ -691,36 +1159,35 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
   );
   check(
     "t054-release-freshness",
-    releaseFreshness.claim ===
-        "release" &&
-      releaseFreshness.state ===
-        "FRESH" &&
-      releaseFreshness
-        .releaseOrSupportClaimAllowed ===
-        true &&
-      Array.isArray(
-        releaseFreshness.requiredGates,
-      ) &&
-      releaseFreshness.requiredGates.includes(
-        "PRODUCTION_ENTRYPOINT",
-      ) &&
-      Array.isArray(
-        releaseFreshness.freshPassedGates,
-      ) &&
-      releaseFreshness.freshPassedGates.includes(
-        "PRODUCTION_ENTRYPOINT",
-      ) &&
-      releaseEvidence.qualification
-        ?.dependencyRevalidation
-        ?.fingerprint ===
-        releaseFreshness
-          .currentFingerprintDigest &&
+    releaseStateFailure === null &&
       !hashGateFailures.some(
         (entry) =>
           entry.id ===
             "t054-fingerprint-recomputed",
       ),
-    `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)} productionEntrypointFresh=${String(releaseFreshness.freshPassedGates?.includes?.("PRODUCTION_ENTRYPOINT") ?? false)} fingerprintRecomputed=${String(!hashGateFailures.some((entry) => entry.id === "t054-fingerprint-recomputed"))}`,
+    releaseStateFailure ??
+      `claim=${String(releaseFreshness.claim)} state=${String(releaseFreshness.state)} productionEntrypointFresh=${String(releaseFreshness.freshPassedGates?.includes?.("PRODUCTION_ENTRYPOINT") ?? false)} gOutFresh=${String(releaseFreshness.freshPassedGates?.includes?.("G-OUT") ?? false)} readerScaleFresh=${String(releaseFreshness.freshPassedGates?.includes?.("G-READER-SCALE") ?? false)} fingerprintRecomputed=${String(!hashGateFailures.some((entry) => entry.id === "t054-fingerprint-recomputed"))}`,
+  );
+
+  check(
+    "t054-release-receipts-bound",
+    releaseReceiptInputsFailure === null,
+    releaseReceiptInputsFailure ??
+      "T054 receiptBindings are valid and carried by T049 release evidence",
+  );
+  check(
+    "t054-release-receipts-current",
+    releaseReceiptsCurrent,
+    releaseReceiptObservation.error ??
+      (releaseReceiptsCurrent
+        ? "current final G-OUT and G-READER-SCALE receipt bytes match T054 receiptBindings"
+        : "current final G-OUT and G-READER-SCALE receipt bytes do not match T054 receiptBindings"),
+  );
+  check(
+    "t054-release-receipts-candidate",
+    releaseCandidateFailure === null,
+    releaseCandidateFailure ??
+      "current final G-OUT and G-READER-SCALE receipts are bound to the current candidate HEAD, source tree, build id, and userscript",
   );
 
   const productionEntrypointAccepted =
@@ -1071,49 +1538,34 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
   );
 
   const ownerLiveQualificationRecordSafe =
-    ownerLiveQualification.schemaVersion === 1 &&
-    ownerLiveQualification.gate ===
-      "OWNER_AUTHORIZED_SIGNED_IN_LIVE_BACKUP" &&
-    [
-      "PENDING_OWNER_QUALIFICATION",
-      "PASS",
-      "FAIL",
-    ].includes(
-      ownerLiveQualification.status,
-    ) &&
-    ownerLiveQualification.credentialsPersisted ===
-      false &&
-    ownerLiveQualification
-      .conversationBodiesPersistedInEvidence ===
-      false &&
-    ownerLiveQualification
-      .protectiveMeasureBypass ===
-      false;
+    trackedOwnerLiveIsSentinel(
+      ownerLiveQualification,
+    );
 
   check(
     "owner-live-qualification-record-safe",
     ownerLiveQualificationRecordSafe,
-    "owner live qualification record must be sanitized, bypass-free, and explicitly statused",
+    "tracked owner live qualification must remain the pending sentinel; PASS evidence is external",
+  );
+  check(
+    "owner-live-evidence-valid",
+    ownerLiveEvidencePath === null ||
+      ownerLiveEvidence !== null,
+    ownerLiveEvidenceError ??
+      (ownerLiveEvidence !== null
+        ? "external owner live evidence verified and bound to the exact candidate and userscript"
+        : "no external owner live evidence supplied"),
   );
 
   const ownerLiveQualificationPassed =
     ownerLiveQualificationRecordSafe &&
-    ownerLiveQualification.status ===
-      "PASS" &&
-    ownerLiveQualification.exactSource
-      ?.gitRevision === head &&
-    ownerLiveQualification.exactSource
-      ?.userscriptSha256 ===
+    ownerLiveEvidence !== null &&
+    ownerLiveEvidence.record.exactSource
+      .userscriptSha256 ===
       releaseEvidence.exactSource
-        ?.userscript?.sha256 &&
-    ownerLiveQualification.runModes
-      ?.currentThread === "PASS" &&
-    ownerLiveQualification.runModes
-      ?.incrementalSync === "PASS" &&
-    ownerLiveQualification.runModes
-      ?.fullExport === "PASS" &&
-    ownerLiveQualification.successState ===
-      "PASS";
+        ?.userscript?.sha256;
+  const ownerLiveReleaseReady =
+    finalCandidate && ownerLiveQualificationPassed;
 
   check(
     "release-process-t055-authority",
@@ -1165,10 +1617,28 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
         endCandidate.evidence.sha256 !== candidate.evidence.sha256) {
       throw new Error("T055 blocker observation changed during convergence");
     }
+    if (ownerLiveEvidence) {
+      const endOwnerLive = await readOwnerLiveEvidence(
+        ownerLiveEvidencePath,
+        head,
+        currentUserscriptSha256,
+      );
+      if (endOwnerLive.evidence.sha256 !== ownerLiveEvidence.evidence.sha256) {
+        throw new Error("T055 owner live evidence changed during convergence");
+      }
+    }
     requireCleanCandidate(expectedHead);
     check("blocker-observation", true, "fresh external observation bound to the clean candidate commit and source tree");
   } else {
     check("blocker-observation", true, "NOT_PROVIDED");
+  }
+
+  if (releaseReceiptObservation.error === null) {
+    const endReleaseReceipts = await readReleaseReceipts();
+    if (endReleaseReceipts.error !== null ||
+        !sameReceiptBindings(endReleaseReceipts.hashes, releaseReceiptObservation.hashes)) {
+      throw new Error("T055 release receipts changed during convergence");
+    }
   }
 
   const failed = checks.filter((entry) => !entry.pass);
@@ -1177,7 +1647,15 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
     task: "T055",
     evidenceMode,
     blockerObservation: candidate ? "VERIFIED" : "NOT_PROVIDED",
-    externalEvidence: candidate ? [candidate.evidence] : [],
+    t054ReceiptBindings,
+    releaseReceiptSha256:
+      releaseReceiptObservation.error === null
+        ? releaseReceiptObservation.hashes
+        : null,
+    externalEvidence: [
+      ...(candidate ? [candidate.evidence] : []),
+      ...(ownerLiveEvidence ? [ownerLiveEvidence.evidence] : []),
+    ],
     ...(candidate && { exactSourceTree: candidate.sourceTree }),
     status:
       failed.length === 0
@@ -1186,7 +1664,7 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
     releaseDecision:
       failed.length !== 0
         ? "NOT_RELEASE_READY"
-        : ownerLiveQualificationPassed
+        : ownerLiveReleaseReady
           ? "PRIVATE_INTERNAL_RELEASE_READY"
           : "LIVE_BACKUP_RESTORATION_IN_PROGRESS",
     publicReleaseAuthorized: false,
@@ -1216,9 +1694,11 @@ async function main({ evidenceMode, expectedHead, observationPath }) {
       exactSourceMatched:
         ownerLiveQualificationPassed,
       readinessGateSatisfied:
-        ownerLiveQualificationPassed,
+        ownerLiveReleaseReady,
       evidencePath:
         "qualification/owner-live-qualification.json",
+      externalEvidenceSha256:
+        ownerLiveEvidence?.evidence.sha256 ?? null,
     },
     canonicalSources:
       closure.canonicalSources,

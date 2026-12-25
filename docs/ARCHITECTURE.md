@@ -56,7 +56,6 @@ Normalized Conversation.json
 Conversation.md
 Conversation.docx
 Conversation - Full Fidelity.md
-Conversation - Full Fidelity.docx
 Attachments/
 Revisions/
 ```
@@ -80,6 +79,12 @@ SQLite indexes durable archive state but does not replace Raw conversation files
 - `security`: sanitization/redaction/path protection
 - `interop`: external-harness contract
 - `workers`: bounded off-main-thread processing
+
+### Phase 2 runtime composition
+
+- `bootstrap/production-entrypoint.ts` is the thin composition root. Typed sibling modules own `entrypoint-presenters.ts` (presentation), `entrypoint-resume.ts` (Resume/current-thread state), `entrypoint-archive-outputs.ts` (attach, visibility, verification, derived outputs), `entrypoint-live-discovery.ts` (inventory/live-first source), and `entrypoint-run-controller.ts` (run/Resume execution).
+- `filesystem/indexeddb-handle-cache.ts` is the browser-private, non-authoritative directory-handle cache described by [ADR-0047](adr/0047-permission-aware-archive-reconnect.md). It stores only a convenience handle/UUID pointer; the canonical archive and `Index/Archive Index.sqlite` remain authoritative.
+- `logging/run-log-retention.ts` keeps all run logs by default. A bounded `logging.runLogRetention` policy runs only after durable finalization, keeps the newest seven-run floor, and excludes active, resumable, failed, problem-bearing, and non-HEALTHY runs. Archive Index run rows remain intact.
 
 ## Transaction model
 

@@ -58,6 +58,8 @@ describe("T029 privacy redaction core", () => {
   it("REQ-SEC-001 redacts relative signed-query values without changing workId inputs", () => {
     const workId =
       "signed-file:/backend-api/estuary/content?id=file_x" +
+      "&conversation_id=conv_secret&gizmo_id=gizmo_secret" +
+      "&offset=0&inline=false" +
       "&X-Amz-Credential=FAKEPUBLICCREDENTIALSCOPE" +
       "&X-Amz-Signature=fakesignaturevalue0123456789abcdef" +
       "&sig=fakesigvalue0123456789";
@@ -69,7 +71,14 @@ describe("T029 privacy redaction core", () => {
       expect(output).not.toContain("FAKEPUBLICCREDENTIALSCOPE");
       expect(output).not.toContain("fakesignaturevalue0123456789abcdef");
       expect(output).not.toContain("fakesigvalue0123456789");
-      expect(output).toContain("signed-file:/backend-api/estuary/content?id=file_x");
+      expect(output).not.toContain("file_x");
+      expect(output).not.toContain("conv_secret");
+      expect(output).not.toContain("gizmo_secret");
+      expect(output).toContain("id=[REDACTED]");
+      expect(output).toContain("conversation_id=[REDACTED]");
+      expect(output).toContain("gizmo_id=[REDACTED]");
+      expect(output).toContain("offset=0");
+      expect(output).toContain("inline=false");
       expect(output).toContain("X-Amz-Credential=[REDACTED]");
     }
     expect(source.workId).toBe(workId);
@@ -81,7 +90,7 @@ describe("T029 privacy redaction core", () => {
         "&X%2DAmz%2DSignature=encodedquerysecret&sig%3Dnotkey=keep",
     );
     expect(encoded.value).toBe(
-      "/backend-api/estuary/content?id=file_x&sig=[REDACTED]&SIG=[REDACTED]" +
+      "/backend-api/estuary/content?id=[REDACTED]&sig=[REDACTED]&SIG=[REDACTED]" +
         "&X%2DAmz%2DSignature=[REDACTED]&sig%3Dnotkey=keep",
     );
     expect(redactSecretsInText("file:/backend-api/files/x?sig=filequerysecret&offset=0").value).toBe(
@@ -95,6 +104,51 @@ describe("T029 privacy redaction core", () => {
     );
     expect(absolute.value).not.toContain("absolutesignature");
     expect(absolute.value).toContain("safe=visible");
+  });
+
+  it("redacts id, conversation_id, and gizmo_id on live file and signed-file work ids", () => {
+    const fileId = "file_liveSecretId";
+    const conversationId = "conv_liveSecret";
+    const gizmoId = "gizmo_liveSecret";
+    const signature = "fakesignaturevalue0123456789abcdef";
+    const workIds = [
+      "file:/backend-api/files/download/asset?conversation_id=" + conversationId + "&inline=false",
+      "file:/backend-api/files/download/asset?gizmo_id=" + gizmoId + "&inline=false&offset=0",
+      "signed-file:/backend-api/estuary/content?id=" + fileId +
+        "&conversation_id=" + conversationId +
+        "&gizmo_id=" + gizmoId +
+        "&sig=" + signature +
+        "&inline=false",
+      "signed-file:https://files.example/content?id=" + fileId +
+        "&X-Amz-Signature=" + signature +
+        "&gizmo_id=" + gizmoId +
+        "&safe=visible",
+    ];
+    for (const workId of workIds) {
+      const text = redactSecretsInText(workId);
+      const forensic = sanitizeForensicJson(Object.freeze({ workId }));
+      for (const output of [text.value, JSON.stringify(forensic.value)]) {
+        expect(output).not.toContain(fileId);
+        expect(output).not.toContain(conversationId);
+        expect(output).not.toContain(gizmoId);
+        expect(output).not.toContain(signature);
+      }
+    }
+    const signed = redactSecretsInText(workIds[2] ?? "");
+    expect(signed.value).toContain("id=[REDACTED]");
+    expect(signed.value).toContain("conversation_id=[REDACTED]");
+    expect(signed.value).toContain("gizmo_id=[REDACTED]");
+    expect(signed.value).toContain("sig=[REDACTED]");
+    expect(signed.value).toContain("inline=false");
+    const download = redactSecretsInText(workIds[1] ?? "");
+    expect(download.value).toContain("gizmo_id=[REDACTED]");
+    expect(download.value).toContain("inline=false");
+    expect(download.value).toContain("offset=0");
+    const remote = redactSecretsInText(workIds[3] ?? "");
+    expect(remote.value).not.toContain(fileId);
+    expect(remote.value).not.toContain(gizmoId);
+    expect(remote.value).not.toContain(signature);
+    expect(remote.value).toContain("safe=visible");
   });
 
   it("summarizes diagnostic bodies while preserving safe structural data and leaves the source untouched", () => {

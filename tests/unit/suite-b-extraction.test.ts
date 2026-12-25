@@ -20,7 +20,7 @@ import {
 
 import {
   extractPinnedManagerArchive,
-} from "../../scripts/suite-b-qualification.mjs";
+} from "../../scripts/suite-b-extraction.mjs";
 
 const unzipMissing = {
   status: null,

@@ -18,5 +18,5 @@
   "credentialsPersisted": false,
   "conversationBodiesPersistedInEvidence": false,
   "protectiveMeasureBypass": false,
-  "notes": "Owner will perform the personal signed-in qualification separately. Replace only with sanitized evidence from the exact built userscript."
+  "notes": "Tracked pending sentinel. PASS evidence is an external file outside the checkout, supplied to T055 with --owner-live-evidence. Leave gitRevision and userscriptSha256 null."
 }

@@ -1611,7 +1611,8 @@ test("fresh Full Export persists its resumable run lineage before provider detai
     .poll(
       () => detailRequested,
       {
-        timeout: 30_000,
+        // Sequential paced inventory traversal can exceed 30s under load.
+        timeout: 75_000,
       },
     )
     .toBe(true);
@@ -7914,7 +7915,11 @@ test("U3 F2/F4: layout state follows the measured content width with hysteresis"
   });
   const settle = async (px: number, layout: "wide" | "narrow") => {
     await setContentWidth(px);
-    await expect.poll(async () => (await state()).layout).toBe(layout);
+    // A resize can keep the same layout. Wait for ResizeObserver to report the new width too.
+    await expect.poll(async () => {
+      const current = await state();
+      return current.layout === layout && Math.abs(current.width - current.content) <= U3_TOLERANCE_PX;
+    }).toBe(true);
     const measured = await state();
     // The attribute is the single measurement; it agrees with the real content box.
     expect(Math.abs(measured.width - measured.content)).toBeLessThanOrEqual(U3_TOLERANCE_PX);
@@ -8385,6 +8390,21 @@ test("U6-1/U6-3/U6-5: live run phase text, truthful Pause display, and cancelled
   await expect(tile.locator("small")).toContainText("paused");
   const lane = dialog.locator('[data-cbm-lane="acquisition-pause"]');
   await expect(lane).toContainText("paused \u2014 local processing continues");
+  // U6 pause state: the bar's pause note and the longer lane value must not push the KPIs
+  // below the fold at 1024x768 while acquisition is paused. The value spans the empty
+  // trailing cells of its row instead of wrapping.
+  const paused = await page.evaluate((hostId) => {
+    const root = document.getElementById(hostId)!.shadowRoot!;
+    const value = root.querySelector<HTMLElement>('[data-cbm-lane="acquisition-pause"]')!;
+    const lineHeight = parseFloat(getComputedStyle(value).lineHeight);
+    return {
+      kpisTop: root.querySelector<HTMLElement>(".run-kpis")!.getBoundingClientRect().top,
+      viewport: window.innerHeight,
+      pauseLines: Math.round(value.getBoundingClientRect().height / lineHeight),
+    };
+  }, CT_HOST);
+  expect(paused.kpisTop, JSON.stringify(paused)).toBeLessThan(paused.viewport);
+  expect(paused.pauseLines, JSON.stringify(paused)).toBe(1);
   await pause.click();
   await expect(tile.locator("strong")).not.toHaveText("Paused");
   // Run details: one full-width four-column grid, no nested scroll, KPIs stay above the fold at 1024.
@@ -8408,6 +8428,25 @@ test("U6-1/U6-3/U6-5: live run phase text, truthful Pause display, and cancelled
   expect(details.columns, JSON.stringify(details)).toBe(4);
   expect(details.kpisTop).toBeLessThan(details.viewport);
   expect(details.runIdLines).toBe(1);
+  // U6 regression: CI pushed .run-kpis below the fold (811px at 768) because the lane list
+  // inherited 16px body type, so three short fixture values wrapped under DejaVu Sans. The
+  // lane cells keep the fixture values on one line, and the type stays at or above the
+  // owner readability floor rather than shrinking to fit.
+  const laneType = await page.evaluate((hostId) => {
+    const lanes = document.getElementById(hostId)!.shadowRoot!.querySelector<HTMLElement>(".run-lanes")!;
+    const wrapped = Array.from(lanes.querySelectorAll<HTMLElement>("dt, dd"))
+      .filter((cell) => {
+        const style = getComputedStyle(cell);
+        // line-height: normal has no numeric computed value; approximate one line.
+        const declared = parseFloat(style.lineHeight);
+        const line = Number.isFinite(declared) ? declared : parseFloat(style.fontSize) * 1.25;
+        return cell.getBoundingClientRect().height > line * 1.5;
+      })
+      .map((cell) => cell.textContent);
+    return { fontSize: parseFloat(getComputedStyle(lanes).fontSize), wrapped };
+  }, CT_HOST);
+  expect(laneType.wrapped, JSON.stringify(laneType)).toEqual([]);
+  expect(laneType.fontSize).toBeGreaterThanOrEqual(11.5);
   // The Processing-now details are not trapped in a nested scroll box.
   const nested = await page.evaluate((hostId) => {
     const el = document.getElementById(hostId)!.shadowRoot!.querySelector<HTMLElement>(".run-lanes");

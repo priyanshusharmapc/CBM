@@ -737,6 +737,84 @@ describe("REQ-OUT-036 reading copy: attachment card content", () => {
   });
 });
 
+describe("Canvas code turn content and image chrome noise", () => {
+  it("passes turn-content:standard for an active-path Canvas code message fenced in Markdown", () => {
+    const codeJson = JSON.stringify({
+      name: "Snippet",
+      type: "code",
+      content: "# not a heading\nprint(1)",
+      language: "python",
+    });
+    const source = normalizeProviderExposedConversation({
+      conversationId: "conv-canvas-code",
+      sourceExtras: {
+        branchTree: {
+          currentNodeId: "node-b",
+          activePathNodeIds: ["node-a", "node-b"],
+        },
+      },
+      messages: [
+        {
+          messageId: "m-user",
+          sourceRole: "user",
+          sourceExtras: { sourceNodeId: "node-a" },
+          content: [{ type: "text", text: "Show the canvas" }],
+        },
+        {
+          messageId: "m-canvas",
+          sourceRole: "assistant",
+          sourceExtras: { sourceNodeId: "node-b", recipient: "canmore.create_textdoc" },
+          content: [{ type: "code", language: "json", code: codeJson }],
+        },
+      ],
+    });
+    const result = verifyMarkdownFidelity({
+      conversation: source,
+      title: "Canvas code",
+      documents: documents(source),
+    });
+    expect(failed("turn-content:standard", result)).toBe(false);
+  });
+
+  it("does not treat ChatGPT or Generated image chrome as hidden-activity noise", () => {
+    const source = normalizeProviderExposedConversation({
+      conversationId: "conv-image-chrome",
+      messages: [
+        {
+          messageId: "m-user",
+          sourceRole: "user",
+          content: [{ type: "text", text: "Draw a picture" }],
+        },
+        {
+          messageId: "m-assistant",
+          sourceRole: "assistant",
+          content: [
+            { type: "execution-output", output: "ChatGPT\nGenerated", stream: "stdout", exitCode: 0 },
+            {
+              type: "image",
+              altText: "diagram",
+              asset: {
+                sourceId: "image-1",
+                originalName: "diagram.png",
+                mimeType: "image/png",
+                sourceCategory: "image",
+              },
+            },
+            { type: "text", text: "Here is the picture." },
+          ],
+        },
+      ],
+    });
+    const result = verifyMarkdownFidelity({
+      conversation: source,
+      title: "Image chrome",
+      documents: documents(source),
+    });
+    expect(failed("noise:standard", result)).toBe(false);
+    expect(result.checks.find((item) => item.id === "noise:standard")?.detail ?? "").not.toContain("hidden activity");
+  });
+});
+
 // REQ-OUT-036 / spec 05 43.9: Full Fidelity shows both numbers (Message and
 // Turn) and appends the alternate branches. The reading copies' turn numbers
 // and the appendix must be asserted, not inferred.

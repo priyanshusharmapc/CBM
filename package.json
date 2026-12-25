@@ -5,11 +5,13 @@
   "description": "Back up your ChatGPT chats and projects to a local folder as Raw JSON, Markdown, DOCX, and a SQLite index.",
   "type": "module",
   "engines": {
-    "node": ">=24.21.0 <25",
-    "npm": ">=11 <12"
+    "node": ">=26.15.1 <27",
+    "npm": ">=12.2.3 <13"
   },
   "scripts": {
     "clean": "node scripts/clean.mjs",
+    "preflight:toolchain": "node scripts/toolchain-preflight.mjs",
+    "test:toolchain-preflight": "vitest run tests/release/toolchain-preflight.test.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings=0",
     "build": "node esbuild.config.mjs",
@@ -20,7 +22,7 @@
     "dev:archive": "node scripts/qa-archive-server.mjs",
     "package:orca": "node scripts/package-orca-extension.mjs",
     "verify:scaffold": "node scripts/verify-scaffold.mjs",
-    "ci": "npm run typecheck && npm run lint && npm test && npm run test:suite-a && npm run test:visual:t050 && npm run build && npm run verify:readable-workers && npm run test:browser:qualification && npm run test:suite-b:t048 && npm run test:cross-reader:t049 && npm run test:revalidation:t054 && npm run qualification:g-out && npm run test:revalidation:release:t054 && npm run evidence:release:t049 && npm run verify:release:t049 && npm run verify:scaffold && npm run convergence:t055 && npm run verify:convergence:t055",
+    "ci": "node scripts/toolchain-preflight.mjs && npm run test:toolchain-preflight && npm run typecheck && npm run lint && npm test && npm run test:suite-a && npm run test:visual:t050 && npm run build && npm run verify:readable-workers && npm run test:browser:qualification && npm run test:suite-b:t048 && npm run test:cross-reader:t049 && npm run test:revalidation:t054 && npm run qualification:g-out && npm run qualification:g-out:final && npm run test:revalidation:release:t054 && npm run evidence:release:t049 && npm run verify:release:t049 && npm run verify:scaffold && npm run convergence:t055 && npm run verify:convergence:t055",
     "package:userscript": "npm run build",
     "test:contract": "vitest run tests/contract",
     "test:browser:t046": "playwright test tests/browser/t046-accessibility-responsive.spec.ts",
@@ -39,10 +41,11 @@
     "verify:release:t049": "vitest run tests/release/t049-release-evidence.test.ts",
     "convergence:t055": "node scripts/t055-convergence.mjs",
     "qualification:g-out": "node scripts/g-out-qualification.mjs",
+    "qualification:g-out:final": "node scripts/g-out-qualification.mjs --final-candidate",
     "qualification:g-reader-scale": "node scripts/reader-scale-qualification.mjs",
     "verify:convergence:t055": "vitest run tests/release/t055-convergence.test.ts"
   },
-  "packageManager": "npm@11.19.0",
+  "packageManager": "npm@12.2.3",
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.63.0",

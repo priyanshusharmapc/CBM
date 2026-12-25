@@ -1,7 +1,19 @@
 import {
+  execFileSync,
+  spawnSync,
+} from "node:child_process";
+import {
+  createHash,
+} from "node:crypto";
+import {
   readFile,
   readdir,
+  mkdir,
+  mkdtemp,
+  rm,
+  writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import {
@@ -14,6 +26,8 @@ import {
   computeQualificationFingerprint,
   diffQualificationFingerprints,
   evaluateRevalidation,
+  gOutFinalReceiptFailure,
+  readerScaleReceiptFailure,
 } from "../../scripts/qualification-revalidation-core.mjs";
 
 function fingerprint(
@@ -30,6 +44,7 @@ function fingerprint(
       "t054-archive-critical-revalidation",
     policyDigest: "f".repeat(64),
     runtime: {
+      // Historical synthetic fixture: a prior toolchain generation, not the current pin.
       nodeEngine: ">=24 <25",
       npmEngine: ">=11 <12",
       packageManager: "npm@11.19.0",
@@ -412,7 +427,16 @@ describe("T054 dependency-change revalidation gate", () => {
       await readFile(path.join(process.cwd(), "package.json"), "utf8"),
     ) as { scripts: Record<string, string> };
     expect(packageJson.scripts.ci).toContain(
-      "npm run qualification:g-out && npm run test:revalidation:release:t054",
+      "npm run qualification:g-out && npm run qualification:g-out:final && npm run test:revalidation:release:t054",
+    );
+    expect(packageJson.scripts["qualification:g-out"]).toBe(
+      "node scripts/g-out-qualification.mjs",
+    );
+    expect(packageJson.scripts["qualification:g-out:final"]).toBe(
+      "node scripts/g-out-qualification.mjs --final-candidate",
+    );
+    expect(packageJson.scripts["qualification:g-out:final"]).toBe(
+      "node scripts/g-out-qualification.mjs --final-candidate",
     );
     expect(packageJson.scripts["test:revalidation:release:t054"]).toContain(
       "--fresh-gate G-OUT",
@@ -598,4 +622,309 @@ describe("T054 dependency-change revalidation gate", () => {
     expect(missing).toEqual([]);
   });
 
+  it("binds release T054 to actual final G-OUT and G-READER-SCALE receipt files", async () => {
+    const source = await readFile(
+      path.join(process.cwd(), "scripts/qualification-revalidation.mjs"),
+      "utf8",
+    );
+    expect(source).toContain("test-results/g-out/final-candidate-receipt.json");
+    expect(source).toContain("test-results/g-reader-scale/receipt.json");
+    expect(source).toContain("gOutFinalReceiptFailure");
+    expect(source).toContain("readerScaleReceiptFailure");
+  });
+
+  it("accepts only final G-OUT receipts bound to the clean candidate tree, build, and userscript", () => {
+    const candidate = {
+      head: "a".repeat(40),
+      sourceTree: "b".repeat(40),
+      buildId: "3.1.0+src.0123456789ab",
+      userscriptSha256: "c".repeat(64),
+    };
+    const valid = {
+      status: "FINAL_CANDIDATE_VERIFIED",
+      evidenceClass: "final-candidate",
+      finalCandidateRerunRequired: false,
+      worktreeDirty: false,
+      commit: candidate.head,
+      sourceTree: candidate.sourceTree,
+      buildId: candidate.buildId,
+      expectedCandidate: { commit: candidate.head, buildId: candidate.buildId },
+      build: [{
+        path: "dist/chatgpt-backup-manager.user.js",
+        sha256: candidate.userscriptSha256,
+        bytes: 123,
+      }],
+    };
+    expect(gOutFinalReceiptFailure(valid, candidate)).toBeNull();
+    const invalid = [
+      ["checkpoint status", { ...valid, status: "CHECKPOINT_VERIFIED" }],
+      ["checkpoint class", { ...valid, evidenceClass: "integration-checkpoint" }],
+      ["rerun required", { ...valid, finalCandidateRerunRequired: true }],
+      ["dirty worktree", { ...valid, worktreeDirty: true }],
+      ["wrong commit", { ...valid, commit: "d".repeat(40) }],
+      ["wrong tree", { ...valid, sourceTree: "d".repeat(40) }],
+      ["wrong build", { ...valid, buildId: "3.1.0+src.ffffffffffff" }],
+      ["wrong expected candidate", { ...valid, expectedCandidate: { commit: "d".repeat(40), buildId: candidate.buildId } }],
+      ["missing userscript", { ...valid, build: [] }],
+      ["wrong userscript hash", { ...valid, build: [{ ...valid.build[0], sha256: "d".repeat(64) }] }],
+    ] as const;
+    for (const [name, receipt] of invalid) {
+      expect(gOutFinalReceiptFailure(receipt, candidate), name).toEqual(expect.any(String));
+    }
+  });
+
+  it("accepts only final G-READER-SCALE receipts bound to the same candidate", () => {
+    const candidate = {
+      head: "a".repeat(40),
+      sourceTree: "b".repeat(40),
+      buildId: "3.1.0+src.0123456789ab",
+      userscriptSha256: "c".repeat(64),
+    };
+    const valid = {
+      gate: "G-READER-SCALE",
+      status: "GO",
+      evidenceClass: "acceptance",
+      worktreeDirty: false,
+      commit: candidate.head,
+      sourceTree: candidate.sourceTree,
+      buildId: candidate.buildId,
+      userscriptSha256: candidate.userscriptSha256,
+    };
+    expect(readerScaleReceiptFailure(valid, candidate)).toBeNull();
+    const invalid = [
+      ["diagnostic class", { ...valid, evidenceClass: "diagnostic" }],
+      ["NO-GO", { ...valid, status: "NO-GO" }],
+      ["dirty worktree", { ...valid, worktreeDirty: true }],
+      ["wrong commit", { ...valid, commit: "d".repeat(40) }],
+      ["wrong tree", { ...valid, sourceTree: "d".repeat(40) }],
+      ["wrong build", { ...valid, buildId: "3.1.0+src.ffffffffffff" }],
+      ["wrong userscript hash", { ...valid, userscriptSha256: "d".repeat(64) }],
+      ["missing userscript hash", { ...valid, userscriptSha256: null }],
+    ] as const;
+    for (const [name, receipt] of invalid) {
+      expect(readerScaleReceiptFailure(receipt, candidate), name).toEqual(expect.any(String));
+    }
+  });
+
+});
+
+describe("T054 release receipt CLI", () => {
+  it("binds release freshness to actual final receipt bytes in a disposable repository", async () => {
+    const temporary = await mkdtemp(path.join(tmpdir(), "t054-receipts-"));
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: temporary, encoding: "utf8" }).trim();
+    const write = async (relativePath: string, data: string) => {
+      const target = path.join(temporary, relativePath);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, data);
+    };
+    const digest = (bytes: Uint8Array | string) =>
+      createHash("sha256").update(bytes).digest("hex");
+    const gOutPath = "test-results/g-out/final-candidate-receipt.json";
+    const readerScalePath = "test-results/g-reader-scale/receipt.json";
+    const reportPath = path.join(
+      temporary,
+      "test-results/revalidation/t054-release-status.json",
+    );
+
+    try {
+      await write(
+        "scripts/qualification-revalidation.mjs",
+        await readFile(
+          path.join(process.cwd(), "scripts/qualification-revalidation.mjs"),
+          "utf8",
+        ),
+      );
+      await write(
+        "scripts/qualification-revalidation-core.mjs",
+        await readFile(
+          path.join(process.cwd(), "scripts/qualification-revalidation-core.mjs"),
+          "utf8",
+        ),
+      );
+      await write(
+        "package.json",
+        JSON.stringify({
+          name: "synthetic-t054-candidate",
+          version: "3.1.0",
+          // Historical synthetic fixture values; deliberately not the current toolchain pin.
+          engines: { node: ">=24 <25", npm: ">=11 <12" },
+          packageManager: "npm@11.19.0",
+        }),
+      );
+      await write("package-lock.json", "{}");
+      await write(".gitignore", "/dist/\n/test-results/\n");
+      await write(
+        "qualification/revalidation-policy.json",
+        JSON.stringify({
+          schemaVersion: 1,
+          policyId: "synthetic-t054-policy",
+          supportClaimRequiredGates: ["T046"],
+          releaseClaimRequiredGates: ["G-OUT", "G-READER-SCALE"],
+          criticalDependencies: [],
+          criticalAssets: [],
+        }),
+      );
+      const buildId = "3.1.0+src.0123456789ab";
+      const userscript = `const PRODUCT_BUILD_ID = "${buildId}";\n`;
+      await write("dist/chatgpt-backup-manager.user.js", userscript);
+      git("init", "-q");
+      git("add", ".");
+      git(
+        "-c", "user.name=T054 Test",
+        "-c", "user.email=t054@example.invalid",
+        "-c", "commit.gpgSign=false",
+        "-c", "core.hooksPath=" + path.join(temporary, "no-hooks"),
+        "commit", "-qm", "Synthetic T054 candidate",
+      );
+      const head = git("rev-parse", "HEAD");
+      const sourceTree = git("rev-parse", "HEAD:./");
+      const userscriptSha256 = digest(userscript);
+      const gOut = {
+        status: "FINAL_CANDIDATE_VERIFIED",
+        evidenceClass: "final-candidate",
+        finalCandidateRerunRequired: false,
+        worktreeDirty: false,
+        commit: head,
+        sourceTree,
+        buildId,
+        expectedCandidate: { commit: head, buildId },
+        build: [{
+          path: "dist/chatgpt-backup-manager.user.js",
+          sha256: userscriptSha256,
+          bytes: userscript.length,
+        }],
+      };
+      const readerScale = {
+        gate: "G-READER-SCALE",
+        status: "GO",
+        evidenceClass: "acceptance",
+        worktreeDirty: false,
+        commit: head,
+        sourceTree,
+        buildId,
+        userscriptSha256,
+      };
+      const writeReceipts = async (
+        gOutOverrides: Record<string, unknown> = {},
+        readerOverrides: Record<string, unknown> = {},
+      ) => {
+        await write(
+          gOutPath,
+          JSON.stringify({ ...gOut, ...gOutOverrides }, null, 2) + "\n",
+        );
+        await write(
+          readerScalePath,
+          JSON.stringify({ ...readerScale, ...readerOverrides }, null, 2) + "\n",
+        );
+      };
+      const run = () =>
+        spawnSync(
+          process.execPath,
+          [
+            "scripts/qualification-revalidation.mjs",
+            "--claim", "release",
+            "--fresh-gate", "G-OUT",
+            "--fresh-gate", "G-READER-SCALE",
+            "--out", "test-results/revalidation/t054-release-status.json",
+          ],
+          { cwd: temporary, encoding: "utf8", timeout: 15_000 },
+        );
+      const readReport = async () =>
+        JSON.parse(await readFile(reportPath, "utf8")) as {
+          state: string;
+          releaseOrSupportClaimAllowed: boolean;
+          missingFreshGates: string[];
+          receiptFailures: { gate: string }[];
+          receiptBindings: Record<string, string>;
+        };
+      const expectFailure = async (gate: string) => {
+        const result = run();
+        expect(result.status, result.stdout + result.stderr).toBe(1);
+        const report = await readReport();
+        expect(report.state).toBe("STALE");
+        expect(report.releaseOrSupportClaimAllowed).toBe(false);
+        expect(report.missingFreshGates).toContain(gate);
+        expect(report.receiptFailures).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ gate }),
+          ]),
+        );
+        return report;
+      };
+
+      const missing = await expectFailure("G-OUT");
+      expect(missing.missingFreshGates).toEqual([
+        "G-OUT",
+        "G-READER-SCALE",
+      ]);
+
+      await write(gOutPath, "{not json");
+      await write(readerScalePath, "{not json");
+      const malformed = await expectFailure("G-OUT");
+      expect(malformed.missingFreshGates).toEqual([
+        "G-OUT",
+        "G-READER-SCALE",
+      ]);
+
+      await writeReceipts({
+        status: "CHECKPOINT_VERIFIED",
+        evidenceClass: "integration-checkpoint",
+        finalCandidateRerunRequired: true,
+      });
+      const checkpoint = await expectFailure("G-OUT");
+      expect(checkpoint.missingFreshGates).not.toContain("G-READER-SCALE");
+
+      await writeReceipts({}, { evidenceClass: "diagnostic" });
+      const diagnostic = await expectFailure("G-READER-SCALE");
+      expect(diagnostic.missingFreshGates).not.toContain("G-OUT");
+
+      const wrongCases: {
+        gate: string;
+        gOut?: Record<string, unknown>;
+        reader?: Record<string, unknown>;
+      }[] = [
+        { gate: "G-OUT", gOut: { commit: "0".repeat(40) } },
+        { gate: "G-OUT", gOut: { sourceTree: "0".repeat(40) } },
+        { gate: "G-OUT", gOut: { buildId: "3.1.0+src.ffffffffffff" } },
+        {
+          gate: "G-OUT",
+          gOut: {
+            build: [{
+              path: "dist/chatgpt-backup-manager.user.js",
+              sha256: "0".repeat(64),
+              bytes: userscript.length,
+            }],
+          },
+        },
+        { gate: "G-READER-SCALE", reader: { commit: "0".repeat(40) } },
+        { gate: "G-READER-SCALE", reader: { sourceTree: "0".repeat(40) } },
+        { gate: "G-READER-SCALE", reader: { buildId: "3.1.0+src.ffffffffffff" } },
+        { gate: "G-READER-SCALE", reader: { userscriptSha256: "0".repeat(64) } },
+      ];
+      for (const { gate, gOut: gOutOverrides, reader: readerOverrides } of wrongCases) {
+        await writeReceipts(gOutOverrides, readerOverrides);
+        await expectFailure(gate);
+      }
+
+      await writeReceipts();
+      const gOutBytes = await readFile(path.join(temporary, gOutPath));
+      const readerScaleBytes = await readFile(
+        path.join(temporary, readerScalePath),
+      );
+      const valid = run();
+      expect(valid.status, valid.stdout + valid.stderr).toBe(0);
+      const report = await readReport();
+      expect(report.state).toBe("FRESH");
+      expect(report.releaseOrSupportClaimAllowed).toBe(true);
+      expect(report.missingFreshGates).toEqual([]);
+      expect(report.receiptFailures).toEqual([]);
+      expect(report.receiptBindings).toEqual({
+        gOutSha256: digest(gOutBytes),
+        readerScaleSha256: digest(readerScaleBytes),
+      });
+    } finally {
+      await rm(temporary, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }, 60_000);
 });
